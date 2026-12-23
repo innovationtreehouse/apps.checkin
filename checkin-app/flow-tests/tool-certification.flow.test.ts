@@ -19,7 +19,6 @@ import { loginAs, api, type Session } from "./helpers";
 type Cert = { personId: number; toolId: number; level: string; tool: { id: number; name: string }; person?: Record<string, unknown> };
 
 describe("flow: certify a member on a tool", () => {
-    // First hit of each route compiles it under `next dev`, so the test outlasts the 20 s default.
     it("a certifier certifies a member, the member's list shows it, and the refusals hold", async () => {
         const certifier = await loginAs("tool.certifier@example.com");
         const member = await loginAs("member.pricing@example.com");
@@ -103,5 +102,5 @@ describe("flow: certify a member on a tool", () => {
         const lowered = await certify(certifier, member.personaId, tableSaw, "BASIC");
         expect(lowered.status).toBe(200);
         expect(await ownList(member)).toEqual([expect.objectContaining({ toolId: tableSaw, level: "BASIC" })]);
-    }, 60_000);
+    });
 });

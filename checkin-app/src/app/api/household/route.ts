@@ -11,7 +11,7 @@ import { HOUSEHOLD_PEER_SELECT, HOUSEHOLD_PEER_WITH_EMAIL_LOCK_SELECT } from "@/
 import { householdLeadship } from "@/lib/household/leads";
 import { isEmailLocked } from "@/lib/person/emailLock";
 import { EMAIL_IN_USE_REFUSAL } from "@/lib/household/emailInUse";
-import { normalizeAdultDob } from "@/lib/person/adultDob";
+import { InvalidDobError, normalizeAdultDob } from "@/lib/person/adultDob";
 import { createPersonInHouseholdSelecting } from "@/lib/person/householdCommands";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { getEmailSenderIdentity } from "@/lib/emailIdentity";
@@ -20,7 +20,7 @@ import { isDesignatedEmail, designatedEmailRefusalForBoard } from "@/lib/members
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor } from "@/lib/auditActor";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
-import { isYouth } from "@/lib/time";
+import { isKnownAdult } from "@/lib/programAge";
 import { noteStands } from "@/lib/membership/notRenewing";
 import { bgStatus } from "@/lib/membership/bgStatus";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
@@ -72,7 +72,7 @@ export const GET = handler('GET /api/household', async ({ auth }) => {
                 _count, budgetOwnersOwned, budgetOwnerTreasurerships, instancesLed,
                 household: _household, lastBackgroundCheck, canAccessStaging, ...peer
             } = m;
-            const isAdult = m.isDeclaredAdult || (!!m.dateOfBirth && !isYouth(m.dateOfBirth, today));
+            const isAdult = isKnownAdult(m, today);
             // Every adult carries bgStatus while the policy is set, so its presence says nothing about a check
             // on file. Only the computed status leaves, never the date; the stripper keeps it for the person and their lead.
             if (!settings || !bgTracked || !isAdult) return { ...peer, emailLocked: isEmailLocked(m) };
@@ -179,6 +179,7 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
         // error framed around login-time linking — do NOT attach the existing
         // account, and do NOT confirm it exists.
         if (isPrismaError(error, 'P2002')) throw badRequest(EMAIL_IN_USE_REFUSAL);
+        if (error instanceof InvalidDobError) throw badRequest(error.message);
         if (error instanceof ArchivedHouseholdError || error instanceof TreehouseHouseholdError) throw new ApiResponseError(error.status, error.message);
         throw error;
     }

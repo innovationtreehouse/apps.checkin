@@ -13,14 +13,17 @@ import { PATCH } from "@/app/api/profile/route";
 import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL } from "@/lib/person/adultDob";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { deliverOutbox } from "@/lib/emailOutbox";
+import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
-jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn() } }));
+jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn() }, logBackendError: jest.fn() }));
 jest.mock("@/lib/getFullAttendance", () => ({ invalidateAttendanceCache: jest.fn() }));
 jest.mock("@/lib/membership/boardAlerts", () => ({ notifyBoardOfYouthLeads: jest.fn().mockResolvedValue([]) }));
 jest.mock("@/lib/emailOutbox", () => ({ deliverOutbox: jest.fn() }));
+jest.mock("@/lib/emergencyContacts/service", () => ({ reconcileHouseholdConflicts: jest.fn() }));
 const tx = {
+    $queryRaw: jest.fn(),
     person: { update: jest.fn() },
     auditLog: { create: jest.fn() },
 };
@@ -73,6 +76,12 @@ describe("PATCH /api/profile — own age", () => {
         expect((await patch({ name: "Me" })).status).toBe(200);
     });
 
+    it.each(["ADULT", "CHILD"])("writes no %s a lead sends in place of an age", async (ageToCome) => {
+        findLeads.mockResolvedValue([{ id: ME }]);
+        await patch({ name: "Me", ageToCome });
+        for (const [{ data }] of update.mock.calls) expect(data).not.toHaveProperty("ageToCome");
+    });
+
     it("lets a lead set their own date of birth", async () => {
         findLeads.mockResolvedValue([{ id: ME }]);
         expect((await patch({ dob: "1990-01-01", over25: false })).status).toBe(200);
@@ -87,6 +96,14 @@ describe("PATCH /api/profile — own age", () => {
         findMe.mockResolvedValue({ dateOfBirth: null, isDeclaredAdult: false, householdId: null });
         expect((await patch({ dob: "1990-01-01", over25: false })).status).toBe(200);
         expect(findLeads).not.toHaveBeenCalled();
+    });
+});
+
+describe("PATCH /api/profile — emergency contacts", () => {
+    it("re-checks the household's contacts after storing the new phone", async () => {
+        expect((await patch({ phone: "555-555-2000" })).status).toBe(200);
+        expect(reconcileHouseholdConflicts).toHaveBeenCalledWith(tx, 10);
+        expect(update.mock.invocationCallOrder[0]).toBeLessThan(jest.mocked(reconcileHouseholdConflicts).mock.invocationCallOrder[0]);
     });
 });
 
@@ -130,5 +147,12 @@ describe("PATCH /api/profile — the under-18 lead email", () => {
         expect((await patch({ dob: "2015-01-01", over25: false })).status).toBe(500);
         expect(notifyBoardOfYouthLeads).toHaveBeenCalledWith(tx, expect.anything());
         expect(deliverOutbox).not.toHaveBeenCalled();
+    });
+});
+
+describe("PATCH /api/profile — an unreadable date of birth", () => {
+    it("answers 400, writing nothing", async () => {
+        expect((await patch({ dob: "not-a-date", over25: false })).status).toBe(400);
+        expect(update).not.toHaveBeenCalled();
     });
 });

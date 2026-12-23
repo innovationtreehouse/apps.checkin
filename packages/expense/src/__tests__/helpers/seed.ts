@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../../db";
 import { stateColumns, unsealed } from "./db";
+import type { LineItemOwnerApprovalStatus } from "../../generated/prisma/enums";
 import { configureExpense } from "../../runtime";
 import { inertSignoffDirectory, type ExpensePrincipal, type Outbound, type OwnerDirectory, type SignoffDirectory } from "../../contract";
 
@@ -111,7 +112,7 @@ export async function seedLineItem(
 export async function seedApproval(
   expenseId: string,
   lineItemId: number,
-  opts?: { budgetOwnerId?: number | null; status?: string; decidedByUserId?: number },
+  opts?: { budgetOwnerId?: number | null; status?: LineItemOwnerApprovalStatus; decidedByUserId?: number },
 ): Promise<number> {
   const row = await db.lineItemOwnerApproval.create({
     data: {
@@ -220,6 +221,8 @@ export function directory(d: {
   board?: number[];
   households?: number[][];
   nonMembers?: number[];
+  /** People with an account to sign in with; everyone else has none. */
+  withAccount?: number[];
   minors?: number[];
   unknownPeople?: number[];
   /** Merged-away person id → the survivor it resolves to. */
@@ -230,6 +233,8 @@ export function directory(d: {
   addedBy?: number[];
   /** Adults the name search finds, whatever the query. */
   adults?: Array<{ personId: number; name: string }>;
+  /** Those of `adults` with no age on file, as the whole-name match answers them. */
+  ageUnknown?: number[];
 }): SignoffDirectory {
   const households = d.households ?? [];
   // A merged-away person stays in their household, but householdOf, like checkin's, returns only live members.
@@ -246,8 +251,13 @@ export function directory(d: {
     liveIds: async (ids) => new Map(ids.map((id) => [id, d.merged?.[id] ?? ((d.unknownPeople ?? []).includes(id) ? null : id)])),
     storedIdsOf: async (id) => [id, ...Object.entries(d.merged ?? {}).filter(([, to]) => to === id).map(([from]) => Number(from))],
     isOrgMember: async (id) => !(d.nonMembers ?? []).includes(id),
+    withoutAccount: async (ids) => ids.filter((id) => !(d.withAccount ?? []).includes(id)),
     isAdult: async (id) => !(d.minors ?? []).includes(id),
     searchAdults: async (_query, limit) => (d.adults ?? []).slice(0, limit),
+    possibleAdultsNamed: async (name) =>
+      (d.adults ?? [])
+        .filter((p) => p.name.toLowerCase() === name.trim().toLowerCase() && !(d.minors ?? []).includes(p.personId))
+        .map((p) => ({ ...p, isAdult: !(d.ageUnknown ?? []).includes(p.personId) })),
     addNonMemberAdult: async (name, actorId) => {
       if (!d.added) throw new Error("this directory adds nobody");
       d.addedBy?.push(actorId);

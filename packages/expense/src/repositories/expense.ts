@@ -1,6 +1,7 @@
+import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
 import type { Prisma } from "../generated/prisma/client";
 import type { Db, SealedData } from "../db";
-import type { NewExpenseAuditLog } from "../db/schema";
+import type { ExpenseState, NewExpenseAuditLog } from "../db/schema";
 
 const EXPENSE_SUMMARY_SELECT = {
   id: true,
@@ -13,7 +14,7 @@ const EXPENSE_SUMMARY_SELECT = {
   discountCents: true,
   receiptTotalCents: true,
   receiptDate: true,
-  state: true,
+  stage: true,
   submittedAt: true,
   needsReimbursement: true,
 } as const;
@@ -35,18 +36,18 @@ export function createExpenseRepository(db: Db) {
     listExpenseStates: (orgId: string) =>
       db.expense.findMany({
         where: { orgId },
-        select: { id: true, state: true },
+        select: { id: true, stage: true },
       }),
 
-    listExpenseIdsByOrgAndState: (orgId: string, state: string) =>
+    listExpenseIdsByOrgAndState: (orgId: string, stage: ExpenseState) =>
       db.expense.findMany({
-        where: { orgId, state },
+        where: { orgId, stage },
         select: { id: true },
       }),
 
     listOwnerApprovalExpenseIds: (orgId: string) =>
       db.expense.findMany({
-        where: { orgId, state: "owner_approval" },
+        where: { orgId, stage: "owner_approval" },
         select: { id: true },
       }),
 
@@ -102,7 +103,7 @@ export function createExpenseRepository(db: Db) {
         select: { expenseId: true },
       }),
 
-    listApprovalExpenseIdsByStatus: (expenseIds: string[], status: string) =>
+    listApprovalExpenseIdsByStatus: (expenseIds: string[], status: LineItemOwnerApprovalStatus) =>
       db.lineItemOwnerApproval.findMany({
         where: { expenseId: { in: expenseIds }, status },
         select: { expenseId: true },
@@ -110,14 +111,14 @@ export function createExpenseRepository(db: Db) {
 
     listPendingApprovalsByOwner: (expenseIds: string[], budgetOwnerId: number) =>
       db.lineItemOwnerApproval.findMany({
-        where: { expenseId: { in: expenseIds }, budgetOwnerId, status: "pending" },
+        where: { expenseId: { in: expenseIds }, budgetOwnerId, status: LineItemOwnerApprovalStatus.pending },
         select: { expenseId: true },
       }),
 
     async listSiblingApprovals(orgId: string, gtin13: string, excludeExpenseId: string) {
       const rows = await db.lineItemOwnerApproval.findMany({
         where: {
-          status: "pending",
+          status: LineItemOwnerApprovalStatus.pending,
           budgetOwnerId: null,
           expenseId: { not: excludeExpenseId },
           lineItem: { gtin13, nonInventory: false, expense: { orgId } },

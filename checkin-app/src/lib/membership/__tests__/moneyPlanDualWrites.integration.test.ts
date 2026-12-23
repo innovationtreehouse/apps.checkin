@@ -22,6 +22,7 @@ import type { OrgMembershipProcessStatus, OrgMembershipStatus } from '@/generate
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email');
@@ -50,12 +51,12 @@ describe('money and plan dual writes', () => {
         const home = await prisma.household.create({ data: { name: `Family ${n} ${TAG}` } });
         const lead = await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${n}-${TAG}@example.com`, householdId: home.id, isHouseholdLead: true } });
         const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: home.id, status: opts.household ?? 'NONE' } });
-        const process = await prisma.orgMembershipProcess.create({
+        const process = await fixtureClient.orgMembershipProcess.create({
             data: {
                 orgMembershipId: membership.id,
                 kind: 'INITIAL',
                 membershipYear: YEAR,
-                status: opts.status ?? 'PENDING_PAYMENT',
+                ...applicationTracks('INITIAL', opts.status ?? 'PENDING_PAYMENT'),
                 contractSignedAt: new Date(),
                 paidAt: opts.paidAt ?? null,
                 shopifyOrderId: opts.shopifyOrderId ?? null,
@@ -109,7 +110,7 @@ describe('money and plan dual writes', () => {
         await wipe();
         restoreBoundary = await setMembershipYearBoundary();
         const board = await fixtureClient.person.create({
-            data: { name: 'Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `Board ${TAG}` } }, roles: { create: { role: 'FINANCE' } } },
+            data: { name: 'Board', email: `board-${TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Board ${TAG}` } }, roles: { create: { role: 'FINANCE' } } },
         });
         boardId = board.id;
     });
@@ -161,6 +162,21 @@ describe('money and plan dual writes', () => {
 
         const [payment] = await paymentsOf(processId);
         expect(payment).toMatchObject({ kind: 'STORE_ORDER', shopifyOrderId: orderId, paying: true, recordedById: null, membershipYear: YEAR });
+        const [req] = await requestsOf(processId);
+        expect(req.outcome).toBe('WITHDRAWN');
+        await expectCopiesAgree(processId);
+    });
+
+    it('a Board member who is not finance certifies a check while a request is open: the fee is settled and the request is withdrawn', async () => {
+        const { processId, leadId } = await application();
+        await request(processId, leadId, 'SCHOLARSHIP');
+        const certifier = await fixtureClient.person.create({
+            data: { name: 'Certifier', email: `certifier-${TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Certifier ${TAG}` } } },
+        });
+        await certifyPaymentPlan(processId, certifier.id, { year: YEAR, reason: 'check 1042' });
+
+        const [payment] = await paymentsOf(processId);
+        expect(payment).toMatchObject({ paying: true, recordedById: certifier.id, certificationNote: 'check 1042', planRequestId: null, state: 'PAID' });
         const [req] = await requestsOf(processId);
         expect(req.outcome).toBe('WITHDRAWN');
         await expectCopiesAgree(processId);

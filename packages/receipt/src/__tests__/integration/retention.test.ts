@@ -9,6 +9,7 @@ import { HELD_MAIL_DISCARD_AFTER_MS, MAIL_WARNING_MS } from "../../lib/mailWarni
 import { describeDb, unsealed } from "../helpers/db";
 import { ALICE, FINANCE, TEST_ORG_ID, actAs, clearAll, configure, storeFile, storedBytes } from "../helpers/setup";
 import { receiptService } from "../../services/receiptService";
+import type { ReceiptMailItemStatus } from "../../generated/prisma/enums";
 
 const NOW = new Date("2034-01-01T00:00:00Z");
 const DAY = 24 * 60 * 60 * 1000;
@@ -21,14 +22,14 @@ async function receiptIn(state: ReceiptState, opts: { receiptDate?: string; ende
   await unsealed().receipt.create({
     data: {
       id, orgId, uploadedByUserId: ALICE.id, fileKey, fileHash: randomUUID(), mimeType: "text/plain",
-      details: { create: { orgId, state, stage: state, receiptDate: opts.receiptDate ?? null } },
+      details: { create: { orgId, stage: state, receiptDate: opts.receiptDate ?? null } },
     },
   });
   if (opts.endedBy) await db.receiptAuditLog.create({ data: { receiptId: id, action: opts.endedBy[0], changedAt: opts.endedBy[1] } });
   return { id, fileKey };
 }
 
-async function mailItem(status: string, createdAt: Date, heldAt: Date | null = status === "held" ? createdAt : null): Promise<{ id: number; fileKey: string }> {
+async function mailItem(status: ReceiptMailItemStatus, createdAt: Date, heldAt: Date | null = status === "held" ? createdAt : null): Promise<{ id: number; fileKey: string }> {
   const n = ++seq;
   const fileKey = await storeFile(Buffer.from(`%PDF-1.4 held ${n}`));
   const { id } = await db.receiptMailItem.create({
@@ -102,7 +103,7 @@ describeDb("held-mail discard warning", () => {
   });
 
   it("does not count items finance has already acted on, or deferred ones", async () => {
-    for (const status of ["assigned", "discarded", "refused", "deferred"]) await mailItem(status, heldDaysAgo(warnFrom + 5), heldDaysAgo(warnFrom + 5));
+    for (const status of ["assigned", "discarded", "refused", "deferred"] as const) await mailItem(status, heldDaysAgo(warnFrom + 5), heldDaysAgo(warnFrom + 5));
 
     expect(await countHeldMailDueForDiscard(NOW)).toBe(0);
   });

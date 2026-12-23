@@ -56,6 +56,12 @@ function parseTokenResponse(body: unknown, intuitTid: string | null): TokenRespo
   return { access_token, refresh_token, expires_in };
 }
 
+// The one part of a failed response that reaches a log: an OAuth error code, never the body around it.
+function errorCode(body: unknown): string {
+  const code = isRecord(body) ? body.error : undefined;
+  return typeof code === "string" && /^[a-z_]{1,40}$/.test(code) ? code : "unreadable response body";
+}
+
 async function tokenRequest(cfg: OauthConfig, body: URLSearchParams): Promise<TokenResponse> {
   const res = await fetch(TOKEN_URL, {
     method: "POST",
@@ -66,7 +72,10 @@ async function tokenRequest(cfg: OauthConfig, body: URLSearchParams): Promise<To
     },
     body,
   });
-  if (!res.ok) throw new Error(`QBO token request failed ${res.status} (intuit_tid=${res.headers.get("intuit_tid")}): ${await res.text()}`);
+  if (!res.ok) {
+    const code = errorCode(await res.json().catch(() => null));
+    throw new Error(`QBO token request failed ${res.status} (intuit_tid=${res.headers.get("intuit_tid")}): ${code}`);
+  }
   const tid = res.headers.get("intuit_tid");
   let json: unknown;
   try {

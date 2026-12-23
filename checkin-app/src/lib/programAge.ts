@@ -1,7 +1,20 @@
+import type { AgeToCome } from "@/generated/prisma/client";
 import { calculateAge, isYouth } from "@/lib/time";
 
 /**
- * Whether we KNOW this person is an adult: declared over 25, or 18+ by DOB.
+ * What every age decision reads of a person. `ageToCome` is the age group staff recorded while
+ * the exact age is owed; a date of birth or an over-25 declaration outranks it. It is required
+ * so that a query which forgets to select it fails to compile.
+ */
+export type AgeFacts = {
+  dateOfBirth: Date | string | null;
+  isDeclaredAdult?: boolean | null;
+  ageToCome: AgeToCome | null | undefined;
+};
+
+/**
+ * Whether we KNOW this person is an adult: declared over 25, 18+ by DOB, or recorded by
+ * staff as an adult whose exact age is to come.
  * Fails closed — an unknown age is not an adult — because every caller is a gate
  * where "can't prove adult" must refuse rather than admit.
  *
@@ -9,13 +22,31 @@ import { calculateAge, isYouth } from "@/lib/time";
  * themselves: the rules take an unverified self-declaration as a
  * risk knowingly accepted.
  */
-export function isKnownAdult(person: { dateOfBirth: Date | string | null; isDeclaredAdult?: boolean | null }, today: Date): boolean {
+export function isKnownAdult(person: AgeFacts, today: Date): boolean {
   // A real DOB outranks the flag, as in checkProgramAge: the flag exists to stand
   // in for a missing DOB, not to contradict one on file.
-  return person.dateOfBirth ? !isYouth(person.dateOfBirth, today) : !!person.isDeclaredAdult;
+  return person.dateOfBirth ? !isYouth(person.dateOfBirth, today) : !!person.isDeclaredAdult || person.ageToCome === "ADULT";
 }
 
-/** Whether the record carries an age at all: a DOB, or the "over 25" declaration. Decides no age. */
+/**
+ * Whether this person is under 18: by DOB, or recorded by staff as a child whose birthdate is
+ * to come. A person with no age fact at all resolves to `unknownIs`, as in {@link isYouth}.
+ */
+export function isYouthPerson(person: AgeFacts, today: Date, opts?: { unknownIs?: "youth" | "adult" }): boolean {
+  const band = ageBand(person, today);
+  return band === "unknown" ? opts?.unknownIs === "youth" : band === "youth";
+}
+
+/**
+ * The Prisma filter for a person with neither a birth date nor an over-25 declaration: the
+ * negation of {@link hasKnownAge}. Someone whose age is to come still owes it, so they match.
+ */
+export const NO_AGE_ON_FILE = { dateOfBirth: null, isDeclaredAdult: false } as const;
+
+/**
+ * Whether the record carries an age: a DOB, or the "over 25" declaration. False while the age
+ * is to come. Decides no age; ask {@link ageBand} whether someone's age group is known.
+ */
 export function hasKnownAge(person: { dateOfBirth: Date | string | null; isDeclaredAdult?: boolean | null }): boolean {
   return !!person.dateOfBirth || !!person.isDeclaredAdult;
 }
@@ -25,12 +56,13 @@ export function hasKnownAge(person: { dateOfBirth: Date | string | null; isDecla
  * pair can't be represented. Only `adult` sees payment status, obligations and
  * pay actions. A `youth` is told a household lead must act; an `unknown` age is
  * sent to the intake panel to add a DOB (or "over 25"), which settles the band.
+ * An age to come is already settled as `adult` or `youth`.
  */
 export type AgeBand = "adult" | "youth" | "unknown";
 
-export function ageBand(person: { dateOfBirth: Date | string | null; isDeclaredAdult?: boolean | null }, today: Date): AgeBand {
+export function ageBand(person: AgeFacts, today: Date): AgeBand {
   if (isKnownAdult(person, today)) return "adult";
-  return person.dateOfBirth ? "youth" : "unknown";
+  return person.dateOfBirth || person.ageToCome === "CHILD" ? "youth" : "unknown";
 }
 
 /**
@@ -43,16 +75,27 @@ export function ageBand(person: { dateOfBirth: Date | string | null; isDeclaredA
  * they'd fall under — so they're eligible unless the program sets a finite
  * maxAge (a youth cap an over-25 adult can't be inside) or a minimum above 25
  * (which "over 25" alone can't guarantee).
+ *
+ * An age to come says only 18 or over, or under 18. Bounds that this alone settles are
+ * judged; any other bound needs the exact age first.
  */
 
 export type AgeReason = "dob" | "age";
 
 export type ProgramAgeResult =
   | { ok: true }
-  | { ok: false; reason: AgeReason; label: "DOB missing" | "Too young" | "Too old" | "Adult" };
+  | { ok: false; reason: AgeReason; label: "DOB missing" | "Exact age needed" | "Too young" | "Too old" | "Adult" };
+
+/** Judges the age range `low`..`high` (null: open) against the program's bounds. */
+function checkAgeGroup(low: number, high: number | null, minAge: number | null, maxAge: number | null): ProgramAgeResult {
+  if (minAge !== null && high !== null && high < minAge) return { ok: false, reason: "age", label: "Too young" };
+  if (maxAge !== null && low > maxAge) return { ok: false, reason: "age", label: "Too old" };
+  const fits = (minAge === null || low >= minAge) && (maxAge === null || (high !== null && high <= maxAge));
+  return fits ? { ok: true } : { ok: false, reason: "dob", label: "Exact age needed" };
+}
 
 export function checkProgramAge(
-  person: { dateOfBirth: Date | string | null; isDeclaredAdult?: boolean },
+  person: AgeFacts,
   program: { minAge: number | null; maxAge: number | null; asOf: Date | string },
 ): ProgramAgeResult {
   const { minAge, maxAge } = program;
@@ -64,6 +107,8 @@ export function checkProgramAge(
       const maxOk = maxAge === null;
       return minOk && maxOk ? { ok: true } : { ok: false, reason: "age", label: "Adult" };
     }
+    if (person.ageToCome === "ADULT") return checkAgeGroup(18, null, minAge, maxAge);
+    if (person.ageToCome === "CHILD") return checkAgeGroup(0, 17, minAge, maxAge);
     return { ok: false, reason: "dob", label: "DOB missing" };
   }
 
@@ -78,7 +123,8 @@ export const LEADER_MIN_AGE = 23;
 
 /**
  * Whether this person is eligible to be a program leader by age. Fails closed:
- * unknown DOB without isDeclaredAdult is not old enough.
+ * unknown DOB without isDeclaredAdult is not old enough, and neither is an adult whose
+ * exact age is to come, who may be 18.
  */
 export function isLeaderAgeEligible(person: { dateOfBirth: Date | string | null; isDeclaredAdult?: boolean | null }, today: Date): boolean {
   if (person.dateOfBirth) return calculateAge(person.dateOfBirth, today) >= LEADER_MIN_AGE;

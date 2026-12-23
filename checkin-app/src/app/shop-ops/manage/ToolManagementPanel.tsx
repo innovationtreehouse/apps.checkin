@@ -1,16 +1,19 @@
 "use client";
 
 import { useState } from 'react';
-import { errorMessage, LoadError, showError, showSuccess } from '@checkin/component-ui';
+import { errorMessage, HttpError, LoadError, showError, showSuccess } from '@checkin/component-ui';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { api, useLoad } from '@/lib/api';
-import { Alert, Anchor, Button, Card, Center, Group, Loader, Modal, Select, Stack, Table, Tabs, Text, TextInput } from '@mantine/core';
+import { modals } from '@mantine/modals';
+import { Alert, Anchor, Button, Card, Center, Group, Loader, Modal, Select, Stack, Table, Tabs, Text, TextInput, UnstyledButton } from '@mantine/core';
 import { ToolLevelBadge, toToolLevel, toolLevelDot, toolLevelLabel } from '@/components/ToolLevelBadge';
 import { ScrollableTabsList } from '@/components/ui/ScrollableTabsList';
 
 import { PageLoader } from "@/components/ui/PageLoader";
 import { personQueryMatcher } from "@/lib/searchId";
 import { isSafetyGuideUrl } from "@/lib/safetyGuide";
+import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
+import { LAST_CERTIFIER_CODE } from "@/lib/shop/lastCertifierCode";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 type Tool = {
@@ -32,8 +35,12 @@ type Certification = {
 // only admins/board receive it. Treat as optional everywhere it's read.
 type Member = { id: number; name: string | null; email?: string };
 
+// Someone who holds a level on the tool while their household isn't an active member.
+type InactiveHolder = { id: number; name: string | null; level: Certification["level"] };
+
 type Tab = 'tools' | 'person' | 'all';
 
+// Lowest level first, the same rank order the certifications route enforces.
 const LEVEL_OPTIONS = [
   { value: 'BASIC', label: 'Basic' },
   { value: 'CERTIFIED', label: 'Certified' },
@@ -42,11 +49,23 @@ const LEVEL_OPTIONS = [
   { value: 'MAY_CERTIFY_OTHERS', label: 'Certifier' },
 ];
 
+const personLabel = (p: Member) => p.name ?? p.email ?? `#${p.id}`;
+
+type Grant = { toolName: string; userName: string; newLevel: string; payload: Record<string, unknown> };
+
+/** The dialog for a warning the route answers with, and the field that acknowledges it; null for any other error. */
+function grantWarning(code: string | null, grant: Grant) {
+  if (code === CHECK_ACKNOWLEDGEMENT_CODE) return { field: 'acknowledgeCheck', title: `${grant.userName} isn't current on their background check`, confirm: 'Got it' };
+  if (code === LAST_CERTIFIER_CODE) return { field: 'acknowledgeLastCertifier', title: `${grant.toolName} will have no working certifier`, confirm: 'Lower anyway' };
+  return null;
+}
+
 function GrantForm({
-  tools, members, prefillToolId, prefillMemberId, saving, setSaving, canGrantCertifier,
+  tools, members, inactiveHolders = [], prefillToolId, prefillMemberId, saving, setSaving, canGrantCertifier,
 }: {
   tools: Tool[];
   members: Member[];
+  inactiveHolders?: InactiveHolder[];
   prefillToolId?: number;
   prefillMemberId?: number;
   saving: boolean;
@@ -56,38 +75,55 @@ function GrantForm({
 }) {
   // Tool certifiers can grant up to (but not including) Certifier; the backend
   // enforces this too — this just keeps the option out of their dropdown.
-  const levelOptions = canGrantCertifier
+  const grantableLevels = canGrantCertifier
     ? LEVEL_OPTIONS
     : LEVEL_OPTIONS.filter(o => o.value !== 'MAY_CERTIFY_OTHERS');
   const [toolId, setToolId] = useState(prefillToolId?.toString() ?? "");
   const [memberId, setMemberId] = useState(prefillMemberId?.toString() ?? "");
   const [level, setLevel] = useState("CERTIFIED");
-  const [confirm, setConfirm] = useState<null | { toolName: string; userName: string; newLevel: string; payload: object }>(null);
+  const [confirm, setConfirm] = useState<Grant | null>(null);
 
   const selectedTool = tools.find(t => t.id === parseInt(toolId));
-  const selectedMember = members.find(m => m.id === parseInt(memberId));
+  const inactiveHolder = inactiveHolders.find(h => h.id === parseInt(memberId));
+  const selectedMember = inactiveHolder ?? members.find(m => m.id === parseInt(memberId));
+
+  // Outside an active member household a level can only go down.
+  const levelOptions = inactiveHolder
+    ? grantableLevels.slice(0, LEVEL_OPTIONS.findIndex(o => o.value === inactiveHolder.level))
+    : grantableLevels;
+  const selectedLevel = levelOptions.find(o => o.value === level);
 
   const initiate = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!toolId || !memberId || !level) return;
+    if (!toolId || !memberId || !selectedLevel) return;
     setConfirm({
       toolName: selectedTool?.name ?? '?',
-      userName: selectedMember?.name ?? selectedMember?.email ?? '?',
-      newLevel: level,
-      payload: { toolId: parseInt(toolId), personId: parseInt(memberId), level },
+      userName: selectedMember ? personLabel(selectedMember) : '?',
+      newLevel: selectedLevel.label,
+      payload: { toolId: parseInt(toolId), personId: parseInt(memberId), level: selectedLevel.value },
     });
   };
 
-  const confirm_ = async () => {
-    if (!confirm) return;
+  const save = async (grant: Grant) => {
     setSaving(true);
     try {
-      await api('/api/shop/certifications', { method: 'POST', body: JSON.stringify(confirm.payload) });
-      showSuccess(`Certification updated for ${confirm.userName} on ${confirm.toolName}.`);
+      await api('/api/shop/certifications', { method: 'POST', body: JSON.stringify(grant.payload) });
+      showSuccess(`Certification updated for ${grant.userName} on ${grant.toolName}.`);
       setMemberId(prefillMemberId?.toString() ?? "");
       setToolId(prefillToolId?.toString() ?? "");
       setConfirm(null);
     } catch (e) {
+      const warning = e instanceof HttpError ? grantWarning(e.code, grant) : null;
+      if (warning && !grant.payload[warning.field]) {
+        setConfirm(null);
+        modals.openConfirmModal({
+          title: warning.title,
+          children: <Text size="sm">{errorMessage(e)}</Text>,
+          labels: { confirm: warning.confirm, cancel: 'Cancel' },
+          onConfirm: () => save({ ...grant, payload: { ...grant.payload, [warning.field]: true } }),
+        });
+        return;
+      }
       showError(errorMessage(e));
     } finally {
       setSaving(false);
@@ -111,11 +147,19 @@ function GrantForm({
               label="Person" required style={{ flex: '1 1 180px' }} searchable
               placeholder="-- Person --"
               value={memberId} onChange={(v) => setMemberId(v ?? "")}
-              data={members.map(m => ({ value: String(m.id), label: m.name ?? m.email ?? `#${m.id}` }))}
+              data={[
+                ...members.map(m => ({ value: String(m.id), label: personLabel(m) })),
+                ...inactiveHolders.map(h => ({ value: String(h.id), label: `${personLabel(h)} (household not active)` })),
+              ]}
             />
           )}
-          <Select label="Level" w={140} value={level} onChange={(v) => setLevel(v ?? "CERTIFIED")} allowDeselect={false} data={levelOptions} />
-          <Button type="submit" disabled={saving}>Grant</Button>
+          <Select
+            label="Level" w={150} allowDeselect={false}
+            placeholder={levelOptions.length ? "-- Level --" : "No lower level"}
+            value={selectedLevel?.value ?? null} onChange={(v) => setLevel(v ?? "CERTIFIED")}
+            data={levelOptions}
+          />
+          <Button type="submit" disabled={saving || !selectedLevel}>Grant</Button>
         </Group>
       </form>
 
@@ -125,7 +169,7 @@ function GrantForm({
         </Text>
         <Group grow>
           <Button variant="default" onClick={() => setConfirm(null)}>Cancel</Button>
-          <Button onClick={confirm_} disabled={saving} loading={saving}>Confirm</Button>
+          <Button onClick={() => confirm && save(confirm)} disabled={saving} loading={saving}>Confirm</Button>
         </Group>
       </Modal>
     </>
@@ -136,13 +180,19 @@ function GrantForm({
 
 function ToolsTab({ tools, members, isSysAdminOrBoard, mayCertify }: {
   tools: Tool[];
-  members: Member[];
+  // Null until the active-member list loads.
+  members: Member[] | null;
   isSysAdminOrBoard: boolean;
   mayCertify: boolean;
 }) {
   const [expanded, setExpanded] = useState<number | null>(null);
   const { data: certsAnswer, error: certsError, reload: reloadCerts } = useLoad<Certification[]>(expanded === null ? null : `/api/shop/certifications?toolId=${expanded}`);
   const certs = certsAnswer ?? [];
+  // Without the active-member list, nobody can be told apart as inactive.
+  const activeIds = members && new Set(members.map(m => m.id));
+  const inactiveHolders = activeIds
+    ? certs.filter(c => !activeIds.has(c.personId)).map(c => ({ id: c.personId, name: c.person?.name ?? null, level: c.level }))
+    : [];
   const [editingGuide, setEditingGuide] = useState<{ id: number; value: string } | null>(null);
   const [savingGuide, setSavingGuide] = useState(false);
   const [renaming, setRenaming] = useState<{ id: number; current: string; value: string } | null>(null);
@@ -198,8 +248,11 @@ function ToolsTab({ tools, members, isSysAdminOrBoard, mayCertify }: {
           const isOpen = expanded === tool.id;
           return (
             <Card key={tool.id} withBorder radius="md" padding={0} style={isOpen ? { borderColor: 'var(--mantine-color-cyan-5)' } : undefined}>
+              {/* The row holds other controls, so the name is its button; a press bubbles to the row's toggle. */}
               <Group gap="md" p="md" wrap="wrap" style={{ cursor: 'pointer' }} onClick={() => toggle(tool.id)}>
-                <Text fw={600} c={isOpen ? 'cyan' : undefined} style={{ flex: '1 1 160px', minWidth: 120 }}>{tool.name}</Text>
+                <UnstyledButton aria-expanded={isOpen} style={{ flex: '1 1 160px', minWidth: 120 }}>
+                  <Text fw={600} c={isOpen ? 'cyan' : undefined}>{tool.name}</Text>
+                </UnstyledButton>
                 <Text size="sm" c="dimmed" style={{ whiteSpace: 'nowrap' }}>{tool._count?.toolStatuses ?? '?'} certified</Text>
                 {isSafetyGuideUrl(tool.safetyGuide) ? (
                   <Anchor href={tool.safetyGuide} target="_blank" rel="noopener noreferrer" size="sm" onClick={(e) => e.stopPropagation()}>Safety Guide ↗</Anchor>
@@ -241,7 +294,7 @@ function ToolsTab({ tools, members, isSysAdminOrBoard, mayCertify }: {
                       )}
                       {mayCertify && (
                         <>
-                          <GrantForm tools={tools} members={members} prefillToolId={tool.id}
+                          <GrantForm tools={tools} members={members ?? []} inactiveHolders={inactiveHolders} prefillToolId={tool.id}
                             canGrantCertifier={isSysAdminOrBoard}
                             saving={grantSaving} setSaving={setGrantSaving} />
                         </>
@@ -298,12 +351,14 @@ function PersonTab({ members, tools, mayCertify, isSysAdminOrBoard }: { members:
           const isOpen = expanded === member.id;
           return (
             <Card key={member.id} withBorder radius="md" padding={0} style={isOpen ? { borderColor: 'var(--mantine-color-cyan-5)' } : undefined}>
-              <Group gap="md" p="md" wrap="nowrap" style={{ cursor: 'pointer' }} onClick={() => toggle(member.id)}>
-                <div style={{ flex: 1, overflow: 'hidden' }}>
-                  <Text fw={600} c={isOpen ? 'cyan' : undefined} truncate>{member.name ?? 'Unnamed'}</Text>
-                </div>
-                <Text c="dimmed" size="sm">{isOpen ? '▲' : '▼'}</Text>
-              </Group>
+              <UnstyledButton display="block" w="100%" p="md" style={{ outlineOffset: -2 }} aria-expanded={isOpen} onClick={() => toggle(member.id)}>
+                <Group gap="md" wrap="nowrap">
+                  <div style={{ flex: 1, overflow: 'hidden' }}>
+                    <Text fw={600} c={isOpen ? 'cyan' : undefined} truncate>{member.name ?? 'Unnamed'}</Text>
+                  </div>
+                  <Text c="dimmed" size="sm" aria-hidden>{isOpen ? '▲' : '▼'}</Text>
+                </Group>
+              </UnstyledButton>
 
               {isOpen && (
                 <Card.Section withBorder p="md">
@@ -514,7 +569,7 @@ export function ToolManagementPanel() {
       </ScrollableTabsList>
 
       <Tabs.Panel value="tools">
-        {toolsAnswer !== null && <ToolsTab tools={tools} members={members} isSysAdminOrBoard={isSysAdminOrBoard} mayCertify={mayCertify} />}
+        {toolsAnswer !== null && <ToolsTab tools={tools} members={membersAnswer && members} isSysAdminOrBoard={isSysAdminOrBoard} mayCertify={mayCertify} />}
       </Tabs.Panel>
       <Tabs.Panel value="person">
         {membersAnswer !== null && <PersonTab members={members} tools={tools} mayCertify={mayCertify} isSysAdminOrBoard={isSysAdminOrBoard} />}

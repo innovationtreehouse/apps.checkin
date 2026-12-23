@@ -22,10 +22,12 @@ import { recallSigningRequests } from "@/lib/membership/keyVolunteer";
 import { emailAfterAssignment, gatePositionCheck } from "@/lib/membership/positionCheck";
 import { personActor } from "@/lib/auditActor";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
-import { isYouth } from "@/lib/time";
+import { isYouthPerson } from "@/lib/programAge";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { ServiceError } from "@checkin/component-kit";
+import { enqueueRoleChanges, type RoleChange } from "@/lib/changeNotices";
+import { deliverOutbox } from "@/lib/emailOutbox";
 
 const PERSON_SELECT = {
     id: true,
@@ -72,6 +74,8 @@ export const GET = handler('GET /api/roles', async () => {
             email: true,
             name: true,
             dateOfBirth: true,
+            isDeclaredAdult: true,
+            ageToCome: true,
             roles: { select: { role: true } },
             // NOT one of the ROLE_FLAGS — a plain column exposed alongside them
             // (sysadmin-only settable; see the PATCH handler below).
@@ -83,10 +87,10 @@ export const GET = handler('GET /api/roles', async () => {
     const today = await orgToday();
     // Don't leak dob (PII); expose only a youth flag for filtering. isOperations has
     // no column, so every flag is derived through the one `roles` relation.
-    const people = rows.map(({ dateOfBirth, roles, ...p }) => ({
+    const people = rows.map(({ dateOfBirth, isDeclaredAdult, ageToCome, roles, ...p }) => ({
         ...p,
         ...rolesToFlags(roles),
-        isYouth: isYouth(dateOfBirth, today),
+        isYouth: isYouthPerson({ dateOfBirth, isDeclaredAdult, ageToCome }, today),
         ...(kva.get(p.id) ?? { kvaSignedCurrent: false, kvaSignedAt: null, kvaOpenProcessId: null }),
     }));
     return { RoleHolder: people };
@@ -168,9 +172,11 @@ export const PATCH = handler('PATCH /api/roles', async ({ req, auth }) => {
             // setRoleFlag writes one PersonRole audit row per changed flag.
             const recallRequestIds: string[] = [];
             const checkAcknowledgementIds: number[] = [];
+            const roleChanges: RoleChange[] = [];
             for (const [field, on] of orderRoleChanges(requested)) {
                 const written = await setRoleFlag(tx, targetUserId, field, on, actor);
                 recallRequestIds.push(...written.recallRequestIds);
+                if (written.auditId !== null) roleChanges.push({ personId: targetUserId, flag: field, on, changeId: written.auditId });
                 if (on && written.changed) {
                     const ackId = await gatePositionCheck(tx, { personId: targetUserId, position: FLAG_TO_KIND[field], actorId: actor.id, acknowledged: acknowledgeCheck === true, today });
                     if (ackId !== null) checkAcknowledgementIds.push(ackId);
@@ -218,6 +224,7 @@ export const PATCH = handler('PATCH /api/roles', async ({ req, auth }) => {
             return {
                 recallRequestIds,
                 checkAcknowledgementIds,
+                emails: await enqueueRoleChanges(tx, roleChanges),
                 user: {
                     id: target.id, email: target.email, name: target.name,
                     ...rolesToFlags(rows),
@@ -229,6 +236,7 @@ export const PATCH = handler('PATCH /api/roles', async ({ req, auth }) => {
         invalidateAttendanceCache();
         await recallSigningRequests(result.recallRequestIds);
         await emailAfterAssignment(result.checkAcknowledgementIds, actor.id);
+        await deliverOutbox(result.emails);
 
         return { RoleHolder: result.user };
     } catch (error) {

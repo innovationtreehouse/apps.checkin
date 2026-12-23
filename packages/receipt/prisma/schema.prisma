@@ -167,13 +167,20 @@ model ReceiptDetail {
   taxCents                   Int       @default(0) @map("tax_cents")
   /// @sensitivity:internal
   /// @financeMark
+  tipCents                   Int       @default(0) @map("tip_cents")
+  /// A card surcharge, convenience or service fee; never a line.
+  /// @sensitivity:internal
+  /// @financeMark
+  feeCents                   Int       @default(0) @map("fee_cents")
+  /// @sensitivity:internal
+  /// @financeMark
   discountCents              Int       @default(0) @map("discount_cents")
   /// @sensitivity:internal
   /// @financeMark
   receiptTotalCents          Int?      @map("receipt_total_cents")
-  /// The receipt machine's state as text, written beside `stage` until its column is dropped. Its CHECK names the machine's states.
+  // Unused text column awaiting its drop; `stage` holds the state. Hidden from the client so no code reads or writes it before the column goes.
   /// @sensitivity:internal
-  state                      String    @default("uploaded")
+  state                      String?   @ignore
   /// The receipt machine's state, which its moves read and compare-and-set.
   /// @sensitivity:internal
   stage                      ReceiptState @default(uploaded)
@@ -363,9 +370,8 @@ model ReceiptMailItem {
   /// @sensitivity:pii
   /// @financeMark
   senderAddress  String    @map("sender_address")
-  // held | deferred | assigned | discarded | refused
   /// @sensitivity:internal
-  status         String    @default("held")
+  status         ReceiptMailItemStatus @default(held)
   // Why a held item was held: unverified_sender | not_a_submitter | side_copy. Null on items held before it was recorded.
   /// @sensitivity:internal
   holdReason     String?   @map("hold_reason")
@@ -398,6 +404,14 @@ model ReceiptMailItem {
   @@unique([gmailMessageId, attachmentHash])
   @@index([orgId, status])
   @@map("receipt_mail_items")
+}
+
+enum ReceiptMailItemStatus {
+  held
+  deferred
+  assigned
+  discarded
+  refused
 }
 
 // One acknowledgement owed per mailed message: to its sender, and to the person

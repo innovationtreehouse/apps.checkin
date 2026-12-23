@@ -9,9 +9,11 @@ import type { NextRequest } from "next/server";
 import prisma from "@/lib/prisma";
 import { enqueueReviewTeam, enqueueScholarshipAck } from "@/lib/scholarshipEmails";
 import { deliverOutbox } from "@/lib/emailOutbox";
+import { logBackendError } from "@/lib/logger";
 import { POST } from "../route";
 
 jest.mock("@/lib/membership/paymentRows");
+jest.mock("@/lib/logger", () => ({ ...jest.requireActual("@/lib/logger"), logBackendError: jest.fn() }));
 jest.mock("@/lib/auth", () => ({
     authenticateRequest: jest.fn(async () => ({ type: "session", user: { id: 2, isSysadmin: false, isBoardMember: false } })),
 }));
@@ -137,5 +139,6 @@ describe("the request's emails go through the outbox", () => {
         expect(deliverOutbox).not.toHaveBeenCalled();
         expect(logged).toHaveBeenCalledWith("Membership payment plan request error:", expect.any(Error));
         logged.mockRestore();
+        expect(logBackendError).toHaveBeenCalledWith(new Error("commit failed"), "POST /api/membership/request-payment-plan");
     });
 });

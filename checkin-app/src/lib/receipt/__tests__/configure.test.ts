@@ -1,4 +1,4 @@
-import { configureReceipt, type ReceiptConfig } from '@checkin/receipt';
+import { configureReceipt, createGmailReader, type ReceiptConfig } from '@checkin/receipt';
 import type { Session } from 'next-auth';
 import prisma from '@/lib/prisma';
 import { postToList } from '@/lib/emailOutbox';
@@ -7,6 +7,8 @@ import { receivingOutcomes } from '@checkin/workflow-mapping';
 import { giftOutcomes } from '@checkin/bulk-donation';
 import { sessionUser } from '@/lib/components/host';
 import { postPurchaseOutcome } from '@/lib/purchaseOutcomeMail';
+import { postMailReply } from '@/lib/receipt/mailReply';
+import { receiptMailboxConfig } from '../mailboxConfig';
 import { configureRuntime } from '../configure';
 
 jest.mock('@aws-sdk/client-lambda', () => ({ LambdaClient: jest.fn(), InvokeCommand: jest.fn() }));
@@ -22,6 +24,7 @@ jest.mock('@checkin/workflow-mapping', () => ({ ingestReceipt: jest.fn(), receiv
 jest.mock('@checkin/bulk-donation', () => ({ recordInKindDonor: jest.fn(), withdrawInKind: jest.fn(), giftOutcomes: jest.fn() }));
 jest.mock('@/lib/components/host', () => ({ getOrg: jest.fn(), sessionUser: jest.fn() }));
 jest.mock('@/lib/emailOutbox', () => ({ postToList: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/receipt/mailReply', () => ({ postMailReply: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/purchaseOutcomeMail', () => ({ postPurchaseOutcome: jest.fn() }));
 jest.mock('@/lib/appSettings', () => ({ ...jest.requireActual('@/lib/appSettings'), resolveDisplayTimezone: jest.fn().mockResolvedValue('America/Chicago') }));
 
@@ -154,6 +157,37 @@ describe('receipt runtime: mail intake bindings', () => {
         },
     );
 
+    it('reads the mailbox trimmed and in its configured case', () => {
+        process.env.CHECKIN_ENV = 'prod';
+        process.env.GMAIL_REFRESHER_FN = 'gmail-refresher';
+        process.env.RECEIPT_MAILBOX_ADDRESS = '  Receipts@Example.org \n';
+        expect(receiptMailboxConfig()).toEqual({ bound: true, functionName: 'gmail-refresher', mailboxAddress: 'Receipts@Example.org' });
+        expect(boundConfig().mailbox).toBeDefined();
+        expect(jest.mocked(createGmailReader).mock.calls.at(-1)?.[0]).toBe('Receipts@Example.org');
+    });
+
+    it('treats a blank mailbox as not set up', () => {
+        process.env.CHECKIN_ENV = 'prod';
+        process.env.GMAIL_REFRESHER_FN = 'gmail-refresher';
+        process.env.RECEIPT_MAILBOX_ADDRESS = '   ';
+        expect(receiptMailboxConfig()).toEqual({ bound: false, refused: null });
+    });
+
+    it('off prod, refuses the real mailbox when only spaces and case set them apart', () => {
+        process.env.CHECKIN_ENV = 'dev';
+        process.env.GMAIL_REFRESHER_FN = 'gmail-refresher';
+        process.env.RECEIPT_MAILBOX_ADDRESS = ' Real@Example.org ';
+        process.env.RECEIPT_PROD_MAILBOX_ADDRESS = 'real@example.org';
+        expect(receiptMailboxConfig()).toMatchObject({ bound: false, refused: expect.stringContaining('different mailbox') });
+    });
+
+    it('hands acknowledgements the trimmed mailbox', async () => {
+        process.env.RECEIPT_MAILBOX_ADDRESS = ' receipts@example.org ';
+        const ack = { to: 'pat@example.org' } as Parameters<typeof postMailReply>[0];
+        await boundConfig().replies?.post(ack, 'key-1');
+        expect(postMailReply).toHaveBeenCalledWith(ack, 'receipts@example.org', 'key-1');
+    });
+
     it('binds the real mailbox on prod without the prod-mailbox setting', () => {
         process.env.CHECKIN_ENV = 'prod';
         process.env.GMAIL_REFRESHER_FN = 'gmail-refresher';
@@ -248,6 +282,11 @@ describe('receipt runtime: reimbursee bindings', () => {
         expect(await boundConfig().reimbursees?.search('sam', 1)).toEqual([{ id: 8, name: 'Sam Lee' }]);
     });
 
+    it('answers who may be an adult among those whose whole name is the one typed', async () => {
+        prisma.person.findMany = jest.fn().mockResolvedValue([adult, { ...minor, name: 'Sam Lee' }, { ...unknownAge, name: 'Sam Lee' }, { ...adult, id: 12, name: 'Sam Leeds' }]);
+        expect(await boundConfig().reimbursees?.named(' sam  lee ')).toEqual([{ id: 8, name: 'Sam Lee', isAdult: true }, { id: 10, name: 'Sam Lee', isAdult: false }]);
+    });
+
     it.each([
         ['an adult', adult, true],
         ['a non-member declared adult', declaredNonMember, true],
@@ -335,8 +374,15 @@ describe('receipt runtime: principal', () => {
             email: 'pat@example.org',
             isBoardMember: true,
             addsPeople: true,
+            cannotSubmit: false,
         });
         expect(jest.mocked(prisma.person.findFirst).mock.calls[0][0]).toMatchObject({ where: { id: 7 } });
+    });
+
+    it.each([[true, false], [false, true]])('an adult whose active membership is %s has cannotSubmit %s', async (isActiveOrgMember, cannotSubmit) => {
+        jest.mocked(sessionUser).mockResolvedValue({ id: 7, ageBand: 'adult', isActiveOrgMember } as Session['user']);
+        prisma.person.findFirst = jest.fn().mockResolvedValue({ name: 'Pat Example', dateOfBirth: ADULT_DOB, isDeclaredAdult: null, email: 'pat@example.org', _count: { accounts: 1 } });
+        expect(await boundConfig().auth?.getPrincipal()).toMatchObject({ cannotSubmit });
     });
 
     it('gives "I am the donor" no email until a sign-in has verified it', async () => {
@@ -405,6 +451,10 @@ describe('receipt runtime: Problems list dismissals', () => {
 });
 
 describe('receipt runtime: org dates', () => {
+    it("hands the library the org's display time zone", async () => {
+        await expect(boundConfig().orgDates?.timeZone()).resolves.toBe('America/Chicago');
+    });
+
     it("writes a day in the org's display time zone, not UTC", async () => {
         await expect(boundConfig().orgDates?.day(new Date('2026-11-12T03:00:00Z'))).resolves.toBe(
             new Date('2026-11-12T03:00:00Z').toLocaleDateString(undefined, { timeZone: 'America/Chicago', dateStyle: 'medium' }),

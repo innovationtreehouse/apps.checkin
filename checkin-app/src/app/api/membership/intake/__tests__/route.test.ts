@@ -5,6 +5,7 @@ import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { getKioskPublicKeys, verifyKioskSignature } from "@/lib/verify-kiosk";
 import * as intake from "@/lib/membership/intake";
+import { InvalidDobError } from "@/lib/person/adultDob";
 import { PATCH } from "@/app/api/membership/intake/route";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
@@ -46,5 +47,17 @@ describe("PATCH /api/membership/intake", () => {
         expect(res.status).toBe(200);
         expect(await res.json()).toEqual({ state: { ok: true }, rejections: [], warning });
         expect(intake.saveIntake).toHaveBeenCalledWith(7, { children: [{ name: "Aunt May" }] });
+    });
+});
+
+describe("PATCH /api/membership/intake — an unreadable date of birth", () => {
+    it("answers 400 with the message", async () => {
+        mockSession.mockResolvedValue({ user: { id: 7 } });
+        (intake.saveIntake as jest.Mock).mockRejectedValue(new InvalidDobError());
+
+        const res = await PATCH(jsonReq({ children: [{ name: "Kid", dob: "not-a-date" }] }));
+
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe(new InvalidDobError().message);
     });
 });

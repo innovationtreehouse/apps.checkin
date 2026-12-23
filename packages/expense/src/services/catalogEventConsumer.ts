@@ -1,6 +1,7 @@
 // S5 consumer: catalog provisional-resolution events. Each event is recorded in
 // ExpenseReceivedOrgEvent and applied in one transaction, so a reaction that throws rolls the
 // record back; the failure is then recorded on its own and waits for a person's retry.
+import { ExpenseReceivedOrgEventStatus } from "../generated/prisma/enums";
 import { ServiceError, orgEventStep, sweepOrgEvents } from "@checkin/component-kit";
 import { parseOrgEvent } from "@checkin/receipt-types";
 import { db, type Db } from "../db";
@@ -38,24 +39,24 @@ async function react(tx: Db, ev: CatalogOrgEvent, payload: unknown): Promise<voi
 const consumeRow = orgEventStep<CatalogOrgEvent, "duplicate">({
   async check(ev) {
     const existing = await db.expenseReceivedOrgEvent.findFirst({ where: { id: ev.id }, select: { status: true } });
-    return existing?.status === "processed" ? "duplicate" : null;
+    return existing?.status === ExpenseReceivedOrgEventStatus.processed ? "duplicate" : null;
   },
   async apply(ev) {
     const payloadText = payloadTextOf(ev);
     await db.$transaction(async (tx) => {
       await tx.expenseReceivedOrgEvent.upsert({
         where: { id: ev.id },
-        create: { id: ev.id, ...ledgerRow(ev), status: "processed" },
-        update: { status: "processed", failureReason: null, firstFailedAt: null },
+        create: { id: ev.id, ...ledgerRow(ev), status: ExpenseReceivedOrgEventStatus.processed },
+        update: { status: ExpenseReceivedOrgEventStatus.processed, failureReason: null, firstFailedAt: null },
       });
       await react(tx, ev, JSON.parse(payloadText));
     });
   },
   async recordFailure(ev, failureReason) {
-    await db.expenseReceivedOrgEvent.createMany({ data: [{ id: ev.id, ...ledgerRow(ev), status: "failed", failureReason, firstFailedAt: new Date() }], skipDuplicates: true });
+    await db.expenseReceivedOrgEvent.createMany({ data: [{ id: ev.id, ...ledgerRow(ev), status: ExpenseReceivedOrgEventStatus.failed, failureReason, firstFailedAt: new Date() }], skipDuplicates: true });
     // An overlapping consumer may have processed this event; its outcome stands.
-    const unprocessed = { id: ev.id, status: { not: "processed" } };
-    const { count } = await db.expenseReceivedOrgEvent.updateMany({ where: unprocessed, data: { status: "failed", failureReason } });
+    const unprocessed = { id: ev.id, status: { not: ExpenseReceivedOrgEventStatus.processed } };
+    const { count } = await db.expenseReceivedOrgEvent.updateMany({ where: unprocessed, data: { status: ExpenseReceivedOrgEventStatus.failed, failureReason } });
     await db.expenseReceivedOrgEvent.updateMany({ where: { ...unprocessed, firstFailedAt: null }, data: { firstFailedAt: new Date() } });
     return count > 0;
   },
@@ -86,7 +87,7 @@ export async function consumeCatalogEvent(raw: unknown): Promise<ConsumeResult> 
 
 /** Retry of a failed event: applies it once from its stored row. 404 when no event of this org is failed, 409 when it fails again. */
 export async function retryCatalogEvent(id: number): Promise<void> {
-  const row = await db.expenseReceivedOrgEvent.findFirst({ where: { id, orgId: await getOrgId(), status: "failed" } });
+  const row = await db.expenseReceivedOrgEvent.findFirst({ where: { id, orgId: await getOrgId(), status: ExpenseReceivedOrgEventStatus.failed } });
   if (!row) throw new ServiceError(404, "No failed catalog event with this id");
   const result = await recordCatalogEvent({ id: row.id, orgId: row.orgId, eventType: row.eventType, payload: row.payload, createdAt: row.receivedAt });
   if (result === "failed") throw new ServiceError(409, FAILED_AGAIN);

@@ -29,6 +29,12 @@ describe("uniqueViolationFields", () => {
             .toEqual(["kind", "shopifyOrderId", "personId"]);
         expect(uniqueViolationFields(adapterP2002("BgAttestation_processId_reviewerId_subjectPersonId_key", "BackgroundCheckAttestation")))
             .toEqual(["processId", "reviewerId", "subjectPersonId"]);
+        expect(uniqueViolationFields(adapterP2002("MembershipPayment_one_unrefunded_paying", "MembershipPayment"))).toEqual(["processId"]);
+        expect(uniqueViolationFields(adapterP2002("PaymentPlanRequest_one_open", "PaymentPlanRequest"))).toEqual(["processId"]);
+    });
+
+    it("reads the store order from the payment row's unique order", () => {
+        expect(uniqueViolationFields(adapterP2002("MembershipPayment_shopifyOrderId_key", "MembershipPayment"))).toEqual(["shopifyOrderId"]);
     });
 
     it("returns the index name when it cannot be parsed", () => {

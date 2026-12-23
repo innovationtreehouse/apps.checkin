@@ -6,9 +6,14 @@
  * judged before its lock is taken, so the count that decides is the one under the lock.
  */
 import { activateProgramEnrollment } from '@/lib/programs/activateEnrollment';
+import { reenrollPlace } from '@/lib/programs/enrollmentCommands';
+import { orderEntitlesEnrollment } from '@/lib/programs/orderEntitlement';
+import { withdrawParticipant } from '@/lib/program/capacity';
+import { personActor } from '@/lib/auditActor';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { spendFixtureSeat } from '@/test-helpers/programOrderSeat';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -23,6 +28,7 @@ const orderId = (label: string) => `${TAG}-${label}-${Math.random().toString(36)
 describe('an order seat activates one person', () => {
     let programId: number;
     let householdId: number;
+    let leaderId: number;
     let nextPerson = 0;
 
     async function pendingChild(): Promise<number> {
@@ -34,8 +40,9 @@ describe('an order seat activates one person', () => {
 
     beforeAll(async () => {
         householdId = (await prisma.household.create({ data: { name: `HH ${TAG}` } })).id;
+        leaderId = (await fixtureClient.person.create({ data: { name: `Leader ${TAG}`, isHouseholdLead: true, householdId } })).id;
         programId = (await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: VARIANT, maxParticipants: 10 },
+            data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: VARIANT, maxParticipants: 10 },
         })).id;
     });
 
@@ -57,6 +64,7 @@ describe('an order seat activates one person', () => {
             where: { programId_personId: { programId, personId: sibling } },
             data: { status: 'ACTIVE', shopifyOrderId: oid, pendingSince: null },
         });
+        await spendFixtureSeat(programId, sibling, oid);
 
         const res = await activateProgramEnrollment({ programId, personIds: [child], shopifyOrderId: oid, lines: LINES });
 
@@ -87,12 +95,12 @@ describe('an order seat activates one person', () => {
         const b = await pendingChild();
         await fixtureClient.programParticipant.updateMany({
             where: { programId, personId: { in: [a, b] } },
-            data: { isPaymentPlanRequested: true, inventoryHeldAt: new Date() },
+            data: { isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date() },
         });
         // The daily check judged one order paying for both while both were pending; then the Board approves a.
         await fixtureClient.programParticipant.update({
             where: { programId_personId: { programId, personId: a } },
-            data: { status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null, seatTakenWithoutSaleAt: new Date() },
+            data: { status: 'ACTIVE', isPaymentPlanRequested: false, feeHelpRequest: 'NONE', inventoryHeldAt: null, seatTakenWithoutSaleAt: new Date() },
         });
 
         const res = await activateProgramEnrollment({ programId, personIds: [a, b], shopifyOrderId: oid, lines: [{ ...LINES[0], quantity: 2, currentQuantity: 2 }] });
@@ -113,6 +121,28 @@ describe('an order seat activates one person', () => {
 
         expect(again.activatedCount).toBe(0);
         expect(await activeOn(oid)).toBe(1);
+        expect(await prisma.paymentException.count({ where: { shopifyOrderId: oid } })).toBe(0);
+    });
+
+    it('a seat stays spent through a withdrawal and an unpaid re-enrollment, with no audit row left to say so', async () => {
+        const oid = orderId('no-audit');
+        const child = await pendingChild();
+        const key = { programId, personId: child };
+        const audits = { tableName: 'ProgramParticipant', affectedEntityId: child, secondaryAffectedEntity: programId };
+
+        expect((await activateProgramEnrollment({ programId, personIds: [child], shopifyOrderId: oid, lines: LINES })).activatedCount).toBe(1);
+        await withdrawParticipant(programId, child, { shopifyVariantId: VARIANT }, 'ACTIVE', {
+            audit: { actor: personActor(leaderId), record: (row) => ({ action: 'EDIT', newData: row }) },
+        });
+        expect(await prisma.$transaction((tx) => reenrollPlace(tx, key, false, leaderId))).toMatchObject({ status: 'PENDING', shopifyOrderId: null });
+        expect((await prisma.auditLog.deleteMany({ where: audits })).count).toBe(2);
+
+        const order = { legacyId: oid, financialStatus: 'PAID', cancelledAt: null, totalRefundedCents: 0, discountCents: 0, lines: LINES, checkoutSig: null };
+        expect(await orderEntitlesEnrollment(order, programId, [child])).toEqual({ ok: false, kind: null, spent: true });
+        const replay = await activateProgramEnrollment({ programId, personIds: [child], shopifyOrderId: oid, lines: LINES, order });
+
+        expect(replay).toMatchObject({ activatedCount: 0, refusedPersonIds: [child] });
+        expect((await prisma.programParticipant.findUniqueOrThrow({ where: { programId_personId: key } })).status).toBe('PENDING');
         expect(await prisma.paymentException.count({ where: { shopifyOrderId: oid } })).toBe(0);
     });
 });

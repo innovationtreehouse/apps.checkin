@@ -33,7 +33,7 @@ const db = prisma as unknown as {
 const RECENT = new Date(Date.now() - 86_400_000);
 const LONG_AGO = new Date('2000-01-01T00:00:00.000Z');
 
-type Subject = { lastBackgroundCheck: Date | null };
+type Subject = { lastBackgroundCheck: Date | null; ageToCome?: 'ADULT' | 'CHILD' };
 
 /** Person 1 and person 2, with their date fields served only to the background-check read. */
 function mockPeople(subjects: Record<number, Subject>) {
@@ -118,6 +118,15 @@ describe('GET merge/analyze background-check collisions', () => {
             { id: 42, processId: 8, reviewerId: 2, subjectPersonId: 51 },
         ]);
         expect(collisions).toEqual([]);
+    });
+});
+
+describe('GET merge/analyze age groups', () => {
+    it('reports a child and an adult whose ages are both to come, and keeps the groups out of the participants payload', async () => {
+        mockPeople({ 1: { lastBackgroundCheck: null, ageToCome: 'CHILD' }, 2: { lastBackgroundCheck: null, ageToCome: 'ADULT' } });
+        const { collisions, participants } = await analyze();
+        expect(collisions).toEqual([expect.objectContaining({ type: 'ageGroup' })]);
+        for (const p of participants) expect(p).not.toHaveProperty('ageToCome');
     });
 });
 

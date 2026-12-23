@@ -52,11 +52,11 @@ export function membershipMergeBlock(
     merge: MergeSubjectMembership,
 ): string | null {
     if (keep.status !== merge.status && (isRestricted(keep.status) || isRestricted(merge.status))) {
-        return `Cannot merge: the kept record's household is ${keep.status} and the merged-away record's household is ${merge.status}. Login and facility access are read from the surviving record's household, so this merge would change which restriction applies to this person. Settle that first — assign the person to the right household from the Participants page, or set the household's membership on the Households page — then merge.`;
+        return `Cannot merge: the kept record's household is ${keep.status} and the merged-away record's household is ${merge.status}. Login and facility access are read from the surviving record's household, so this merge would change which restriction applies to this person. Settle that first — assign the person to the right household from the People page, or set the household's membership on the Households page — then merge.`;
     }
 
     if (merge.status === "ACTIVE" && merge.liveOthers === 0) {
-        return `Cannot merge: the merged-away record is the last live member of a household holding an ACTIVE Treehouse membership, and the kept record is in a different household (${keep.status}). The merge would leave that membership with nobody in it. Swap which record is kept, or assign the kept record to that household from the Participants page, then merge.`;
+        return `Cannot merge: the merged-away record is the last live member of a household holding an ACTIVE Treehouse membership, and the kept record is in a different household (${keep.status}). The merge would leave that membership with nobody in it. Swap which record is kept, or assign the kept record to that household from the People page, then merge.`;
     }
 
     return null;
@@ -85,13 +85,12 @@ export function bringsOthersIntoKeeperHousehold(merge: { sameHousehold: boolean;
  * prepareMerge's household conflict check.
  */
 export function roleMergeBlock(
-    actor: { isBoardMember?: boolean } | null,
+    actor: { isBoardMember?: boolean },
     mergeRoles: PersonRoleKind[],
     keepRoles: PersonRoleKind[],
     keepStatus: OrgMembershipStatus,
 ): { status: 403 | 409; error: string } | null {
     if (mergeRoles.length === 0) return null;
-    if (!actor) return { status: 403, error: "Forbidden" };
     if (mergeRoles.includes("KEY_VOLUNTEER") && !actor.isBoardMember) {
         return { status: 403, error: "Cannot merge: the merged-away record holds the Key Volunteer role, and only board members can grant or remove it." };
     }

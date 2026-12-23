@@ -15,7 +15,8 @@ export function createProvisionalResolutionRepository(db: Db) {
     /**
      * Durably record (or re-record) the catalog resolution for a provisional GTIN, keyed on
      * the (orgId, provisionalGtin13) compound unique. Idempotent: a repeat delivery updates
-     * the same row. Tolerates a P2002 create-race by re-reading the winning row.
+     * the same row. A write that loses a P2002 create-race updates the winning row with its
+     * own values.
      */
     async upsert(
       orgId: string,
@@ -37,10 +38,11 @@ export function createProvisionalResolutionRepository(db: Db) {
         });
       } catch (err) {
         if (isUniqueConstraintError(err)) {
-          // Lost the create race — the row now exists; the winning upsert already
-          // persisted an equivalent record, so re-read and return it.
-          const existing = await this.findByGtin(orgId, provisionalGtin13);
-          if (existing) return existing;
+          // Lost the create race: the row exists now.
+          return db.inventoryProvisionalResolution.update({
+            where: { provisional_resolution_org_gtin_unique: { orgId, provisionalGtin13 } },
+            data: payload,
+          });
         }
         throw err;
       }

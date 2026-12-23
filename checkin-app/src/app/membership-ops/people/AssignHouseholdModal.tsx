@@ -59,7 +59,7 @@ export function AssignHouseholdModal({
             selectedId={householdId || null}
             selectedLabel={householdSearch}
             search={(q) => api<{ households?: HouseholdRef[] }>(`/api/membership-ops/households?q=${encodeURIComponent(q)}`)
-              .then((data) => data.households ?? [], () => [])}
+              .then((data) => data.households ?? [])}
             getOptionLabel={(h) => householdLabel(h)}
             getOptionDescription={(h) => h.householdMembers.map((p) => p.name || p.email || 'Unnamed').join(', ') || 'Empty'}
             onSelect={(h) => { setHouseholdId(h.id.toString()); setHouseholdSearch(householdLabel(h)); }}

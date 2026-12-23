@@ -3,6 +3,7 @@
  * ledgers, settings, flags, the capital seed and QuickBooks matching. The registry gates each
  * route; every service that changes data checks FINANCE again.
  */
+import { ExpenseHoldStatus } from "../generated/prisma/enums";
 import { catalogSettingsMessage, httpError, isNotWired, kindOf, mapServiceErrors, pageArgs, parseBody, parseId, query } from "@checkin/component-kit";
 import { formatGtinDisplay, isValidGtin13 } from "@checkin/gtin";
 import { isQuickBooksId } from "@checkin/quickbooks";
@@ -16,15 +17,15 @@ import { writeOrgAudit } from "../lib/audit";
 import { getActiveItem, getItemNames } from "../lib/catalog";
 import { actorOf } from "../lib/caller";
 import { logError } from "../lib/logger";
-import { withLiveParties, withLiveParty } from "../lib/livePeople";
 import { requireFinance } from "../services/approvalService";
 import { CapitalSeedSchema, seedCapitalAssets } from "../services/capitalService";
 import { checkOffFlag, listOpenFlags } from "../services/flagService";
 import { financeQueueCounts as queueCounts, financeQueueRows } from "../services/financeQueueService";
 import { financeQueueTab } from "../financeQueue";
 import { resubmitHeldExpense, setHeldLineAccount } from "../services/holdService";
-import { excludeQbTxn, matchExpenseToQb, qbCandidates, skipExpenseQb } from "../services/qbMatchService";
+import { SKIP_BASES, excludeQbTxn, matchExpenseToQb, qbCandidates, skipExpenseQb } from "../services/qbMatchService";
 import { getExpenseSettings, updateExpenseSettings } from "../services/settingsService";
+import { sentExpense, sentExpenses } from "./_shared";
 
 /** The principal, refused unless FINANCE; the registry gate already admitted only FINANCE. */
 async function asFinance(principal: ExpensePrincipal) {
@@ -39,12 +40,12 @@ const qbAccountId = z.string().trim().refine(isQuickBooksId, "qbAccount must be 
 
 export const holds: ExpenseRouteHandler = async ({ req }) => {
   const rows = await db.expenseHold.findMany({
-    where: { orgId: await getOrgId(), status: "PENDING" },
+    where: { orgId: await getOrgId(), status: ExpenseHoldStatus.PENDING },
     orderBy: [{ expenseId: "asc" }, { id: "asc" }],
     ...pageArgs(query(req)),
     include: { lineItem: true, expense: true },
   });
-  const expenses = await withLiveParties(rows.map((row) => row.expense));
+  const expenses = await sentExpenses(rows.map((row) => row.expense));
   return { ExpenseHold: rows.map((row, i) => ({ ...row, expense: expenses[i] })) };
 };
 
@@ -57,7 +58,7 @@ export const holdLineAccount: ExpenseRouteHandler = async ({ req, params, princi
 
 export const holdResubmit: ExpenseRouteHandler = async ({ params, principal }) => {
   await mapServiceErrors(() => resubmitHeldExpense(principal, params.expenseId));
-  return { Expense: await withLiveParty(await db.expense.findFirst({ where: { id: params.expenseId } })) };
+  return { Expense: await sentExpense(await db.expense.findFirst({ where: { id: params.expenseId } })) };
 };
 
 // ── Account mapping + QuickBooks accounts ─────────────────────────────────────
@@ -288,10 +289,10 @@ export const provisionalItems: ExpenseRouteHandler = async ({ req }) => {
 export const expenseEvents: ExpenseRouteHandler = async ({ req }) => {
   const orgId = await getOrgId();
   const events = await db.expenseEvent.findMany({ where: { orgId }, orderBy: { createdAt: "desc" }, ...pageArgs(query(req)) });
-  const Expense = await db.expense.findMany({
+  const Expense = await sentExpenses(await db.expense.findMany({
     where: { orgId, id: { in: [...new Set(events.map((e) => e.expenseId))] } },
-    select: { id: true, vendorName: true, receiptDate: true, receiptTotalCents: true, currency: true, state: true },
-  });
+    select: { id: true, vendorName: true, receiptDate: true, receiptTotalCents: true, currency: true, stage: true },
+  }));
   return { ExpenseEvent: events, Expense };
 };
 
@@ -375,13 +376,18 @@ export const candidates: ExpenseRouteHandler = async ({ params, principal }) => 
 export const match: ExpenseRouteHandler = async ({ req, params, principal }) => {
   const { qbTxnId } = await parseBody(req, z.object({ qbTxnId: z.string().trim().min(1) }));
   await mapServiceErrors(() => matchExpenseToQb(principal, params.id, qbTxnId));
-  return { Expense: await withLiveParty(await db.expense.findFirst({ where: { id: params.id, orgId: await getOrgId() } })) };
+  return { Expense: await sentExpense(await db.expense.findFirst({ where: { id: params.id, orgId: await getOrgId() } })) };
 };
 
-const QbResolveSchema = z.object({ action: z.literal("skip"), reason: z.string().trim().min(1, "A reason is required to skip").max(500) }).strict();
+const QbResolveSchema = z.object({
+  action: z.literal("skip"),
+  basis: z.enum(SKIP_BASES),
+  reason: z.string().trim().min(1, "A reason is required to skip").max(500),
+  checkedQuickBooks: z.boolean().optional(),
+}).strict();
 
 export const qbResolve: ExpenseRouteHandler = async ({ req, params, principal }) => {
-  const { reason } = await parseBody(req, QbResolveSchema);
-  await mapServiceErrors(() => skipExpenseQb(principal, params.id, reason));
-  return { Expense: await withLiveParty(await db.expense.findFirst({ where: { id: params.id, orgId: await getOrgId() } })) };
+  const { basis, reason, checkedQuickBooks } = await parseBody(req, QbResolveSchema);
+  await mapServiceErrors(() => skipExpenseQb(principal, params.id, { basis, reason, checkedQuickBooks }));
+  return { Expense: await sentExpense(await db.expense.findFirst({ where: { id: params.id, orgId: await getOrgId() } })) };
 };

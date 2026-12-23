@@ -25,6 +25,7 @@ import { REGISTRY } from '@/lib/email-templates/registry';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { householdWithLead } from '@/test-helpers/householdLead';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email');
 
@@ -70,8 +71,7 @@ describe('Membership payment-plan routes', () => {
         const hh = await prisma.household.create({ data: { name: `${label}-${n} ${TAG}` } });
         let personId: number | undefined;
         if (opts.withLead) {
-            const lead = await fixtureClient.person.create({ data: { email: `lead-${label}-${n}-${TAG}@example.com`, name: 'Lead', householdId: hh.id } });
-            await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
+            const lead = await fixtureClient.person.create({ data: { email: `lead-${label}-${n}-${TAG}@example.com`, name: 'Lead', isHouseholdLead: true, householdId: hh.id } });
             personId = lead.id;
         }
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
@@ -100,7 +100,7 @@ describe('Membership payment-plan routes', () => {
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }
-        await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { email: { contains: TAG } } } } } });
     }
 
     beforeAll(async () => {
@@ -108,11 +108,11 @@ describe('Membership payment-plan routes', () => {
         restoreBoundary = await setMembershipYearBoundary();
 
         const board = await fixtureClient.person.create({
-            data: { name: 'MPP Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `Board ${TAG}` } }, roles: { create: { role: 'FINANCE' } } },
+            data: { name: 'MPP Board', email: `board-${TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Board ${TAG}` } }, roles: { create: { role: 'FINANCE' } } },
         });
         boardId = board.id;
         const other = await fixtureClient.person.create({
-            data: { name: 'MPP Other', email: `other-${TAG}@example.com`, household: { create: { name: `Other ${TAG}` } } },
+            data: { name: 'MPP Other', email: `other-${TAG}@example.com`, householdId: await householdWithLead(fixtureClient, { name: `Other ${TAG}` }) },
         });
         otherId = other.id;
     });
@@ -225,7 +225,7 @@ describe('Membership payment-plan routes', () => {
         });
 
         it('403 (conflict of interest) when a finance holder approves their OWN household; the request is untouched', async () => {
-            const own = await makeProc('ApproveCOI', { requested: true });
+            const own = await makeProc('ApproveCOI', { requested: true, withLead: true });
             const boardKin = await fixtureClient.person.create({
                 data: { name: 'Board Kin', email: `approve-kin-${own.processId}-${TAG}@example.com`, isBoardMember: true, householdId: own.householdId, roles: { create: { role: 'FINANCE' } } },
             });
@@ -294,7 +294,7 @@ describe('Membership payment-plan routes', () => {
         });
 
         it('403 (conflict of interest) when a finance holder denies their OWN household; the request is untouched', async () => {
-            const own = await makeProc('DenyCOI', { requested: true });
+            const own = await makeProc('DenyCOI', { requested: true, withLead: true });
             const boardKin = await fixtureClient.person.create({
                 data: { name: 'Board Kin', email: `board-kin-${own.processId}-${TAG}@example.com`, isBoardMember: true, householdId: own.householdId, roles: { create: { role: 'FINANCE' } } },
             });
@@ -311,7 +311,7 @@ describe('Membership payment-plan routes', () => {
         });
 
         it('a board+sysadmin may NOT deny their own household either', async () => {
-            const own = await makeProc('DenySysadmin', { requested: true });
+            const own = await makeProc('DenySysadmin', { requested: true, withLead: true });
             const sysKin = await fixtureClient.person.create({
                 data: { name: 'Sys Kin', email: `sys-kin-${own.processId}-${TAG}@example.com`, isBoardMember: true, householdId: own.householdId, roles: { create: { role: 'FINANCE' } } },
             });
@@ -417,6 +417,21 @@ describe('Membership payment-plan routes', () => {
             const proc = await prisma.orgMembershipProcess.findUnique({ where: { id: fresh.processId } });
             expect(proc?.isPaymentPlanRequested).toBe(true);
             expect(proc?.scholarshipRequestKind).toBe('PAYMENT_PLAN');
+        });
+
+        it.each(['SCHOLARSHIP', 'PAYMENT_PLAN'])('a %s request leaves the membership unactivated and its fee unsettled until finance approves', async (kind) => {
+            const fresh = await makeProc('AwaitsFinance', { requested: false, withLead: true });
+            const standing = async () => {
+                const proc = await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: fresh.processId }, include: { orgMembership: true } });
+                return { application: proc.status, membership: proc.orgMembership?.status, paid: proc.paidAt !== null, payments: await prisma.membershipPayment.count({ where: { processId: fresh.processId } }) };
+            };
+            mockSession.mockResolvedValue({ user: { id: fresh.personId } });
+            expect((await RequestPost(requestReq({ processId: fresh.processId, kind }))).status).toBe(200);
+            expect(await standing()).toEqual({ application: 'PENDING_PAYMENT', membership: 'NONE', paid: false, payments: 0 });
+
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
+            expect((await PlansPost(nextReq('http://localhost', { method: 'POST', body: JSON.stringify({ processId: fresh.processId, reason: 'Approved' }) }))).status).toBe(200);
+            expect(await standing()).toEqual({ application: 'ACTIVE', membership: 'ACTIVE', paid: true, payments: 1 });
         });
 
         it.each([

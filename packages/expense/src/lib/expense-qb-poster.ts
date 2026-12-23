@@ -1,10 +1,11 @@
 // QB-2 write path: drains the ExpenseEvent outbox into QuickBooks, one entry per expense
 // (a Bill to the reimbursee's Vendor, else a Purchase from the payment account), match before create.
+import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
 import { ServiceError } from "@checkin/component-kit";
 import { sumCents } from "@checkin/money";
 import {
   STALE_CLAIM_MS, SWEEP_DAYS, TEST_PREFIX, THROTTLED_MESSAGE, appKeysOf, faultTextColumn, findOrCreate, postFailure, postFailureError, qbGate, qbKey, readCloseDate, retryNextRun, runDrain, shiftDate,
-  type CloseRead, type FindOrCreateResult, type WaitingToPost, type PostFailure, type PostGate, type PostingTurn, type QboPurchase, type TxnWrite,
+  type CloseRead, type FindOrCreateResult, type WaitingToPost, type PostFailure, type PostGate, type PostingTurn, type QboPurchase, type SwitchOn, type TxnWrite,
 } from "@checkin/quickbooks";
 import { db, type Db } from "../db";
 import type { ExpensePosting, OutboundBag } from "../contract";
@@ -83,15 +84,14 @@ export async function switchQbPostingOn(orgId: string, now = new Date()): Promis
 
 /**
  * How one post runs: `book` is finance's "book it"; `close` and `settings` are what the run already
- * read; `drain` marks the drain's own post, which may leave a transient failure for its next run.
+ * read, and `dayStart` the org's midnight the run counts the daily limit from; `drain` marks the
+ * drain's own post, which may leave a transient failure for its next run.
  */
-export type PostOptions = { book?: boolean; close?: CloseRead; settings?: ExpenseSettings; drain?: boolean };
+export type PostOptions = { book?: boolean; close?: CloseRead; settings?: ExpenseSettings; dayStart?: Date; drain?: boolean };
 
-/** QuickBooks entries created since UTC midnight, counted from the audit rows settle() writes. */
-export async function qbCreatesToday(client: Db = db): Promise<number> {
-  const midnight = new Date();
-  midnight.setUTCHours(0, 0, 0, 0);
-  return client.expenseAuditLog.count({ where: { action: "qb_created", changedAt: { gte: midnight } } });
+/** The org's QuickBooks entries created since `dayStart`, the org's midnight, counted from the audit rows settle() writes. */
+export async function qbCreatesToday(orgId: string, dayStart: Date, client: Db = db): Promise<number> {
+  return client.expenseAuditLog.count({ where: { action: "qb_created", changedAt: { gte: dayStart }, expense: { orgId } } });
 }
 
 /** QuickBooks ids are unique per entity type only, so claims are read for the entity being posted. */
@@ -238,7 +238,7 @@ async function settle(tx: Db, before: Expense, outcome: PostOutcome, data: Settl
  * at once with the reason, no attempt counted. A line whose bucket
  * has no QuickBooks Class → no_class, state unchanged (a stale claim goes back to POST_FAILED),
  * re-checked each run. At the daily create limit the
- * expense waits for the next UTC day, nothing recorded. With the closing date unread nothing is
+ * expense waits for the org's next day, nothing recorded. With the closing date unread nothing is
  * created, and a miss leaves the expense as it is.
  *
  * Claim, call, settle: the lines, sign-off seats and line approvals are re-read under the row lock
@@ -254,8 +254,14 @@ export async function postExpenseToQb(orgId: string, expenseId: string, opts: Po
 
   let claim: Claim | null = null;
   try {
-    const [close, onAt, settings] = await Promise.all([opts.close ?? readCloseDate(posting.client), qbPostingOnAt(orgId), opts.settings ?? readExpenseSettings(db, orgId)]);
-    const claimed = await claimForPost(orgId, expenseId, posting, { close, onAt, book, drain, settings });
+    const [close, onAt, settings, dayStart] = await Promise.all([
+      opts.close ?? readCloseDate(posting.client),
+      qbPostingOnAt(orgId),
+      opts.settings ?? readExpenseSettings(db, orgId),
+      opts.dayStart ?? getExpenseRuntime().orgDayStart(new Date()),
+    ]);
+    const on = onAt && { at: onAt, day: await getExpenseRuntime().orgDay(onAt) };
+    const claimed = await claimForPost(orgId, expenseId, posting, { close, on, book, drain, settings, dayStart });
     if (typeof claimed === "string") return claimed;
     claim = claimed.claim;
     return await callAndSettle(orgId, expenseId, posting, claimed, close, settings.qbMatchWindowDays, drain);
@@ -274,6 +280,8 @@ type Claimed = {
   claim: Claim;
   write: TxnWrite;
   lineAccounts: Map<number, string>;
+  tipAccountId: string | null;
+  feeAccountId: string | null;
   gate: PostGate;
   /** The first create attempt as it stood before this claim; null when none may have landed. */
   attemptedAt: Date | null;
@@ -281,7 +289,7 @@ type Claimed = {
   afterSwitchOn: boolean;
 };
 
-type ClaimInputs = { close: CloseRead; onAt: Date | null; book: boolean; drain: boolean; settings: ExpenseSettings };
+type ClaimInputs = { close: CloseRead; on: SwitchOn | null; book: boolean; drain: boolean; settings: ExpenseSettings; dayStart: Date };
 
 /**
  * Why an expense may not post: an unknown reimbursee, tax waiting on finance, an unfilled seat or
@@ -295,7 +303,7 @@ async function postingHold(tx: Db, e: Expense): Promise<string | null> {
   const approval = holds.delete("BOARD_APPROVAL");
   const reasons = [...(holds.size > 0 ? ["a line is missing a sign-off seat"] : []), ...(approval ? ["the Board's approval of a purchase at or over the Board-review total is not recorded"] : [])];
   if (reasons.length > 0) return reasons.join(", and ");
-  const unapproved = await tx.lineItemOwnerApproval.count({ where: { expenseId: e.id, status: { not: "approved" } } });
+  const unapproved = await tx.lineItemOwnerApproval.count({ where: { expenseId: e.id, status: { not: LineItemOwnerApprovalStatus.approved } } });
   return unapproved > 0 ? "a line is not approved: it is pending, under exception, waiting for its new bucket's approver, or rejected" : null;
 }
 
@@ -327,7 +335,7 @@ async function claimForPost(orgId: string, expenseId: string, posting: ExpensePo
     if (held) {
       logWarn("qb_post_held", { expenseId, orgId });
       // A closed expense takes no further sign-off or decision, so finance has to be told.
-      if (current.state === "qb_complete") await flagHeld(tx, expenseId, `closed but not posted: ${held}`);
+      if (current.stage === "qb_complete") await flagHeld(tx, expenseId, `closed but not posted: ${held}`);
       return release("waiting", held);
     }
 
@@ -351,10 +359,10 @@ async function claimForPost(orgId: string, expenseId: string, posting: ExpensePo
     if ("noClass" in built) return release("no_class", "a line's bucket has no QuickBooks Class");
 
     // ponytail: concurrent posts can each see the count under the ceiling, so a day may overshoot by the in-flight posts.
-    if ((await qbCreatesToday(tx)) >= inputs.settings.qbMaxCreatesPerDay) return release("waiting", "the daily QuickBooks create limit is reached");
+    if ((await qbCreatesToday(orgId, inputs.dayStart, tx)) >= inputs.settings.qbMaxCreatesPerDay) return release("waiting", "the daily QuickBooks create limit is reached");
 
     const date = built.write.fields.txnDate;
-    const gate = qbGate(date, inputs.close, inputs.onAt, current.submittedAt, inputs.book);
+    const gate = qbGate(date, inputs.close, inputs.on, current.submittedAt, inputs.book);
     const at = new Date();
     // Only a post that may create marks the attempt: one that can only match leaves nothing to find later.
     const mayLand = gate.mayCreate && date > gate.closedThrough;
@@ -366,9 +374,11 @@ async function claimForPost(orgId: string, expenseId: string, posting: ExpensePo
       claim: { before: current, at },
       write: built.write,
       lineAccounts: built.lineAccounts,
+      tipAccountId: built.tipAccountId,
+      feeAccountId: built.feeAccountId,
       gate,
       attemptedAt: current.qbCreateAttemptedAt,
-      afterSwitchOn: inputs.onAt !== null && current.submittedAt > inputs.onAt,
+      afterSwitchOn: inputs.on !== null && current.submittedAt > inputs.on.at,
     };
   }, inputs.book);
 }
@@ -383,7 +393,7 @@ type PostResult = FindOrCreateResult | { kind: "lookup"; own: Exclude<OwnEntry, 
  * creating a second one.
  */
 async function callAndSettle(orgId: string, expenseId: string, posting: ExpensePosting, claimed: Claimed, close: CloseRead, windowDays: number, drain: boolean): Promise<PostOutcome> {
-  const { claim, write, lineAccounts, gate, attemptedAt, afterSwitchOn } = claimed;
+  const { claim, write, lineAccounts, tipAccountId, feeAccountId, gate, attemptedAt, afterSwitchOn } = claimed;
   const { before } = claim;
   const entity: QbMatchEntity = write.entity === "Bill" ? "Bill" : "Purchase";
   const date = write.fields.txnDate;
@@ -417,6 +427,7 @@ async function callAndSettle(orgId: string, expenseId: string, posting: ExpenseP
     for (const [lineId, accountId] of lineAccounts) {
       await tx.expenseLineItem.update({ where: { id: lineId }, data: { qbAccountId: accountId } });
     }
+    await tx.expense.update({ where: { id: expenseId }, data: { qbTipAccountId: tipAccountId, qbFeeAccountId: feeAccountId } });
     return settle(tx, before, "posted", { qbMatchState: "CREATED", qbTxnId: id, qbTxnEntity: entity, qbVendorId }, notes);
   };
 
@@ -559,12 +570,13 @@ export async function sweepExpenseQbStrays(orgId: string, posting: ExpensePostin
           logWarn("qb_sweep_unknown_key", { orgId, entity, qbTxnId: entry.Id });
           continue;
         }
-        const detail = `QuickBooks ${entity} ${entry.Id} carries this expense's key but is not linked to it; void it or link it`;
         const raised = await db.$transaction(async (tx) => {
           const current = await lockedExpense(tx, orgId, expenseId);
           if (current.qbMatchState === POSTING) return false;
           if (current.qbTxnEntity === entity && current.qbTxnId === entry.Id) return false;
-          return raiseStray(tx, expenseId, `${entity}:${entry.Id}`, detail);
+          // A skipped expense takes no link, and finance may have skipped it because this entry is its booking.
+          const answer = current.qbMatchState === "SKIPPED" ? "void it, or leave it if it is the real entry" : "void it or link it";
+          return raiseStray(tx, expenseId, `${entity}:${entry.Id}`, `QuickBooks ${entity} ${entry.Id} carries this expense's key but is not linked to it; ${answer}`);
         });
         if (raised) flagged++;
       }
@@ -603,12 +615,16 @@ export async function drainExpenseOutbox(now = new Date(), turn?: PostingTurn): 
   const orgId = await getOrgId();
   await switchQbPostingOn(orgId, now);
   const settings = await readExpenseSettings(db, orgId);
+  const dayStart = await getExpenseRuntime().orgDayStart(new Date());
   const close = await readCloseDate(posting.client);
-  if (!close.ok) logWarn("qb_drain_close_date_unread", { orgId, error: close.error.slice(0, 200) });
-  const outboxed = new Set((await db.expenseEvent.findMany({ select: { expenseId: true } })).map((e) => e.expenseId));
+  if (!close.ok) {
+    logError("qb_drain_close_date_unread", { orgId }, close.error);
+    expenseRuntime.failed("posting", close.error, "books closing date");
+  }
+  const outboxed = new Set((await db.expenseEvent.findMany({ where: { orgId }, select: { expenseId: true } })).map((e) => e.expenseId));
   const due = (
     await db.expense.findMany({
-      where: { backfill: false, qbTxnId: null, qbMatchState: { in: [...POSTABLE_QB_STATES, POSTING] } },
+      where: { orgId, backfill: false, qbTxnId: null, qbMatchState: { in: [...POSTABLE_QB_STATES, POSTING] } },
       orderBy: [{ receiptDate: "asc" }, { submittedAt: "asc" }],
     })
   ).filter((e) => outboxed.has(e.id) && isPostable(e, now.getTime()));
@@ -621,12 +637,12 @@ export async function drainExpenseOutbox(now = new Date(), turn?: PostingTurn): 
     counts,
     maxCreatesPerRun: settings.qbMaxCreatesPerRun,
     maxCreatesPerDay: settings.qbMaxCreatesPerDay,
-    createdToday: await qbCreatesToday(),
+    createdToday: await qbCreatesToday(orgId, dayStart),
     throttled: "throttled",
     turn,
     post: async (e) => {
       try {
-        const result = await postExpenseToQb(e.orgId, e.id, { close, settings, drain: true });
+        const result = await postExpenseToQb(e.orgId, e.id, { close, settings, dayStart, drain: true });
         return result === "unbound" ? null : result;
       } catch (err) {
         logError("qb_drain_failed", { expenseId: e.id, orgId: e.orgId }, err);

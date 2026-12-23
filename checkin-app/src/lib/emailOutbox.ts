@@ -8,7 +8,7 @@ import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
 import { householdLeadAddresses, isEmailList, listLabel, listTarget, type EmailList } from "@/lib/emailRecipients";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
-import { normalizeEmail } from "@/lib/prismaEmailNormalize";
+import { normalizeEmail, sameAddress } from "@/lib/prismaEmailNormalize";
 
 /**
  * The email outbox: every decision-or-money email is a row, written with the decision and sent
@@ -37,7 +37,7 @@ const KEY_WINDOW_MARGIN_MS = 30 * 1000;
 const NO_ANSWER = "No answer from the mail provider within 15 minutes; it may or may not have been delivered";
 const IN_FLIGHT = "The mail provider was still processing an earlier try";
 const DECIDE = "Over a day old: Retry may deliver a second copy, so decide whether it should still go";
-const NO_ADDRESS = "The person this email is for no longer has an email address";
+const NO_ADDRESS = "The person this email is for has no email address on file";
 
 /** The Problems list's name for each outbox email. */
 const LABELS: Partial<Record<TemplateKey, string>> = {
@@ -55,6 +55,7 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
     "board.programAgeMisfit": "Program-age-misfit email",
     "board.youthHouseholdLead": "Under-18-lead email",
     "board.notRenewing": "Not-renewing email",
+    "board.supervisionMonthly": "Monthly supervision report",
     "program.reservation.changes": "Reservation-changes email",
     "program.reservation.reminder": "Reservation reminder",
     "program.reservation.released": "Reservation-released email",
@@ -65,6 +66,8 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
     "expense.reimbursementComplete": "Reimbursement-complete email",
     "donation.inKindThanks": "Donor letter",
     "receipt.mailRefused": "Mailed-receipt refusal email",
+    "receipt.mailAliasConfirmed": "Receipt-address-confirmed email",
+    "receipt.mailAliasRemoved": "Receipt-address-removed email",
     "receipt.mailReplySender": "Mailed-receipt acknowledgement",
     "receipt.mailReplyCredited": "Mailed-receipt acknowledgement",
     "attendance.selfCorrectionFlag": "Attendance-correction flag",
@@ -98,6 +101,17 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
     "finance.incomeBucketUnusable": "Income bucket alert",
     "finance.incomeSweepIncomplete": "Income orphan-check alert",
     "finance.bucketClassUnusable": "Budget bucket Class alert",
+    "role.granted": "Role-granted email",
+    "role.revoked": "Role-removed email",
+    "tool.certifierAdded": "Tool-certifier email",
+    "tool.certifierRemoved": "Tool-certifier-removed email",
+    "program.assignment": "Program-created email",
+    "program.leaderAssigned": "Program-leader email",
+    "program.leaderRemoved": "Program-leader-removed email",
+    "program.coreVolunteerAdded": "Core-volunteer email",
+    "program.coreVolunteerRemoved": "Core-volunteer-removed email",
+    "finance.bucketApproverAdded": "Bucket-approver email",
+    "finance.bucketApproverRemoved": "Bucket-approver-removed email",
 };
 
 const label = (key: TemplateKey): string => LABELS[key] ?? `"${key}" email`;
@@ -164,7 +178,7 @@ async function writeRow<K extends TemplateKey>(
     db: DbClient,
     key: K,
     ctx: TemplateCtx<K>,
-    fields: Pick<Prisma.EmailOutboxUncheckedCreateInput, "recipient" | "about" | "list" | "status" | "firstFailedAt" | "failureReason">,
+    fields: Pick<Prisma.EmailOutboxUncheckedCreateInput, "recipient" | "about" | "list" | "recipientPersonId" | "status" | "firstFailedAt" | "failureReason">,
     idempotencyKey?: string,
 ): Promise<number> {
     const { subject, html } = await renderTemplated(db, key, ctx);
@@ -189,6 +203,36 @@ export async function enqueueToList<K extends TemplateKey>(db: DbClient, list: E
     }, idempotencyKey);
 }
 
+/** An email to one person about one change, under a key that names the change. */
+export interface PersonNotice<K extends TemplateKey> {
+    personId: number;
+    key: K;
+    /** The template values, given the person's name. */
+    ctx: (name: string) => TemplateCtx<K>;
+    /** The change, as the Problems list names it, e.g. "Board member granted". */
+    change: string;
+    idempotencyKey: string;
+}
+
+/**
+ * Writes `notice` for the person through `db`; each send and Retry reads their address as it is
+ * then. With no address on file the row is written failed, so it is a stuck item naming the person
+ * and the change, which Retry sends once they have one; a bounced address fails at send. A row
+ * already under the key is kept as it is.
+ */
+export async function enqueueToPerson<K extends TemplateKey>(db: DbClient, notice: PersonNotice<K>): Promise<number> {
+    const person = await db.person.findUnique({ where: { id: notice.personId }, select: { name: true, email: true } });
+    const name = person?.name?.trim() ?? "";
+    const about = `${label(notice.key)} to ${name || `person #${notice.personId}`}: ${notice.change}`;
+    const ctx = notice.ctx(name);
+    const recipientPersonId = notice.personId;
+    if (person?.email) return writeRow(db, notice.key, ctx, { recipient: person.email, about, recipientPersonId }, notice.idempotencyKey);
+    return writeRow(db, notice.key, ctx, {
+        recipient: "", about, recipientPersonId,
+        status: "FAILED", firstFailedAt: new Date(), failureReason: NO_ADDRESS,
+    }, notice.idempotencyKey);
+}
+
 /** Writes the email `key` once per lead of the household through `db`. */
 export async function enqueueToHouseholdLeads<K extends TemplateKey>(db: DbClient, householdId: number, key: K, ctx: TemplateCtx<K>): Promise<number[]> {
     const [addresses, household] = await Promise.all([
@@ -198,11 +242,17 @@ export async function enqueueToHouseholdLeads<K extends TemplateKey>(db: DbClien
     return enqueueToEach(db, addresses, key, ctx, `the ${household?.name ?? `#${householdId}`} household leads`);
 }
 
-/** Writes the email `key` once per address through `db`; `whom` follows its name on the Problems list. */
-export async function enqueueToEach<K extends TemplateKey>(db: DbClient, addresses: readonly string[], key: K, ctx: TemplateCtx<K>, whom: string): Promise<number[]> {
+/**
+ * Writes the email `key` once per address through `db`; `whom` follows its name on the Problems list.
+ * With `idempotencyKey`, an address that already has a row under it gets no second one.
+ */
+export async function enqueueToEach<K extends TemplateKey>(db: DbClient, addresses: readonly string[], key: K, ctx: TemplateCtx<K>, whom: string, idempotencyKey?: string): Promise<number[]> {
     const about = `${label(key)} to ${whom}`;
     const ids: number[] = [];
-    for (const to of addresses) ids.push(await enqueueTemplated(db, key, to, ctx, about));
+    for (const to of addresses) {
+        const perAddress = idempotencyKey && `${idempotencyKey}:${createHash("sha256").update(to.toLowerCase()).digest("hex").slice(0, 16)}`;
+        ids.push(await writeRow(db, key, ctx, { recipient: to, about }, perAddress || undefined));
+    }
     return ids;
 }
 
@@ -241,12 +291,29 @@ async function record(id: number, row: Row, claim: Date, delivery: Delivery, arm
     }
 }
 
+type Target = { to: string } | { to: null; reason: string };
+
+/**
+ * Where a row goes now: a role list's current address, the current address of the person it is
+ * for, or its stored recipient. A person no longer on file leaves the stored recipient.
+ */
+async function currentTarget(row: { recipient: string; list: string | null; recipientPersonId: number | null }): Promise<Target> {
+    if (row.list && isEmailList(row.list)) return listTarget(row.list);
+    let to = row.recipient;
+    if (row.recipientPersonId) {
+        const person = await prisma.person.findUnique({ where: { id: row.recipientPersonId }, select: { email: true } });
+        if (person) to = person.email ?? "";
+    }
+    return to ? { to } : { to: null, reason: NO_ADDRESS };
+}
+
 /**
  * Claims the row where `where` still matches it, sends it, and records the answer; null when another
  * send holds it. `armRetry` lets a first send's network failure wait for the automatic retry. An
  * `autoRetry` whose provider key is near expiry when the request would go is released unsent, stuck
  * with no automatic retry, and null. A role list's row goes to the list's address as it is now, and
- * is stuck with the reason while the list is unset or marked bounced.
+ * is stuck with the reason while the list is unset or marked bounced; a person's row goes to their
+ * address as it is now.
  */
 async function claimAndSend(id: number, where: Prisma.EmailOutboxWhereInput, armRetry: boolean, autoRetry?: AutoRetry): Promise<Delivery["outcome"] | null> {
     const claim = new Date();
@@ -257,9 +324,9 @@ async function claimAndSend(id: number, where: Prisma.EmailOutboxWhereInput, arm
     if (count === 0) return null;
     const row = await prisma.emailOutbox.findUniqueOrThrow({
         where: { id },
-        select: { recipient: true, list: true, subject: true, html: true, headers: true, idempotencyKey: true, firstFailedAt: true, attempts: true },
+        select: { recipient: true, list: true, recipientPersonId: true, subject: true, html: true, headers: true, idempotencyKey: true, firstFailedAt: true, attempts: true },
     });
-    const target = row.list && isEmailList(row.list) ? await listTarget(row.list) : { to: row.recipient };
+    const target = await currentTarget(row);
     if (autoRetry && keyWindowClosed(autoRetry.autoRetryBy, new Date())) {
         await prisma.emailOutbox.updateMany({
             where: { id, claimedAt: claim },
@@ -511,21 +578,17 @@ const isOutboxStep = (step: string): boolean => step === FAILED_STEP || step ===
 /**
  * Resends one stuck email once, the stored copy under its own idempotency key; past a day that may
  * deliver a second copy, which the Problems list warns of. 404 when it is not stuck, 409 when the
- * send fails again or is still unanswered, or its list is still unset or bounced. A role list's
- * email goes to the list's address as it is now.
+ * send fails again or is still unanswered, or its list is still unset or bounced, or its person
+ * still has no address. A role list's or a person's email goes to their address as it is now.
  */
 export async function retryOutboxEmail({ id, step }: { id: string; step: string }, now = new Date()): Promise<void> {
     if (!isOutboxStep(step)) throw new ServiceError(404, "No such email on the Problems list");
     const outboxId = rowId(id);
-    const row = await prisma.emailOutbox.findFirst({ where: { AND: [{ id: outboxId }, stuckWhere(now)] }, select: { recipient: true, list: true } });
+    const row = await prisma.emailOutbox.findFirst({ where: { AND: [{ id: outboxId }, stuckWhere(now)] }, select: { recipient: true, list: true, recipientPersonId: true } });
     if (!row) throw new ServiceError(404, "No such email on the Problems list");
-    if (row.list) {
-        if (!isEmailList(row.list)) throw new ServiceError(409, "The list this email is for is not a list on Settings → Email");
-        const target = await listTarget(row.list);
-        if (target.to === null) throw new ServiceError(409, target.reason);
-    } else if (!row.recipient) {
-        throw new ServiceError(409, NO_ADDRESS);
-    }
+    if (row.list && !isEmailList(row.list)) throw new ServiceError(409, "The list this email is for is not a list on Settings → Email");
+    const target = await currentTarget(row);
+    if (target.to === null) throw new ServiceError(409, target.reason);
     const outcome = await claimAndSend(outboxId, stuckWhere(now), false);
     if (outcome === null) throw new ServiceError(404, "No such email on the Problems list");
     if (outcome !== "sent") throw new ServiceError(409, "The email did not send; it stays on the Problems list");
@@ -542,7 +605,7 @@ export async function readdressUnsentEmails(db: DbClient, prior: string | null |
     const from = normalizeEmail(prior ?? "");
     const to = normalizeEmail(next ?? "");
     if (!from || from === to) return;
-    const where: Prisma.EmailOutboxWhereInput = { recipient: { equals: from, mode: "insensitive" }, list: null, status: { in: ["PENDING", "FAILED", "UNCONFIRMED"] } };
+    const where: Prisma.EmailOutboxWhereInput = { recipient: sameAddress(from), list: null, status: { in: ["PENDING", "FAILED", "UNCONFIRMED"] } };
     if (to) {
         await db.emailOutbox.updateMany({ where, data: { recipient: to } });
         return;

@@ -722,6 +722,66 @@ describe("countProblems", () => {
         at += PROBLEMS_COUNT_TTL_MS;
     });
 
+    it("counts one for each library whose items cannot be read", async () => {
+        const now = later();
+        jest.spyOn(console, "error").mockImplementation(() => {});
+        expense.stuckItems.mockResolvedValue([{ id: "e1", step: "QuickBooks posting", href: null, failedAt: ago(now, 48) }]);
+        gifts.stuckItems.mockRejectedValue(new Error("db down"));
+        income.stuckItems.mockRejectedValue(new Error("db down"));
+
+        expect(await countProblems(now)).toBe(3);
+    });
+
+    it("reads no count lines", async () => {
+        const now = later();
+
+        expect(await countProblems(now)).toBe(0);
+        expect(receipt.stuckItems).toHaveBeenCalled();
+        expect(receipt.problemNotices).not.toHaveBeenCalled();
+        expect(mapping.problemNotices).not.toHaveBeenCalled();
+        expect(countEmailFailures).not.toHaveBeenCalled();
+        expect(scheduledReadState).not.toHaveBeenCalled();
+        expect(cronScheduleProblems).not.toHaveBeenCalled();
+    });
+
+    it("reads again after a retry inside the cache window", async () => {
+        const now = later();
+        const failedAt = ago(now, 48);
+        expense.stuckItems.mockResolvedValue([{ id: "e1", step: "QuickBooks posting", href: null, failedAt }]);
+        expect(await countProblems(now)).toBe(1);
+
+        expense.retryStuckItem.mockImplementationOnce(async () => expense.stuckItems.mockResolvedValue([]));
+        await retryProblem({ library: "expense", step: "QuickBooks posting", id: "e1" }, { userId: 5, username: "admin" });
+
+        expect(await countProblems(new Date(now.getTime() + 1))).toBe(0);
+        at += PROBLEMS_COUNT_TTL_MS;
+    });
+
+    it("reads again after a failed retry inside the cache window", async () => {
+        const now = later();
+        expense.stuckItems.mockResolvedValue([{ id: "e1", step: "QuickBooks posting", href: null, failedAt: ago(now, 48) }]);
+        expect(await countProblems(now)).toBe(1);
+
+        expense.retryStuckItem.mockRejectedValueOnce(new Error("still failing"));
+        await expect(retryProblem({ library: "expense", step: "QuickBooks posting", id: "e1" }, { userId: 5, username: "admin" })).rejects.toThrow("still failing");
+
+        expect(await countProblems(new Date(now.getTime() + 1))).toBe(1);
+        expect(expense.stuckItems).toHaveBeenCalledTimes(2);
+        at += PROBLEMS_COUNT_TTL_MS;
+    });
+
+    it("reads again after a dismissal inside the cache window", async () => {
+        const now = later();
+        const failedAt = ago(now, 48);
+        expense.stuckItems.mockResolvedValue([{ id: "e1", step: "QuickBooks posting", href: null, failedAt }]);
+        expect(await countProblems(now)).toBe(1);
+
+        await dismissProblem({ library: "expense", step: "QuickBooks posting", id: "e1" }, { userId: 5 }, "posted by hand");
+
+        expect(await countProblems(new Date(now.getTime() + 1))).toBe(0);
+        at += PROBLEMS_COUNT_TTL_MS;
+    });
+
     it("does not keep a failed read", async () => {
         const now = later();
         findDismissals.mockRejectedValueOnce(new Error("db down"));
@@ -876,13 +936,13 @@ describe("the upcoming check lapses line", () => {
         const view = await upcomingCheckLapses(prisma, lapseSettings, today);
 
         expect(view.policySet && view.people.length).toBe(2);
-        expect(await lapseLines()).toEqual([{ text: "2 adults' background checks lapse before Sep 1, 2027", href: UPCOMING_LAPSES_HREF }]);
+        expect(await lapseLines()).toEqual([{ text: "2 adults' background checks lapse on Sep 1, 2027", href: UPCOMING_LAPSES_HREF }]);
     });
 
     it("reads one adult in the singular", async () => {
         orgToday.mockResolvedValue(day("2027-06-15"));
         findPeople.mockResolvedValue([{ id: 1, name: "A", householdId: 10, ...adult, lastBackgroundCheck: day("2025-07-10") }]);
-        expect((await lapseLines())[0]?.text).toBe("1 adult's background check lapses before Sep 1, 2027");
+        expect((await lapseLines())[0]?.text).toBe("1 adult's background check lapses on Sep 1, 2027");
     });
 
     it("shows from exactly three months before the boundary", async () => {
@@ -909,7 +969,7 @@ describe("the upcoming check lapses line", () => {
         expect(await lapseLines()).toEqual([]);
     });
 
-    it("shows nothing when no check lapses before the boundary", async () => {
+    it("shows nothing when no check lapses at the boundary", async () => {
         orgToday.mockResolvedValue(day("2027-06-15"));
         findPeople.mockResolvedValue([]);
         expect(await lapseLines()).toEqual([]);
@@ -935,11 +995,35 @@ describe("sendProblemsDigest", () => {
     it("copies the Board the same night when a tonight line is marked for the Board", async () => {
         await sendProblemsDigest(NOW, [
             { text: "Nightly close could not check out visit 7, person 3" },
-            { text: "Nightly close found keyholders still checked in, so the facility may have been left open: person 1 (visit 11)", board: true },
+            { text: "Membership agreement request to the Rivera household sent Nov 1, 2026 has gone 30 days unsigned", board: true },
         ]);
 
         expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org", "board@example.org"]);
-        expect(digestCtx().items).toBe("Nightly close could not check out visit 7, person 3\nNightly close found keyholders still checked in, so the facility may have been left open: person 1 (visit 11)");
+        expect(digestCtx().items).toBe("Nightly close could not check out visit 7, person 3\nMembership agreement request to the Rivera household sent Nov 1, 2026 has gone 30 days unsigned");
+    });
+
+    describe("on a second run the same night", () => {
+        beforeEach(() => {
+            findPreviousRun.mockResolvedValue({ startedAt: hoursAgo(2) });
+            currentPostingWarnings.mockResolvedValue([{ lane: "income", cause: "throttled", text: "QuickBooks throttled the income run 3 runs in a row." }]);
+        });
+
+        it("sends nothing more when it has no lines of its own", async () => {
+            await sendProblemsDigest(NOW);
+            expect(sendTemplated).not.toHaveBeenCalled();
+        });
+
+        it("sends when it found something itself", async () => {
+            await sendProblemsDigest(NOW, [{ text: "Nightly close could not check out visit 7, person 3" }]);
+            expect(digestCtx().items).toMatch(/^Nightly close could not check out visit 7, person 3/);
+        });
+    });
+
+    it("sends the next night's email after a run the night before", async () => {
+        findPreviousRun.mockResolvedValue({ startedAt: hoursAgo(24) });
+        currentPostingWarnings.mockResolvedValue([{ lane: "income", cause: "throttled", text: "QuickBooks throttled the income run 3 runs in a row." }]);
+        await sendProblemsDigest(NOW);
+        expect(digestCtx().items).toBe("QuickBooks posting: QuickBooks throttled the income run 3 runs in a row.");
     });
 
     it("emails the QuickBooks posting warnings in force, whichever run went first", async () => {
@@ -1209,6 +1293,17 @@ describe("sendProblemsDigest", () => {
             expect(findPreviousRun).toHaveBeenCalledWith(expect.objectContaining({ where: { job: "nightly", startedAt: { lt: runStartedAt } } }));
             expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: { in: ["email", "post-event-email"] }, timestamp: { gt: previousStart, lte: runStartedAt }, OR: NOT_WRITTEN_RESOLVED } });
             expect(digestCtx().items).toBe("Emails failed to send: 2 since the last daily email");
+        });
+
+        it("counts from the first run of the previous night when a second run that night sent no email", async () => {
+            const firstRun = hoursAgo(26);
+            findPreviousRun.mockResolvedValueOnce({ startedAt: hoursAgo(24) }).mockResolvedValueOnce({ startedAt: firstRun });
+            windowFailures(1);
+
+            await sendProblemsDigest(NOW, [], runStartedAt);
+
+            expect(findPreviousRun).toHaveBeenLastCalledWith(expect.objectContaining({ where: { job: "nightly", startedAt: { gte: hoursAgo(36), lte: hoursAgo(24) } } }));
+            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: { in: ["email", "post-event-email"] }, timestamp: { gt: firstRun, lte: runStartedAt }, OR: NOT_WRITTEN_RESOLVED } });
         });
 
         it("counts the day before this run when no earlier nightly run is recorded", async () => {

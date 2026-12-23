@@ -76,7 +76,7 @@ describe("run current", () => {
   });
 
   it("answers ReconsentRequired on invalid_grant, logs the marker once, and does not retry or write", async () => {
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 }));
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: "invalid_grant", error_description: "Incorrect or invalid refresh token" }), { status: 400 }));
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const { store, saved } = memoryStore(creds({ obtainedAt: NOW - 3600_000 }));
 

@@ -7,10 +7,11 @@
  */
 import type { Prisma } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
-import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { fixtureClient, type FixtureTx } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { scanSigningDrift } from '@/lib/membership/signingDrift';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { withoutGuards } from '@/test-helpers/withoutGuards';
 
 const TAG = 'signing-drift-test';
 const T = new Date('2026-11-01T12:00:00Z');
@@ -29,9 +30,8 @@ async function family(status: 'NONE' | 'ACTIVE' = 'NONE'): Promise<Family> {
     const household = await prisma.household.create({ data: { name: `Family ${n} ${TAG}` } });
     householdIds.push(household.id);
     const lead = await fixtureClient.person.create({
-        data: { email: `lead-${n}-${TAG}@example.com`, name: 'Lead Parent', isDeclaredAdult: true, householdId: household.id },
+        data: { email: `lead-${n}-${TAG}@example.com`, name: 'Lead Parent', isDeclaredAdult: true, isHouseholdLead: true, householdId: household.id },
     });
-    await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
     const adult = await fixtureClient.person.create({
         data: { email: `adult-${n}-${TAG}@example.com`, name: 'Other Adult', isDeclaredAdult: true, householdId: household.id },
     });
@@ -44,15 +44,16 @@ async function agreement(
     f: Family,
     row: Partial<Prisma.OrgMembershipProcessUncheckedCreateInput> = {},
     request: Partial<Prisma.SigningRequestUncheckedCreateInput> = {},
+    db: FixtureTx = fixtureClient,
 ): Promise<number> {
-    const p = await fixtureClient.orgMembershipProcess.create({
+    const p = await db.orgMembershipProcess.create({
         data: {
             kind: 'PERSON_AGREEMENT', status: 'PENDING_EXTERNAL_ACTION', subjectPersonId: f.adultId, orgMembershipId: f.orgMembershipId,
             membershipYear: TEST_MEMBERSHIP_YEAR, zohoSignerPersonId: f.adultId, zohoClaimedAt: T, ...row,
         },
     });
     processIds.push(p.id);
-    await fixtureClient.signingRequest.create({
+    await db.signingRequest.create({
         data: { id: p.id, document: 'MEMBERSHIP', subjectPersonId: p.subjectPersonId, claimedById: p.zohoSignerPersonId, zohoClaimedAt: p.zohoClaimedAt, ...request },
     });
     requestIds.push(p.id);
@@ -74,8 +75,8 @@ async function closedApplicationKeepingRequest(f: Family): Promise<number> {
 }
 
 /** The classes the report finds on one row. */
-async function classesOf(processId: number): Promise<string[]> {
-    return (await scanSigningDrift(prisma)).filter((f) => f.processId === processId).map((f) => f.cls);
+async function classesOf(processId: number, db: FixtureTx | typeof prisma = prisma): Promise<string[]> {
+    return (await scanSigningDrift(db)).filter((f) => f.processId === processId).map((f) => f.cls);
 }
 
 afterEach(async () => {
@@ -103,8 +104,11 @@ describe('signing-request drift report', () => {
     });
 
     it('signing-request-ownerless: a person\'s agreement copied with nobody to sign it', async () => {
-        const id = await agreement(await family(), { subjectPersonId: null });
-        expect(await classesOf(id)).toEqual(['signing-request-ownerless']);
+        const f = await family();
+        await withoutGuards(fixtureClient, ['process_person_owner', 'signing_request_one_owner'], async (tx) => {
+            const id = await agreement(f, { subjectPersonId: null }, {}, tx);
+            expect(await classesOf(id, tx)).toEqual(['signing-request-ownerless']);
+        });
     });
 
     it('signing-close-defaulted-board: a closed agreement filed as the Board\'s with no close audit row', async () => {

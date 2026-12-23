@@ -19,11 +19,13 @@ import { bgFreshThreshold, personBgVerdict } from '@/lib/membership/personBgChec
 import { householdCheckStandings, householdQualifies } from '@/lib/membership/checkStanding';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows, type FixtureRoles } from '@/lib/dev/fixtureRoles';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -53,16 +55,15 @@ describe('Per-adult background-check subjects', () => {
     async function twoLeadHousehold(label: string) {
         const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
         const mkLead = async (name: string) => {
-            const p = await fixtureClient.person.create({ data: { name: `${name} ${label}`, email: `${name}-${label}-${TAG}@example.com`, householdId: hh.id, isDeclaredAdult: true } });
-            await prisma.person.update({ where: { id: p.id }, data: { isHouseholdLead: true } });
+            const p = await fixtureClient.person.create({ data: { name: `${name} ${label}`, email: `${name}-${label}-${TAG}@example.com`, isHouseholdLead: true, householdId: hh.id, isDeclaredAdult: true } });
             return p.id;
         };
         const alex = await mkLead('Alex');
         const sam = await mkLead('Sam');
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
         const now = new Date();
-        const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: now, bgConsentAt: now } });
-        const review = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, status: 'PENDING_BG_REVIEW', bgConsentAt: now } });
+        const app = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), contractSignedAt: now, bgConsentAt: now } });
+        const review = await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), bgConsentAt: now } });
         return { householdId: hh.id, orgMembershipId: m.id, appId: app.id, processId: review.id, alex, sam };
     }
 
@@ -91,8 +92,8 @@ describe('Per-adult background-check subjects', () => {
     beforeAll(async () => {
         await wipe();
         restorePolicy = await setBgRecheckPolicy();
-        const mk = async (slug: string, role: object) =>
-            fixtureClient.person.create({ data: { email: `${slug}-${TAG}@example.com`, name: slug, household: { create: { name: `${slug} HH ${TAG}` } }, ...role } });
+        const mk = async (slug: string, role: FixtureRoles) =>
+            fixtureClient.person.create({ data: { email: `${slug}-${TAG}@example.com`, name: slug, isHouseholdLead: true, household: { create: { name: `${slug} HH ${TAG}` } }, ...role, roles: roleRows(role) } });
         rev1 = (await mk('sub-rev1', { isBackgroundCheckReviewer: true })).id;
         rev2 = (await mk('sub-rev2', { isBackgroundCheckReviewer: true })).id;
         board = (await mk('sub-board', { isBoardMember: true })).id;
@@ -144,7 +145,7 @@ describe('Per-adult background-check subjects', () => {
 
         const boundary = new Date(Date.now() + 86_400_000);
         const threshold = bgFreshThreshold(boundary, 12);
-        const [alex, sam] = await prisma.person.findMany({ where: { id: { in: [hh.alex, hh.sam] } }, orderBy: { id: 'asc' }, select: { dateOfBirth: true, isDeclaredAdult: true, lastBackgroundCheck: true } });
+        const [alex, sam] = await prisma.person.findMany({ where: { id: { in: [hh.alex, hh.sam] } }, orderBy: { id: 'asc' }, select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, lastBackgroundCheck: true } });
         expect(personBgVerdict(alex, boundary, threshold)).toBe('FRESH');
         // Naming Alex stamps Alex alone: Sam's own check is still missing.
         expect(personBgVerdict(sam, boundary, threshold)).toBe('NEEDED');
@@ -318,7 +319,7 @@ describe('Per-adult background-check subjects', () => {
         async function blanketStamped(label: string, opts: { consentBy?: 'lead' | 'board'; namedAttestation?: boolean } = {}) {
             const hh = await twoLeadHousehold(label);
             await fixtureClient.person.updateMany({ where: { id: { in: [hh.alex, hh.sam] } }, data: { lastBackgroundCheck: CLEARED_AT } });
-            await prisma.orgMembershipProcess.update({ where: { id: hh.appId }, data: { bgClearedAt: CLEARED_AT, status: 'PENDING_PAYMENT' } });
+            await fixtureClient.orgMembershipProcess.update({ where: { id: hh.appId }, data: { ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), bgClearedAt: CLEARED_AT } });
             if (opts.namedAttestation) {
                 await prisma.backgroundCheckAttestation.create({ data: { processId: hh.appId, reviewerId: rev1, result: 'APPROVE', subjectPersonId: hh.alex } });
             }

@@ -9,9 +9,11 @@
 // SQL client in src/ (the driver adapter only in its db-client file), and every
 // DB env var it reads, in src/, prisma/ or prisma.config*.ts, is its own
 // <NAME>_DATABASE_URL. Its schema may not redeclare a checkin-app model.
+// The import order between checkin's own core areas is in check-core-areas.mjs.
 // Usage: node scripts/check-library-boundaries.mjs [repoRoot]
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { join, dirname, relative, resolve, sep } from 'node:path';
+import { checkCoreAreas } from './check-core-areas.mjs';
 
 const root = resolve(process.argv[2] ?? join(import.meta.dirname, '..'));
 const pkgsDir = join(root, 'packages');
@@ -123,6 +125,8 @@ for (const { dir, json } of pkgs.filter((p) => p.json.library === true)) {
     });
   }
 }
+
+violations.push(...checkCoreAreas(root));
 
 if (violations.length) {
   console.error(`Library boundary violations (${violations.length}):`);

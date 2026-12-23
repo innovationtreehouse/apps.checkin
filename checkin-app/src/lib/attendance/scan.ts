@@ -6,10 +6,14 @@ import { withFacilityLock } from "@/lib/facilityLock";
 import { KEYHOLDER_IN_BUILDING, LIVE_VISIT, actsAsKeyholder } from "@/lib/visit/filters";
 import { LATE_CLOSE_SKEW_MS, MAX_VISIT_MS } from "@/lib/visitTimes";
 import { MIN_SUPERVISING_ADULTS, supervisingAdultCount, supervisingAdultVisits, uncoveredYouthAroundDeparture, uncoveredYouthVisitIds } from "@/lib/supervision";
-import { isYouth } from "@/lib/time";
+import { isYouthPerson } from "@/lib/programAge";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { auditKioskLeave, closeVia, recordClose } from "@/lib/attendance/close";
 import { specTrace } from "@/lib/specTrace";
+import { personActor } from "@/lib/auditActor";
+
+/** The audit table of a confirmed departure that left a youth without two-deep cover. */
+export const SHORT_DEPARTURE_TABLE = "TWO_DEEP_SHORT_DEPARTURE";
 
 /** Countdown on the supervision confirm. The route's debounce exemption covers
  *  a fresh `supervisionWarnedAt` stamp, so the full window is usable -- kiosk copy says "within 15 seconds". */
@@ -141,7 +145,7 @@ export async function processCheckin(
     // household covers owes no two-deep. Only asked for youth, so an ordinary
     // adult check-in still costs no extra query.
     const isYouthArrival = !participant.isDeclaredAdult
-        && isYouth(participant.dateOfBirth, today, { unknownIs: "youth" });
+        && isYouthPerson(participant, today, { unknownIs: "youth" });
     const supervisionShort = isYouthArrival
         && (await uncoveredYouthVisitIds(tx, today)).includes(newVisit.id)
         && supervisingAdultCount(await supervisingAdultVisits(tx, today)) < MIN_SUPERVISING_ADULTS;
@@ -318,10 +322,23 @@ async function supervisionInterrupt(
 
     const ownVisit = await db.visit.findUnique({
         where: { id: activeVisitId },
-        select: { supervisionWarnedAt: true },
+        select: { supervisionWarnedAt: true, personId: true },
     });
     const warnedAt = ownVisit?.supervisionWarnedAt;
-    if (warnedAt != null && Date.now() - warnedAt.getTime() <= SUPERVISION_CONFIRM_MS) return null;
+    if (ownVisit && warnedAt != null && Date.now() - warnedAt.getTime() <= SUPERVISION_CONFIRM_MS) {
+        // The confirmed departure, for the Board's monthly report; it commits with the checkout.
+        await db.auditLog.create({
+            data: {
+                ...personActor(ownVisit.personId),
+                action: "CREATE",
+                tableName: SHORT_DEPARTURE_TABLE,
+                affectedEntityId: activeVisitId,
+                secondaryAffectedEntity: ownVisit.personId,
+                newData: { uncoveredYouthVisitIds: after, supervisorsRemaining: remaining },
+            },
+        });
+        return null;
+    }
 
     await db.visit.update({
         where: { id: activeVisitId },

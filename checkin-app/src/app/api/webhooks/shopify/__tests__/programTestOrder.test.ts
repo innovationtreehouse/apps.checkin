@@ -11,7 +11,7 @@ import { POST } from '../route';
 import prisma from '@/lib/prisma';
 import { activateProgramEnrollment, refuseReversedActivation } from '@/lib/programs/activateEnrollment';
 import { adjustProgramInventory } from '@/lib/shopify/stock';
-import { orderEntitlesEnrollment } from '@/lib/finance/reconcile/program';
+import { orderEntitlesEnrollment } from '@/lib/programs/orderEntitlement';
 import { returnTestOrderStock } from '@/lib/finance/reconcile/reversals';
 import { raisePaymentException } from '@/lib/finance/reconcile/exceptions';
 
@@ -22,8 +22,8 @@ jest.mock('@/lib/programs/activateEnrollment', () => ({
 jest.mock('@/lib/programs/memberDiscountCode', () => ({
     unentitledMemberCodeUse: jest.fn().mockResolvedValue(false),
 }));
-jest.mock('@/lib/finance/reconcile/program', () => ({
-    ...jest.requireActual('@/lib/finance/reconcile/program'),
+jest.mock('@/lib/programs/orderEntitlement', () => ({
+    ...jest.requireActual('@/lib/programs/orderEntitlement'),
     orderEntitlesEnrollment: jest.fn(),
 }));
 jest.mock('@/lib/finance/reconcile/exceptions', () => ({

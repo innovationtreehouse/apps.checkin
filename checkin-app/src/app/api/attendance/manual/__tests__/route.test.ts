@@ -8,8 +8,12 @@
 import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { visitSubject } from "@/lib/visit/scope";
+import { twoDeepProbe } from "@/lib/supervisionHistory";
+import * as emailOutbox from "@/lib/emailOutbox";
 import { POST } from "@/app/api/attendance/manual/route";
 
+jest.mock('@/lib/supervisionHistory', () => ({ correctionSpan: () => null, twoDeepProbe: jest.fn(async () => ({ after: async () => ({}) })) }));
+jest.mock("@/lib/emailOutbox");
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/visit/scope", () => ({ visitSubject: jest.fn() }));
@@ -54,6 +58,18 @@ it("scores an entry that overlaps nothing closed as 0, not flagged", async () =>
     expect((await post()).status).toBe(201);
     expect(auditedNewData()).toMatchObject({ type: "manual_entry", significance: { score: 0, flagged: false } });
     expect(auditedNewData()).not.toHaveProperty("overlapsVisitIds");
+});
+
+it("only records on the audit row that an entry shows a youth short of two-deep: no email, nothing in the response", async () => {
+    const shortAt = "2026-07-20T14:00:00.000Z";
+    jest.mocked(twoDeepProbe).mockResolvedValueOnce({ after: async () => ({ twoDeepShortAt: shortAt }) });
+
+    const res = await post();
+
+    expect(res.status).toBe(201);
+    expect(auditedNewData()).toMatchObject({ twoDeepShortAt: shortAt, significance: { score: 0, flagged: false } });
+    for (const send of Object.values(emailOutbox).filter(jest.isMockFunction)) expect(send).not.toHaveBeenCalled();
+    expect(JSON.stringify(await res.json())).not.toContain("twoDeep");
 });
 
 it.each([

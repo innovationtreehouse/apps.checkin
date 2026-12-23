@@ -1,3 +1,4 @@
+import type { OwedAge } from "@/lib/authClaims";
 import type { AgeBand } from "@/lib/programAge";
 import "next-auth";
 import "next-auth/jwt";
@@ -21,6 +22,10 @@ declare module "next-auth" {
       isKeyVolunteer?: boolean;
       householdJoinPending?: boolean;
       ageStepPending?: boolean;
+      // A lead whose household has someone with no birth date, no over-25 and no recorded age group.
+      householdAgeMissing?: boolean;
+      // The household members whose exact age this lead must give before opening any page.
+      agesToCome?: OwedAge[];
       householdId?: number | null;
       householdLead?: boolean;
       // adult / youth / unknown — the derived band only, never the date
@@ -62,6 +67,10 @@ declare module "next-auth" {
     isKeyVolunteer?: boolean;
     householdJoinPending?: boolean;
     ageStepPending?: boolean;
+    // A lead whose household has someone with no birth date, no over-25 and no recorded age group.
+    householdAgeMissing?: boolean;
+    // The household members whose exact age this lead must give before opening any page.
+    agesToCome?: OwedAge[];
     householdId?: number | null;
     householdLead?: boolean;
     toolStatuses?: { toolId: number; level: string }[];
@@ -94,6 +103,10 @@ declare module "next-auth/jwt" {
     isKeyVolunteer?: boolean;
     householdJoinPending?: boolean;
     ageStepPending?: boolean;
+    // A lead whose household has someone with no birth date, no over-25 and no recorded age group.
+    householdAgeMissing?: boolean;
+    // The household members whose exact age this lead must give before opening any page.
+    agesToCome?: OwedAge[];
     householdId?: number | null;
     householdLead?: boolean;
     // See Session.user.ageBand above — derived band, never the DOB.

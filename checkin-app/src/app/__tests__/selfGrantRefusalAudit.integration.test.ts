@@ -12,7 +12,10 @@ import { awaitingBgReview } from '@/lib/membership/lifecycle';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -38,11 +41,11 @@ async function wipe() {
 /** A household whose lead is also a reviewer, and the check review its consent opened, at `status`, naming `named` or nobody. */
 async function makeOwnHouseholdReview(status: 'PENDING_BG_REVIEW' | 'BLOCKED', named = false) {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
-    const lead = await fixtureClient.person.create({ data: { name: `Lead ${TAG}`, householdId: hh.id, isHouseholdLead: true, isBackgroundCheckReviewer: true } });
+    const lead = await fixtureClient.person.create({ data: { name: `Lead ${TAG}`, householdId: hh.id, isHouseholdLead: true, isBackgroundCheckReviewer: true, roles: roleRows({ isBackgroundCheckReviewer: true }) } });
     const other = await fixtureClient.person.create({ data: { name: `Other lead ${TAG}`, householdId: hh.id, isHouseholdLead: true } });
     await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
-    const proc = await prisma.orgMembershipProcess.create({
-        data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, subjectPersonId: named ? other.id : null, status, bgConsentAt: new Date() },
+    const proc = await fixtureClient.orgMembershipProcess.create({
+        data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, subjectPersonId: named ? other.id : null, ...applicationTracks('PERSON_BG', status), bgConsentAt: new Date() },
     });
     return { processId: proc.id, leadId: lead.id, otherId: other.id, householdId: hh.id };
 }
@@ -92,8 +95,8 @@ describe('self-grant refusal audit rows', () => {
 
     it('refuses a board reset when the actor joins the household while it waits on the household lock', async () => {
         const { processId, householdId } = await makeOwnHouseholdReview('BLOCKED');
-        const boardHh = await prisma.household.create({ data: { name: `Board ${TAG}` } });
-        const board = await fixtureClient.person.create({ data: { name: `Board ${TAG}`, householdId: boardHh.id, isBoardMember: true } });
+        const boardHouseholdId = await householdWithLead(fixtureClient, { name: `Board ${TAG}` });
+        const board = await fixtureClient.person.create({ data: { name: `Board ${TAG}`, householdId: boardHouseholdId, isBoardMember: true, roles: roleRows({ isBoardMember: true }) } });
 
         // The holder is a move of the board member into the review's household: it holds
         // the household's membership row, as the move route does, until the reset queues on it.

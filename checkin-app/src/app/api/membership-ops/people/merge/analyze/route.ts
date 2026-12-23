@@ -1,10 +1,10 @@
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { handler, ApiResponseError, badRequest, notFound } from "@/security/handler";
 import { anyMergedAway } from "@/lib/person/archivedPeople";
 import { bgSubjectKey, householdMembershipStatus, bringsOthersIntoKeeperHousehold, membershipMergeBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL } from "@/lib/person/merge/guard";
 import { isTreehouseHousehold, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
-import { carriedComplianceDate, hasIdentity } from "@/lib/person/merge/plan";
+import { AGE_GROUP_COLLISION, ageGroupsCollide, carriedComplianceDate, hasIdentity } from "@/lib/person/merge/plan";
 
 export const dynamic = 'force-dynamic';
 
@@ -75,10 +75,10 @@ export const GET = handler(
             };
 
             // Read apart from the select above, so the raw dates stay out of `participants`
-            // and only a date the survivor would adopt leaves this route.
+            // and only a date the survivor would adopt leaves this route. The age facts only decide a collision.
             const getBgSubject = (id: number) => prisma.person.findUnique({
                 where: { id },
-                select: { lastBackgroundCheck: true },
+                select: { lastBackgroundCheck: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, isHouseholdLead: true },
             });
 
             const [pA, pB, bgA, bgB] = await Promise.all([getParticipant(aId), getParticipant(bId), getBgSubject(aId), getBgSubject(bId)]);
@@ -156,6 +156,7 @@ export const GET = handler(
                 prisma.visit.findFirst({ where: { personId: bId, departedAt: null, deletedAt: null }, select: { id: true } }),
             ]);
 
+            if (ageGroupsCollide(bgA, bgB)) collisions.push(AGE_GROUP_COLLISION);
             for (const p of sharedPrograms) {
                 collisions.push({ type: 'programParticipant', message: `Both enrolled in ${p.name}. Unenroll one first.` });
             }
@@ -225,6 +226,7 @@ export const GET = handler(
         } catch (error) {
             if (error instanceof ApiResponseError) throw error;
             logger.error("Failed to analyze participants:", error);
+            await logBackendError(error, "GET /api/membership-ops/people/merge/analyze");
             throw new ApiResponseError(500, "Server error");
         }
     }

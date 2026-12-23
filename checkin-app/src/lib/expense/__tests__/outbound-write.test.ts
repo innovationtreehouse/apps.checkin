@@ -2,14 +2,18 @@
 import { composeWrite } from "@checkin/expense/qb-write";
 import { outboundCall } from "@/security/outbound";
 
-const POSTING = { paymentType: "CreditCard" as const, paymentAccountId: "41" };
+const POSTING = { paymentType: "CreditCard" as const, paymentAccountId: "41", tipAccountId: null, feeAccountId: null };
 const REIMBURSEE = "Pat Example";
 
 /** The rows the poster reads for a reimbursement, pii included, as Prisma returns them. */
-function rows() {
+function rows(tipCents = 0, feeCents = 0, noteInLieuReason: string | null = null) {
   return {
     Expense: {
       id: "e1",
+      tipCents,
+      feeCents,
+      noteInLieuOfReceipt: noteInLieuReason !== null,
+      noteInLieuReason,
       orgId: "org-1",
       receiptDate: "2026-09-10",
       needsReimbursement: true,
@@ -52,7 +56,25 @@ describe("expense QuickBooks write through quickbooks.create", () => {
         },
       },
       lineAccounts: new Map([[1, "60"], [2, "61"]]),
+      tipAccountId: null, feeAccountId: null,
     });
+  });
+
+  it("a tip passes the gateway and posts on the tips account", async () => {
+    const built = await outboundCall("quickbooks.create", rows(250), async (stripped) => composeWrite(stripped, { ...POSTING, tipAccountId: "88" }));
+    expect(built).toMatchObject({ write: { fields: { lines: [{ accountId: "60" }, { accountId: "61" }, { amountCents: 250, accountId: "88", classId: "97", description: "Tip" }] } } });
+  });
+
+  it("a fee passes the gateway and posts on the fees account", async () => {
+    const built = await outboundCall("quickbooks.create", rows(0, 125), async (stripped) => composeWrite(stripped, { ...POSTING, feeAccountId: "89" }));
+    expect(built).toMatchObject({ write: { fields: { lines: [{ accountId: "60" }, { accountId: "61" }, { amountCents: 125, accountId: "89", classId: "97", description: "Fee" }] } } });
+  });
+
+  it("a note's mark passes the gateway into the memo, and its reason never leaves", async () => {
+    const reason = "lost at the yard sale";
+    const { stripped, built } = await outboundCall("quickbooks.create", rows(0, 0, reason), async (passed) => ({ stripped: passed, built: composeWrite(passed, POSTING) }));
+    expect(built).toMatchObject({ write: { fields: { memo: "Acme Lumber (note in lieu of receipt)" } } });
+    expect(JSON.stringify(stripped)).not.toContain(reason);
   });
 
   it("pii fields never reach the write", async () => {

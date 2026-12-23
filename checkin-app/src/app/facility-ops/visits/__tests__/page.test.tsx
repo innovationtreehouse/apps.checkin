@@ -1,15 +1,20 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- jest.mock factories run hoisted, before imports exist
-jest.mock("next/navigation", () => require("@/test-helpers/rtl").navMock());
+jest.mock("next/navigation", () => require("@/test-helpers/rtl").navMock({ followUrl: true }));
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- jest.mock factories run hoisted, before imports exist
 jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
-jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn() } }));
+jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn() } }));
 
 import { screen, fireEvent, waitFor, within } from "@testing-library/react";
-import { renderWithProviders, mockFetchJson, setSession, resetRtl, router } from "@/test-helpers/rtl";
+import { renderWithProviders, mockFetchJson as mockRoutes, setSearchParams, setSession, resetRtl, router } from "@/test-helpers/rtl";
 import { notifications } from "@mantine/notifications";
 import AdminVisitsPage from "../page";
+import { personDayHref, visitHref } from "../visits";
 
 beforeEach(() => { resetRtl(); (notifications.show as jest.Mock).mockClear(); });
+
+/** The page reads its total beside every list; `total` answers it. */
+const mockFetchJson = (routes: Record<string, unknown>, total = 2) =>
+  mockRoutes(Object.keys(routes).length ? { "/api/facility/visits/count": { total }, ...routes } : {});
 
 const visits = [
   { id: 1, arrivedAt: "2026-01-01T14:00:00.000Z", departedAt: "2026-01-01T16:00:00.000Z", arrivedVia: "SCANNER", departedVia: "WEB", person: { name: "Val Volunteer" }, event: { name: "Open Gym" } },
@@ -26,37 +31,146 @@ describe("facility-ops/visits page", () => {
     expect(screen.getByRole("switch", { name: "Closed out by a close" })).toBeInTheDocument();
   });
 
-  it("the closed-out filter asks the server for it and labels a nightly sweep Nightly", async () => {
-    setSession({ id: 1, isSysadmin: true });
-    const fetchMock = mockFetchJson({
-      "/api/facility/visits?closedOut=true": { visits: [{ ...visits[0], departedVia: "AUTO_CLOSE", facilityCloseId: 7, facilityClose: { closedBy: { name: "Kim Keyholder" } } }] },
-      "/api/facility/visits": { visits },
+  /** Answers by the request's own query, so a filter and a page each get their rows. */
+  const mockVisits = (answer: (query: URLSearchParams) => unknown, total: number | ((query: URLSearchParams) => number) = 2) => {
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      void init;
+      const url = new URL(String(input), "http://localhost");
+      const body = url.pathname.endsWith("/count")
+        ? { total: typeof total === "number" ? total : total(url.searchParams) }
+        : { visits: answer(url.searchParams) };
+      return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) } as Response;
     });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    return fetchMock;
+  };
+  const listReads = (fetchMock: jest.Mock) =>
+    fetchMock.mock.calls
+      .filter(([url, init]) => String(url).startsWith("/api/facility/visits?") && !init?.method)
+      .map(([url]) => new URL(String(url), "http://localhost").searchParams);
+
+  it("the closed-out filter asks the server for it and names each close", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    mockVisits((query) => query.get("closedOut") === "true" ? [
+      { ...visits[0], departedVia: "AUTO_CLOSE", facilityCloseId: 7, facilityClose: { closedBy: { name: "Kim Keyholder" } } },
+      { ...visits[0], id: 3, departedVia: "FACILITY_CLOSE", facilityCloseId: 8, facilityClose: { closedBy: { name: "Kim Keyholder" } } },
+      { ...visits[0], id: 4, departedVia: "FACILITY_CLOSE", facilityCloseId: 9, facilityClose: { closedBy: null } },
+    ] : visits);
     renderWithProviders(<AdminVisitsPage />);
     await screen.findByText("Val Volunteer");
 
     fireEvent.click(screen.getByRole("switch", { name: "Closed out by a close" }));
 
     expect(await screen.findByText("#7 · Nightly")).toBeInTheDocument();
-    expect(fetchMock.mock.calls.map(([url]) => url)).toContain("/api/facility/visits?closedOut=true");
+    expect(screen.getByText("#8 · Kim Keyholder")).toBeInTheDocument();
+    expect(screen.getByText("#9 · Closer deleted")).toBeInTheDocument();
   });
 
-  it("the closed-out filter names who closed for a keyholder close", async () => {
+  it("shows the total and page, and the next page asks the server for it", async () => {
     setSession({ id: 1, isSysadmin: true });
-    mockFetchJson({
-      "/api/facility/visits?closedOut=true": { visits: [
-        { ...visits[0], departedVia: "FACILITY_CLOSE", facilityCloseId: 8, facilityClose: { closedBy: { name: "Kim Keyholder" } } },
-        { ...visits[0], id: 3, departedVia: "FACILITY_CLOSE", facilityCloseId: 9, facilityClose: { closedBy: null } },
-      ] },
-      "/api/facility/visits": { visits },
-    });
+    const fetchMock = mockVisits((query) => query.get("page") === "3" ? [visits[1]] : [visits[0]], 134);
+    renderWithProviders(<AdminVisitsPage />);
+    expect(await screen.findByText("134 visits · Page 1 of 3")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "3" }));
+
+    expect(await screen.findByText("Stu Student")).toBeInTheDocument();
+    expect(screen.getByText("134 visits · Page 3 of 3")).toBeInTheDocument();
+    expect(router.push).toHaveBeenCalledWith(expect.stringContaining("page=3"), expect.anything());
+    expect(listReads(fetchMock).at(-1)?.get("page")).toBe("3");
+  });
+
+  it("shows the last page for a page past the end", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    setSearchParams("page=9");
+    const fetchMock = mockVisits((query) => query.get("page") === "3" ? [visits[0]] : [], 134);
+    renderWithProviders(<AdminVisitsPage />);
+
+    expect(await screen.findByText("Val Volunteer")).toBeInTheDocument();
+    expect(screen.getByText("134 visits · Page 3 of 3")).toBeInTheDocument();
+    expect(listReads(fetchMock).at(-1)?.get("page")).toBe("3");
+  });
+
+  it("sends a date range to the list and the count, keeps it in the URL, and starts on page 1", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    setSearchParams("page=3");
+    const fetchMock = mockVisits(() => visits, 134);
     renderWithProviders(<AdminVisitsPage />);
     await screen.findByText("Val Volunteer");
 
-    fireEvent.click(screen.getByRole("switch", { name: "Closed out by a close" }));
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-01-01" } });
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "2026-01-31" } });
 
-    expect(await screen.findByText("#8 · Kim Keyholder")).toBeInTheDocument();
-    expect(screen.getByText("#9 · Closer deleted")).toBeInTheDocument();
+    await waitFor(() => expect(Object.fromEntries(listReads(fetchMock).at(-1) ?? [])).toMatchObject({ page: "1", from: "2026-01-01", to: "2026-01-31" }));
+    expect(fetchMock.mock.calls.map(([url]) => url)).toContain("/api/facility/visits/count?from=2026-01-01&to=2026-01-31");
+    expect(router.replace).toHaveBeenLastCalledWith(expect.stringContaining("from=2026-01-01&to=2026-01-31"), expect.anything());
+  });
+
+  it("opens on the one visit a link names, and Show all visits leaves it", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    setSearchParams(visitHref(1).split("?")[1]);
+    const fetchMock = mockVisits((query) => query.get("visit") ? { Visit: [visits[0]], Person: [] } : visits, 1);
+    renderWithProviders(<AdminVisitsPage />);
+    await screen.findByText("Val Volunteer");
+
+    expect(screen.getByText("Showing visit #1")).toBeInTheDocument();
+    expect(Object.fromEntries(listReads(fetchMock)[0])).toEqual({ page: "1", visit: "1", removed: "true", sortBy: "arrivedAt", sortDir: "desc" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Show all visits" }));
+
+    expect(await screen.findByText("Stu Student")).toBeInTheDocument();
+    expect(Object.fromEntries(listReads(fetchMock).at(-1) ?? [])).toEqual({ page: "1", sortBy: "arrivedAt", sortDir: "desc" });
+  });
+
+  it("opens on one person's day from a link, naming the person only on the page", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    setSearchParams(personDayHref(7, "2026-01-01").split("?")[1]);
+    const fetchMock = mockVisits(() => [visits[0]], 1);
+    renderWithProviders(<AdminVisitsPage />);
+
+    expect(await screen.findByText("Showing one person's visits: Val Volunteer")).toBeInTheDocument();
+    expect(Object.fromEntries(listReads(fetchMock)[0])).toMatchObject({ person: "7", from: "2026-01-01", to: "2026-01-01" });
+  });
+
+  it("stays on the page and search after a removal", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    setSearchParams("page=2");
+    const fetchMock = mockVisits(() => visits, 134);
+    renderWithProviders(<AdminVisitsPage />);
+    await screen.findByText("Val Volunteer");
+    fireEvent.change(screen.getByPlaceholderText(/Filter by/), { target: { value: "Val" } });
+    await waitFor(() => expect(listReads(fetchMock).at(-1)?.get("q")).toBe("Val"));
+    fireEvent.click(await screen.findByRole("button", { name: "2" }));
+    await waitFor(() => expect(Object.fromEntries(listReads(fetchMock).at(-1) ?? [])).toMatchObject({ page: "2", q: "Val" }));
+    router.push.mockClear();
+    router.replace.mockClear();
+    const before = listReads(fetchMock).length;
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Delete Visit Record" })).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(listReads(fetchMock).length).toBeGreaterThan(before));
+    expect(Object.fromEntries(listReads(fetchMock).at(-1) ?? [])).toMatchObject({ page: "2", q: "Val" });
+    expect(router.push).not.toHaveBeenCalled();
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("shows why the server refused a removal, and keeps the visit listed", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const reads = mockVisits(() => visits);
+    const refusal = { error: "Use My Visits." };
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === "DELETE"
+        ? { ok: false, status: 403, json: async () => refusal, text: async () => JSON.stringify(refusal) } as Response
+        : reads(input, init)) as unknown as typeof fetch;
+    renderWithProviders(<AdminVisitsPage />);
+    await screen.findByText("Val Volunteer");
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Delete Visit Record" })).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: refusal.error, color: "red" })));
+    expect(screen.getByText("Val Volunteer")).toBeInTheDocument();
   });
 
   it("loads and renders visit rows", async () => {
@@ -102,32 +216,34 @@ describe("facility-ops/visits page", () => {
     expect(screen.queryByText("Val Volunteer")).not.toBeInTheDocument();
   });
 
-  it("re-sorts rows when a sortable header is clicked", async () => {
+  it("a sortable header sorts on the server and starts on page 1", async () => {
     setSession({ id: 1, isSysadmin: true });
-    mockFetchJson({ "/api/facility/visits": { visits } });
+    setSearchParams("page=2");
+    const fetchMock = mockVisits((query) => query.get("sortBy") === "participant" ? [visits[1], visits[0]] : visits, 134);
     renderWithProviders(<AdminVisitsPage />);
     await screen.findByText("Val Volunteer");
 
     fireEvent.click(screen.getByRole("button", { name: /Participant/ }));
 
-    const rows = screen.getAllByRole("row").slice(1); // drop header row
-    expect(rows[0]).toHaveTextContent("Stu Student");
+    await waitFor(() => expect(screen.getAllByRole("row")[1]).toHaveTextContent("Stu Student"));
+    expect(Object.fromEntries(listReads(fetchMock).at(-1) ?? [])).toEqual({ page: "1", sortBy: "participant", sortDir: "asc" });
   });
 
-  it("filters rows by participant or event", async () => {
+  it("searches on the server, from page 1, and keeps the typed text out of the URL", async () => {
     setSession({ id: 1, isSysadmin: true });
-    mockFetchJson({ "/api/facility/visits": { visits } });
+    setSearchParams("page=2");
+    const fetchMock = mockVisits((query) => query.get("q") === "stu" ? [visits[1]] : visits, (query) => query.get("q") ? 1 : 134);
     renderWithProviders(<AdminVisitsPage />);
     await screen.findByText("Val Volunteer");
 
-    const input = screen.getByPlaceholderText(/Filter by/);
-    fireEvent.change(input, { target: { value: "open facility" } });
-    expect(screen.queryByText("Val Volunteer")).not.toBeInTheDocument();
-    expect(screen.getByText("Stu Student")).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText(/Filter by/), { target: { value: "stu" } });
 
-    fireEvent.change(input, { target: { value: "VAL" } });
-    expect(screen.getByText("Val Volunteer")).toBeInTheDocument();
-    expect(screen.queryByText("Stu Student")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Val Volunteer")).not.toBeInTheDocument());
+    expect(screen.getByText("Stu Student")).toBeInTheDocument();
+    expect(await screen.findByText("1 visit · Page 1 of 1")).toBeInTheDocument();
+    expect(Object.fromEntries(listReads(fetchMock).at(-1) ?? [])).toMatchObject({ page: "1", q: "stu" });
+    expect(router.replace).toHaveBeenCalled();
+    for (const [href] of router.replace.mock.calls) expect(href).not.toContain("stu");
   });
 
   it("edits and saves a visit's arrival/departure", async () => {
@@ -152,6 +268,26 @@ describe("facility-ops/visits page", () => {
       ),
     );
     await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Visit updated successfully." })));
+  });
+
+  it("the delete dialog says a removed visit can be restored, and confirming sends the DELETE", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const fetchMock = mockFetchJson({ "/api/facility/visits": { visits } });
+    renderWithProviders(<AdminVisitsPage />);
+    await screen.findByText("Val Volunteer");
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete Visit Record" });
+    expect(dialog).toHaveTextContent(/can restore it from Visit History/);
+    expect(dialog).not.toHaveTextContent(/permanently deleting/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/facility/visits",
+        expect.objectContaining({ method: "DELETE", body: JSON.stringify({ visitId: 1 }) }),
+      ),
+    );
   });
 
   it("flags a departure before arrival on the edited row's input and does not save", async () => {
@@ -232,14 +368,9 @@ describe("facility-ops/visits page", () => {
   });
   it("show removed lists removed visits beside live ones, naming who removed each", async () => {
     setSession({ id: 1, isSysadmin: true });
-    const fetchMock = mockFetchJson({
-      "/api/facility/visits/restore": {},
-      "/api/facility/visits?removed=true": { visits: {
-        Visit: [{ ...visits[0], id: 9, person: { name: "Rae Removed" }, deletedAt: "2026-01-03T10:00:00.000Z", deletedById: 4 }],
-        Person: [{ id: 4, name: "Bo Board" }],
-      } },
-      "/api/facility/visits": { visits },
-    });
+    const removed = { ...visits[0], id: 9, person: { name: "Rae Removed" }, deletedAt: "2026-01-03T10:00:00.000Z", deletedById: 4 };
+    const fetchMock = mockVisits((query) =>
+      query.get("removed") === "true" ? { Visit: [removed, ...visits], Person: [{ id: 4, name: "Bo Board" }] } : visits);
     renderWithProviders(<AdminVisitsPage />);
     await screen.findByText("Val Volunteer");
     expect(screen.queryByText("Rae Removed")).not.toBeInTheDocument();
@@ -251,6 +382,7 @@ describe("facility-ops/visits page", () => {
     expect(row).toHaveTextContent(/Bo Board · /);
     expect(within(row).queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
 
+    const before = listReads(fetchMock).length;
     fireEvent.click(within(row).getByRole("button", { name: "Restore" }));
 
     await waitFor(() =>
@@ -260,27 +392,32 @@ describe("facility-ops/visits page", () => {
       ),
     );
     await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Visit restored." })));
-    // The write re-reads both lists, so the restored visit moves to the live list.
-    const removedReads = () => fetchMock.mock.calls.filter(([url]) => String(url).includes("?removed=true")).length;
-    await waitFor(() => expect(removedReads()).toBeGreaterThan(1));
+    // The write re-reads the same view, so the restored visit shows as live.
+    await waitFor(() => expect(listReads(fetchMock).length).toBeGreaterThan(before));
+    expect(listReads(fetchMock).at(-1)?.get("removed")).toBe("true");
+  });
+
+  it("turning show removed off drops a sort on its column", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    setSearchParams("removed=1&sortBy=deletedAt&sortDir=asc");
+    const fetchMock = mockVisits((query) => query.get("removed") === "true" ? { Visit: visits, Person: [] } : visits);
+    renderWithProviders(<AdminVisitsPage />);
+    await screen.findByText("Val Volunteer");
+
+    fireEvent.click(screen.getByRole("switch", { name: "Show removed" }));
+
+    await waitFor(() => expect(Object.fromEntries(listReads(fetchMock).at(-1) ?? [])).toEqual({ page: "1", sortBy: "arrivedAt", sortDir: "desc" }));
   });
 
   it("the closed-out view lists no removed visits while show removed is on, and keeps the server's close order", async () => {
     setSession({ id: 1, isSysadmin: true });
-    mockFetchJson({
-      "/api/facility/visits?closedOut=true": { visits: [
-        { ...visits[0], id: 5, person: { name: "Cal Close9" }, departedVia: "FACILITY_CLOSE", facilityCloseId: 9, facilityClose: { closedBy: { name: "Kim Keyholder" } } },
-        { ...visits[0], id: 6, person: { name: "Cy Close8" }, departedVia: "FACILITY_CLOSE", facilityCloseId: 8, facilityClose: { closedBy: { name: "Kim Keyholder" } } },
-      ] },
-      "/api/facility/visits?removed=true": { visits: {
-        Visit: [{ ...visits[0], id: 7, person: { name: "Rae Removed" }, departedVia: "FACILITY_CLOSE", facilityCloseId: 9, deletedAt: "2026-01-03T10:00:00.000Z", deletedById: 4 }],
-        Person: [{ id: 4, name: "Bo Board" }],
-      } },
-      "/api/facility/visits": { visits },
-    });
+    setSearchParams("removed=1");
+    const closedVisit = (id: number, name: string, facilityCloseId: number) =>
+      ({ ...visits[0], id, person: { name }, departedVia: "FACILITY_CLOSE", facilityCloseId, facilityClose: { closedBy: { name: "Kim Keyholder" } } });
+    mockVisits((query) => query.get("closedOut") === "true"
+      ? [closedVisit(5, "Cal Close9", 9), closedVisit(6, "Cy Close8", 8)]
+      : { Visit: [{ ...visits[0], id: 7, person: { name: "Rae Removed" }, deletedAt: "2026-01-03T10:00:00.000Z", deletedById: 4 }], Person: [{ id: 4, name: "Bo Board" }] });
     renderWithProviders(<AdminVisitsPage />);
-    await screen.findByText("Val Volunteer");
-    fireEvent.click(screen.getByRole("switch", { name: "Show removed" }));
     expect(await screen.findByText("Rae Removed")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("switch", { name: "Closed out by a close" }));

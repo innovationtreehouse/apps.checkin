@@ -53,6 +53,10 @@ export type LifecycleViolation = {
     tier: DriftTier;
     /** A plain-words name for the finding. */
     title: string;
+    /** The applications the finding is about; empty for an enrollment. */
+    processIds: number[];
+    /** The program of an enrollment finding; null otherwise. */
+    programId: number | null;
 };
 
 /**
@@ -72,8 +76,7 @@ export async function scanLifecycleViolations(): Promise<{
             personId: true,
             status: true,
             inventoryHeldAt: true,
-            isPaymentPlanRequested: true,
-            paymentPlanDeniedAt: true,
+            feeHelpRequest: true,
         },
     });
     for (const e of enrollments) {
@@ -86,6 +89,8 @@ export async function scanLifecycleViolations(): Promise<{
                 invariant: bad.invariant,
                 tier: "invariant",
                 title: bad.invariant,
+                processIds: [],
+                programId: e.programId,
             });
         }
     }
@@ -120,6 +125,8 @@ export async function scanLifecycleViolations(): Promise<{
                 invariant: bad.invariant,
                 tier: "invariant",
                 title: bad.invariant,
+                processIds: [p.id],
+                programId: null,
             });
         }
     }
@@ -127,15 +134,15 @@ export async function scanLifecycleViolations(): Promise<{
     const { findings } = await scanTrackDrift(prisma);
     for (const f of findings) {
         const { tier, title } = DRIFT_CLASSES[f.cls];
-        violations.push({ model: "OrgMembershipProcess", key: `process ${f.processId}`, status: f.status, invariant: f.cls, tier, title });
+        violations.push({ model: "OrgMembershipProcess", key: `process ${f.processId}`, status: f.status, invariant: f.cls, tier, title, processIds: [f.processId], programId: null });
     }
     const listed = [
-        ...(await scanSigningDrift(prisma)).map((f) => ({ model: "OrgMembershipProcess" as const, key: `process ${f.processId}`, status: f.status, cls: f.cls })),
+        ...(await scanSigningDrift(prisma)).map((f) => ({ model: "OrgMembershipProcess" as const, key: `process ${f.processId}`, status: f.status, cls: f.cls, processIds: [f.processId] })),
         ...await scanPaymentDrift(prisma),
     ];
     for (const f of listed) {
         const { tier, title } = DRIFT_CLASSES[f.cls];
-        violations.push({ model: f.model, key: f.key, status: f.status, invariant: f.cls, tier, title });
+        violations.push({ model: f.model, key: f.key, status: f.status, invariant: f.cls, tier, title, processIds: f.processIds, programId: null });
     }
 
     // A row skipped as in flight by more than one scan is listed once.
@@ -318,6 +325,36 @@ export async function withAcknowledgements(
     });
 }
 
+/** An application a finding is about, with the name of the household it belongs to. */
+export type DriftApplication = { id: number; household: string | null };
+
+/**
+ * Each violation with its applications named by household, in place of its bare process ids:
+ * the subject's household for a person's check, else the membership's, else the one a review was requested for.
+ */
+export async function withApplications<V extends LifecycleViolation>(
+    violations: V[],
+): Promise<(Omit<V, "processIds"> & { applications: DriftApplication[] })[]> {
+    const ids = [...new Set(violations.flatMap((v) => v.processIds))];
+    const processes = ids.length === 0 ? [] : await prisma.orgMembershipProcess.findMany({
+        where: { id: { in: ids } },
+        select: {
+            id: true,
+            subjectPerson: { select: { household: { select: { name: true } } } },
+            orgMembership: { select: { household: { select: { name: true } } } },
+            requestedForHousehold: { select: { name: true } },
+        },
+    });
+    const householdOf = new Map(processes.map((p): [number, string | null] => {
+        const household = p.subjectPerson ? p.subjectPerson.household : p.orgMembership?.household ?? p.requestedForHousehold;
+        return [p.id, household?.name.trim() || null];
+    }));
+    return violations.map(({ processIds, ...v }) => ({
+        ...v,
+        applications: processIds.map((id) => ({ id, household: householdOf.get(id) ?? null })),
+    }));
+}
+
 /**
  * The reconciler sweep: heal enrollment I1, the application-track columns, the
  * signing requests and the payment rows, record every remaining finding the Problems list carries, return a summary. Complementary
@@ -363,5 +400,5 @@ type FailedHeal = "track-heal-failed" | "signing-heal-failed" | "payment-heal-fa
 function failedHealLines(cls: FailedHeal, findings: { processId: number; status: string }[]): LifecycleViolation[] {
     const { tier, title } = DRIFT_CLASSES[cls];
     const rows = new Map(findings.map((f) => [f.processId, f.status]));
-    return [...rows].map(([processId, status]) => ({ model: "OrgMembershipProcess", key: `process ${processId}`, status, invariant: cls, tier, title }));
+    return [...rows].map(([processId, status]) => ({ model: "OrgMembershipProcess", key: `process ${processId}`, status, invariant: cls, tier, title, processIds: [processId], programId: null }));
 }

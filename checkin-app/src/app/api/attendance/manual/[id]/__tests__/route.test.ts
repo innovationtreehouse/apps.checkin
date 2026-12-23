@@ -21,11 +21,13 @@ import prisma from "@/lib/prisma";
 import { OPEN_VISIT_REFUSAL } from "@/lib/visitTimes";
 import { deliverOutbox, enqueueToList } from "@/lib/emailOutbox";
 import { visitSubject } from "@/lib/visit/scope";
+import { twoDeepProbe } from "@/lib/supervisionHistory";
 import { correctCloseTime } from "@/lib/attendance/close";
 import { lockFacility } from "@/lib/facilityLock";
 import { logBackendError } from "@/lib/logger";
 import { PATCH, DELETE } from "@/app/api/attendance/manual/[id]/route";
 
+jest.mock('@/lib/supervisionHistory', () => ({ correctionSpan: () => null, twoDeepProbe: jest.fn(async () => ({ after: async () => ({}) })) }));
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/verify-kiosk", () => ({
@@ -78,7 +80,7 @@ const HOUSEHOLD_ID = 2;
 const baseVisit = {
     id: 42, personId: OWN_ID, deletedAt: null, deletedById: null, associatedEventId: null,
     arrivedAt: new Date("2026-07-20T14:00:00Z"), departedAt: new Date("2026-07-20T16:00:00Z"),
-    arrivedVia: "WEB", departedVia: "WEB", forceCloseWarnedAt: null, forceCloseToken: null,
+    arrivedVia: "WEB", departedVia: "WEB",
 };
 
 function req(method: string, body?: unknown): NextRequest {
@@ -187,6 +189,25 @@ describe("PATCH /api/attendance/manual/[id]", () => {
         visitFindUnique.mockResolvedValue(baseVisit);
         const res = await PATCH(req("PATCH", { departedAt: "2026-07-20T13:00:00Z" }), ctx as never);
         expect(res.status).toBe(400);
+    });
+
+    it("rejects an arrival that makes the visit longer than a day, and changes nothing", async () => {
+        visitFindUnique.mockResolvedValue(baseVisit);
+        const res = await PATCH(req("PATCH", { arrivedAt: "2026-07-19T15:00:00Z" }), ctx as never);
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe("A visit cannot be longer than 24 hours.");
+        expect(tx.visit.update).not.toHaveBeenCalled();
+        expect(auditCreate).not.toHaveBeenCalled();
+    });
+
+    it("asks for a reload when the visit was reopened after the pre-check, and changes nothing", async () => {
+        visitFindUnique.mockResolvedValue(baseVisit);
+        tx.visit.findFirst.mockResolvedValue({ ...baseVisit, departedAt: null, departedVia: null });
+        const res = await PATCH(req("PATCH", { arrivedAt: "2026-07-20T14:05:00Z" }), ctx as never);
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toBe("This visit changed while you were editing it. Reload and try again.");
+        expect(tx.visit.update).not.toHaveBeenCalled();
+        expect(auditCreate).not.toHaveBeenCalled();
     });
 
     it("applies a small edit unflagged: WEB sources, audit row, no board email", async () => {
@@ -416,6 +437,36 @@ describe("DELETE /api/attendance/manual/[id]", () => {
     });
 });
 
+describe("a correction that leaves a youth short of two-deep", () => {
+    const shortAt = "2026-07-20T14:00:00.000Z";
+    beforeEach(() => {
+        jest.mocked(twoDeepProbe).mockResolvedValueOnce({ after: async () => ({ twoDeepShortAt: shortAt }) });
+        visitFindUnique.mockResolvedValue(baseVisit);
+    });
+
+    it("only records the shortfall on a small edit's audit row: no email, nothing in the response", async () => {
+        const res = await PATCH(req("PATCH", { arrivedAt: "2026-07-20T14:05:00Z" }), ctx as never);
+
+        expect(res.status).toBe(200);
+        expect(auditCreate.mock.calls[0][0].data.newData.twoDeepShortAt).toBe(shortAt);
+        expect(enqueueToList).not.toHaveBeenCalled();
+        expect(deliverOutbox).not.toHaveBeenCalled();
+        expect(JSON.stringify(await res.json())).not.toContain("twoDeep");
+    });
+
+    it("only records the shortfall on a removal's audit row: the board gets the usual removal email and no other", async () => {
+        const res = await DELETE(req("DELETE"), ctx as never);
+
+        expect(res.status).toBe(200);
+        expect(auditCreate.mock.calls[0][0].data.newData.twoDeepShortAt).toBe(shortAt);
+        expect(enqueueToList).toHaveBeenCalledTimes(1);
+        const [, , template, values] = jest.mocked(enqueueToList).mock.calls[0];
+        expect(template).toBe("attendance.selfCorrectionFlag");
+        expect(Object.keys(values).sort()).toEqual(["actorName", "change", "detail", "scope", "score", "verb", "visitId", "whose"]);
+        expect(await res.json()).toEqual({});
+    });
+});
+
 // A household lead corrects a member's visit on the same terms as their
 // own — the lead is the responsible adult, and a minor cannot self-serve at all.
 describe("household-lead correction of a member's visit", () => {
@@ -489,7 +540,7 @@ describe("household-lead correction of a member's visit", () => {
 
         expect(visit.arrivedAt).toBe("2026-07-20T14:05:00.000Z");
         expect(visit.departedAt).toBe(baseVisit.departedAt.toISOString());
-        for (const internal of ["deletedAt", "deletedById", "forceCloseWarnedAt", "forceCloseToken"]) {
+        for (const internal of ["deletedAt", "deletedById"]) {
             expect(visit).not.toHaveProperty(internal);
         }
     });

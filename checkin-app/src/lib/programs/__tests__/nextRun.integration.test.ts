@@ -8,14 +8,14 @@
  */
 import { POST } from '@/app/api/programs/[id]/next-run/route';
 import { startNextRun, type NextRunForm } from '@/lib/programs/nextRun';
-import { COPY_FREE_WITH_PRICE, COPY_PRICE_REQUIRED, lapsedCheckMessage } from '@/lib/programs/copy';
+import { PROGRAM_FREE_WITH_PRICE, PROGRAM_PRICE_REQUIRED, lapsedCheckMessage } from '@/lib/programs/copy';
 import { PROGRAM_NAME_TAKEN, programNameFields } from '@/lib/programs/nameKey';
 import { programYearsTouched } from '@/lib/programYear';
 import { SELF_GRANT_REFUSAL_MESSAGE, SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { emailAfterAssignment } from '@/lib/membership/positionCheck';
 import { openPersonAgreementOnEngage } from '@/lib/membership/personAgreementTriggers';
-import { sendNotification } from '@/lib/notifications';
+import { deliverOutbox } from '@/lib/emailOutbox';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import prisma from '@/lib/prisma';
 import type { NextRequest } from 'next/server';
@@ -23,7 +23,7 @@ import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ ...jest.requireActual('@/lib/notifications'), sendNotification: jest.fn().mockResolvedValue(true) }));
+jest.mock('@/lib/emailOutbox', () => ({ ...jest.requireActual('@/lib/emailOutbox'), deliverOutbox: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/membership/personAgreementTriggers', () => ({
     ...jest.requireActual('@/lib/membership/personAgreementTriggers'),
     openPersonAgreementOnEngage: jest.fn().mockResolvedValue(null),
@@ -43,6 +43,7 @@ const ACROSS_BOUNDARY = { startAt: '2099-08-01', endAt: '2099-10-31' };
 let restoreBoardSettings: () => Promise<void>;
 let seq = 0;
 let board: { id: number; householdId: number };
+let runLeader: { id: number };
 
 async function person(fields: { householdId?: number; checked?: boolean } = {}) {
     seq += 1;
@@ -52,6 +53,7 @@ async function person(fields: { householdId?: number; checked?: boolean } = {}) 
             email: `p${seq}-${TAG}@example.com`,
             name: `Person ${seq}`,
             householdId,
+            isHouseholdLead: fields.householdId === undefined,
             dateOfBirth: new Date('1985-04-01'),
             lastBackgroundCheck: fields.checked === false ? null : new Date(),
         },
@@ -65,7 +67,7 @@ type Staff = { leadMentorId?: number; administrators?: number[]; volunteers?: { 
 async function previousRun(staff: Staff = {}, settings: { orgMemberOnly?: boolean } = {}) {
     seq += 1;
     const run = await prisma.program.create({
-        data: { ...programNameFields(`${TAG} run ${seq}`), appliesToYear: YEAR, ...PREVIOUS, phase: 'FINISHED', leadMentorId: staff.leadMentorId ?? null, ...settings },
+        data: { ...programNameFields(`${TAG} run ${seq}`), appliesToYear: YEAR, ...PREVIOUS, phase: 'FINISHED', leadMentorId: staff.leadMentorId ?? runLeader.id, ...settings },
     });
     for (const personId of staff.administrators ?? []) await prisma.programAdministrator.create({ data: { programId: run.id, personId } });
     for (const v of staff.volunteers ?? []) await prisma.programVolunteer.create({ data: { programId: run.id, ...v } });
@@ -77,6 +79,7 @@ const start = (previousId: number, form: NextRunForm, actor = { id: board.id, is
 const nextRuns = (previousId: number) => prisma.program.findMany({ where: { previousRunId: previousId } });
 
 async function wipe() {
+    await prisma.emailOutbox.deleteMany({ where: { OR: [{ recipient: { contains: TAG } }, { about: { contains: TAG } }] } });
     const people = await prisma.person.findMany({ where: { email: { contains: TAG } }, select: { id: true, householdId: true } });
     const ids = people.map((p) => p.id);
     const programs = (await prisma.program.findMany({ where: { name: { contains: TAG } }, select: { id: true } })).map((p) => p.id);
@@ -102,6 +105,7 @@ beforeAll(async () => {
     await wipe();
     board = await person();
     await prisma.person.update({ where: { id: board.id }, data: { isBoardMember: true } });
+    runLeader = await person();
 });
 
 afterAll(async () => {
@@ -115,7 +119,7 @@ beforeEach(() => jest.clearAllMocks());
 describe('starting the next run is refused', () => {
     it('when the run already has a next run', async () => {
         const previous = await previousRun();
-        await prisma.program.create({ data: { ...programNameFields(`${TAG} existing next ${seq}`), appliesToYear: YEAR, startAt: new Date('2099-04-01'), endAt: new Date('2099-06-30'), previousRunId: previous.id } });
+        await prisma.program.create({ data: { ...programNameFields(`${TAG} existing next ${seq}`), appliesToYear: YEAR, startAt: new Date('2099-04-01'), endAt: new Date('2099-06-30'), previousRunId: previous.id, leadMentorId: runLeader.id } });
 
         await expect(start(previous.id, free)).rejects.toMatchObject({ status: 409, message: 'This run already has a next run.' });
         expect(await nextRuns(previous.id)).toHaveLength(1);
@@ -136,11 +140,11 @@ describe('starting the next run is refused', () => {
     });
 
     it.each<[string, NextRunForm, string]>([
-        ['Free with a price', { free: true, orgMemberPrice: 10 }, COPY_FREE_WITH_PRICE],
-        ['neither Free nor priced', {}, COPY_PRICE_REQUIRED],
-        ['Free as text rather than true', { free: 'true' }, COPY_PRICE_REQUIRED],
-        ['only the member price on a run open to non-members', { orgMemberPrice: 10 }, COPY_PRICE_REQUIRED],
-        ['only the non-member price', { nonOrgMemberPrice: 20 }, COPY_PRICE_REQUIRED],
+        ['Free with a price', { free: true, orgMemberPrice: 10 }, PROGRAM_FREE_WITH_PRICE],
+        ['neither Free nor priced', {}, PROGRAM_PRICE_REQUIRED],
+        ['Free as text rather than true', { free: 'true' }, PROGRAM_PRICE_REQUIRED],
+        ['only the member price on a run open to non-members', { orgMemberPrice: 10 }, PROGRAM_PRICE_REQUIRED],
+        ['only the non-member price', { nonOrgMemberPrice: 20 }, PROGRAM_PRICE_REQUIRED],
     ])('for a price that is %s', async (_, price, message) => {
         const previous = await previousRun();
         await expect(start(previous.id, { ...NEXT_DATES, name: `${TAG} priced ${seq}`, ...price })).rejects.toMatchObject({ status: 400, message });
@@ -297,18 +301,62 @@ describe('a start', () => {
             .toEqual([{ personId: core.id, isCore: true }, { personId: plain.id, isCore: false }]);
         expect(await prisma.auditLog.count({ where: { action: 'CREATE', tableName: 'Program', affectedEntityId: run.id, actorId: board.id } })).toBe(1);
 
-        expect(sendNotification).toHaveBeenCalledTimes(1);
-        expect(sendNotification).toHaveBeenCalledWith(leader.id, 'PROGRAM_ASSIGNMENT', { programName: name, programId: run.id });
+        const emails = await prisma.emailOutbox.findMany({ where: { about: { contains: name } }, select: { templateKey: true, idempotencyKey: true, status: true }, orderBy: { id: 'asc' } });
+        expect(emails).toEqual([
+            { templateKey: 'program.assignment', idempotencyKey: `program-created:${run.id}`, status: 'PENDING' },
+            { templateKey: 'program.coreVolunteerAdded', idempotencyKey: `core-volunteer-added:${run.id}:${core.id}:copied`, status: 'PENDING' },
+        ]);
+        expect(deliverOutbox).toHaveBeenCalledWith(expect.arrayContaining([expect.any(Number), expect.any(Number)]));
         expect(jest.mocked(openPersonAgreementOnEngage).mock.calls.map(([id]) => id).sort((a, b) => a - b))
             .toEqual([leader.id, administrator.id, core.id, plain.id].sort((a, b) => a - b));
         expect(emailAfterAssignment).not.toHaveBeenCalled();
     });
 
-    it('needs only the member price for a members-only run', async () => {
+    it('leaves out a volunteer and an administrator of an archived household, and counts them in the notice', async () => {
+        const [keptAdministrator, keptVolunteer, archivedAdministrator, archivedVolunteer] = [await person(), await person(), await person(), await person()];
+        const previous = await previousRun({
+            administrators: [keptAdministrator.id, archivedAdministrator.id],
+            volunteers: [keptVolunteer, archivedVolunteer].map((p) => ({ personId: p.id, isCore: false })),
+        });
+        await prisma.household.updateMany({
+            where: { id: { in: [archivedAdministrator.householdId, archivedVolunteer.householdId] } },
+            data: { archivedAt: new Date() },
+        });
+
+        const { programId, notice } = await start(previous.id, { ...free, name: `${TAG} archived ${seq}` });
+
+        expect(await prisma.programAdministrator.findMany({ where: { programId }, select: { personId: true } })).toEqual([{ personId: keptAdministrator.id }]);
+        expect(await prisma.programVolunteer.findMany({ where: { programId }, select: { personId: true } })).toEqual([{ personId: keptVolunteer.id }]);
+        expect(notice).toBe('1 volunteer was not copied because their household is archived. 1 administrator was not copied because their household is archived.');
+    });
+
+    it('copies a core volunteer who is not a known adult as an ordinary volunteer, and counts them in the notice', async () => {
+        const adult = await person();
+        const unknownAge = await person();
+        await prisma.person.update({ where: { id: unknownAge.id }, data: { dateOfBirth: null } });
+        const previous = await previousRun({ volunteers: [adult, unknownAge].map((p) => ({ personId: p.id, isCore: true })) });
+
+        const { programId, notice } = await start(previous.id, { ...free, name: `${TAG} unknown age ${seq}` });
+
+        expect(await prisma.programVolunteer.findMany({ where: { programId }, select: { personId: true, isCore: true }, orderBy: { personId: 'asc' } }))
+            .toEqual([{ personId: adult.id, isCore: true }, { personId: unknownAge.id, isCore: false }]);
+        expect(notice).toBe('1 core volunteer was copied as a plain volunteer: a core volunteer must be an adult.');
+    });
+
+    it('needs only the member price for a members-only run, and saves it as the full price too', async () => {
         const previous = await previousRun({}, { orgMemberOnly: true });
         const { programId, notice } = await start(previous.id, { ...NEXT_DATES, name: `${TAG} members ${seq}`, orgMemberPrice: 10 });
         expect(await prisma.program.findUniqueOrThrow({ where: { id: programId }, select: { orgMemberPriceCents: true, nonOrgMemberPriceCents: true } }))
-            .toEqual({ orgMemberPriceCents: 1000, nonOrgMemberPriceCents: null });
-        expect(notice).toBeNull();
+            .toEqual({ orgMemberPriceCents: 1000, nonOrgMemberPriceCents: 1000 });
+        expect(notice).toBe('Run Sync to Shopify once the run is ready to go on sale.');
+    });
+
+    it.each([
+        ['keeps a full price that was sent', { orgMemberPrice: 10, nonOrgMemberPrice: 20 }, { orgMemberPriceCents: 1000, nonOrgMemberPriceCents: 2000 }],
+        ['stays free when marked free', { free: true }, { orgMemberPriceCents: null, nonOrgMemberPriceCents: null }],
+    ])('on a members-only run %s', async (_label, price, saved) => {
+        const previous = await previousRun({}, { orgMemberOnly: true });
+        const { programId } = await start(previous.id, { ...NEXT_DATES, name: `${TAG} members ${seq}`, ...price });
+        expect(await prisma.program.findUniqueOrThrow({ where: { id: programId }, select: { orgMemberPriceCents: true, nonOrgMemberPriceCents: true } })).toEqual(saved);
     });
 });

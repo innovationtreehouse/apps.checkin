@@ -13,8 +13,8 @@
  * We seed enrollments with controlled pendingSince so each boundary is hit:
  *   day 1/3/6  -> warned, row survives
  *   day 7+     -> flagged overdue, row survives (never deleted)
- * isPaymentPlanRequested:true rows are filtered out of the query entirely and
- * therefore survive forever regardless of age.
+ * Rows with an open fee-help request, and held refused ones, are filtered out of the
+ * query entirely and therefore survive forever regardless of age.
  */
 
 import { GET } from '@/app/api/cron/pending-participants/route';
@@ -22,6 +22,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Half-day offset puts each row safely inside its target day so floor() is stable.
@@ -35,13 +36,20 @@ const mkReq = (auth?: string) => new Request('http://localhost:4000/api/cron/pen
 const BOARD_LIST = 'board-pending-cron-email-test@example.com';
 
 let restoreBoardSettings: () => Promise<void> = async () => {};
+let leaderId: number;
 beforeAll(async () => {
+    leaderId = await createFixtureLeader(fixtureClient, 'Pending Cron Leader');
     restoreBoardSettings = await snapshotBoardSettings();
     await prisma.boardSettings.upsert({ where: { id: 1 }, update: { boardEmailAddress: BOARD_LIST }, create: { id: 1, boardEmailAddress: BOARD_LIST } });
+});
+// The digest lists a day-3 row once, by the first run after it; each test is that first run.
+beforeEach(async () => {
+    await prisma.cronRunLog.deleteMany({ where: { job: 'pending-participants' } });
 });
 afterAll(async () => {
     await prisma.emailOutbox.deleteMany({ where: { OR: [{ recipient: BOARD_LIST }, { recipient: { contains: 'pending-cron' } }] } });
     await restoreBoardSettings();
+    await deleteFixtureLeader(fixtureClient, leaderId);
 });
 
 /** The Board digests written to the email outbox since `since`; the digest is sent through it, not the email mock. */
@@ -79,7 +87,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             // extension (src/lib/prismaEmailNormalize.ts), so every seed/assertion in
             // this file uses lowercase email strings throughout.
             const p = await fixtureClient.person.create({
-                data: { email: `${key.toLowerCase()}-pending-cron-test@example.com`, name: `${key} Pending Cron`, household: { create: { name: "Test HH" } } }
+                data: { email: `${key.toLowerCase()}-pending-cron-test@example.com`, name: `${key} Pending Cron`, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
             });
             ids[key] = p.id;
             return p.id;
@@ -97,7 +105,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             await prisma.program.deleteMany({ where: { name: { contains: 'Pending Cron Test' } } });
 
             const program = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Pending Cron Test Program'), phase: 'UPCOMING', enrollmentStatus: 'OPEN' }
+                data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Pending Cron Test Program'), phase: 'UPCOMING', enrollmentStatus: 'OPEN' }
             });
             programId = program.id;
 
@@ -106,9 +114,10 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             await mkParticipant('day3');
             await mkParticipant('day6');
             await mkParticipant('day7');
-            await mkParticipant('plan'); // PENDING_HELD (req=true, seat held) -> never swept
-            await mkParticipant('holdFailed'); // PENDING_HOLD_FAILED (req=true, held=null) -> also never swept
-            await mkParticipant('denied'); // denied applicant -> the board's to settle, never this sweep's
+            await mkParticipant('plan'); // PENDING_HELD (open request, seat held) -> never swept
+            await mkParticipant('holdFailed'); // PENDING_HOLD_FAILED (open request, no seat held) -> also never swept
+            await mkParticipant('denied'); // PENDING_HELD_DENIED -> the board's to settle, never this sweep's
+            await mkParticipant('deniedUnheld'); // PENDING_DENIED: refused with no seat held -> warned like any unpaid place
 
             await fixtureClient.programParticipant.createMany({
                 data: [
@@ -117,14 +126,15 @@ describe('Cron Pending-Participants API Integration Tests', () => {
                     { programId, personId: ids.day6, status: 'PENDING', pendingSince: daysAgo(now, 6) },
                     { programId, personId: ids.day7, status: 'PENDING', pendingSince: daysAgo(now, 7) },
                     // A genuine held request stamps inventoryHeldAt (that's what the apply-time -1 does).
-                    { programId, personId: ids.plan, status: 'PENDING', pendingSince: daysAgo(now, 8), isPaymentPlanRequested: true, inventoryHeldAt: daysAgo(now, 8) },
-                    // PENDING_HOLD_FAILED: the apply-time -1 failed, so req=true but no seat is held.
-                    // isPaymentPlanRequested=true still excludes it from the sweep — it is the board's
+                    { programId, personId: ids.plan, status: 'PENDING', pendingSince: daysAgo(now, 8), isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: daysAgo(now, 8) },
+                    // PENDING_HOLD_FAILED: the apply-time -1 failed, so the request is open but no seat is held.
+                    // The open request still excludes it from the sweep — it is the board's
                     // problem (Shopify reconciliation queue), NEVER the applicant's, so it must survive.
-                    { programId, personId: ids.holdFailed, status: 'PENDING', pendingSince: daysAgo(now, 9), isPaymentPlanRequested: true, inventoryHeldAt: null },
+                    { programId, personId: ids.holdFailed, status: 'PENDING', pendingSince: daysAgo(now, 9), isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: null },
+                    { programId, personId: ids.deniedUnheld, status: 'PENDING', pendingSince: daysAgo(now, 6), feeHelpRequest: 'DENIED' },
                     // Denied 10 days after enrolling: pendingSince is way past the 7-day
-                    // overdue tier, but a denied applicant is never swept.
-                    { programId, personId: ids.denied, status: 'PENDING', pendingSince: daysAgo(now, 10), isPaymentPlanRequested: false, paymentPlanDeniedAt: daysAgo(now, 0), inventoryHeldAt: daysAgo(now, 10) },
+                    // overdue tier, but a held, denied place is never swept.
+                    { programId, personId: ids.denied, status: 'PENDING', pendingSince: daysAgo(now, 10), isPaymentPlanRequested: false, feeHelpRequest: 'DENIED', paymentPlanDeniedAt: daysAgo(now, 0), inventoryHeldAt: daysAgo(now, 10) },
                 ]
             });
         });
@@ -143,17 +153,17 @@ describe('Cron Pending-Participants API Integration Tests', () => {
 
             const data = await res.json();
             expect(data.success).toBe(true);
-            // day1, day3, day6, day7 are PENDING + no payment plan -> processed.
-            expect(data.processed).toBe(4);
-            // day1, day3, day6 warned; day7 overdue.
-            expect(data.warned).toBe(3);
+            // day1, day3, day6, day7 and the unheld refusal owe payment -> processed.
+            expect(data.processed).toBe(5);
+            // day1, day3, day6 and the unheld refusal (day 6) warned; day7 overdue.
+            expect(data.warned).toBe(4);
             expect(data.overdue).toBe(1);
             expect(data).not.toHaveProperty('kicked');
 
             // DB reality: nothing is deleted — every row, including day7, survives.
             const survivors = await prisma.programParticipant.findMany({ where: { programId } });
             const survivorPids = survivors.map(s => s.personId).sort((a, b) => a - b);
-            expect(survivorPids).toEqual([ids.day1, ids.day3, ids.day6, ids.day7, ids.plan, ids.holdFailed, ids.denied].sort((a, b) => a - b));
+            expect(survivorPids).toEqual([ids.day1, ids.day3, ids.day6, ids.day7, ids.plan, ids.holdFailed, ids.denied, ids.deniedUnheld].sort((a, b) => a - b));
 
             const day7 = await prisma.programParticipant.findUnique({
                 where: { programId_personId: { programId, personId: ids.day7 } }
@@ -177,12 +187,12 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             await prisma.program.deleteMany({ where: { name: 'Pending Cron NoDigest Test Program' } });
 
             const program = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Pending Cron NoDigest Test Program'), phase: 'UPCOMING', enrollmentStatus: 'OPEN' }
+                data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Pending Cron NoDigest Test Program'), phase: 'UPCOMING', enrollmentStatus: 'OPEN' }
             });
             programId = program.id;
 
             const person = await fixtureClient.person.create({
-                data: { email: 'nodigest-pending-cron-nodigest-test@example.com', name: 'NoDigest Person', household: { create: { name: 'NoDigest HH' } } }
+                data: { email: 'nodigest-pending-cron-nodigest-test@example.com', name: 'NoDigest Person', isHouseholdLead: true, household: { create: { name: 'NoDigest HH' } } }
             });
             personId = person.id;
 
@@ -231,7 +241,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             await prisma.program.deleteMany({ where: { name: 'Pending Cron Email Test Program' } });
 
             const program = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Pending Cron Email Test Program'), phase: 'UPCOMING', enrollmentStatus: 'OPEN' }
+                data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Pending Cron Email Test Program'), phase: 'UPCOMING', enrollmentStatus: 'OPEN' }
             });
             emailProgramId = program.id;
 
@@ -267,7 +277,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             const householdC = await prisma.household.create({ data: { name: 'Email Test HH C' } });
             householdOverdueId = householdC.id;
             const overdue = await fixtureClient.person.create({
-                data: { email: 'overdue-pending-cron-email-test@example.com', name: 'Overdue Person', householdId: householdOverdueId }
+                data: { email: 'overdue-pending-cron-email-test@example.com', name: 'Overdue Person', isHouseholdLead: true, householdId: householdOverdueId }
             });
             eids.overdue = overdue.id;
 
@@ -275,7 +285,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             const boardHousehold = await prisma.household.create({ data: { name: 'Email Test HH Board' } });
             householdBoardId = boardHousehold.id;
             const board = await fixtureClient.person.create({
-                data: { email: 'board-member-pending-cron-email-test@example.com', name: 'Board Member', householdId: householdBoardId, isBoardMember: true }
+                data: { email: 'board-member-pending-cron-email-test@example.com', name: 'Board Member', isHouseholdLead: true, householdId: householdBoardId, isBoardMember: true }
             });
             eids.board = board.id;
 
@@ -347,6 +357,55 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             expect(digest[0].html).toContain('action needed: remove the enrollment or contact the household');
         });
     });
+
+    describe('a run that comes late', () => {
+        let programId: number;
+        let householdId: number;
+        let personId: number;
+        const TO = 'late-pending-cron-late-test@example.com';
+
+        beforeAll(async () => {
+            const program = await prisma.program.create({
+                data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Pending Cron Late Test Program'), phase: 'UPCOMING', enrollmentStatus: 'OPEN' }
+            });
+            programId = program.id;
+            const household = await prisma.household.create({ data: { name: 'Late Test HH' } });
+            householdId = household.id;
+            personId = (await fixtureClient.person.create({ data: { email: TO, name: 'Late Lead', householdId, isHouseholdLead: true } })).id;
+            await fixtureClient.programParticipant.create({ data: { programId, personId, status: 'PENDING', pendingSince: daysAgo(Date.now(), 4) } });
+        });
+
+        beforeEach(async () => {
+            await prisma.emailOutbox.deleteMany({ where: { recipient: TO } });
+        });
+
+        afterAll(async () => {
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
+            await prisma.person.deleteMany({ where: { id: personId } });
+            await prisma.program.deleteMany({ where: { id: programId } });
+            await prisma.household.deleteMany({ where: { id: householdId } });
+        });
+
+        const warnings = async () => (await prisma.emailOutbox.findMany({ where: { recipient: TO } })).map((r) => r.templateKey);
+
+        it('sends the missed day-3 warning on day 4, once, with 3 days left', async () => {
+            process.env.CRON_SECRET = 'test-secret';
+            await GET(mkReq('Bearer test-secret'));
+            await GET(mkReq('Bearer test-secret'));
+            expect(await warnings()).toEqual(['participant.pendingWarning.day3']);
+            const { subject } = await prisma.emailOutbox.findFirstOrThrow({ where: { recipient: TO } });
+            expect(subject).toBe('Please pay for Pending Cron Late Test Program within 3 days');
+        });
+
+        it('sends nothing when the warning is in the outbox under a random key', async () => {
+            process.env.CRON_SECRET = 'test-secret';
+            await GET(mkReq('Bearer test-secret'));
+            await prisma.emailOutbox.updateMany({ where: { recipient: TO }, data: { idempotencyKey: `outbox-late-test-${personId}` } });
+            await GET(mkReq('Bearer test-secret'));
+            expect(await warnings()).toEqual(['participant.pendingWarning.day3']);
+        });
+    });
+
     describe('an ended program', () => {
         let programId: number;
         let householdId: number;
@@ -354,7 +413,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
         beforeAll(async () => {
             await prisma.program.deleteMany({ where: { name: 'Pending Cron Ended Test Program' } });
             const program = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-06-30'), ...fixtureProgramName('Pending Cron Ended Test Program'), phase: 'FINISHED', enrollmentStatus: 'CLOSED' }
+                data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-06-30'), ...fixtureProgramName('Pending Cron Ended Test Program'), phase: 'FINISHED', enrollmentStatus: 'CLOSED' }
             });
             programId = program.id;
             const household = await prisma.household.create({ data: { name: 'Ended Test HH' } });

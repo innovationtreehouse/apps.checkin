@@ -9,7 +9,7 @@
  */
 import { PUT } from '@/app/api/membership-ops/people/[id]/route';
 import { PATCH } from '@/app/api/household/member/route';
-import { EMAIL_IN_USE_REFUSAL } from '@/lib/household/emailInUse';
+import { EMAIL_CHANGE_IN_USE_REFUSAL, EMAIL_IN_USE_REFUSAL } from '@/lib/household/emailInUse';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
@@ -56,11 +56,11 @@ describe('person email edits', () => {
     beforeAll(async () => {
         await wipe();
         const board = await fixtureClient.person.create({
-            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board ${TAG}` } } },
+            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Board ${TAG}` } } },
         });
         boardId = board.id;
         await fixtureClient.person.create({
-            data: { email: HELD, name: 'Holder', household: { create: { name: `Holder ${TAG}` } } },
+            data: { email: HELD, name: 'Holder', isHouseholdLead: true, household: { create: { name: `Holder ${TAG}` } } },
         });
         const household = await prisma.household.create({ data: { name: `Family ${TAG}` } });
         householdId = household.id;
@@ -115,7 +115,7 @@ describe('person email edits', () => {
             const res = await put(targetId, { email: HELD.toUpperCase(), emailChangeReason: REASON });
 
             expect(res.status).toBe(400);
-            expect((await res.json()).error).toBe(EMAIL_IN_USE_REFUSAL);
+            expect((await res.json()).error).toBe(EMAIL_CHANGE_IN_USE_REFUSAL);
             expect(await storedEmail(targetId)).toBe(`target-${TAG}@example.com`);
             expect(await prisma.account.count({ where: { userId: targetId } })).toBe(1);
         });

@@ -3,13 +3,17 @@
  */
 /**
  * Integration tests for the household emergency-contact API, focused on the
- * "can't remove the last valid contact" prohibition and the lead gate.
+ * "can't remove the last valid contact" prohibition and the lead gate, and for
+ * the Board's edit of a household's contact.
  */
 import { POST, GET } from "@/app/api/household/emergency-contacts/route";
 import { DELETE, PATCH } from "@/app/api/household/emergency-contacts/[contactId]/route";
+import { PATCH as householdPATCH } from "@/app/api/membership-ops/households/[id]/route";
+import { findHouseholdsMissingValidContact } from "@/lib/emergencyContacts/service";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth/next";
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
@@ -44,6 +48,8 @@ async function wipe() {
     if (!ids.length) return;
     await prisma.emergencyContact.deleteMany({ where: { householdId: { in: ids } } });
     await prisma.auditLog.deleteMany({ where: { tableName: "EmergencyContact", secondaryAffectedEntity: { in: ids } } });
+    await prisma.auditLog.deleteMany({ where: { tableName: "Household", affectedEntityId: { in: ids } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });
 }
@@ -54,10 +60,9 @@ describe("Emergency Contacts API — removal prohibition", () => {
     beforeAll(async () => {
         await wipe();
         const lead = await fixtureClient.person.create({
-            data: { email: `lead-${TAG}@example.com`, name: "Lead Person", household: { create: { name: `HH ${TAG}` } } },
+            data: { email: `lead-${TAG}@example.com`, name: "Lead Person", isHouseholdLead: true, household: { create: { name: `HH ${TAG}` } } },
         });
         leadId = lead.id;
-        await prisma.person.update({ where: { id: leadId }, data: { isHouseholdLead: true } });
     });
 
     afterAll(async () => {
@@ -70,6 +75,15 @@ describe("Emergency Contacts API — removal prohibition", () => {
         const res = await POST(postReq({ name: "Bad Email", phone: "555-555-9000", email: "not-an-email" }));
         expect(res.status).toBe(400);
         expect((await res.json()).error).toBe("Invalid email format");
+    });
+
+    it("refuses a member of the household as its contact, says why, and saves none", async () => {
+        const { hhId, leadId: ownLead } = await makeHouseholdWithLead("own-member");
+        asUser(ownLead);
+        const res = await POST(postReq({ name: "Lead own-member", phone: "555-555-3000" }));
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toContain("is part of this household and can't be its emergency contact");
+        expect(await prisma.emergencyContact.count({ where: { householdId: hhId } })).toBe(0);
     });
 
     it("blocks removing the only valid contact", async () => {
@@ -97,8 +111,7 @@ describe("Emergency Contacts API — removal prohibition", () => {
         asUser(leadId);
         // Fresh household to isolate state.
         const hh = await prisma.household.create({ data: { name: `HH2 ${TAG}` } });
-        const p = await fixtureClient.person.create({ data: { email: `lead2-${TAG}@example.com`, name: "Lead Two", householdId: hh.id } });
-        await prisma.person.update({ where: { id: p.id }, data: { isHouseholdLead: true } });
+        const p = await fixtureClient.person.create({ data: { email: `lead2-${TAG}@example.com`, name: "Lead Two", isHouseholdLead: true, householdId: hh.id } });
         // A contact that is flagged invalid (simulate a direction-B conflict).
         const member = await fixtureClient.person.create({ data: { name: "Clashy", householdId: hh.id } });
         const invalid = await prisma.emergencyContact.create({
@@ -112,9 +125,8 @@ describe("Emergency Contacts API — removal prohibition", () => {
     async function makeHouseholdWithLead(label: string) {
         const hh = await prisma.household.create({ data: { name: `HH ${label} ${TAG}` } });
         const lead = await fixtureClient.person.create({
-            data: { email: `lead-${label}-${TAG}@example.com`, name: `Lead ${label}`, householdId: hh.id },
+            data: { email: `lead-${label}-${TAG}@example.com`, name: `Lead ${label}`, isHouseholdLead: true, householdId: hh.id },
         });
-        await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
         return { hhId: hh.id, leadId: lead.id };
     }
 
@@ -154,5 +166,44 @@ describe("Emergency Contacts API — removal prohibition", () => {
         const delLog = await expectAuditRow(prisma, { action: "DELETE", tableName: "EmergencyContact", affectedEntityId: c2.contact.id });
         expect(delLog.actorId).toBe(A.leadId);
         expect(delLog.secondaryAffectedEntity).toBe(A.hhId);
+    });
+});
+
+describe("PATCH /api/membership-ops/households/[id] — the Board enters a household's contact", () => {
+    beforeAll(wipe);
+    afterAll(async () => {
+        await wipe();
+        await prisma.$disconnect();
+    });
+
+    it("saves the contact with one audit row, and the household leaves the missing-contact list", async () => {
+        const board = await fixtureClient.person.create({
+            data: { email: `board-${TAG}@example.com`, name: "Board Person", isBoardMember: true, isHouseholdLead: true, household: { create: { name: `HH board ${TAG}` } } },
+        });
+        const family = await fixtureClient.person.create({
+            data: { email: `family-${TAG}@example.com`, name: "Family Lead", isHouseholdLead: true, household: { create: { name: `HH family ${TAG}` } } },
+        });
+        const householdId = family.householdId;
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId, status: "ACTIVE" } });
+        expect(await findHouseholdsMissingValidContact(prisma)).toContain(householdId);
+
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: board.id, isBoardMember: true } });
+        const res = await householdPATCH(
+            patchReq({ emergencyContactName: "Aunt May", emergencyContactPhone: "555-555-2000" }),
+            { params: Promise.resolve({ id: String(householdId) }) },
+        );
+        expect(res.status).toBe(200);
+
+        const contacts = await prisma.emergencyContact.findMany({ where: { householdId } });
+        expect(contacts).toHaveLength(1);
+        expect(contacts[0]).toMatchObject({ name: "Aunt May", phone: "555-555-2000", conflictParticipantId: null });
+
+        const logs = await prisma.auditLog.findMany({ where: { tableName: "Household", affectedEntityId: householdId } });
+        expect(logs).toHaveLength(1);
+        expect(logs[0]).toMatchObject({ action: "EDIT", actorId: board.id });
+        expect(auditJson(logs[0].oldData)).toMatchObject({ emergencyContactName: null, emergencyContactPhone: null });
+        expect(auditJson(logs[0].newData)).toMatchObject({ emergencyContactName: "Aunt May", emergencyContactPhone: "555-555-2000" });
+
+        expect(await findHouseholdsMissingValidContact(prisma)).not.toContain(householdId);
     });
 });

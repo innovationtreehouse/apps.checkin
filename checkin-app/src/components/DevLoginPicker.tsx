@@ -98,6 +98,10 @@ export default function DevLoginPicker({ callbackUrl = "/" }: { callbackUrl?: st
         {personas.map((p) => (
           <Card
             key={p.id}
+            component="button"
+            type="button"
+            ta="left"
+            className="mantine-focus-auto"
             id={`dev-login-${p.email.split("@")[0].replace(/\./g, "-")}`}
             withBorder
             radius="md"
@@ -124,6 +128,10 @@ export default function DevLoginPicker({ callbackUrl = "/" }: { callbackUrl?: st
         {checkinEnv === "local" && (
           <Card
             id="dev-login-new-registrant"
+            component="button"
+            type="button"
+            ta="left"
+            className="mantine-focus-auto"
             withBorder
             radius="md"
             padding="sm"

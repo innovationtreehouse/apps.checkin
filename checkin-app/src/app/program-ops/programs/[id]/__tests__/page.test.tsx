@@ -989,11 +989,12 @@ describe("ProgramDetailsPage", () => {
   });
 
   it("shows past-confirmed and future events distinctly, and can schedule a new session", async () => {
+    const futureStart = Date.now() + 7 * 86400000;
     const eventsProgram = {
       ...programData,
       events: [
         { id: 301, name: "Old Confirmed", startAt: "2026-01-01T18:00:00.000Z", endAt: "2026-01-01T20:00:00.000Z", attendanceConfirmedAt: "2026-01-02T00:00:00.000Z" },
-        { id: 302, name: "Future Session", startAt: "2027-01-01T18:00:00.000Z", endAt: "2027-01-01T20:00:00.000Z", attendanceConfirmedAt: null },
+        { id: 302, name: "Future Session", startAt: new Date(futureStart).toISOString(), endAt: new Date(futureStart + 2 * 3600000).toISOString(), attendanceConfirmedAt: null },
       ],
     };
     setSession({ id: 1, isSysadmin: true });
@@ -1043,20 +1044,20 @@ describe("ProgramDetailsPage", () => {
 
     it("asks before saving a changed year on a program with paid places, naming how many", async () => {
       const fetchMock = setup();
-      const confirm = jest.spyOn(window, "confirm").mockReturnValue(false);
+      jest.mocked(modals.openConfirmModal).mockClear();
       renderPage();
       fireEvent.click(await screen.findByDisplayValue("2025-2026"));
       fireEvent.click(screen.getByText("2026-2027", { selector: '[role="option"] span' }));
       fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
 
-      expect(confirm).toHaveBeenCalledWith(expect.stringContaining("1 paid place was"));
+      expect(modals.openConfirmModal).toHaveBeenCalledTimes(1);
+      const asked = jest.mocked(modals.openConfirmModal).mock.calls[0][0];
+      expect(renderWithProviders(<>{asked.children}</>).container).toHaveTextContent("1 paid place was priced against 2025-2026.");
       expect(patched(fetchMock)).toHaveLength(0);
 
-      confirm.mockReturnValue(true);
-      fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
+      act(() => asked.onConfirm?.());
       await waitFor(() => expect(patched(fetchMock)).toHaveLength(1));
       expect(JSON.parse(String((patched(fetchMock)[0][1] as RequestInit).body)).appliesToYear).toBe(2026);
-      confirm.mockRestore();
     });
 
     it("drops a year the new dates no longer touch and blocks saving until one is chosen", async () => {
@@ -1089,15 +1090,100 @@ describe("ProgramDetailsPage", () => {
 
     it("saves an unchanged year without asking", async () => {
       const fetchMock = setup();
-      const confirm = jest.spyOn(window, "confirm");
+      jest.mocked(modals.openConfirmModal).mockClear();
       renderPage();
       await screen.findByDisplayValue("2025-2026");
 
       fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
       await waitFor(() => expect(patched(fetchMock)).toHaveLength(1));
-      expect(confirm).not.toHaveBeenCalled();
-      confirm.mockRestore();
+      expect(modals.openConfirmModal).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("program prices", () => {
+  const MEMBER = "Treehouse Member Price ($)";
+  const FULL = "Full Price ($)";
+  const MEMBERS_ONLY = "Treehouse Members-Only Program";
+  const priced = { ...programData, participants: [], orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 5000, shopifyVariantId: "v1" };
+  const membersOnly = { ...priced, orgMemberOnly: true, nonOrgMemberPriceCents: 4000 };
+  const board = { id: 1, isBoardMember: true };
+
+  async function open(program: object, user: { id: number; isBoardMember?: boolean }) {
+    setSession(user);
+    const fetchMock = routedFetch([
+      { url: "/api/programs/1", method: "PATCH", result: { ok: true, body: {} } },
+      { url: "/api/programs/1", method: "GET", result: { ok: true, body: program } },
+    ]);
+    renderPage();
+    await screen.findByRole("heading", { name: "Robotics Club", level: 1 });
+    return async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
+      const isPatch = ([, init]: unknown[]) => (init as RequestInit | undefined)?.method === "PATCH";
+      await waitFor(() => expect(fetchMock.mock.calls.some(isPatch)).toBe(true));
+      return JSON.parse(String((fetchMock.mock.calls.find(isPatch)![1] as RequestInit).body));
+    };
+  }
+
+  it("lets the Board change a price while nobody holds a place, sending only what changed", async () => {
+    const save = await open(priced, board);
+    fireEvent.change(screen.getByLabelText(/^Full Price/), { target: { value: "60" } });
+    const body = await save();
+    expect(body).toMatchObject({ nonOrgMemberPrice: "60" });
+    expect(body).not.toHaveProperty("orgMemberPrice");
+  });
+
+  it("keeps a typed $0 price after leaving the field, and saves it", async () => {
+    const save = await open(priced, board);
+    for (const label of [/^Treehouse Member Price/, /^Full Price/]) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value: "0" } });
+      fireEvent.blur(screen.getByLabelText(label));
+      expect(screen.getByLabelText(label)).toHaveValue("0");
+    }
+    expect(await save()).toMatchObject({ orgMemberPrice: "0", nonOrgMemberPrice: "0" });
+  });
+
+  it("locks the prices, saying why, once people hold places", async () => {
+    await open({ ...priced, participants: programData.participants }, board);
+    expect(screen.getByLabelText(MEMBER)).toBeDisabled();
+    expect(screen.getByLabelText(FULL)).toBeDisabled();
+    expect(screen.getByText(/price is locked because 2 people hold places/)).toBeInTheDocument();
+  });
+
+  it("locks the prices for a leader, who can't open a paid members-only program either", async () => {
+    await open(membersOnly, { id: 5 });
+    expect(screen.getByLabelText(MEMBER)).toBeDisabled();
+    expect(screen.getByText("Only the Board can change the price.")).toBeInTheDocument();
+    expect(screen.getByLabelText(MEMBERS_ONLY)).toBeDisabled();
+  });
+
+  it("shows and sends only the member price on a members-only program", async () => {
+    const save = await open(membersOnly, board);
+    expect(screen.queryByLabelText(/^Full Price/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(MEMBER), { target: { value: "45" } });
+    const body = await save();
+    expect(body).toMatchObject({ orgMemberPrice: "45" });
+    expect(body).not.toHaveProperty("nonOrgMemberPrice");
+  });
+
+  it("asks for a full price to open a members-only program, even with places held", async () => {
+    const save = await open({ ...membersOnly, participants: programData.participants }, board);
+    fireEvent.click(screen.getByLabelText(MEMBERS_ONLY));
+    const full = screen.getByLabelText(/^Full Price/);
+    expect(full).toBeEnabled();
+    expect(full).toBeRequired();
+    expect(full).toHaveValue("");
+    expect(screen.getByLabelText(/^Treehouse Member Price/)).toBeDisabled();
+    fireEvent.change(full, { target: { value: "70" } });
+    const body = await save();
+    expect(body).toMatchObject({ orgMemberOnly: false, nonOrgMemberPrice: "70" });
+    expect(body).not.toHaveProperty("orgMemberPrice");
+  });
+
+  it("clears both prices when the Board makes a program free", async () => {
+    const save = await open(priced, board);
+    fireEvent.click(screen.getByLabelText("This is a free program"));
+    expect(await save()).toMatchObject({ orgMemberPrice: null, nonOrgMemberPrice: null });
   });
 });
 
@@ -1135,6 +1221,26 @@ describe("a load that lands while the Board is editing", () => {
     expect(screen.getByLabelText("Product ID (optional)")).toHaveValue("80000000001");
     fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
     await waitFor(() => expect(patchBody(fetchMock)).toEqual(expect.objectContaining({ offSaleAt: "2026-01-03" })));
+  });
+
+  it("sends no price from a form that never edited one, though Sync to Shopify filled the full price in meanwhile", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const stuck = { ...programData, orgMemberOnly: true, orgMemberPriceCents: 5000, nonOrgMemberPriceCents: null, shopifyVariantId: null };
+    let synced = false;
+    const fetchMock = routedFetch([
+      { url: "/api/programs/1/sync-shopify", method: "POST", result: () => { synced = true; return { ok: true, body: {} }; } },
+      { url: "/api/programs/1", method: "PATCH", result: { ok: true, body: {} } },
+      { url: "/api/programs/1", method: "GET", result: () => ({ ok: true, body: synced ? { ...stuck, nonOrgMemberPriceCents: 5000, shopifyVariantId: "v1" } : stuck }) },
+    ]);
+    renderPage();
+    fireEvent.change(await screen.findByLabelText("Off-Sale Date"), { target: { value: "2026-01-03" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sync to Shopify" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Sync to Shopify" })).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
+    await waitFor(() => expect(patchBody(fetchMock)).toEqual(expect.objectContaining({ offSaleAt: "2026-01-03" })));
+    expect(patchBody(fetchMock)).not.toHaveProperty("orgMemberPrice");
+    expect(patchBody(fetchMock)).not.toHaveProperty("nonOrgMemberPrice");
   });
 
   it("keeps typed Shopify identifiers when a re-read with changed data answers after them", async () => {
@@ -1231,5 +1337,61 @@ describe("the reservations tab", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Reservations" }));
     expect(await screen.findByText("Confirmation reminders")).toBeInTheDocument();
     expect(screen.queryByText("Board settings")).not.toBeInTheDocument();
+  });
+});
+
+describe("the check-lapsed badge", () => {
+  const staff = {
+    ...programData,
+    volunteers: [
+      { personId: 201, isCore: true, person: { name: "Vera Volunteer", email: "vera@example.com" } },
+      { personId: 202, isCore: false, person: { name: "Cal Current", email: "cal@example.com" } },
+    ],
+    staffChecks: [
+      { personId: 201, bgCheckLapsed: true },
+      { personId: 202, bgCheckLapsed: false },
+      { personId: 401, bgCheckLapsed: true },
+      { personId: 402, bgCheckLapsed: false },
+    ],
+  };
+  const row = (name: string) => screen.getByText(name, { exact: false }).closest(".mantine-Group-root") as HTMLElement;
+
+  it("marks only the lapsed volunteers on the roster", async () => {
+    setSession({ id: 5 });
+    mockFetchJson({ "/api/programs/1": staff });
+    renderPage();
+    await screen.findByRole("heading", { name: "Robotics Club", level: 1 });
+    fireEvent.click(screen.getByRole("tab", { name: "Roster" }));
+    await screen.findByText(/Vera Volunteer/);
+
+    expect(within(row("Vera Volunteer")).getByText("Check lapsed")).toBeInTheDocument();
+    expect(within(row("Cal Current")).queryByText("Check lapsed")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Check lapsed")).toHaveLength(1);
+  });
+
+  it("marks only the lapsed administrators on the reservations tab", async () => {
+    setSession({ id: 5 });
+    routedFetch([
+      { url: "/api/programs/1/administrators", result: { ok: true, body: { administrators: [
+        { personId: 401, person: { name: "Lapsed Admin" } },
+        { personId: 402, person: { name: "Current Admin" } },
+      ] } } },
+      { url: "/api/programs/1", method: "GET", result: { ok: true, body: staff } },
+    ]);
+    renderPage();
+    await screen.findByRole("heading", { name: "Robotics Club", level: 1 });
+    fireEvent.click(screen.getByRole("tab", { name: "Reservations" }));
+    await screen.findByText("Lapsed Admin");
+
+    expect(within(row("Lapsed Admin")).getByText("Check lapsed")).toBeInTheDocument();
+    expect(within(row("Current Admin")).queryByText("Check lapsed")).not.toBeInTheDocument();
+  });
+
+  it("shows no badge when the response carries no checks", async () => {
+    setSession({ id: 1, isFinance: true });
+    mockFetchJson({ "/api/programs/1": { ...staff, staffChecks: [] } });
+    renderPage();
+    await screen.findByText(/Vera Volunteer/);
+    expect(screen.queryByText("Check lapsed")).not.toBeInTheDocument();
   });
 });

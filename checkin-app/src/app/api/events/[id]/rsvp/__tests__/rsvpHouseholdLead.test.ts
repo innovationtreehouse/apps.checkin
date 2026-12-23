@@ -123,3 +123,13 @@ it('refuses a body that names participantId instead of RSVPing the caller', asyn
     expect(res.status).toBe(400);
     expect(mockRsvpUpsert).not.toHaveBeenCalled();
 });
+
+it('refuses an RSVP to an event that has ended', async () => {
+    (getServerSession as jest.Mock).mockResolvedValue({ user: { id: 7 } });
+    mockEventFindUnique.mockResolvedValue({ id: 5, programId: null, endAt: new Date(Date.now() - 60_000) });
+
+    const res = await PATCH(body({ status: 'ATTENDING' }), { params });
+
+    expect(res.status).toBe(400);
+    expect(mockRsvpUpsert).not.toHaveBeenCalled();
+});

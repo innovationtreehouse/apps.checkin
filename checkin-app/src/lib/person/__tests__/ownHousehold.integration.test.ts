@@ -27,7 +27,7 @@ describe('addNonMemberAdult', () => {
 
         const person = await prisma.person.findUniqueOrThrow({
             where: { id: added.id },
-            select: { email: true, dateOfBirth: true, isDeclaredAdult: true, isHouseholdLead: true, householdId: true },
+            select: { email: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, isHouseholdLead: true, householdId: true },
         });
         expect(person).toMatchObject({ email: null, dateOfBirth: null, isDeclaredAdult: true, isHouseholdLead: true });
         expect(isKnownAdult(person, await orgToday())).toBe(true);

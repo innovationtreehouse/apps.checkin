@@ -150,6 +150,13 @@ model Expense {
   shippingCents      Int       @default(0) @map("shipping_cents")
   /// @sensitivity:internal
   /// @financeMark
+  tipCents           Int       @default(0) @map("tip_cents")
+  /// A card surcharge, convenience or service fee; posts as its own line to the EXPENSE_FEES account.
+  /// @sensitivity:internal
+  /// @financeMark
+  feeCents           Int       @default(0) @map("fee_cents")
+  /// @sensitivity:internal
+  /// @financeMark
   discountCents      Int       @default(0) @map("discount_cents")
   /// @sensitivity:internal
   /// @financeMark
@@ -168,12 +175,12 @@ model Expense {
   reimburseePersonId Int?      @map("reimbursee_person_id")
   /// @sensitivity:internal
   submittedAt        DateTime  @map("submitted_at")
-  /// The expense machine's state. Its CHECK names the machine's states; `stage` takes its place over the next releases.
+  /// The expense machine's state as text, written beside `stage` until its column is dropped. Its CHECK names the machine's states.
   /// @sensitivity:internal
   state              String    @default("pending")
-  /// The same state as an enum, written beside `state` until reads move onto it.
+  /// The expense machine's state, which its moves read and compare-and-set.
   /// @sensitivity:internal
-  stage              ExpenseState?
+  stage              ExpenseState @default(pending)
   // Historical QB-linked backfill: already booked in QuickBooks. Owner re-signoff is auto-approved
   // and the QB posting step is skipped (lands terminal `qb_skipped`); capital review + depreciation
   // still run so the capital register is built.
@@ -182,6 +189,9 @@ model Expense {
   // A signed note stands in for the receipt; it changes who fills the program-approver seat.
   /// @sensitivity:internal
   noteInLieuOfReceipt Boolean  @default(false) @map("note_in_lieu_of_receipt")
+  // The note's reason for having no receipt (CompletedReceipt.noteInLieuReason). A CHECK keeps it set exactly when noteInLieuOfReceipt is true.
+  /// @sensitivity:personal
+  noteInLieuReason    String?  @map("note_in_lieu_reason")
   // QuickBooks match state of the whole expense (one QB entry per expense):
   // UNMATCHED | POSTING | MATCHED | CREATED | AMBIGUOUS | UNBOOKED | POST_FAILED, or not sent:
   // SKIPPED (finance, with a reason, for good) | NOT_TEST_DATA (outside prod) | TEST_DATA_REFUSED (prod) |
@@ -195,6 +205,12 @@ model Expense {
   qbTxnId            String?   @map("qb_txn_id")
   /// @sensitivity:internal
   qbTxnEntity        String?   @map("qb_txn_entity")
+  /// The account the posted entry booked the tip to; null when it booked none.
+  /// @sensitivity:internal
+  qbTipAccountId     String?   @map("qb_tip_account_id")
+  /// The account the posted entry booked the fee to; null when it booked none.
+  /// @sensitivity:internal
+  qbFeeAccountId     String?   @map("qb_fee_account_id")
   /// @sensitivity:internal
   qbVendorId         String?   @map("qb_vendor_id")
   // When the expense first failed to prepare for QuickBooks (qb_error) or to post; set while null,
@@ -255,6 +271,7 @@ model Expense {
 
   @@unique([qbTxnEntity, qbTxnId])
   @@index([orgId, state, submittedAt(sort: Desc)])
+  @@index([orgId, stage, submittedAt(sort: Desc)])
   @@map("expenses")
 }
 
@@ -396,7 +413,7 @@ model LineItemOwnerApproval {
   /// @sensitivity:internal
   budgetOwnerId     Int?      @map("owner_id")
   /// @sensitivity:internal
-  status            String    @default("pending")
+  status            LineItemOwnerApprovalStatus @default(pending)
   /// @sensitivity:internal
   decidedAt         DateTime? @map("decided_at")
   /// @sensitivity:pii
@@ -415,6 +432,14 @@ model LineItemOwnerApproval {
 
   @@index([expenseId, status])
   @@map("line_item_owner_approvals")
+}
+
+enum LineItemOwnerApprovalStatus {
+  pending
+  approved
+  exception_raised
+  finance_assigned
+  rejected
 }
 
 model AccountMapping {
@@ -452,7 +477,7 @@ model ExpenseHold {
   /// @sensitivity:internal
   matchedRows String    @map("matched_rows")
   /// @sensitivity:internal
-  status      String    @default("PENDING")
+  status      ExpenseHoldStatus @default(PENDING)
   /// @sensitivity:internal
   createdAt   DateTime  @default(now()) @map("created_at")
   /// @sensitivity:internal
@@ -462,6 +487,11 @@ model ExpenseHold {
   lineItem    ExpenseLineItem @relation(fields: [lineItemId], references: [id])
 
   @@map("expense_holds")
+}
+
+enum ExpenseHoldStatus {
+  PENDING
+  RESOLVED
 }
 
 model ExpenseEvent {
@@ -589,7 +619,7 @@ model ProvisionalItemMap {
   /// @sensitivity:internal
   orgId             String    @map("org_id")
   /// @sensitivity:internal
-  status            String    @default("pending")
+  status            ProvisionalItemMapStatus @default(pending)
   /// @sensitivity:internal
   proposedAt        DateTime  @default(now()) @map("proposed_at")
   /// @sensitivity:internal
@@ -601,6 +631,13 @@ model ProvisionalItemMap {
 
   @@unique([orgId, provisionalGtin13], name: "provisional_part_map_org_gtin_unique")
   @@map("provisional_item_maps")
+}
+
+enum ProvisionalItemMapStatus {
+  pending
+  approved
+  rejected
+  mapped_to_existing
 }
 
 model ExpenseProvisionalResolution {
@@ -636,7 +673,7 @@ model ReceivedExpensePayload {
   /// @financeMark
   payloadJson   String   @map("payload_json")
   /// @sensitivity:internal
-  status        String
+  status        ReceivedExpensePayloadStatus
   /// @sensitivity:personal
   failureReason String?  @map("failure_reason")
   /// @sensitivity:internal
@@ -646,6 +683,12 @@ model ReceivedExpensePayload {
   firstFailedAt  DateTime? @map("first_failed_at")
 
   @@map("received_expense_payloads")
+}
+
+enum ReceivedExpensePayloadStatus {
+  received
+  applied
+  failed
 }
 
 // Audit record of every catalog org event received; catch-up consumes any event not in it.
@@ -661,7 +704,7 @@ model ExpenseReceivedOrgEvent {
   /// @sensitivity:internal
   receivedAt    DateTime @map("received_at")
   /// @sensitivity:internal
-  status        String   @default("pending")
+  status        ExpenseReceivedOrgEventStatus @default(pending)
   /// @sensitivity:personal
   failureReason String?  @map("failure_reason")
   // When the event first failed to apply; set while null, cleared when it applies.
@@ -671,8 +714,15 @@ model ExpenseReceivedOrgEvent {
   @@map("received_org_events")
 }
 
-// Capital asset register — this app is the system of record for fixed-asset numbers (ITFANN =
-// Innovation Treehouse Fixed Asset, e.g. "ITFA23"; 2-digit zero-pad, no space/dash). ONE ROW PER
+enum ExpenseReceivedOrgEventStatus {
+  pending
+  processed
+  failed
+}
+
+// Capital asset register — this app is the system of record for fixed-asset numbers (ITFANNN =
+// Innovation Treehouse Fixed Asset, e.g. "ITFA023"; zero-padded to 3 digits by the app and by a
+// trigger on this table, no space/dash). ONE ROW PER
 // PHYSICAL ASSET: a qty-N capital line expands to N rows, and a historical range/list is expanded to
 // individual numbers. Seeded rows carry the number hand-typed in QB (seeded=true); new assets are
 // minted here (max+1). `fullyDepreciatedDate` = acquisitionDate + depreciationYears; past it the
@@ -698,7 +748,7 @@ model CapitalAsset {
   /// @sensitivity:internal
   fullyDepreciatedDate String?  @map("fully_depreciated_date")
   /// @sensitivity:internal
-  status               String   @default("tracked")
+  status               CapitalAssetStatus @default(tracked)
   /// @sensitivity:internal
   sourceExpenseId      String?  @map("source_expense_id")
   /// @sensitivity:internal
@@ -732,6 +782,10 @@ model CapitalAsset {
   @@unique([orgId, sourceLineItemId, unitIndex], map: "capital_assets_org_expense_line_unit_key")
   @@unique([orgId, sourceGiftSource, sourceGiftLineId, unitIndex], map: "capital_assets_org_gift_line_unit_key")
   @@map("capital_assets")
+}
+
+enum CapitalAssetStatus {
+  tracked
 }
 
 // The highest asset number ever issued per org. A mint takes the next number and raises it in one

@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { correctionSpan, twoDeepProbe } from "@/lib/supervisionHistory";
 import { handler, badRequest, notFound, unauthorized, ApiResponseError } from "@/security/handler";
 import { appendPresenceEvent, classifyPresenceEvent, PresenceClass } from "@/lib/presence/events";
 import { findAssociatedEventAt } from "@/lib/attendanceTransitions";
@@ -127,6 +128,7 @@ export const POST = handler<{ id: string }>(
                 throw new ApiResponseError(409, "A visit already covers that scan time — dismiss the row instead.");
             }
 
+            const twoDeep = await twoDeepProbe(tx, correctionSpan(null, { arrivedAt: row.timestamp, departedAt: parsedDeparted }));
             const visit = await tx.visit.create({
                 data: {
                     personId: person.id,
@@ -183,6 +185,7 @@ export const POST = handler<{ id: string }>(
                         rawBadgeLogId: row.id,
                         // Any overlapping visit refuses above, so there is never a closed overlap to flag.
                         significance: createSignificance(),
+                        ...(await twoDeep.after()),
                     },
                 },
             });

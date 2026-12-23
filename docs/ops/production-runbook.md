@@ -2,7 +2,7 @@
 
 A production release is a published GitHub release on a `rel/<major>.<minor>`
 branch, approved by one reviewer. [`deploy-prod.yml`](../../.github/workflows/deploy-prod.yml)
-does the rest: it migrates, rolls out and smoke-tests ops.innovationtreehouse.org.
+does the rest: it migrates, rolls out and smoke-tests the production app.
 To back out a bad release, point the service at the previous task definition and
 leave the database alone (see [Roll back](#roll-back)).
 
@@ -38,12 +38,18 @@ line it prints must be such a column:
 git diff v<previous> origin/rel/<major>.<minor> -- '*/migrations/*.sql' | grep -iE '^\+.*DROP +(TABLE|COLUMN)'
 ```
 
+CI runs the same check, [`scripts/check-release-drops.mjs`](../../scripts/check-release-drops.mjs):
+`migration-safety.yml` → "No drop in a patch release" fails a PR into a
+`rel/<major>.<minor>` that has a release, and warns on a PR to `main` that adds
+a drop; `deploy-prod.yml` fails a published patch release that carries one,
+before revalidation and approval.
+
 ### 2. Check it on staging
 
 Any push to `rel/**` runs [`deploy-staging.yml`](../../.github/workflows/deploy-staging.yml),
 after approval on the `staging` environment. It rebuilds a scrubbed copy of
 production's data, applies the release's migrations to it, and deploys to
-ops-stg.innovationtreehouse.org. A migration that fails on real data shape fails
+the staging app. A migration that fails on real data shape fails
 here first, so wait for this run before cutting the release.
 
 To redeploy a line with no new commit, run the workflow by hand from that branch.
@@ -181,6 +187,7 @@ only. An unset address gets nothing, and no one else is emailed instead.
 until a person retries or dismisses it.
 
 **Dismiss.** Whoever may retry an item may dismiss it instead, taking it off the
-list and out of the daily email. A dismissed item that later fails again is
-listed again. A captured email whose stored copy expired before it was processed
-stays listed as "expired, can't be replayed", with Dismiss only.
+list and out of the daily email. A dismissed item stays off the list when a later
+retry fails; it is listed again only if it succeeds and later fails. A captured
+email whose stored copy expired before it was processed stays listed as "expired,
+can't be replayed", with Dismiss only.

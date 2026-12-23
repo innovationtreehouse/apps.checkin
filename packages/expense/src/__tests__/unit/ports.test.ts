@@ -44,6 +44,7 @@ describe("runtime", () => {
     // Branded, so a route in another chunk still answers 503.
     expect(isServiceError(notConnected) && notConnected.status).toBe(503);
     await expect(rt.quickbooks.posting()).resolves.toBeNull();
+    await expect(rt.orgDayStart(new Date("2026-06-01T15:00:00Z"))).resolves.toEqual(new Date("2026-06-01T00:00:00Z"));
   });
 
   it("an unbound catalog says it is not wired, never \"no match\"", async () => {

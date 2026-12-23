@@ -1,5 +1,6 @@
 import type { Person } from "@/generated/prisma/client";
 import type { FixtureClient } from "@/lib/dev/fixtureClient";
+import type { AuthenticatedUser } from "@/types/auth";
 import { withTx } from "@/lib/db-client";
 import { normalizePhone } from "@/lib/phone";
 import { mintPersonId } from "@/lib/person/mintId";
@@ -20,7 +21,7 @@ import { markCheckStarted } from "@/lib/membership/checkStarted";
 import { attest } from "@/lib/membership/review";
 import { openPersonAgreementForBoard } from "@/lib/membership/personAgreementTriggers";
 import { setRoleFlag } from "@/lib/roles";
-import { addHouseholdLead } from "@/lib/household/leads";
+import { addFoundingHouseholdLead, addHouseholdLead } from "@/lib/household/leads";
 import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { prepareMerge, executeMerge } from "@/lib/person/merge/execute";
 import { createTrustedAdult, decideReview, renewTrustedAdult, runExpirySweep } from "@/lib/trusted-adult/service";
@@ -34,7 +35,7 @@ import { processVisitCheckout } from "@/lib/attendanceTransitions";
 import { applyPresenceIntent } from "@/lib/presence/project";
 import { computeRecipientSnapshot } from "@/lib/outreach/recipients";
 import { createFamily, liveYear, seedMembership, DAY_MS, type FamilySpec } from "@/lib/dev/seedScenario";
-import type { SeedProgram } from "@/lib/dev/seed-helpers";
+import { seedToday, type SeedProgram } from "@/lib/dev/seed-helpers";
 
 // The states seedScenario's households do not reach: each household, person and program here
 // stands for one more state a page can show. Reached through the app's own functions; the few
@@ -45,7 +46,7 @@ type Actors = { board: Person; reviewer: Person; lead: Person; keyholder: Person
 const REASON = "Dev seed";
 const HOUR = 60 * 60 * 1000;
 const ago = (ms: number) => new Date(Date.now() - ms);
-const isoDay = (days: number) => new Date(Date.now() + days * DAY_MS).toISOString().slice(0, 10);
+const isoDayAfter = (today: Date, days: number) => new Date(today.getTime() + days * DAY_MS).toISOString().slice(0, 10);
 
 const family = (surname: string, n: number, membership: FamilySpec["membership"], bgMonthsAgo?: number): FamilySpec => ({
     name: `${surname} Family`,
@@ -145,6 +146,7 @@ async function seedHouseholdStates(prisma: Db, leads: Map<keyof typeof STATE_FAM
 }
 
 async function seedPersonStates(prisma: Db, byEmail: (email: string) => Promise<Person>, { board, reviewer }: Actors): Promise<void> {
+    const today = await seedToday(prisma);
     const year = await liveYear(prisma);
     const boardRole = { id: board.id, isBoardMember: true, isSysadmin: true };
 
@@ -170,7 +172,7 @@ async function seedPersonStates(prisma: Db, byEmail: (email: string) => Promise<
     await prisma.$transaction(async (tx) => tx.person.create({
         data: {
             id: await mintPersonId(tx), name: "Ife Okafor", email: "ife.okafor@example.com", phone: "555-203-0001",
-            dateOfBirth: new Date(Date.now() - 26 * 365.25 * DAY_MS), householdId: tunde.householdId, householdJoinPending: true,
+            dateOfBirth: new Date(today.getTime() - Math.round(26 * 365.25) * DAY_MS), householdId: tunde.householdId, householdJoinPending: true,
         },
     }));
 
@@ -184,12 +186,17 @@ async function seedPersonStates(prisma: Db, byEmail: (email: string) => Promise<
 
     // Two records for one person, merged.
     const rosa = await byEmail("rosa.delgado@example.com");
-    const own = await prisma.household.create({ data: { name: "Rosa M. Delgado Household" } });
-    const duplicate = await prisma.$transaction(async (tx) => tx.person.create({
-        data: { id: await mintPersonId(tx), name: "Rosa M. Delgado", email: "rosa.m.delgado@example.com", phone: rosa.phone, householdId: own.id },
-    }));
-    const prepared = await prepareMerge(null, rosa.id, duplicate.id, { name: "keep", phone: "keep", dateOfBirth: "keep", identity: "keep" });
-    if ("plan" in prepared) await executeMerge(prepared.plan, null);
+    const duplicate = await prisma.$transaction(async (tx) => {
+        const own = await tx.household.create({ data: { name: "Rosa M. Delgado Household" } });
+        const person = await tx.person.create({
+            data: { id: await mintPersonId(tx), name: "Rosa M. Delgado", email: "rosa.m.delgado@example.com", phone: rosa.phone, isDeclaredAdult: true, householdId: own.id },
+        });
+        await addFoundingHouseholdLead(tx, own.id, person.id);
+        return person;
+    });
+    const boardUser: AuthenticatedUser = { ...boardRole, isKeyholder: false, isBackgroundCheckReviewer: false, isOperations: false };
+    const prepared = await prepareMerge(boardUser, rosa.id, duplicate.id, { name: "keep", phone: "keep", dateOfBirth: "keep", identity: "keep" });
+    if ("plan" in prepared) await executeMerge(prepared.plan, boardUser);
     else console.log(`merge refused: ${JSON.stringify(prepared.refused)}`);
 
     // Trusted adults: an approval that lapsed, and one replaced by its approved renewal.
@@ -216,12 +223,13 @@ async function seedPersonStates(prisma: Db, byEmail: (email: string) => Promise<
 
 async function seedProgramStates(prisma: Db, byEmail: (email: string) => Promise<Person>, { board, lead }: Actors): Promise<void> {
     const editor = { id: board.id, isSysadmin: true, isBoardMember: true };
+    const today = await seedToday(prisma);
 
     // Science Fair's next run, with places held for two of last run's families; one confirmed.
     const scienceFair = await prisma.program.findFirstOrThrow({ where: { name: "Science Fair" satisfies SeedProgram["name"] } });
-    const { programId } = await startNextRun(scienceFair.id, { name: "Science Fair (next run)", startAt: isoDay(60), endAt: isoDay(90), free: true }, { id: board.id, isBoardMember: true });
+    const { programId } = await startNextRun(scienceFair.id, { name: "Science Fair (next run)", startAt: isoDayAfter(today, 60), endAt: isoDayAfter(today, 90), free: true }, { id: board.id, isBoardMember: true });
     const nextRun = await prisma.program.findUniqueOrThrow({ where: { id: programId } });
-    const update = await updateProgram(nextRun, { reservationsEnabled: true, confirmationDeadline: isoDay(21), confirmationReminderDays: [7, 2] }, editor);
+    const update = await updateProgram(nextRun, { reservationsEnabled: true, confirmationDeadline: isoDayAfter(today, 21), confirmationReminderDays: [7, 2] }, editor);
     if (!update.ok) console.log(`next run settings refused: ${JSON.stringify(update)}`);
     const [chidi, sofia] = await Promise.all(["Chidi Okafor", "Sofia Moreno"].map((name) => prisma.person.findFirstOrThrow({ where: { name } })));
     await reservePlaces(programId, [chidi.id, sofia.id], lead.id);
@@ -231,7 +239,6 @@ async function seedProgramStates(prisma: Db, byEmail: (email: string) => Promise
     const arduino = await prisma.program.findFirstOrThrow({ where: { name: "Arduino Workshop" satisfies SeedProgram["name"] } });
     const layla = await prisma.person.findFirstOrThrow({ where: { name: "Layla Haddad" } });
     await prisma.programParticipant.create({ data: { programId: arduino.id, personId: layla.id, status: "PENDING" } });
-    const today = await orgToday();
     await withTx(prisma, (tx) => enrollByHandIn(tx, arduino, layla.id, "COMP", null, board.id, "Dev seed: free place", today));
 
     // RSVPs to FRC's next build night; the event page writes these inline.

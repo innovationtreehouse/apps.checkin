@@ -35,6 +35,9 @@ export const MAX_VISIT_MS = 24 * 60 * 60 * 1000;
 /** Kiosk-vs-server clock skew a close absorbs on the arrival side. */
 export const LATE_CLOSE_SKEW_MS = 2 * 60_000;
 
+/** A nightly run this soon after the last one is a second run on the same night. */
+export const SAME_NIGHT_MS = 12 * 60 * 60 * 1000;
+
 export function withinMaxDuration(arrived: Date, departed: Date): boolean {
   return departed.getTime() - arrived.getTime() <= MAX_VISIT_MS;
 }

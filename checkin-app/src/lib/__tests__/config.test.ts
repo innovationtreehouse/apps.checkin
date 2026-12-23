@@ -106,7 +106,6 @@ describe("isStaging — driven by CHECKIN_ENV=stg (no separate variable)", () =>
     beforeEach(() => {
         delete process.env.CHECKIN_ENV;
         delete process.env.NEXTAUTH_URL;
-        delete process.env.VERCEL_URL;
     });
 
     it("false when CHECKIN_ENV is unset", () => {
@@ -165,7 +164,6 @@ describe("isDeployedDev — CHECKIN_ENV=dev on a non-loopback host", () => {
     beforeEach(() => {
         delete process.env.CHECKIN_ENV;
         delete process.env.NEXTAUTH_URL;
-        delete process.env.VERCEL_URL;
     });
 
     it("true for CHECKIN_ENV=dev with NEXTAUTH_URL on an 'ops-dev.' host", () => {
@@ -399,6 +397,12 @@ describe("simple optional getters (env-set vs default)", () => {
         process.env.EMAIL_FROM = "a@b.com";
         expect(config.emailFrom()).toBe("a@b.com");
     });
+    it("emailReplyTo is null when unset", () => {
+        delete process.env.EMAIL_REPLY_TO;
+        expect(config.emailReplyTo()).toBeNull();
+        process.env.EMAIL_REPLY_TO = "r@b.com";
+        expect(config.emailReplyTo()).toBe("r@b.com");
+    });
     it("awsRegion default", () => {
         delete process.env.AWS_REGION;
         expect(config.awsRegion()).toBe("us-east-2");
@@ -431,17 +435,12 @@ describe("simple optional getters (env-set vs default)", () => {
 });
 
 describe("baseUrl / nextAuthUrl", () => {
-    it("baseUrl prefers VERCEL_URL", () => {
+    it("baseUrl is NEXTAUTH_URL, whatever VERCEL_URL says", () => {
         process.env.VERCEL_URL = "my-app.vercel.app";
-        expect(config.baseUrl()).toBe("https://my-app.vercel.app");
-    });
-    it("baseUrl falls back to NEXTAUTH_URL when VERCEL_URL unset", () => {
-        delete process.env.VERCEL_URL;
         process.env.NEXTAUTH_URL = "https://checkin.example";
         expect(config.baseUrl()).toBe("https://checkin.example");
     });
-    it("baseUrl falls back to localhost default when both unset", () => {
-        delete process.env.VERCEL_URL;
+    it("baseUrl falls back to localhost default when NEXTAUTH_URL is unset", () => {
         delete process.env.NEXTAUTH_URL;
         expect(config.baseUrl()).toBe("http://localhost:4000");
     });

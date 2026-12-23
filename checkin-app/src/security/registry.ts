@@ -195,13 +195,14 @@ defineRoute({
     // Bag: { Program } with volunteers (ProgramVolunteer → participant Person),
     // participants (ProgramParticipant → participant Person → household Household
     // → emergencyContacts EmergencyContact), events (Event), leadMentor (Person);
-    // { ProgramRosterAge }, each roster person's age at the program's start; and
-    // { ProgramReservationSetup }, whether the reminder schedule is saved.
-    returns: ['Program', 'ProgramParticipant', 'ProgramVolunteer', 'Person', 'Household', 'EmergencyContact', 'Event', 'ProgramRosterAge', 'ProgramReservationSetup'],
+    // { ProgramRosterAge }, each roster person's age at the program's start;
+    // { ProgramReservationSetup }, whether the reminder schedule is saved; and
+    // { ProgramStaffCheck }, whether each volunteer's and administrator's check has lapsed.
+    returns: ['Program', 'ProgramParticipant', 'ProgramVolunteer', 'Person', 'Household', 'EmergencyContact', 'Event', 'ProgramRosterAge', 'ProgramReservationSetup', 'ProgramStaffCheck'],
     // Each roster row says who is enrolled, though its fields are public tier:
     // only staff and an enrolled household receive these rows. The catalog fields and
     // _count (spots remaining) stay public.
-    rosterModels: ['ProgramParticipant', 'ProgramVolunteer', 'ProgramRosterAge'],
+    rosterModels: ['ProgramParticipant', 'ProgramVolunteer', 'ProgramRosterAge', 'ProgramStaffCheck'],
     orderedView: [
         ['isSysadmin',             ['everyones:pii', 'everyones:personal', 'everyones:internal', 'member', 'public', 'roster']],
         ['isBoardMember',          ['everyones:pii', 'everyones:personal', 'everyones:internal', 'member', 'public', 'roster']],
@@ -222,10 +223,13 @@ defineRoute({
         //
         // Still out of reach: the family's home address (Household.line1..postalCode
         // are 'internal', above every token here).
+        // their_led_program_staff:internal: the leader sees which of their own
+        // run's staff have a lapsed background check, as a yes or no.
         ['programLeadMentor',    ['their_program_participants:pii',
                                   'their_program_participants:personal',
                                   'their_program_households:pii',
                                   'their_program_households:personal',
+                                  'their_led_program_staff:internal',
                                   'member', 'public', 'roster']],
         ['programCoreVolunteer', ['their_program_participants:pii',
                                   'their_program_participants:personal',
@@ -885,16 +889,22 @@ defineRoute({
 // (name, household name, program name). No email/phone, so no ':pii'; no
 // lastBackgroundCheck, so no ':internal'. A later widening has to show up here.
 //
-// ProgramParticipant rides along to mark which of these people are enrolled in a
-// program. That edge is all-public-tier — row EXISTENCE is the sensitive part —
-// so admission is the real boundary, and this view is board/sysadmin only.
+// ProgramParticipant and ProgramVolunteer ride along to mark which of these people
+// have a place in a program or volunteer on one; ProgramAdministrator and
+// ProgramInstance, who administers a program or leads one of its runs. Row
+// EXISTENCE is the sensitive part of every edge, so admission is the real
+// boundary, and this view is board/sysadmin only. The route selects only each
+// edge's program.
 defineRoute({
     endpoint: 'GET /api/membership-audit/turning-18',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
     envelope: null,
-    // Bag: { Person } with household (Household) and programParticipants
-    // (ProgramParticipant → program Program), plus { BoardSettings }.
-    returns: ['Person', 'Household', 'ProgramParticipant', 'Program', 'BoardSettings'],
+    // Bag: { Person } with household (Household), programParticipants
+    // (ProgramParticipant → program Program), programVolunteers
+    // (ProgramVolunteer → program Program), programsLed (Program),
+    // programsAdministered (ProgramAdministrator → program Program) and
+    // instancesLed (ProgramInstance → program Program), plus { BoardSettings }.
+    returns: ['Person', 'Household', 'ProgramParticipant', 'ProgramVolunteer', 'ProgramAdministrator', 'ProgramInstance', 'Program', 'BoardSettings'],
     orderedView: [
         ['isSysadmin',    ['everyones:personal', 'member', 'public']],
         ['isBoardMember', ['everyones:personal', 'member', 'public']],
@@ -1106,7 +1116,7 @@ defineRoute({
     ],
 });
 
-// Facility visit log (latest 50, all people) — admin surface. Nested person carries email
+// Facility visit log (50 at a time, all people) — admin surface. Nested person carries email
 // (pii) + role flags; the admin everyones band covers them, and the near-raw
 // response makes the declared view exact.
 defineRoute({
@@ -1120,6 +1130,20 @@ defineRoute({
     orderedView: [
         ['isSysadmin',    ['everyones:pii', 'everyones:personal', 'everyones:internal', 'member', 'public']],
         ['isBoardMember', ['everyones:pii', 'everyones:personal', 'everyones:internal', 'member', 'public']],
+    ],
+});
+
+// How many visits match the visit log's search, dates and view, for its pager.
+// Admits the log's own readers: a count under a name search says how often that
+// person came.
+defineRoute({
+    endpoint: 'GET /api/facility/visits/count',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: null,
+    returns: ['VisitCount'],
+    orderedView: [
+        ['isSysadmin',    ['everyones:internal']],
+        ['isBoardMember', ['everyones:internal']],
     ],
 });
 
@@ -1469,6 +1493,19 @@ defineRoute({
     ],
 });
 
+// The org registry row's name, which the donor letter states while no name is
+// set on Settings → Email.
+defineRoute({
+    endpoint: 'GET /api/settings/email/org-name',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: 'org',
+    returns: ['Org'],
+    orderedView: [
+        ['isSysadmin',    ['public']],
+        ['isBoardMember', ['public']],
+    ],
+});
+
 // Membership settings singleton (dues, year boundary, Shopify variant ids —
 // internal tier) and the per-year variant rows — admin surface, full rows.
 defineRoute({
@@ -1611,16 +1648,21 @@ defineRoute({
 });
 
 // Membership audit: households with no valid emergency contact, with the
-// phone and email of the leads the board chases. Sysadmin and board.
+// phone and email of the leads the board chases (`pii`), and why each contact
+// on file isn't valid: its name and missing phone are `personal`, the household
+// member it matches `internal`. Sysadmin and board.
+const MISSING_CONTACT_TOKENS = ['everyones:pii', 'everyones:personal', 'everyones:internal', 'public'] as const;
+
 defineRoute({
     endpoint: 'GET /api/membership-audit/households-missing-contact',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
     envelope: 'households',
-    // Bag: { MissingContactHousehold } with leads (HouseholdContactPerson).
-    returns: ['MissingContactHousehold', 'HouseholdContactPerson'],
+    // Bag: { MissingContactHousehold } with leads (HouseholdContactPerson) and
+    // contacts (MissingContactReason).
+    returns: ['MissingContactHousehold', 'HouseholdContactPerson', 'MissingContactReason'],
     orderedView: [
-        ['isSysadmin',    ['everyones:pii', 'public']],
-        ['isBoardMember', ['everyones:pii', 'public']],
+        ['isSysadmin',    MISSING_CONTACT_TOKENS],
+        ['isBoardMember', MISSING_CONTACT_TOKENS],
     ],
 });
 
@@ -2005,12 +2047,18 @@ defineOutbound({
     // History, profile, list and get requests only: the stored history ID ('internal'),
     // a date-window query string and message ids. Mail read back is tiered by the
     // receipt models that store it.
+    // createGmailProbe, used only by the vendor live checks (packages/receipt/live/),
+    // also lists label ids and sends one label change naming no label, which a
+    // gmail.readonly token is refused and which changes nothing if allowed. Its token
+    // check goes to oauth2.googleapis.com under gmail.oauth.
     tiers: ['internal'],
 });
 
 defineOutbound({
     surface: 'gmail.oauth',
-    // gmail-refresher-function/src/oauth.ts → accounts.google.com, oauth2.googleapis.com.
+    // gmail-refresher-function/src/oauth.ts → accounts.google.com, oauth2.googleapis.com;
+    // packages/receipt/src/lib/gmail.ts → oauth2.googleapis.com/tokeninfo (the vendor
+    // live checks' scope check: an access token only).
     // The app's client credentials, an authorization code or a refresh token; no model
     // data. The consent URL also carries the mailbox address as login_hint: the org's
     // own mailbox, named by the operator running consent, not a model field, so no tier.

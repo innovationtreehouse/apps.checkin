@@ -6,11 +6,12 @@ import prisma from '@/lib/prisma';
 import { processVisitCheckout } from '@/lib/attendanceTransitions';
 import { runPersonAgreementSweep } from '@/lib/membership/personAgreementTriggers';
 import { sendProblemsDigest } from '@/lib/problems';
+import { sendBoardMonthlyReport } from '@/lib/attendance/boardMonthlyReport';
 import { checkAgreementFiles } from '@/lib/membership/agreementFileCheck';
 import { unsignedRequestLines } from '@/lib/membership/signingExpiry';
 import { processPostEventEmails } from '@/lib/postEventEmails';
 import { inRun, newRun } from '@/lib/finishRun';
-import { retryDueEmails } from '@/lib/emailOutbox';
+import { retryDueEmails, sweepEmailOutbox } from '@/lib/emailOutbox';
 import {
     releaseExpiredReservations,
     remindOngoingWithoutNextRun,
@@ -19,7 +20,7 @@ import {
 } from '@/lib/programs/reservationSweep';
 import { GET } from '../route';
 
-jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { $transaction: jest.fn() } }));
+jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { $transaction: jest.fn(), systemMetricLog: { deleteMany: jest.fn() }, integrationErrorLog: { deleteMany: jest.fn() } } }));
 
 jest.mock('@/lib/cronAuth', () => ({ withCron: (handler: () => unknown) => handler }));
 jest.mock('@/lib/appSettings', () => ({ orgToday: jest.fn().mockResolvedValue(new Date('2026-01-01T00:00:00Z')) }));
@@ -35,6 +36,7 @@ jest.mock('@/lib/specTrace', () => ({ traceOnCommit: (run: () => unknown) => run
 jest.mock('@/lib/postEventEmails', () => ({ processPostEventEmails: jest.fn().mockResolvedValue({ processedEvents: 0, emailsSent: 0, failed: 0 }) }));
 jest.mock('@/lib/membership/personAgreementTriggers', () => ({ runPersonAgreementSweep: jest.fn() }));
 jest.mock('@/lib/problems', () => ({ sendProblemsDigest: jest.fn() }));
+jest.mock('@/lib/attendance/boardMonthlyReport', () => ({ sendBoardMonthlyReport: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/membership/agreementFileCheck', () => ({ checkAgreementFiles: jest.fn().mockResolvedValue({ checked: 0, failures: 0 }) }));
 jest.mock('@/lib/membership/signingExpiry', () => ({ unsignedRequestLines: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/facilityLock', () => ({ lockFacility: jest.fn() }));
@@ -44,7 +46,7 @@ const EMAIL = 'member@example.com';
 
 function makeTx() {
     return {
-        facilityClose: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1 }) },
+        facilityClose: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn(({ data }: { data: { closedAt: Date } }) => Promise.resolve({ id: 1, closedAt: data.closedAt })) },
         visit: {
             findMany: jest.fn().mockResolvedValue([
                 { id: 7, personId: 3, departedAt: null, departedVia: null, person: { email: EMAIL, isKeyholder: false } },
@@ -132,6 +134,22 @@ describe('nightly cron failures', () => {
         expect(order).toEqual(['retry', 'digest']);
     });
 
+    it("counts an email outbox sweep and a Board report that throw, and still runs the steps after them", async () => {
+        jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: ReturnType<typeof makeTx>) => unknown) => fn({ ...makeTx(), visit: { findMany: jest.fn().mockResolvedValue([]) } })) as never);
+        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
+        jest.mocked(sweepEmailOutbox).mockRejectedValueOnce(new Error('outbox unreadable'));
+        jest.mocked(sendBoardMonthlyReport).mockRejectedValueOnce(new Error('report failed'));
+        jest.mocked(checkAgreementFiles).mockClear();
+        jest.mocked(sendProblemsDigest).mockClear();
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        const res = await GET(new Request('http://localhost/api/cron/nightly'));
+
+        expect(await res.json()).toMatchObject({ success: true, failed: 2, emailOutbox: null, boardMonthlyReport: null });
+        expect(checkAgreementFiles).toHaveBeenCalledTimes(1);
+        expect(sendProblemsDigest).toHaveBeenCalledTimes(1);
+    });
+
     it('counts a failed post-event send', async () => {
         jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: ReturnType<typeof makeTx>) => unknown) => fn({ ...makeTx(), visit: { findMany: jest.fn().mockResolvedValue([]) } })) as never);
         jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
@@ -155,5 +173,61 @@ describe('nightly cron failures', () => {
         expect(order(jest.mocked(sendReservationSummaries))).toBeLessThan(order(jest.mocked(releaseExpiredReservations)));
         expect(remindOngoingWithoutNextRun).toHaveBeenCalled();
         expect(await res.json()).toMatchObject({ failed: 2, reservations: { failed: 2, released: { released: 3 } } });
+    });
+
+    it('adds reminders that could not be written to the count of failures the run reports', async () => {
+        jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: ReturnType<typeof makeTx>) => unknown) => fn({ ...makeTx(), visit: { findMany: jest.fn().mockResolvedValue([]) } })) as never);
+        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
+        jest.mocked(sendReservationReminders).mockResolvedValueOnce({ sent: 0, failed: 1 });
+        jest.mocked(remindOngoingWithoutNextRun).mockResolvedValueOnce({ sent: 0, failed: 1 });
+
+        const res = await GET(new Request('http://localhost/api/cron/nightly'));
+
+        expect(await res.json()).toMatchObject({ failed: 2, reservations: { reminders: { failed: 1 }, ongoingReminders: { failed: 1 } } });
+    });
+
+    it('deletes only system metrics over 30 days old', async () => {
+        jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: ReturnType<typeof makeTx>) => unknown) => fn({ ...makeTx(), visit: { findMany: jest.fn().mockResolvedValue([]) } })) as never);
+        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
+        jest.mocked(prisma.systemMetricLog.deleteMany).mockClear();
+        const before = Date.now();
+
+        await GET(new Request('http://localhost/api/cron/nightly'));
+
+        const calls = jest.mocked(prisma.systemMetricLog.deleteMany).mock.calls;
+        expect(calls).toEqual([[{ where: { timestamp: { lt: expect.any(Date) } } }]]);
+        const { lt } = calls[0][0]?.where?.timestamp as { lt: Date };
+        const thirtyDays = 30 * 24 * 60 * 60 * 1000;
+        expect(lt.getTime()).toBeGreaterThanOrEqual(before - thirtyDays);
+        expect(lt.getTime()).toBeLessThanOrEqual(Date.now() - thirtyDays);
+    });
+
+    it('deletes the Link Status errors past their retention', async () => {
+        jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: ReturnType<typeof makeTx>) => unknown) => fn({ ...makeTx(), visit: { findMany: jest.fn().mockResolvedValue([]) } })) as never);
+        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
+        jest.mocked(prisma.integrationErrorLog.deleteMany).mockClear();
+
+        await GET(new Request('http://localhost/api/cron/nightly'));
+
+        expect(prisma.integrationErrorLog.deleteMany).toHaveBeenCalledWith({
+            where: { timestamp: { lt: expect.any(Date) }, NOT: { source: { in: ['email', 'post-event-email'] }, resolvedAt: null } },
+        });
+    });
+
+    it('counts each failed delete of old rows, with every other step run', async () => {
+        jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: ReturnType<typeof makeTx>) => unknown) => fn({ ...makeTx(), visit: { findMany: jest.fn().mockResolvedValue([]) } })) as never);
+        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
+        jest.mocked(prisma.systemMetricLog.deleteMany).mockRejectedValueOnce(new Error('statement timeout'));
+        jest.mocked(prisma.integrationErrorLog.deleteMany).mockRejectedValueOnce(new Error('statement timeout'));
+        jest.mocked(sendBoardMonthlyReport).mockClear();
+        jest.mocked(sendProblemsDigest).mockClear();
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        const res = await GET(new Request('http://localhost/api/cron/nightly'));
+
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ success: true, failed: 2 });
+        expect(sendBoardMonthlyReport).toHaveBeenCalledTimes(1);
+        expect(sendProblemsDigest).toHaveBeenCalledTimes(1);
     });
 });

@@ -11,11 +11,12 @@
  */
 
 import { openPersonAgreementOnEngage } from '@/lib/membership/personAgreementTriggers';
-import { sendNotification } from '@/lib/notifications';
+import { enqueueNewProgramLeader } from '@/lib/changeNotices';
 import { POST } from '@/app/api/programs/route';
 import { getServerSession } from 'next-auth/next';
 import { formatDateOnly } from '@/lib/time';
 import prisma from '@/lib/prisma';
+import { PROGRAM_FREE_WITH_PRICE, PROGRAM_PRICE_REQUIRED } from '@/lib/programs/copy';
 import { LEADER_NEEDS_EMAIL } from '@/lib/programs/leaderEligibility';
 import { ArchivedHouseholdError, lockLiveHouseholdsOf } from '@/lib/household/archiveGuard';
 
@@ -38,9 +39,11 @@ jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
 
-jest.mock('@/lib/notifications', () => ({
-    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
-    sendNotification: jest.fn().mockResolvedValue(undefined),
+jest.mock('@/lib/changeNotices', () => ({
+    enqueueLeaderChange: jest.fn().mockResolvedValue([]),
+    enqueueNewProgramLeader: jest.fn().mockResolvedValue([]),
+    enqueueRoleChanges: jest.fn().mockResolvedValue([]),
+    enqueueCoreVolunteerChange: jest.fn().mockResolvedValue(0),
 }));
 
 jest.mock('@/lib/shopify/products', () => ({
@@ -87,7 +90,7 @@ describe('POST /api/programs — name', () => {
     const post = (name: unknown, extra: Record<string, unknown> = {}) => POST(new Request('http://localhost/api/programs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, ...extra }),
+        body: JSON.stringify({ name, leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, free: !('orgMemberPrice' in extra || 'nonOrgMemberPrice' in extra), ...extra }),
     }) as unknown as import('next/server').NextRequest);
 
     beforeEach(() => {
@@ -107,25 +110,36 @@ describe('POST /api/programs — name', () => {
         expect(mockProgramCreate).not.toHaveBeenCalled();
     });
 
+    it.each<[string, Record<string, unknown>, object | null | undefined, RegExp]>([
+        ['no leader', { leadMentorId: null }, undefined, /Leader is required/],
+        ['a leader who does not exist', {}, null, /Leader not found/],
+        ['a leader under 23', {}, { dateOfBirth: new Date('2020-01-01'), isDeclaredAdult: false, email: 'lead@example.com' }, /at least 23/],
+        ['a minimum age above the maximum', { minAge: 12, maxAge: 8 }, undefined, /minAge cannot exceed maxAge/],
+    ])('refuses %s, creating nothing', async (_label, fields, leader, message) => {
+        if (leader !== undefined) (prisma.person.findUnique as jest.Mock).mockResolvedValueOnce(leader);
+        const res = await post('Woodshop', fields);
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toMatch(message);
+        expect(mockProgramCreate).not.toHaveBeenCalled();
+    });
+
+    it('creates the program and warns when its Shopify stock could not be set', async () => {
+        const { createShopifySingleVariantProgram, createClaimantProduct } = jest.requireMock('@/lib/shopify/products');
+        createShopifySingleVariantProgram.mockResolvedValueOnce({ shopifyProductId: 'p1', shopifyVariantId: 'v1' });
+        createClaimantProduct.mockResolvedValueOnce({ claimantShopifyProductId: 'cp1', claimantShopifyVariantId: 'cv1' });
+        (jest.requireMock('@/lib/shopify/stock').adjustProgramInventory as jest.Mock).mockResolvedValueOnce(false);
+
+        const res = await post('Woodshop', { orgMemberPrice: '40', nonOrgMemberPrice: '50' });
+
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ success: true, program: { id: 45 }, warning: expect.stringMatching(/setting its Shopify stock failed/) });
+    });
+
     it('refuses a leader with no email on file, creating nothing', async () => {
         (prisma.person.findUnique as jest.Mock).mockResolvedValueOnce({ dateOfBirth: null, isDeclaredAdult: true, email: null });
         const res = await post('Woodshop');
         expect(res.status).toBe(400);
         expect((await res.json()).error).toBe(LEADER_NEEDS_EMAIL);
-        expect(mockProgramCreate).not.toHaveBeenCalled();
-    });
-
-    it.each([
-        ['memberPrice', { memberPrice: '40' }],
-        ['nonMemberPrice', { nonMemberPrice: '50' }],
-    ])('refuses a body that still sends %s, creating nothing', async (_label, prices) => {
-        const res = await POST(new Request('http://localhost/api/programs', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: 'Woodshop', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, ...prices }),
-        }) as unknown as import('next/server').NextRequest);
-        expect(res.status).toBe(400);
-        expect((await res.json()).error).toMatch(/Reload it/);
         expect(mockProgramCreate).not.toHaveBeenCalled();
     });
 
@@ -145,10 +159,10 @@ describe('POST /api/programs — name', () => {
         expect(openPersonAgreementOnEngage).toHaveBeenCalledWith(7);
     });
 
-    it('sends the named leader the program-created email with its link', async () => {
+    it('writes the named leader\'s program-created email in the create\'s transaction', async () => {
         mockProgramCreate.mockImplementation(({ data }: { data: object }) => Promise.resolve({ id: 45, ...data }));
         expect((await post('Woodshop')).status).toBe(200);
-        expect(sendNotification).toHaveBeenCalledWith(7, 'PROGRAM_ASSIGNMENT', { programName: 'Woodshop', programId: 45 });
+        expect(enqueueNewProgramLeader).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 45, name: 'Woodshop', leadMentorId: 7 }));
     });
 
     it('writes the name key with the name', async () => {
@@ -161,7 +175,7 @@ describe('POST /api/programs — name', () => {
         const res = await POST(new Request('http://localhost/api/programs', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: 'Woodshop', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, nonOrgMemberPrice: '50' }),
+            body: JSON.stringify({ name: 'Woodshop', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, free: false, orgMemberPrice: '40', nonOrgMemberPrice: '50' }),
         }) as unknown as import('next/server').NextRequest);
         expect(res.status).toBe(409);
         expect((await res.json()).error).toBe('A program with this name already exists for that membership year.');
@@ -177,7 +191,7 @@ describe('POST /api/programs — name', () => {
         const res = await POST(new Request('http://localhost/api/programs', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: 'Woodshop', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, nonOrgMemberPrice: '50' }),
+            body: JSON.stringify({ name: 'Woodshop', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, free: false, orgMemberPrice: '40', nonOrgMemberPrice: '50' }),
         }) as unknown as import('next/server').NextRequest);
         expect(res.status).toBe(200);
         expect((await res.json()).warning).toMatch(/reserved-seat product failed/);
@@ -188,7 +202,7 @@ describe('POST /api/programs — name', () => {
         createShopifySingleVariantProgram.mockResolvedValueOnce({ shopifyProductId: 'p1', shopifyVariantId: 'v1' });
         createClaimantProduct.mockResolvedValueOnce({ claimantShopifyProductId: 'c1', claimantShopifyVariantId: 'cv1' });
         (prisma.program.update as jest.Mock).mockRejectedValueOnce(new Error('connection lost'));
-        const res = await post('Woodshop', { nonOrgMemberPrice: '50' });
+        const res = await post('Woodshop', { orgMemberPrice: '40', nonOrgMemberPrice: '50' });
         expect(res.status).toBe(200);
         const body = await res.json();
         expect(body.program).toMatchObject({ id: 45 });
@@ -203,7 +217,7 @@ describe('POST /api/programs — name', () => {
         createShopifySingleVariantProgram.mockResolvedValueOnce({ shopifyProductId: 'p1', shopifyVariantId: 'v1' });
         createClaimantProduct.mockResolvedValueOnce({ claimantShopifyProductId: 'c1', claimantShopifyVariantId: 'cv1' });
         (jest.requireMock('@/lib/shopify/stock').adjustProgramInventory as jest.Mock).mockRejectedValueOnce(new Error('store-closed read failed'));
-        const res = await post('Woodshop', { nonOrgMemberPrice: '50' });
+        const res = await post('Woodshop', { orgMemberPrice: '40', nonOrgMemberPrice: '50' });
         expect(res.status).toBe(200);
         const body = await res.json();
         expect(body.program).toMatchObject({ id: 45, shopifyVariantId: 'v1' });
@@ -216,14 +230,44 @@ describe('POST /api/programs — name', () => {
         createShopifySingleVariantProgram.mockResolvedValueOnce({ shopifyProductId: 'p1', shopifyVariantId: 'v1' });
         createClaimantProduct.mockResolvedValueOnce(null);
         (jest.requireMock('@/lib/shopify/stock').adjustProgramInventory as jest.Mock).mockRejectedValueOnce(new Error('connection lost'));
-        const res = await post('Woodshop', { nonOrgMemberPrice: '50' });
+        const res = await post('Woodshop', { orgMemberPrice: '40', nonOrgMemberPrice: '50' });
         expect(res.status).toBe(200);
         expect((await res.json()).warning).toMatch(/Run Sync to Shopify/);
     });
 
+    it.each([
+        ['members-only with only a member price: the full price matches it', { orgMemberOnly: true, orgMemberPrice: '40' }, 4000, 4000],
+        ['members-only with a full price sent: kept', { orgMemberOnly: true, orgMemberPrice: '40', nonOrgMemberPrice: '50' }, 4000, 5000],
+        ['members-only and free: stays free', { free: true, orgMemberOnly: true, orgMemberPrice: null, nonOrgMemberPrice: null }, null, null],
+        ['open to everyone with both prices', { orgMemberPrice: '40', nonOrgMemberPrice: '50' }, 4000, 5000],
+        ['open to everyone with a $0 member price: $0 is a price', { orgMemberPrice: '0', nonOrgMemberPrice: '50' }, 0, 5000],
+        ['open to everyone and free', { free: true }, null, null],
+    ])('saves the prices of a program that is %s', async (_label, body, orgMemberPriceCents, nonOrgMemberPriceCents) => {
+        expect((await post('Woodshop', body)).status).toBe(200);
+        expect(mockProgramCreate.mock.calls[0][0].data).toMatchObject({ orgMemberPriceCents, nonOrgMemberPriceCents });
+        const { createShopifySingleVariantProgram } = jest.requireMock('@/lib/shopify/products');
+        if (nonOrgMemberPriceCents === null) expect(createShopifySingleVariantProgram).not.toHaveBeenCalled();
+        else expect(createShopifySingleVariantProgram).toHaveBeenCalledWith('Woodshop', nonOrgMemberPriceCents, 5, expect.any(String), true);
+    });
+
+    it.each([
+        ['not free and has no price', { free: false }, PROGRAM_PRICE_REQUIRED],
+        ['open to everyone with only a member price', { free: false, orgMemberPrice: '40' }, PROGRAM_PRICE_REQUIRED],
+        ['open to everyone with only a full price', { free: false, nonOrgMemberPrice: '50' }, PROGRAM_PRICE_REQUIRED],
+        ['members-only with no price', { free: false, orgMemberOnly: true }, PROGRAM_PRICE_REQUIRED],
+        ['free with a price', { free: true, orgMemberPrice: '40' }, PROGRAM_FREE_WITH_PRICE],
+        ['unpriced with no Free choice, as an older page sends', { free: undefined }, 'This page is out of date. Reload it and enter the prices again.'],
+        ['half priced with no Free choice', { free: undefined, orgMemberPrice: '40' }, PROGRAM_PRICE_REQUIRED],
+    ])('refuses a program that is %s, creating nothing', async (_label, body, message) => {
+        const res = await post('Woodshop', body);
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe(message);
+        expect(mockProgramCreate).not.toHaveBeenCalled();
+    });
+
     it('answers 500 when the program row fails to save', async () => {
         mockProgramCreate.mockRejectedValueOnce(new Error('connection lost'));
-        const res = await post('Woodshop', { nonOrgMemberPrice: '50' });
+        const res = await post('Woodshop', { orgMemberPrice: '40', nonOrgMemberPrice: '50' });
         expect(res.status).toBe(500);
         expect((await res.json()).error).toBe('Failed to create program');
     });
@@ -269,7 +313,7 @@ describe('POST /api/programs — startAt/endAt date preservation', () => {
                 leadMentorId: 7,
                 startAt: beginStr,
                 endAt: endStr,
-                maxParticipants: 50,
+                maxParticipants: 50, free: true,
             }),
         }) as unknown as import('next/server').NextRequest;
 
@@ -310,7 +354,7 @@ describe('POST /api/programs — startAt/endAt date preservation', () => {
                     leadMentorId: 7,
                     startAt: picked,
                     endAt: picked,
-                    maxParticipants: 50,
+                    maxParticipants: 50, free: true,
                 }),
             }) as unknown as import('next/server').NextRequest;
 
@@ -323,6 +367,22 @@ describe('POST /api/programs — startAt/endAt date preservation', () => {
             expect((data.endAt as Date).toISOString().split('T')[0]).toBe(picked);
         },
     );
+
+    it.each([
+        ['startAt', { startAt: '2026-02-31' }],
+        ['endAt', { endAt: '2026-04-31' }],
+    ])('refuses an impossible %s, creating nothing', async (_field, dates) => {
+        const req = new Request('http://localhost/api/programs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: 'Test Program', leadMentorId: 7, startAt: '2026-01-15', endAt: '2026-05-15', maxParticipants: 50, free: true, ...dates }),
+        }) as unknown as import('next/server').NextRequest;
+
+        const res = await POST(req);
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe('Invalid start or end date');
+        expect(mockProgramCreate).not.toHaveBeenCalled();
+    });
 
     it('rejects when startAt is omitted', async () => {
         const req = new Request('http://localhost/api/programs', {
@@ -363,7 +423,7 @@ describe('POST /api/programs — startAt/endAt date preservation', () => {
         const create = (body: Record<string, unknown>) => POST(new Request('http://localhost/api/programs', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: 'Age Program', leadMentorId: 7, maxParticipants: 50, startAt: '2026-09-01', endAt: '2026-09-02', ...body }),
+            body: JSON.stringify({ name: 'Age Program', leadMentorId: 7, maxParticipants: 50, free: true, startAt: '2026-09-01', endAt: '2026-09-02', ...body }),
         }) as unknown as import('next/server').NextRequest);
 
         beforeEach(() => mockProgramCreate.mockResolvedValue({ id: 46, name: 'Age Program' }));
@@ -388,7 +448,7 @@ describe('POST /api/programs — startAt/endAt date preservation', () => {
         const create = (body: Record<string, unknown>) => POST(new Request('http://localhost/api/programs', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: 'Year Program', leadMentorId: 7, maxParticipants: 50, ...body }),
+            body: JSON.stringify({ name: 'Year Program', leadMentorId: 7, maxParticipants: 50, free: true, ...body }),
         }) as unknown as import('next/server').NextRequest);
         const createdYear = () => (mockProgramCreate.mock.calls[0][0] as { data: { appliesToYear: number } }).data.appliesToYear;
 
@@ -417,7 +477,7 @@ describe('POST /api/programs — a leader in an archived household', () => {
     const create = () => POST(new Request('http://localhost/api/programs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Test Program', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 50 }),
+        body: JSON.stringify({ name: 'Test Program', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 50, free: true }),
     }) as unknown as import('next/server').NextRequest);
 
     beforeEach(() => {
@@ -445,7 +505,7 @@ describe('POST /api/programs — a leader who does not meet the policy', () => {
     const create = () => POST(new Request('http://localhost/api/programs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Test Program', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 50 }),
+        body: JSON.stringify({ name: 'Test Program', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 50, free: true }),
     }) as unknown as import('next/server').NextRequest);
 
     beforeEach(() => {

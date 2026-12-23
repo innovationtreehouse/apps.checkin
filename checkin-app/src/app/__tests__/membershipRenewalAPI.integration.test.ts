@@ -6,16 +6,18 @@
  * and the renewal background-review path reusing the 2-of-N flow.
  */
 
-import { runRenewalSweep, beginRenewal, nextBoundary, monthsBefore } from '@/lib/membership/renewal';
+import { runRenewalSweep, beginRenewal, beginRenewalForUser, createRenewalProcess, nextBoundary, monthsBefore } from '@/lib/membership/renewal';
 import { attest } from '@/lib/membership/review';
 import { markContractSigned } from '@/lib/membership/external';
 import { markCheckStarted } from '@/lib/membership/checkStarted';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 
 import { testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 
 const TAG = 'renewal-test';
@@ -33,8 +35,7 @@ describe('Membership renewal', () => {
     async function makeActiveMembership(label: string, parentBg: Date | null, leadEmail?: string) {
         const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
         // The guardian is a household lead (drives the 3-yr BG-freshness check).
-        const parent = await fixtureClient.person.create({ data: { name: `${label} Parent`, householdId: hh.id, email: leadEmail, lastBackgroundCheck: parentBg ?? undefined } });
-        await prisma.person.update({ where: { id: parent.id }, data: { isHouseholdLead: true } });
+        const parent = await fixtureClient.person.create({ data: { name: `${label} Parent`, isHouseholdLead: true, householdId: hh.id, email: leadEmail, lastBackgroundCheck: parentBg ?? undefined } });
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'ACTIVE' } });
         return { householdId: hh.id, orgMembershipId: m.id, leadEmail, leadId: parent.id };
     }
@@ -75,9 +76,9 @@ describe('Membership renewal', () => {
             update: { shopifyVariantId: '990000000002655' },
         });
         await wipe();
-        const r1 = await fixtureClient.person.create({ data: { email: `rev1-${TAG}@example.com`, name: 'Rev1', isBackgroundCheckReviewer: true, household: { create: { name: `Rev1 HH ${TAG}` } } } });
+        const r1 = await fixtureClient.person.create({ data: { email: `rev1-${TAG}@example.com`, name: 'Rev1', isBackgroundCheckReviewer: true, roles: roleRows({ isBackgroundCheckReviewer: true }), isHouseholdLead: true, household: { create: { name: `Rev1 HH ${TAG}` } } } });
         rev1 = r1.id;
-        rev2 = (await fixtureClient.person.create({ data: { email: `rev2-${TAG}@example.com`, name: 'Rev2', isBackgroundCheckReviewer: true, household: { create: { name: `Rev2 HH ${TAG}` } } } })).id;
+        rev2 = (await fixtureClient.person.create({ data: { email: `rev2-${TAG}@example.com`, name: 'Rev2', isBackgroundCheckReviewer: true, roles: roleRows({ isBackgroundCheckReviewer: true }), isHouseholdLead: true, household: { create: { name: `Rev2 HH ${TAG}` } } } })).id;
     });
 
     afterAll(async () => {
@@ -132,8 +133,8 @@ describe('Membership renewal', () => {
         const m = await makeActiveMembership('Renewed', null, `renewed-lead-${TAG}@example.com`);
         // A completed renewal this cycle (early finisher, or the admin coming-year
         // override): terminal ACTIVE RENEWAL recording the live year.
-        await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', membershipYear: 2026, status: 'ACTIVE', stageEnteredAt: now, appliesToYear: 2026 },
+        await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', membershipYear: 2026, ...applicationTracks('RENEWAL', 'ACTIVE'), stageEnteredAt: now, appliesToYear: 2026 },
         });
 
         await runRenewalSweep(now);
@@ -154,8 +155,8 @@ describe('Membership renewal', () => {
         await setBoundary(new Date(Date.UTC(2000, 7, 1))); // Aug 1
         const now = new Date(Date.UTC(2026, 6, 1)); // Jul 1 — within the window
         const m = await makeActiveMembership(`Cleared ${appliesToYear}`, null, `cleared-${appliesToYear}-lead-${TAG}@example.com`);
-        await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: m.orgMembershipId, kind: 'INITIAL', membershipYear: testMembershipYear(new Date(Date.UTC(2000, 7, 1))), status: 'ACTIVE', stageEnteredAt: now, appliesToYear },
+        await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: m.orgMembershipId, kind: 'INITIAL', membershipYear: testMembershipYear(new Date(Date.UTC(2000, 7, 1))), ...applicationTracks('INITIAL', 'ACTIVE'), stageEnteredAt: now, appliesToYear },
         });
 
         await runRenewalSweep(now);
@@ -169,7 +170,7 @@ describe('Membership renewal', () => {
     it('beginRenewal with a valid parent background check: re-sign only — bgClearedAt stamped, signature opens payment', async () => {
         await setBoundary(new Date(Date.UTC(2000, 7, 1)));
         const m = await makeActiveMembership('Fresh', new Date()); // recent background check
-        const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', membershipYear: testMembershipYear(new Date(Date.UTC(2000, 7, 1))), status: 'PENDING_RENEWAL' } });
+        const proc = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', membershipYear: testMembershipYear(new Date(Date.UTC(2000, 7, 1))), ...applicationTracks('RENEWAL', 'PENDING_RENEWAL') } });
         const out = await beginRenewal(proc.id, m.leadId);
         // A fresh agreement is signed every cycle; the still-valid background check is
         // pre-cleared, so the signature alone opens payment.
@@ -183,7 +184,7 @@ describe('Membership renewal', () => {
     it('beginRenewal with an expired background check requires signature + a lead\'s check started; payment opens; review clears in parallel', async () => {
         await setBoundary(new Date(Date.UTC(2000, 7, 1)));
         const m = await makeActiveMembership('Stale', null); // no background check on record
-        const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', membershipYear: testMembershipYear(new Date(Date.UTC(2000, 7, 1))), status: 'PENDING_RENEWAL' } });
+        const proc = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', membershipYear: testMembershipYear(new Date(Date.UTC(2000, 7, 1))), ...applicationTracks('RENEWAL', 'PENDING_RENEWAL') } });
         const out = await beginRenewal(proc.id, m.leadId);
         // Same external step as a new applicant — the member must sign a fresh
         // agreement AND start their check; nothing sits in the review queue yet.
@@ -210,6 +211,25 @@ describe('Membership renewal', () => {
         expect(renewal?.bgClearedAt).not.toBeNull();
     });
 
+    it('a renewal opened for a household holding a rejected check review is blocked by it when the lead confirms', async () => {
+        await setBoundary(new Date(Date.UTC(2000, 7, 1)));
+        // The lead's own check is valid, so only the other adult's rejection can hold the renewal.
+        const m = await makeActiveMembership('Rejected', new Date());
+        const adult = await fixtureClient.person.create({ data: { name: `Rejected Adult ${TAG}`, householdId: m.householdId } });
+        const review = await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'PERSON_BG', subjectPersonId: adult.id, ...applicationTracks('PERSON_BG', 'BLOCKED'), bgConsentAt: new Date() },
+        });
+        const renewal = await createRenewalProcess(m.orgMembershipId, testMembershipYear(new Date(Date.UTC(2000, 7, 1))));
+
+        const out = await beginRenewalForUser(m.leadId);
+
+        expect(out).toMatchObject({ id: renewal!.id, status: 'BLOCKED', bgClearedAt: null });
+        const audit = await prisma.auditLog.findFirstOrThrow({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: renewal!.id }, orderBy: { id: 'desc' } });
+        expect(audit.newData).toMatchObject({ status: 'BLOCKED', blockingReviewIds: [review.id] });
+        // The hold is on the renewal; the household is still a member.
+        expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: m.orgMembershipId } })).status).toBe('ACTIVE');
+    });
+
     it('beginRenewal begun after the boundary measures the check at the start of the year the renewal opened for', async () => {
         // The boundary passed 30 days ago; the renewal opened 10 days before it. The
         // lead's check is valid at that boundary but not at the next one.
@@ -219,8 +239,8 @@ describe('Membership renewal', () => {
         await setBoundary(passed);
         const checkedOn = new Date(monthsBefore(passed, BG_RECHECK_MONTHS).getTime() + 5 * day);
         const m = await makeActiveMembership('Late', checkedOn);
-        const proc = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', membershipYear: passed.getUTCFullYear(), status: 'PENDING_RENEWAL', createdAt: new Date(passed.getTime() - 10 * day) },
+        const proc = await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', membershipYear: passed.getUTCFullYear(), ...applicationTracks('RENEWAL', 'PENDING_RENEWAL'), createdAt: new Date(passed.getTime() - 10 * day) },
         });
         const out = await beginRenewal(proc.id, m.leadId);
         expect(out.status).toBe('PENDING_EXTERNAL_ACTION');

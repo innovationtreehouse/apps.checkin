@@ -64,6 +64,7 @@ function mockRoutes(overrides: Record<string, unknown | (() => unknown)> = {}) {
     "/api/household/settings": {},
     "/api/household/member": {},
     "/api/household/lead": {},
+    "/api/household/mail-aliases": [],
     "/api/household": { household: householdData },
     ...overrides,
   });
@@ -72,6 +73,7 @@ function mockRoutes(overrides: Record<string, unknown | (() => unknown)> = {}) {
 describe("HouseholdPage add member submit", () => {
   const readRules = [
     { url: "/api/household/emergency-contacts", result: { body: { contacts: [] } } },
+    { url: "/api/household/mail-aliases", method: "GET", result: { body: [] } },
     { url: "/api/household", method: "GET", result: { body: { household: householdData } } },
   ];
 
@@ -861,6 +863,7 @@ describe("HouseholdPage", () => {
       { id: 9, name: "Old Contact", phone: "5125550000", email: null, relationship: null, priority: 1, invalid: false },
       { id: 8, name: "Backup Contact", phone: "5125550001", email: null, relationship: null, priority: 2, invalid: false },
     ] } } },
+    { url: "/api/household/mail-aliases", method: "GET", result: { ok: true, body: [] } },
     { url: "/api/household", method: "GET", result: { ok: true, body: { household: failureHousehold } } },
   ];
 

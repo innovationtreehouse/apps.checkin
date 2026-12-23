@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import { signCheckout } from '@/lib/programs/checkoutSignature';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 process.env.NEXTAUTH_SECRET ||= 'integration-test-nextauth-secret';
 
@@ -46,6 +47,7 @@ describe('Program Lifecycle Integration Tests', () => {
                 isSysadmin: false,
                 isBoardMember: true,
                 dateOfBirth: new Date('1990-01-01'),
+                isHouseholdLead: true,
                 household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } }
             }
         });
@@ -58,7 +60,7 @@ describe('Program Lifecycle Integration Tests', () => {
                 email: "mentor@test.com",
                 googleId: "test-auth-mentor",
                 dateOfBirth: new Date('1985-01-01'),
-                household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } }
+                householdId: await householdWithLead(fixtureClient, { name: "Test HH", ...WITH_EMERGENCY_CONTACT })
             }
         });
         leadMentorId = mentorUser.id;
@@ -103,7 +105,7 @@ describe('Program Lifecycle Integration Tests', () => {
 
         const idsToDelete = [testParticipantId, leadMentorId, boardAdminId].filter(id => id);
         if (idsToDelete.length > 0) {
-            await prisma.person.deleteMany({ where: { id: { in: idsToDelete } } });
+            await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { id: { in: idsToDelete } } } } } });
         }
     });
 
@@ -241,8 +243,8 @@ describe('Program Lifecycle Integration Tests', () => {
 
         await fixtureClient.programParticipant.upsert({
              where: { programId_personId: { programId: testProgramId, personId: testParticipantId } },
-             update: { status: 'PENDING', pendingSince: eightDaysAgo, isPaymentPlanRequested: false },
-             create: { programId: testProgramId, personId: testParticipantId, status: 'PENDING', pendingSince: eightDaysAgo, isPaymentPlanRequested: false }
+             update: { status: 'PENDING', pendingSince: eightDaysAgo, isPaymentPlanRequested: false, feeHelpRequest: 'NONE' },
+             create: { programId: testProgramId, personId: testParticipantId, status: 'PENDING', pendingSince: eightDaysAgo, isPaymentPlanRequested: false, feeHelpRequest: 'NONE' }
         });
 
         let req = new Request(`http://localhost/api/cron/pending-participants`, {
@@ -265,12 +267,12 @@ describe('Program Lifecycle Integration Tests', () => {
         });
         expect(dbRecord?.status).toBe('PENDING');
 
-        // 2. Flip the surviving row to isPaymentPlanRequested = true — the sweep
+        // 2. Open a fee-help request on the surviving row — the sweep
         // excludes requested rows entirely (scholarship applicants are the grace
         // flow's business, not the non-payment sweep's).
         await fixtureClient.programParticipant.update({
             where: { programId_personId: { programId: testProgramId, personId: testParticipantId } },
-            data: { isPaymentPlanRequested: true }
+            data: { isPaymentPlanRequested: true, feeHelpRequest: 'OPEN' }
         });
 
          req = new Request(`http://localhost/api/cron/pending-participants`, {

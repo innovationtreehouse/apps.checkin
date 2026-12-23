@@ -102,6 +102,7 @@ function receiptFor(receiptId: string): CompletedReceipt {
         currency: 'USD',
         taxCents: 0,
         shippingCents: 0,
+        tipCents: 0, feeCents: 0,
         discountCents: 0,
         receiptTotalCents: 1000,
         receiptDate: null,
@@ -118,13 +119,13 @@ function receiptFor(receiptId: string): CompletedReceipt {
 }
 
 /** A pending_review receipt whose two lines are recognized. */
-async function seedReceipt(receiptId: string): Promise<{ id: number; lineIds: number[] }> {
+async function seedReceipt(receiptId: string, over: Partial<CompletedReceipt> = {}): Promise<{ id: number; lineIds: number[] }> {
     const row = await wm.receivedReceipt.create({
         data: {
             orgId: ORG.id,
             receiptId,
             state: 'pending_review',
-            receiptJson: JSON.stringify(receiptFor(receiptId)),
+            receiptJson: JSON.stringify({ ...receiptFor(receiptId), ...over }),
             lineStatuses: {
                 create: [
                     { receiptLineItemId: 1, recognitionStatus: 'recognized', assignedGtin13: GTIN, conversionFactor: 1, conversionVersion: 1 },
@@ -157,6 +158,16 @@ describe('X5 ExpenseSink → expense intake', () => {
         expect((await legs(id)).expenseAppliedAt).not.toBeNull();
         expect(await ex.receivedExpensePayload.findMany({ where: { receiptId: 'x5-push' } }))
             .toEqual([expect.objectContaining({ status: 'applied' })]);
+    });
+
+    it('builds a flagged expense from a note with its reason, and an unflagged one from a receipt', async () => {
+        const note = await seedReceipt('x5-note', { noteInLieuReason: 'lost' });
+        const receipt = await seedReceipt('x5-receipt');
+        expect(await proceedAndApply(note.id)).toEqual({ state: 'resolved' });
+        expect(await proceedAndApply(receipt.id)).toEqual({ state: 'resolved' });
+
+        expect((await expenses('x5-note'))[0]).toMatchObject({ noteInLieuOfReceipt: true, noteInLieuReason: 'lost' });
+        expect((await expenses('x5-receipt'))[0]).toMatchObject({ noteInLieuOfReceipt: false, noteInLieuReason: null });
     });
 
     it('replays without a duplicate when the money leg is pushed again', async () => {

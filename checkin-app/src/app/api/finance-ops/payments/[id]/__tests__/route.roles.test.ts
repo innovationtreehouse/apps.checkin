@@ -2,7 +2,7 @@
  * @jest-environment node
  *
  * PATCH /api/finance-ops/payments/[id] through the real withAuth: only the board
- * acknowledges or resolves a payment problem. Finance, which reads the queue, is
+ * claims or resolves a payment problem. Finance, which reads the queue, is
  * refused before anything is read or written.
  */
 import type { NextRequest } from 'next/server';
@@ -19,7 +19,7 @@ jest.mock('@/lib/prisma', () => ({
 
 const { getServerSession: mockSession } = jest.requireMock<{ getServerSession: jest.Mock }>('next-auth/next');
 
-function call(action: 'acknowledge' | 'resolve') {
+function call(action: 'claim' | 'unclaim' | 'resolve') {
     const req = new Request('http://localhost/api/finance-ops/payments/5', {
         method: 'PATCH',
         body: JSON.stringify({ action, note: 'booked' }),
@@ -30,7 +30,7 @@ function call(action: 'acknowledge' | 'resolve') {
 beforeEach(() => jest.clearAllMocks());
 
 describe('PATCH /api/finance-ops/payments/[id] — who may act', () => {
-    it.each(['acknowledge', 'resolve'] as const)('refuses finance on %s, touching nothing', async (action) => {
+    it.each(['claim', 'unclaim', 'resolve'] as const)('refuses finance on %s, touching nothing', async (action) => {
         mockSession.mockResolvedValue({ user: { id: 8, isFinance: true, isBoardMember: false } });
         expect((await call(action)).status).toBe(403);
         expect(findUnique).not.toHaveBeenCalled();

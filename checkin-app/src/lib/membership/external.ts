@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import prisma from "@/lib/prisma";
 import type { AgreementDocument, AgreementSignatureSource, OrgMembershipProcess } from "@/generated/prisma/client";
 import { ServiceError } from "@checkin/component-kit";
-import { EXTERNAL_ERROR_STATUS } from "@/lib/domainErrorResponse";
+import { EXTERNAL_ERROR_STATUS } from "@/lib/membership/externalErrorStatus";
 import { config } from "@/lib/config";
 import { logger } from "@/lib/logger";
 import { backgroundCheckProvider } from "@/lib/membership/background-check/manual-adapter";

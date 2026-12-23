@@ -1,3 +1,5 @@
+import { UNDELIVERABLE_LIBRARY } from "@/lib/emailUndeliverableLabel";
+
 /** The Problems line for a source whose read failed: the library's stuck items, the failed-email count, or the Shopify reader's runs. */
 export const unreadLine = (library: string): string => {
     if (library === "email") return "Failed email sends could not be counted.";
@@ -14,9 +16,6 @@ export const shopifyReadErrorText = (error: string): string =>
 
 /** The longest note a Problems Dismiss keeps. */
 export const DISMISS_NOTE_MAX = 500;
-
-/** The Problems list's name for flagged addresses. */
-export const UNDELIVERABLE_LIBRARY = "email addresses";
 
 /** What the Problems list's dismiss button and its confirm button say for an item: clearing a flagged address says the address is good. */
 export const dismissLabels = (item: { library: string }): { button: string; confirm: string } =>

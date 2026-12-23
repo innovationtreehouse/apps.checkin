@@ -13,6 +13,8 @@ const rows = [
   row("Dyna", {}),
 ];
 
+jest.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: 1, ageBand: "adult" } } }) }));
+
 jest.mock("@checkin/receipt/components/api", () => ({
   ...jest.requireActual("@checkin/receipt/components/api"),
   useLoad: (path: string) => ({ data: path === "/reimbursements" ? [] : rows, error: null, reload: jest.fn() }),

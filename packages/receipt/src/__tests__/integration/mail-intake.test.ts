@@ -31,6 +31,7 @@ import { runMail } from "../helpers/mailRun";
 import { toRaw } from "../helpers/mime";
 import type { ReceiptLimits } from "../../lib/limits";
 import { intakeMailedReceipt, receiptService } from "../../services/receiptService";
+import { receiptRepo } from "../../repositories/receipt";
 import { actAs, ALICE, BOB, clearAll, configure, FINANCE, manualDetails, okOcr, retryRead, stateOf, storedBytes, storeFile, TEST_ORG_ID, textFile, uploadRead } from "../helpers/setup";
 
 const GOOGLE_PASS = "mx.google.com; dkim=pass header.i=@example.org; spf=pass; dmarc=pass (p=NONE sp=NONE) header.from=example.org";
@@ -210,7 +211,39 @@ describeDb("mail intake", () => {
     await db.receiptMailAtRisk.create({ data: { orgId: TEST_ORG_ID, gmailMessageId: "m1", receivedAt: new Date() } });
     expect(await runMail()).toMatchObject({ held: 0 });
     const items = await db.receiptMailItem.findMany({ orderBy: { id: "asc" }, select: { mimeType: true, refusal: true } });
-    expect(items).toEqual([{ mimeType: "application/pdf", refusal: null }, { mimeType: null, refusal: [{ file: "scan.pdf", reason: "wrong_type" }] }]);
+    expect(items).toEqual([
+      { mimeType: "application/pdf", refusal: null },
+      { mimeType: null, refusal: { file: "scan.pdf", reason: "wrong_type" } },
+      { mimeType: null, refusal: [{ file: "scan.pdf", reason: "wrong_type" }] },
+    ]);
+  });
+
+  it("ledgers a refused file, so a re-read of its message refuses nothing again", async () => {
+    const bad = { mimeType: "application/pdf", filename: "scan.pdf", body: { data: b64("not a pdf"), size: 9 } };
+    send("m1", { parts: [attachment("a", pdf("a")), bad] });
+    expect(await runMail()).toMatchObject({ receipts: 1, rejected: 1 });
+    expect(await db.receiptMailItem.findFirstOrThrow({ where: { status: "refused" } })).toMatchObject({ refusal: { file: "scan.pdf", reason: "wrong_type" } });
+    await db.receiptMailAtRisk.create({ data: { orgId: TEST_ORG_ID, gmailMessageId: "m1", receivedAt: new Date() } });
+    expect(await runMail()).toMatchObject({ receipts: 0, rejected: 0 });
+  });
+
+  it("ledgers a message with a file over the size limit, so a re-read refuses nothing again", async () => {
+    send("m1", { parts: [attachment("big", pdf("big"), { body: { attachmentId: "big", size: MAX_FILE_BYTES + 1 } }), attachment("a", pdf("a"))] });
+    expect(await runMail()).toMatchObject({ receipts: 1, rejected: 1 });
+    await db.receiptMailAtRisk.create({ data: { orgId: TEST_ORG_ID, gmailMessageId: "m1", receivedAt: new Date() } });
+    expect(await runMail()).toMatchObject({ receipts: 0, rejected: 0 });
+  });
+
+  it("ledgers a second copy of one file in a message as discarded", async () => {
+    send("m1", { parts: [attachment("a", pdf("a")), attachment("b", pdf("a"))] });
+    expect(await runMail()).toMatchObject({ receipts: 1 });
+    expect(await db.receiptMailItem.findMany({ where: { gmailMessageId: "m1" }, orderBy: { id: "asc" }, select: { status: true } })).toEqual([
+      { status: "assigned" },
+      { status: "discarded" },
+    ]);
+    await db.receiptMailAtRisk.create({ data: { orgId: TEST_ORG_ID, gmailMessageId: "m1", receivedAt: new Date() } });
+    expect(await runMail()).toMatchObject({ receipts: 0 });
+    expect(await db.receiptMailItem.count({ where: { gmailMessageId: "m1" } })).toBe(2);
   });
 
   it("still reads a put-off file once finance discards its message's refusal note", async () => {
@@ -353,6 +386,38 @@ describeDb("mail intake", () => {
     await receiptService.resubmit(pdfId as string, "submitter");
     expect(await stateOf(bodyId as string)).toBe("discarded");
     expect(await stateOf(pdfId as string)).not.toBe("duplicate_flagged");
+  });
+
+  it("keeps a body whose total changes after it was matched, before its discard is written", async () => {
+    failingOcr("application/pdf");
+    send("m1", { parts: [{ mimeType: "text/plain", body: { data: b64(textReceipt("Order total 5.00")) } }, attachment("a", pdf("a"))] });
+    await runMail();
+    const [[pdfId], [bodyId]] = await messageReceipts();
+    actAs(ALICE);
+    await receiptService.edit(pdfId as string, "submitter", { retailer: "OCR Hardware", receiptDate: new Date().toISOString().slice(0, 10), receiptTotal: 5 });
+    const find = receiptRepo.find.bind(receiptRepo);
+    const list = receiptRepo.list.bind(receiptRepo);
+    let lastRead: string | undefined;
+    let edited = false;
+    // The body copy check reads the body, then lists its siblings: edit the body in between.
+    vi.spyOn(receiptRepo, "find").mockImplementation(async (id, orgId, tx) => {
+      lastRead = tx ? undefined : id;
+      return find(id, orgId, tx);
+    });
+    vi.spyOn(receiptRepo, "list").mockImplementation(async (where, paging) => {
+      const rows = await list(where, paging);
+      const ids = where.id && typeof where.id === "object" && "in" in where.id ? where.id.in : undefined;
+      if (!edited && lastRead === bodyId && Array.isArray(ids) && ids.includes(pdfId as string)) {
+        edited = true;
+        await db.receiptDetail.update({ where: { id: bodyId as string }, data: { receiptTotalCents: 600 } });
+      }
+      return rows;
+    });
+    await receiptService.resubmit(pdfId as string, "submitter");
+    vi.restoreAllMocks();
+    expect(edited).toBe(true);
+    expect(await stateOf(bodyId as string)).not.toBe("discarded");
+    expect(await db.receiptAuditLog.count({ where: { receiptId: bodyId as string, action: "body_copy_discarded" } })).toBe(0);
   });
 
   it("decides a body once Keep this one rejects its attachment, whose reading failed, as a copy", async () => {
@@ -673,8 +738,8 @@ describeDb("mail intake call deadlines", () => {
     expect(await runMail()).toMatchObject({ status: "ok", messages: 2, receipts: 2, unread: 0, replied: 2 });
     expect(sent).toEqual(["alice@example.org", "alice@example.org"]);
     expect(await mailRunState()).toMatchObject({ running: false, lastRun: { status: "ok", drain: { read: 0, failed: 1, waiting: 1 } } });
-    const states = await db.receiptDetail.findMany({ select: { id: true, state: true }, orderBy: [{ ocrQueuedAt: "asc" }, { id: "asc" }] });
-    expect(states.map((r) => r.state)).toEqual(["auto_upload", "ocr_queued"]);
+    const states = await db.receiptDetail.findMany({ select: { id: true, stage: true }, orderBy: [{ ocrQueuedAt: "asc" }, { id: "asc" }] });
+    expect(states.map((r) => r.stage)).toEqual(["auto_upload", "ocr_queued"]);
     await sweepInterruptedOcr(new Date(Date.now() + OCR_INTERRUPTED_AFTER_MS + 1));
     expect(await stateOf(states[0].id)).toBe("ocr_failed");
   });
@@ -1316,6 +1381,25 @@ describeDb("mail intake over a sender's daily upload limit", () => {
     expect(receipt).toMatchObject({ uploadedByUserId: ALICE.id, intakeSource: "email" });
   });
 
+  it("refuses a deferred file whose stored copy is gone, so its message's reply tells the sender", async () => {
+    withLimits({ mailUploadsPerPersonPerDay: 1 });
+    send("m1");
+    send("m2");
+    expect(await runMail()).toMatchObject({ receipts: 1, overLimit: 1 });
+    const deferred = await db.receiptMailItem.findFirstOrThrow({ where: { status: "deferred" } });
+    await db.receiptMailItem.update({ where: { id: deferred.id }, data: { fileKey: "mail-items/gone" } });
+
+    withLimits({ mailUploadsPerPersonPerDay: 30 });
+    mail.messages.clear();
+    expect(await runMail()).toMatchObject({ receipts: 0, failed: 1 });
+    const item = await db.receiptMailItem.findUniqueOrThrow({ where: { id: deferred.id } });
+    expect(item).toMatchObject({ status: "refused", refusal: { file: "an attachment", reason: "lost" } });
+    const reply = await db.receiptMailReply.findUniqueOrThrow({ where: { gmailMessageId: "m2" } });
+    expect(reply.refusals).toEqual([{ file: "an attachment", reason: "lost" }]);
+
+    expect(await runMail()).toMatchObject({ failed: 0 });
+  });
+
   it("discards a deferred body that repeats its message's attachment once it is retried", async () => {
     withLimits({ mailUploadsPerPersonPerDay: 1 });
     send("m1", { parts: [{ mimeType: "text/plain", body: { data: b64(textReceipt("Order total 5.00")) } }, attachment("a", pdf("a"))] });
@@ -1501,14 +1585,6 @@ describeDb("mail intake with files in the store", () => {
     expect(await db.receiptMailItem.findUniqueOrThrow({ where: { id: item.id } })).toMatchObject({ status: "assigned", fileKey: null });
     expect(store.objects.has(item.fileKey ?? "")).toBe(false);
     expect(stored(`receipts/${receiptId}`)).toBe(pdf("m2"));
-  });
-
-  it("a deferred item whose object is gone counts as failed and stays deferred", async () => {
-    const item = await deferOne();
-    store.objects.delete(item.fileKey ?? "");
-    configureStore({ mailUploadsPerPersonPerDay: 30 });
-    expect(await runMail()).toMatchObject({ receipts: 0, failed: 1 });
-    expect(await db.receiptMailItem.findUniqueOrThrow({ where: { id: item.id } })).toMatchObject({ status: "deferred" });
   });
 });
 

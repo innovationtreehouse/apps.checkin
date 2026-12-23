@@ -1,3 +1,4 @@
+import { ExpenseHoldStatus, LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
 import type { Expense } from "../generated/prisma/client";
 import type { Db, Tx } from "../db";
 import { getExpenseRuntime } from "../runtime";
@@ -85,7 +86,7 @@ async function frozenWithinLimits(db: Db, expense: SignoffExpense, unitPricesCen
 export interface LineApproval {
   lineItemId: number;
   budgetOwnerId: number | null;
-  status: string;
+  status: LineItemOwnerApprovalStatus;
   decidedByUserId: number | null;
   bucketFinal: boolean;
 }
@@ -164,6 +165,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
   const unresolved = new Set(expenses.filter((e) => partiesOf(e).some((id) => live.get(id) == null)).map((e) => e.id));
   const reimbursees = unique(liveExpenses.flatMap((e) => (lineKind(e) === "reimbursement" && e.reimburseePersonId !== null ? [e.reimburseePersonId] : [])));
   const isMember = new Map(await Promise.all(reimbursees.map(async (id) => [id, await dir.isOrgMember(id)] as const)));
+  const noAccount = new Set(await dir.withoutAccount(reimbursees));
   const bucketIds = unique(approvals.flatMap((a) => (a.budgetOwnerId === null ? [] : [a.budgetOwnerId])));
   const buckets = new Map(await Promise.all(bucketIds.map(async (id) => [id, await dir.bucketApprovers(id)] as const)));
 
@@ -175,7 +177,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
   };
   for (const r of recorders) if (r.boardAuthorizedByUserId !== null) signed(r.id, "BOARD", r.boardAuthorizedByUserId, r.boardAuthorizedByHousehold);
   for (const s of seats) signed(s.expenseId, s.seat as Seat, s.signerUserId, s.signerHousehold);
-  for (const a of approvals) if (a.status === "approved" && a.decidedByUserId !== null) signed(a.expenseId, "APPROVAL", a.decidedByUserId, a.decidedByHousehold);
+  for (const a of approvals) if (a.status === LineItemOwnerApprovalStatus.approved && a.decidedByUserId !== null) signed(a.expenseId, "APPROVAL", a.decidedByUserId, a.decidedByHousehold);
 
   const owners = [...buckets.values()].flatMap((b) => (b.owner === null ? [] : [b.owner]));
   const people = unique([...liveExpenses.flatMap(partiesOf), ...[...signersOf.values()].flat().map((s) => s.userId), ...owners]);
@@ -217,7 +219,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
         const approval = approvalOf.get(l.id);
         const bucket = approval?.budgetOwnerId ?? null;
         const b = bucket === null ? undefined : buckets.get(bucket);
-        const approved = approval?.status === "approved";
+        const approved = approval?.status === LineItemOwnerApprovalStatus.approved;
         const facts: SignoffFacts = {
           kind,
           submitterId: expense.submitterId,
@@ -225,6 +227,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
           approvers: nobodyActs ? [] : (b?.approvers ?? []),
           orgLevel: b?.orgLevel ?? false,
           reimburseeIsMember,
+          reimburseeHasAccount: expense.reimburseePersonId !== null && !noAccount.has(expense.reimburseePersonId),
           reimburseeUnknown: kind === "reimbursement" && expense.reimburseePersonId === null,
           finance: nobodyActs ? [] : finance,
           board: nobodyActs ? [] : board,
@@ -300,7 +303,7 @@ export async function storedTaxWaits(db: Db, expenseId: string): Promise<boolean
 export const OUTBOX_HOLD_FIELDS = {
   id: true,
   orgId: true,
-  state: true,
+  stage: true,
   submitterId: true,
   reimburseePersonId: true,
   needsReimbursement: true,
@@ -310,7 +313,7 @@ export const OUTBOX_HOLD_FIELDS = {
   everydayWithinLimits: true,
 } as const;
 
-type OutboxExpense = SignoffExpense & Pick<Expense, "state" | "backfill">;
+type OutboxExpense = SignoffExpense & Pick<Expense, "stage" | "backfill">;
 
 /** What holds one expense out of the QB outbox; nothing holds it when every field is false or empty. */
 export interface OutboxHold {
@@ -365,21 +368,21 @@ export async function outboxHeldIds(db: Db, expenses: OutboxExpense[]): Promise<
  * the QB outbox. The outbox commit settled a closed expense's Board seat and Board approval against
  * the facts of that moment, and no seat is signed or voided on it after, so neither holds it again.
  */
-export async function unsignedLines(db: Db, expense: SignoffExpense & Pick<Expense, "state">): Promise<Map<number, LineHold[]>> {
+export async function unsignedLines(db: Db, expense: SignoffExpense & Pick<Expense, "stage">): Promise<Map<number, LineHold[]>> {
   return (await unsignedLinesForExpenses(db, [expense])).get(expense.id)!;
 }
 
 /** `unsignedLines` for each of the given expenses, read together. `readOnly` is for reads, which must not freeze the Everyday check. */
 export async function unsignedLinesForExpenses(
   db: Db,
-  expenses: (SignoffExpense & Pick<Expense, "state">)[],
+  expenses: (SignoffExpense & Pick<Expense, "stage">)[],
   { readOnly = false } = {},
 ): Promise<Map<string, Map<number, LineHold[]>>> {
   const facts = await signoffFactsForExpenses(db, expenses, { readOnly });
   const out = new Map<string, Map<number, LineHold[]>>();
   for (const expense of expenses) {
     const { byLine, filled, boardApprovalNeeded: approval } = facts.get(expense.id)!;
-    const closed = expense.state === "qb_complete";
+    const closed = expense.stage === "qb_complete";
     const held = new Map<number, LineHold[]>();
     for (const [lineId, f] of byLine) {
       const missing = lineHolds(approval, f, filled.get(lineId) ?? []).filter((hold) => !closed || (hold !== "BOARD" && hold !== "BOARD_APPROVAL"));
@@ -433,7 +436,7 @@ async function clearStepsAfterOwnerApproval(tx: Tx, actor: Actor, expenseId: str
     throw new ServiceError(409, "The expense's capital review has opened; it cannot go back");
   }
 
-  const holds = await tx.expenseHold.findMany({ where: { expenseId, status: "PENDING" }, orderBy: { id: "asc" } });
+  const holds = await tx.expenseHold.findMany({ where: { expenseId, status: ExpenseHoldStatus.PENDING }, orderBy: { id: "asc" } });
   await tx.expenseHold.deleteMany({ where: { id: { in: holds.map((h) => h.id) } } });
   for (const h of holds) {
     await writeAudit(tx, actor, { expenseId, action: "hold_cleared", lineItemId: h.lineItemId, valueBefore: h.reason, notes: reason });
@@ -481,13 +484,13 @@ export async function clearFrom(
   const lines = { lineItemId: { in: targets.filter((id) => !frozen.includes(id)) } };
   const seats: Seat[] = from === "SUBMITTER" ? ["SUBMITTER", "TREASURER", "BOARD"] : ["TREASURER", "BOARD"];
   const voided = await tx.expenseLineSignoff.findMany({ where: { expenseId, seat: { in: seats }, ...lines }, orderBy: { id: "asc" } });
-  const reopened = from === "TREASURER" ? [] : await tx.lineItemOwnerApproval.findMany({ where: { expenseId, status: "approved", ...lines }, orderBy: { id: "asc" } });
+  const reopened = from === "TREASURER" ? [] : await tx.lineItemOwnerApproval.findMany({ where: { expenseId, status: LineItemOwnerApprovalStatus.approved, ...lines }, orderBy: { id: "asc" } });
   if (voided.length === 0 && reopened.length === 0) return;
 
   await tx.expenseLineSignoff.deleteMany({ where: { id: { in: voided.map((v) => v.id) } } });
   await tx.lineItemOwnerApproval.updateMany({
     where: { id: { in: reopened.map((a) => a.id) } },
-    data: { status: "pending", decidedAt: null, decidedByUserId: null, decidedByHousehold: [], notes: null },
+    data: { status: LineItemOwnerApprovalStatus.pending, decidedAt: null, decidedByUserId: null, decidedByHousehold: [], notes: null },
   });
   await tx.expenseLineItem.updateMany({
     where: { id: { in: [...new Set([...voided, ...reopened].map((v) => v.lineItemId))] } },
@@ -500,7 +503,7 @@ export async function clearFrom(
       lineItemId: a.lineItemId,
       fieldChanged: "status",
       valueBefore: "approved",
-      valueAfter: "pending",
+      valueAfter: LineItemOwnerApprovalStatus.pending,
       notes: `approver ${a.decidedByUserId ?? "none"}: ${reason}`,
     });
   }
@@ -515,7 +518,7 @@ export async function clearFrom(
     });
   }
 
-  const { state } = expense;
+  const { stage: state } = expense;
   if (reopened.length > 0 && PAST_OWNER_APPROVAL.has(state)) {
     await clearStepsAfterOwnerApproval(tx, actor, expenseId, state, reason);
     await advanceWorkflowInTx(tx, { expenseId, orgId: expense.orgId, currentState: state, event: "reopenApproval", actor, action: "state_transition", auditNotes: reason });

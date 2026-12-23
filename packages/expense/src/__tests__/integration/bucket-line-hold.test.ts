@@ -10,13 +10,14 @@ import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineIte
 import { holdBucketLines } from "../../services/signoffService";
 import { assignOwner, financeAssign } from "../../services/approvalService";
 import { initFinancialFlow } from "../../lib/financial-flow";
+import type { LineItemOwnerApprovalStatus } from "../../generated/prisma/enums";
 
 const BUCKET = 7;
 const NOT_EVERYDAY = 60_000;
 const FINANCE = principal(3, { isFinance: true });
 const GTIN = "0000000000017";
 
-async function line(state: string, budgetOwnerId: number | null, status: string) {
+async function line(state: string, budgetOwnerId: number | null, status: LineItemOwnerApprovalStatus) {
   const id = await seedExpense({ state, receiptTotalCents: NOT_EVERYDAY });
   const lineItemId = await seedLineItem(id, { gtin13: GTIN });
   return { id, approvalId: await seedApproval(id, lineItemId, { budgetOwnerId, status }) };

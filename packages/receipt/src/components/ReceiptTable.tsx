@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { Anchor, Badge, Table, Text } from "@mantine/core";
+import { useViewer } from "@checkin/component-ui";
 import { latestOutcome, receiptStateLabel, type ReceiptListRow } from "./api";
 import { formatCents } from "@checkin/money";
 import { REJECTED_AS_COPY } from "../lib/describeReceipt";
@@ -10,7 +11,7 @@ import { confirmedByReimbursee } from "./ConfirmationList";
 /**
  * One row per receipt, linking to `detailHref` (its detail page). `paid` adds the reimbursement
  * column; `flagMine` marks the rows that wait on their uploader and shows finance's reason on a
- * rejected one and where a finalized one's purchase stands; `delivery` adds each
+ * rejected one and where a finalized one's purchase stands, and lists only the viewer's own uploads; `delivery` adds each
  * undelivered receipt's latest push failure and whether catch-up has given up on it. A receipt
  * discarded as a duplicate says so, linking the receipt it duplicates when the view carries it,
  * and one rejected as a copy links the receipt kept in its place.
@@ -28,6 +29,7 @@ export default function ReceiptTable({
   delivery?: boolean;
   detailHref?: (id: string) => string;
 }) {
+  const viewer = useViewer();
   if (rows.length === 0) return <Text c="dimmed">No receipts.</Text>;
   return (
     <Table.ScrollContainer minWidth={560}>
@@ -54,7 +56,7 @@ export default function ReceiptTable({
                 {r.copyOfId && r.copyOfLabel ? (
                   <>{REJECTED_AS_COPY}<Anchor component={Link} href={detailHref(r.copyOfId)}>{r.copyOfLabel}</Anchor></>
                 ) : (
-                  receiptStateLabel(r)
+                  receiptStateLabel(r, { viewerIsSubmitter: flagMine || r.uploadedByUserId === viewer?.id })
                 )}
                 {flagMine && waitsOnUploader(r) && (
                   <Badge ml="xs" size="sm" color="treehouseGreen" c="black">Needs you</Badge>

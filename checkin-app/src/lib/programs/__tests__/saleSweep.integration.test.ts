@@ -10,6 +10,7 @@ import { setProgramProductOffSale, adjustProgramInventory } from '@/lib/shopify/
 import { deliverOutbox } from '@/lib/emailOutbox';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 
 jest.mock('@/lib/shopify/stock', () => ({
     setProgramProductOffSale: jest.fn().mockResolvedValue(true),
@@ -38,6 +39,7 @@ const unpaidClaimEmails = () => prisma.emailOutbox.findMany({ where: { templateK
 async function mkProgram(name: string, data: Partial<{ startAt: Date; offSaleAt: Date | null; phase: 'UPCOMING' | 'FINISHED'; saleEndedAt: Date; claimantShopifyVariantId: string; claimantShopifyProductId: string }>) {
     return prisma.program.create({
         data: {
+            leadMentorId: programLeaderId,
             appliesToYear: 2026,
             ...fixtureProgramName(`${TAG} ${name}`),
             startAt: data.startAt ?? day('2026-11-01'),
@@ -62,6 +64,10 @@ async function cleanup() {
     await prisma.person.deleteMany({ where: { email: { contains: 'sale-sweep-test' } } });
     await prisma.household.deleteMany({ where: { name: HH } });
 }
+
+let programLeaderId: number;
+beforeAll(async () => { programLeaderId = await createFixtureLeader(fixtureClient, 'Sale Sweep Leader'); });
+afterAll(() => deleteFixtureLeader(fixtureClient, programLeaderId));
 
 describe('program sale sweep', () => {
     let restoreSettings: () => Promise<void> = async () => {};
@@ -99,6 +105,18 @@ describe('program sale sweep', () => {
         const later = new Date(NOW.getTime() + DAY_MS);
         await runSaleSweep(later);
         expect((await prisma.program.findUniqueOrThrow({ where: { id: due.id } })).saleEndedAt).toEqual(NOW);
+    });
+
+    it('hides both products of a program made free, and not those of one priced but not yet synced', async () => {
+        const free = await mkProgram('madefree', { claimantShopifyProductId: 'claim-madefree' });
+        const priced = await mkProgram('repriced', { claimantShopifyProductId: 'claim-repriced' });
+        await prisma.program.updateMany({ where: { id: { in: [free.id, priced.id] } }, data: { shopifyVariantId: null } });
+        await prisma.program.update({ where: { id: priced.id }, data: { nonOrgMemberPriceCents: 5000 } });
+
+        await runSaleSweep(NOW);
+
+        expect(await prisma.program.findUniqueOrThrow({ where: { id: free.id } })).toMatchObject({ productHiddenAt: NOW, claimantProductHiddenAt: NOW });
+        expect(await prisma.program.findUniqueOrThrow({ where: { id: priced.id } })).toMatchObject({ productHiddenAt: null, claimantProductHiddenAt: null });
     });
 
     // The DB may hold other (seeded) programs whose sale is also due; look only at ours.
@@ -189,8 +207,8 @@ describe('program sale sweep', () => {
     it('emails the board unpaid claims a week after the sale ended, once per program', async () => {
         const program = await mkProgram('unpaid', { startAt: day('2026-10-01'), saleEndedAt: new Date(NOW.getTime() - 7 * DAY_MS) });
         const recent = await mkProgram('recent', { startAt: day('2026-10-10'), saleEndedAt: new Date(NOW.getTime() - 2 * DAY_MS) });
-        const kid = await fixtureClient.person.create({ data: { name: 'Unpaid Kid', email: 'kid-sale-sweep-test@example.com', household: { create: { name: HH } } } });
-        const paid = await fixtureClient.person.create({ data: { name: 'Paid Kid', email: 'paid-sale-sweep-test@example.com', household: { create: { name: HH } } } });
+        const kid = await fixtureClient.person.create({ data: { name: 'Unpaid Kid', email: 'kid-sale-sweep-test@example.com', isHouseholdLead: true, household: { create: { name: HH } } } });
+        const paid = await fixtureClient.person.create({ data: { name: 'Paid Kid', email: 'paid-sale-sweep-test@example.com', isHouseholdLead: true, household: { create: { name: HH } } } });
         await fixtureClient.programParticipant.createMany({
             data: [
                 { programId: program.id, personId: kid.id, status: 'PENDING' },
@@ -217,7 +235,7 @@ describe('program sale sweep', () => {
 
         async function mkUnpaidProgram(name: string) {
             const program = await mkProgram(name, { startAt: day('2026-10-01'), saleEndedAt: new Date(NOW.getTime() - 7 * DAY_MS) });
-            const kid = await fixtureClient.person.create({ data: { name: 'Unpaid Kid', email: `${name}-sale-sweep-test@example.com`, household: { create: { name: HH } } } });
+            const kid = await fixtureClient.person.create({ data: { name: 'Unpaid Kid', email: `${name}-sale-sweep-test@example.com`, isHouseholdLead: true, household: { create: { name: HH } } } });
             await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: kid.id, status: 'PENDING' } });
             return program;
         }
@@ -257,12 +275,12 @@ describe('program sale sweep', () => {
     });
 
     it('does not put a withdrawn held seat back on sale after the sale ended', async () => {
-        const kid = await fixtureClient.person.create({ data: { name: 'Held Kid', email: 'held-sale-sweep-test@example.com', household: { create: { name: HH } } } });
+        const kid = await fixtureClient.person.create({ data: { name: 'Held Kid', email: 'held-sale-sweep-test@example.com', isHouseholdLead: true, household: { create: { name: HH } } } });
         const ended = await mkProgram('ended', { startAt: day('2020-01-01') });
         const open = await mkProgram('open', { startAt: day('2099-01-01') });
         for (const p of [ended, open]) {
             await fixtureClient.programParticipant.create({
-                data: { programId: p.id, personId: kid.id, status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date() },
+                data: { programId: p.id, personId: kid.id, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date() },
             });
         }
 

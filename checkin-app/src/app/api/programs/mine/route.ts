@@ -1,4 +1,4 @@
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import type { Session } from "next-auth";
 import { handler, unauthorized, ApiResponseError } from "@/security/handler";
 import prisma from "@/lib/prisma";
@@ -16,13 +16,13 @@ export const GET = handler('GET /api/programs/mine', async ({ auth }) => {
         const householdMembers = await activityMembers(session);
         const householdMemberIds = householdMembers.map(m => m.id);
 
-        const enrollments = await prisma.programParticipant.findMany({
+        const rows = await prisma.programParticipant.findMany({
             where: { personId: { in: householdMemberIds }, ...ENROLLED_PARTICIPANT },
             select: {
                 programId: true,
                 personId: true,
                 status: true,
-                isPaymentPlanRequested: true,
+                feeHelpRequest: true,
                 person: { select: { id: true, name: true } },
                 program: {
                     select: { id: true, name: true, startAt: true, endAt: true }
@@ -30,6 +30,7 @@ export const GET = handler('GET /api/programs/mine', async ({ auth }) => {
             },
             orderBy: { program: { startAt: "asc" } }
         });
+        const enrollments = rows.map(({ feeHelpRequest, ...row }) => ({ ...row, isPaymentPlanRequested: feeHelpRequest === "OPEN" }));
 
         if (await seesHouseholdPaymentStatus(auth.user.id)) return { MyProgramEnrollment: enrollments };
         // A reservation owes nothing, so its status says nothing about payment.
@@ -40,6 +41,7 @@ export const GET = handler('GET /api/programs/mine', async ({ auth }) => {
         };
     } catch (error) {
         logger.error("Failed to fetch user programs:", error);
+        await logBackendError(error, "GET /api/programs/mine");
         throw new ApiResponseError(500, "Failed to fetch programs");
     }
 });

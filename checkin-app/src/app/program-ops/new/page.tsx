@@ -7,6 +7,7 @@ import { Alert, Box, Button, Card, Checkbox, Group, NumberInput, SimpleGrid, Sta
 import { errorMessage, HttpError, LoadError, showError, showWarning } from '@checkin/component-ui';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { api, useLoad } from '@/lib/api';
+import { PEOPLE_PICKER_LIMIT, peoplePickerUrl } from '@/lib/peopleSearch';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { EntityPicker } from '@/components/admin/EntityPicker';
@@ -25,7 +26,7 @@ type ParticipantOption = {
 type CopySourceProgram = {
   id: number;
   name: string;
-  leadMentorId: number | null;
+  leadMentorId: number;
   leadMentor: { name: string | null; email: string } | null;
   minAge: number | null;
   maxAge: number | null;
@@ -62,7 +63,7 @@ function copyValues(source: CopySourceProgram): FormValues {
     maxParticipants: source.maxParticipants == null ? "" : String(source.maxParticipants),
     orgMemberOnly: source.orgMemberOnly,
     publiclyVisible: source.publiclyVisible,
-    leadMentorId: source.leadMentorId == null ? "" : String(source.leadMentorId),
+    leadMentorId: String(source.leadMentorId),
   };
 }
 
@@ -119,8 +120,8 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
   const years = formYearsTouched(yearBoundary.boundary, startAt, endAt);
   const crossing = years.length > 1;
   const yearMissing = crossing && (!isBoardMember || appliesToYear == null || !years.includes(appliesToYear));
-  // A copy with both prices null would read as free, so it needs Free ticked or every price its audience pays.
-  const priceMissing = !!source && !isFree && (!orgMemberPrice || (!orgMemberOnly && !nonOrgMemberPrice));
+  // A program with both prices null reads as free, so it needs Free ticked or every price its audience pays.
+  const priceMissing = !isFree && (!orgMemberPrice || (!orgMemberOnly && !nonOrgMemberPrice));
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -132,7 +133,8 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
       const data = await api<{ program: { id: number }; copyNotice?: string; warning?: string }>('/api/programs', {
         method: 'POST',
         body: JSON.stringify({
-          ...(source && { copyFromProgramId: source.id, free: isFree, acknowledgeCheck }),
+          ...(source && { copyFromProgramId: source.id, acknowledgeCheck }),
+          free: isFree,
           name,
           startAt,
           endAt,
@@ -204,11 +206,12 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
               placeholder="Search by name, email, or ID..."
               selectedId={leadMentorId || null}
               selectedLabel={mentorSearch}
-              search={(q) => api<{ people?: ParticipantOption[] }>(`/api/people/search?q=${encodeURIComponent(q)}&filter=adults`)
-                .then((data) => data.people ?? [], () => [])}
+              search={(q) => api<{ people?: ParticipantOption[] }>(peoplePickerUrl(q, { filter: 'adults' }))
+                .then((data) => data.people ?? [])}
               getOptionLabel={(p) => p.name || 'Unnamed'}
               getOptionDescription={(p) => p.email}
               getOptionDisabledReason={(p) => p.leaderIneligibility ?? null}
+              limit={PEOPLE_PICKER_LIMIT}
               onSelect={(p) => { setLeadMentorId(p.id.toString()); setMentorSearch(`${p.name || 'Unnamed'} (${p.email})`); }}
               onClear={() => { setLeadMentorId(""); setMentorSearch(""); }}
             />
@@ -258,10 +261,11 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
 
             {!isFree && (
               <>
+                {/* Trimming leading zeros on blur would blank a typed 0, which is a price. */}
                 <SimpleGrid cols={{ base: 1, sm: orgMemberOnly ? 1 : 2 }}>
-                  <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} onChange={(v) => setOrgMemberPrice(String(v))} min={0} placeholder="0" />
+                  <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} onChange={(v) => setOrgMemberPrice(String(v))} min={0} placeholder="0" trimLeadingZeroesOnBlur={false} />
                   {!orgMemberOnly && (
-                    <NumberInput label="Full Price ($)" value={nonOrgMemberPrice} onChange={(v) => setNonOrgMemberPrice(String(v))} min={0} placeholder="0" />
+                    <NumberInput label="Full Price ($)" value={nonOrgMemberPrice} onChange={(v) => setNonOrgMemberPrice(String(v))} min={0} placeholder="0" trimLeadingZeroesOnBlur={false} />
                   )}
                 </SimpleGrid>
                 <Text size="xs" c="dimmed">Setting a price automatically creates a checkout flow on Shopify.</Text>

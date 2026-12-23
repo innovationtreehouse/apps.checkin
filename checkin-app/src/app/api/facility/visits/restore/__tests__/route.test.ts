@@ -12,13 +12,14 @@ import { POST } from '../route';
 import { invalidateAttendanceCache } from '@/lib/getFullAttendance';
 import { ARCHIVED_HOUSEHOLD_REFUSAL } from '@/lib/household/archiveGuard';
 
+jest.mock('@/lib/supervisionHistory', () => ({ correctionSpan: () => null, twoDeepProbe: async () => ({ after: async () => ({}) }) }));
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 const tx = {
     $executeRaw: jest.fn(),
     $queryRaw: jest.fn(),
     visit: { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn() },
-    person: { findMany: jest.fn() },
+    person: { findMany: jest.fn(), findUnique: jest.fn() },
     auditLog: { create: jest.fn() },
 };
 const outerFindUnique = jest.fn();
@@ -54,6 +55,7 @@ beforeEach(() => {
     tx.visit.findMany.mockResolvedValue([]);
     tx.visit.update.mockResolvedValue({ ...removed, deletedAt: null, deletedById: null });
     tx.person.findMany.mockResolvedValue([{ id: 2, householdId: 3 }]);
+    tx.person.findUnique.mockImplementation(async ({ where }: { where: { id: number } }) => ({ householdId: where.id === 2 ? 3 : 4 }));
     tx.$queryRaw.mockResolvedValue([{ archivedAt: null }]);
 });
 

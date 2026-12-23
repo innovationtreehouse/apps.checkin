@@ -77,6 +77,10 @@ export const CompletedReceiptSchema = z.object({
     .default(DEFAULT_CURRENCY),
   taxCents: cents,
   shippingCents: cents,
+  // A payload without a tip has none.
+  tipCents: cents.default(0),
+  // A payload without a fee has none.
+  feeCents: cents.default(0),
   discountCents: cents,
   receiptTotalCents: cents,
   receiptDate: z.string().nullable(),
@@ -100,6 +104,8 @@ export const CompletedReceiptSchema = z.object({
   // The receipt org's settings hold this receipt's tax for finance review (tax-exempt org,
   // review-with-tax on, tax above zero, not in-kind).
   taxReviewRequired: z.boolean().optional(),
+  // Why there is no receipt, when a signed note stands in for one. Absent on an ordinary receipt.
+  noteInLieuReason: z.string().trim().min(1).optional(),
   lineItems: z.array(CompletedReceiptLineItemSchema).min(1),
 });
 

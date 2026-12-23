@@ -13,6 +13,7 @@ import { LINE_STATUS_COLOR, LINE_STATUS_LABEL, api, stateColor, stateLabel, erro
 import { formatCents } from "@checkin/money";
 import { type LineFormFields, type LineFormKind, lineFormBody, lineFormStart, lineFormUnchanged } from "../lib/line-form";
 import { lineLockReason } from "../lib/line-lock";
+import { vendorKeyOf } from "../lib/vendor-key";
 import { MATCHING_PENDING_REASON } from "../db/schema";
 import { CLOSE_OUT_DISPOSITIONS, DISPOSITION_LABEL, LEG_LABEL, receiptLegs, type ApplyLeg, type CloseOutDisposition } from "../lib/legs";
 
@@ -123,6 +124,15 @@ function usePartNames(gtins: string[]): CatalogNames {
  * /inventory/receiving/[id] — one receipt's lines, their mapping decisions, and the push controls.
  * `backHref` is the page it was opened from, which the back link returns to.
  */
+/** The receipts listing this vendor changes: this one, and the other waiting receipts from the same vendor once known. */
+function sameVendorText(vendorName: string, receiptId: number, waiting: { id: number; vendorName?: string | null }[] | null): string {
+  if (!waiting) return "this receipt and any other receipt from this vendor waiting here";
+  const key = vendorKeyOf(vendorName);
+  const others = waiting.filter((r) => r.id !== receiptId && r.vendorName && vendorKeyOf(r.vendorName) === key).length;
+  if (others === 0) return "this receipt";
+  return `this receipt and ${others} other waiting ${others === 1 ? "receipt" : "receipts"} from this vendor`;
+}
+
 export default function ReceiptPage({ backHref = "/inventory/receiving" }: { backHref?: string }) {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
@@ -132,6 +142,8 @@ export default function ReceiptPage({ backHref = "/inventory/receiving" }: { bac
   const partLookup = usePartNames((detail.data?.ReceivedReceiptLineStatus ?? []).flatMap((ls) => ls.assignedGtin13 ?? ls.provisionalItemGtin13 ?? []));
   const [busy, setBusy] = useState(false);
   const [openLineId, setOpenLineId] = useState<number | null>(null);
+  const [confirmVendor, setConfirmVendor] = useState(false);
+  const waiting = useLoad<{ id: number; vendorName?: string | null }[]>(confirmVendor ? "/receipts?state=pending_review" : null);
 
   /** Returns to the page the receipt was opened from once the receipt is resolved. */
   function leaveIfResolved(state: string): boolean {
@@ -255,6 +267,11 @@ export default function ReceiptPage({ backHref = "/inventory/receiving" }: { bac
               Proceed
             </Button>
           )}
+          {receipt.state === "pending_review" && parsed.vendorName && (
+            <Button variant="subtle" color="gray" disabled={busy || confirmVendor} onClick={() => setConfirmVendor(true)}>
+              This vendor is non-inventory
+            </Button>
+          )}
           {stuck && (
             <Button
               variant="light"
@@ -267,6 +284,27 @@ export default function ReceiptPage({ backHref = "/inventory/receiving" }: { bac
             </Button>
           )}
         </Group>
+      )}
+      {canManage && confirmVendor && parsed.vendorName && (
+        <Alert color="gray" mb="md" title={`Treat every receipt from ${parsed.vendorName} as non-inventory?`}>
+          <Text size="sm" mb="sm">
+            {`Every line on ${sameVendorText(parsed.vendorName, receipt.id, waiting.data)} is marked non-inventory, replacing any part match already made on it. `}
+            Later receipts from this vendor skip part mapping and go straight to finance. You can remove the vendor from the
+            list on the Part mapping page. Don&apos;t list a store that also sells parts you stock.
+          </Text>
+          <Group>
+            <Button
+              size="xs"
+              loading={busy}
+              onClick={async () => {
+                if (await act(`${base}/non-inventory-vendor`, undefined, `${parsed.vendorName} listed as non-inventory`, true)) setConfirmVendor(false);
+              }}
+            >
+              List vendor
+            </Button>
+            <Button size="xs" variant="subtle" onClick={() => setConfirmVendor(false)}>Cancel</Button>
+          </Group>
+        </Alert>
       )}
       {canCloseOut && receipt.state === "apply_failed" && (
         <CloseOutForm

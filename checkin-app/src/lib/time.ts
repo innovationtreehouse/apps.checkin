@@ -115,25 +115,18 @@ export function formatDateOnly(date: Date | string | number | null | undefined, 
  * storage convention: UTC midnight (what `new Date` does to a bare date).
  * The single write-side seam for calendar dates; the `@db.Date` columns behind
  * it truncate anything timed that slips past. A value already carrying a time
- * parses as-is. See docs/conventions.md, "A day is not a moment".
+ * parses as-is. A day the calendar lacks (`2026-02-31`), which `Date` would roll
+ * into March, gives an Invalid Date; null means no value was given.
+ * See docs/conventions.md, "A day is not a moment".
  */
 export function parseDateOnly(value: string | null | undefined): Date | null {
-    return value ? new Date(value) : null;
-}
-
-const YMD = /^(\d{4})-(\d{2})-(\d{2})$/;
-
-/**
- * A "yyyy-mm-dd" day at a server-local wall-clock `time` ("hh:mm:ss.sss"), for a
- * day-range filter's bounds. Null when the value is malformed or names a day the
- * calendar lacks (`2026-02-31`), which `Date` would otherwise roll into March.
- */
-export function parseDayAt(value: string, time: string): Date | null {
-    const m = YMD.exec(value);
-    if (!m) return null;
-    const d = new Date(`${value}T${time}`);
-    const [year, month, day] = m.slice(1).map(Number);
-    return d.getFullYear() === year && d.getMonth() + 1 === month && d.getDate() === day ? d : null;
+    if (!value) return null;
+    const m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(value);
+    if (m) {
+        const [year, month, day] = m.slice(1).map(Number);
+        if (new Date(Date.UTC(year, month - 1, day)).getUTCDate() !== day) return new Date(NaN);
+    }
+    return new Date(value);
 }
 
 const dayPartsByZone = new Map<string, Intl.DateTimeFormat>();
@@ -163,7 +156,25 @@ export function calendarDayIn(instant: Date | string | number, timeZone: string)
 
 /** The instant a calendar day (UTC midnight, the `@db.Date` shape) begins in `timeZone`: its local midnight. */
 export function dayStartIn(day: Date, timeZone: string): Date {
-    return fromZonedTime(`${day.toISOString().slice(0, 10)}T00:00:00`, timeZone);
+    return fromZonedTime(`${isoDay(day)}T00:00:00`, timeZone);
+}
+
+/** A calendar day (UTC midnight, the `@db.Date` shape) as "yyyy-mm-dd". For a moment, take its day with calendarDayIn first. */
+export function isoDay(day: Date): string {
+    return day.toISOString().slice(0, 10);
+}
+
+/**
+ * One bound of an inclusive From/To day filter over moments, in `timeZone`. `from` is the
+ * day's midnight, compared with >=; `to` is the following midnight, compared with <.
+ * Null unless the value is a "yyyy-mm-dd" day the calendar has.
+ */
+export function dayFilterBound(value: string, edge: 'from' | 'to', timeZone: string): Date | null {
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(value) ? parseDateOnly(value) : null;
+    if (!day || Number.isNaN(day.getTime())) return null;
+    if (edge === 'to') day.setUTCDate(day.getUTCDate() + 1);
+    const bound = dayStartIn(day, timeZone);
+    return Number.isNaN(bound.getTime()) ? null : bound;
 }
 
 /**

@@ -35,7 +35,7 @@ describeDb("editing a receipt", () => {
     await receiptService.edit(r.id, "submitter", { receiptTotal: 0 });
     await receiptService.resubmit(r.id, "submitter");
     const detail = await db.receiptDetail.findUniqueOrThrow({ where: { id: r.id } });
-    expect(detail.state).toBe("validation_failed");
+    expect(detail.stage).toBe("validation_failed");
     expect(detail.validationNotes).toContain("no line items");
   });
 
@@ -66,6 +66,18 @@ describeDb("editing a receipt", () => {
     await receiptService.deleteLine(r.id, "submitter", added.id);
     expect(await db.receiptLineItem.count({ where: { receiptId: r.id } })).toBe(1);
     expect(await actions(r.id)).toEqual(expect.arrayContaining(["line_added", "field_edit", "line_deleted"]));
+  });
+
+  it("takes a 200th line and refuses the next", async () => {
+    const r = await invalid();
+    await db.receiptLineItem.createMany({
+      data: Array.from({ length: 198 }, (_, i) => ({ receiptId: r.id, lineNumber: i + 2, description: "Bolt", unitPriceCents: 1, totalPriceCents: 1 })),
+    });
+    const line = { description: "Washer", quantity: 1, unitPrice: 5 };
+    expect(await receiptService.addLine(r.id, "submitter", line)).toMatchObject({ lineNumber: 200 });
+
+    await expect(receiptService.addLine(r.id, "submitter", line)).rejects.toMatchObject({ status: 400, message: "At most 200 line items" });
+    expect(await db.receiptLineItem.count({ where: { receiptId: r.id } })).toBe(200);
   });
 
   describe("a line whose printed total is not quantity × unit price", () => {

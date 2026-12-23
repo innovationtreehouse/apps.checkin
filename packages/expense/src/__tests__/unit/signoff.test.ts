@@ -22,6 +22,7 @@ const pending: SignoffFacts = {
   approvers: [2],
   orgLevel: false,
   reimburseeIsMember: true,
+  reimburseeHasAccount: false,
   reimburseeUnknown: false,
   finance: [3],
   board: [5, 6],
@@ -425,6 +426,12 @@ describe("a held submitter seat", () => {
   it("is not held while a Board member may still confirm on the reimbursee's behalf", () => {
     expect(submitterSeatRefusal(recorderJoined, [], 1)).not.toBeNull();
     expect(blockedSeats(recorderJoined, [])).toEqual([]);
+  });
+
+  it("is held when the reimbursee has an account, whatever Board member could otherwise confirm", () => {
+    const withAccount = { ...recorderJoined, reimburseeHasAccount: true };
+    expect(submitterSeatRefusal(withAccount, [], 6)).toMatch(/only for a reimbursee with no account/);
+    expect(blockedSeats(withAccount, [])).toEqual(["SUBMITTER"]);
   });
 });
 

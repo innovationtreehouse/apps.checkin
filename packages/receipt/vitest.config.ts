@@ -8,7 +8,7 @@ export default defineConfig({
     // `npm test` stays green without Docker.
     globalSetup: ["./test/globalSetup.ts"],
     setupFiles: ["./test/setupEnv.ts"],
-    include: ["src/__tests__/unit/**/*.test.ts", "src/__tests__/integration/**/*.test.ts"],
+    include: ["src/__tests__/unit/**/*.test.ts", "src/__tests__/integration/**/*.test.ts", "live/**/*.test.ts"],
     environment: "node",
     pool: "forks",
     // DB-backed suites share one receipt DB and clean via clearAll at their own start, so

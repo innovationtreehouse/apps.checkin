@@ -87,7 +87,7 @@ export function ProgramShopifySection({ programId, program, storeClosed, isSysAd
             )}
           </Stack>
         </Alert>
-      ) : program.shopifyProductId && (
+      ) : program.shopifyVariantId && program.shopifyProductId && (
         <Alert variant="light">✓ Pre-configured for Shopify Checkout (Product ID: {program.shopifyProductId})</Alert>
       )}
 

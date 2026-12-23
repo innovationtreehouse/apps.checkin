@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
-import { isYouth } from "@/lib/time";
+import { type AgeFacts, isYouthPerson } from "@/lib/programAge";
 import type { TxClient } from "@/lib/db-client";
 import { badRequest, forbidden, notFound, ApiResponseError } from "@/security/handler";
 import { personActor } from "@/lib/auditActor";
@@ -10,10 +10,11 @@ import { config } from "@/lib/config";
 import { savedQuickBooksClasses } from "@/lib/finance/quickBooksLists";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
-import { ServiceError } from "@checkin/component-kit";
+import { isServiceError, ServiceError } from "@checkin/component-kit";
 import { emailAfterAssignment, gatePositionCheck, type Position } from "@/lib/membership/positionCheck";
 import { QUICKBOOKS_LIST_STALE, UPDATE_NOW_HINT } from "@checkin/quickbooks";
 import { DEV_SEED_CLASSES } from "@/lib/dev/linkNames";
+import { deliverOutbox, enqueueToPerson } from "@/lib/emailOutbox";
 
 // Budget-owner buckets and their approvers. FINANCE manages buckets;
 // the BOARD sets each bucket's owner and treasurers.
@@ -159,7 +160,7 @@ export async function updateBudgetOwner(actorId: number, id: number, body: Recor
     // Lock order: the expense library's bucket line hold, then the BudgetOwner row. No line enters the bucket until this commits.
     const { holdBucketLines } = await import("@checkin/expense");
     return holdBucketLines(id, data.isOrgLevel, change).catch((e: unknown) => {
-        if (e instanceof ServiceError) throw new ApiResponseError(e.status, e.message);
+        if (isServiceError(e)) throw new ApiResponseError(e.status, e.message);
         throw e;
     });
 }
@@ -239,14 +240,14 @@ export async function listBucketApprovers(budgetOwnerId: number) {
 const YOUTH_NOT_APPROVER = "A youth can't be a bucket's owner or treasurer.";
 
 /** An approver is an adult or a person of unknown age; the caller reads people with IN_LIVE_HOUSEHOLD. */
-function mayBeApprover(person: { dateOfBirth: Date | null }, today: Date): boolean {
-    return !isYouth(person.dateOfBirth, today);
+function mayBeApprover(person: AgeFacts, today: Date): boolean {
+    return !isYouthPerson(person, today);
 }
 
 /** Every person the Board may name an approver, by name, for the owner and treasurer pickers. */
 export async function listApproverOptions() {
     const [people, today] = await Promise.all([
-        prisma.person.findMany({ where: IN_LIVE_HOUSEHOLD, select: { id: true, name: true, dateOfBirth: true }, orderBy: { name: "asc" } }),
+        prisma.person.findMany({ where: IN_LIVE_HOUSEHOLD, select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true }, orderBy: { name: "asc" } }),
         orgToday(),
     ]);
     return people.filter((p) => mayBeApprover(p, today)).map(({ id, name }) => ({ id, name }));
@@ -273,7 +274,7 @@ async function lockApproverOrRefuse(tx: TxClient, personId: number, today: Date)
         if (e instanceof ServiceError) throw new ApiResponseError(e.status, e.message);
         throw e;
     }
-    const person = await tx.person.findFirst({ where: { id: personId, ...IN_LIVE_HOUSEHOLD }, select: { dateOfBirth: true } });
+    const person = await tx.person.findFirst({ where: { id: personId, ...IN_LIVE_HOUSEHOLD }, select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } });
     if (!person) throw notFound("Person not found");
     if (!mayBeApprover(person, today)) throw new ApiResponseError(409, YOUTH_NOT_APPROVER);
 }
@@ -286,6 +287,18 @@ async function gateCheck(tx: TxClient, personId: number, position: Position, act
         if (e instanceof ServiceError) throw new ApiResponseError(e.status, e.message, e.code);
         throw e;
     }
+}
+
+const APPROVER_ROLE_TEXT: Record<ApproverRole, string> = { OWNER: "the owner", TREASURER: "a treasurer" };
+
+/** Writes, through `tx`, the email telling `personId` they became, or stopped being, an approver of the bucket; `changeId` is the change's audit row. */
+function enqueueApproverNotice(tx: TxClient, bucket: { id: number; name: string }, personId: number, role: ApproverRole, added: boolean, changeId: number): Promise<number> {
+    const roleText = APPROVER_ROLE_TEXT[role];
+    const change = `${added ? "now" : "no longer"} ${roleText} of bucket ${bucket.name}`;
+    const idempotencyKey = `bucket-approver-${added ? "added" : "removed"}:${bucket.id}:${role}:${personId}:${changeId}`;
+    return added
+        ? enqueueToPerson(tx, { personId, key: "finance.bucketApproverAdded", ctx: (name) => ({ name, role: roleText, bucketName: bucket.name, actionLink: `${config.baseUrl()}/budgets` }), change, idempotencyKey })
+        : enqueueToPerson(tx, { personId, key: "finance.bucketApproverRemoved", ctx: (name) => ({ name, role: roleText, bucketName: bucket.name }), change, idempotencyKey });
 }
 
 /**
@@ -301,24 +314,32 @@ export async function setBucketOwner(actorId: number, budgetOwnerId: number, per
     }
     if (before.ownerId !== personId) {
         const today = await orgToday();
-        const ackId = await prisma.$transaction(async (tx) => {
+        const { ackId, emails } = await prisma.$transaction(async (tx) => {
             await lockProgramBucket(tx, budgetOwnerId);
+            const locked = await tx.budgetOwner.findUniqueOrThrow({ where: { id: budgetOwnerId }, select: { name: true, ownerId: true } });
+            if (locked.ownerId === personId) return { ackId: null, emails: [] };
             if (personId !== null) await lockApproverOrRefuse(tx, personId, today);
             const gated = personId === null ? null : await gateCheck(tx, personId, "BUDGET_OWNER", actorId, acknowledgeCheck, today);
             await tx.budgetOwner.update({ where: { id: budgetOwnerId }, data: { ownerId: personId } });
-            await tx.auditLog.create({
+            const audit = await tx.auditLog.create({
                 data: {
                     ...personActor(actorId),
                     action: "EDIT",
                     tableName: "BudgetOwner",
                     affectedEntityId: budgetOwnerId,
-                    oldData: { ownerId: before.ownerId },
+                    oldData: { ownerId: locked.ownerId },
                     newData: { ownerId: personId },
                 },
             });
-            return gated;
+            const bucket = { id: budgetOwnerId, name: locked.name };
+            const emails = [
+                ...(personId === null ? [] : [await enqueueApproverNotice(tx, bucket, personId, "OWNER", true, audit.id)]),
+                ...(locked.ownerId === null ? [] : [await enqueueApproverNotice(tx, bucket, locked.ownerId, "OWNER", false, audit.id)]),
+            ];
+            return { ackId: gated, emails };
         });
         if (ackId !== null) await emailAfterAssignment([ackId], actorId);
+        await deliverOutbox(emails);
     }
     return listBucketApprovers(budgetOwnerId);
 }
@@ -332,15 +353,15 @@ export async function setBucketTreasurer(actorId: number, budgetOwnerId: number,
     await assertMayName(actorId, budgetOwnerId, personId);
     const key = { budgetOwnerId_personId: { budgetOwnerId, personId } };
     const today = await orgToday();
-    const ackId = await prisma.$transaction(async (tx) => {
+    const { ackId, emails } = await prisma.$transaction(async (tx) => {
         await lockProgramBucket(tx, budgetOwnerId);
         const isTreasurer = (await tx.budgetOwnerTreasurer.findUnique({ where: key, select: { personId: true } })) !== null;
-        if (isTreasurer === on) return null;
+        if (isTreasurer === on) return { ackId: null, emails: [] };
         if (on) await lockApproverOrRefuse(tx, personId, today);
         const gated = on ? await gateCheck(tx, personId, "BUDGET_TREASURER", actorId, acknowledgeCheck, today) : null;
         if (on) await tx.budgetOwnerTreasurer.create({ data: { budgetOwnerId, personId } });
         else await tx.budgetOwnerTreasurer.delete({ where: key });
-        await tx.auditLog.create({
+        const audit = await tx.auditLog.create({
             data: {
                 ...personActor(actorId),
                 action: on ? "CREATE" : "DELETE",
@@ -350,8 +371,10 @@ export async function setBucketTreasurer(actorId: number, budgetOwnerId: number,
                 newData: { budgetOwnerId, personId, isTreasurer: on },
             },
         });
-        return gated;
+        const { name } = await tx.budgetOwner.findUniqueOrThrow({ where: { id: budgetOwnerId }, select: { name: true } });
+        return { ackId: gated, emails: [await enqueueApproverNotice(tx, { id: budgetOwnerId, name }, personId, "TREASURER", on, audit.id)] };
     });
     if (ackId !== null) await emailAfterAssignment([ackId], actorId);
+    await deliverOutbox(emails);
     return listBucketApprovers(budgetOwnerId);
 }

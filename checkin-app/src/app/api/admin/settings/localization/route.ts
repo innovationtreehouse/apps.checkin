@@ -1,21 +1,18 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
-import { APP_TIMEZONE } from "@/lib/time";
-import { APP_LOCALE } from "@/lib/appSettings";
+import { APP_SETTINGS_DEFAULTS } from "@/lib/appSettings";
 import { apiError } from "@/lib/api-response";
 import { handler } from "@/security/handler";
 import { personActor, recordAudit } from "@/lib/auditActor";
 
 export const dynamic = "force-dynamic";
 
-const DEFAULTS = { id: 1, timezone: APP_TIMEZONE, locale: APP_LOCALE };
-
-/** GET /api/admin/settings/localization — app-wide localization singleton (created on first read).
+/** GET /api/admin/settings/localization — app-wide localization singleton (the defaults while no row exists).
  *  Registry-governed: admission anyRole [isSysadmin]; envelope 'settings'.
  *  AppSettings is wholly public-tier; the gate is about admin surfaces. */
 export const GET = handler('GET /api/admin/settings/localization', async () => {
-    const settings = await prisma.appSettings.upsert({ where: { id: 1 }, create: DEFAULTS, update: {} });
+    const settings = (await prisma.appSettings.findUnique({ where: { id: 1 } })) ?? { ...APP_SETTINGS_DEFAULTS, updatedAt: new Date() };
     return { AppSettings: settings };
 });
 
@@ -54,7 +51,7 @@ export const PUT = withAuth({ roles: ["isSysadmin"] }, async (req, auth) => {
     const settings = await prisma.$transaction(async (tx) => {
         const saved = await tx.appSettings.upsert({
             where: { id: 1 },
-            create: { ...DEFAULTS, ...data },
+            create: { id: 1, ...data },
             update: data,
         });
         await recordAudit(tx, personActor(auth.user.id), {

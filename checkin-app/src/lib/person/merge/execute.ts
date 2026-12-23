@@ -12,7 +12,7 @@ import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } f
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { LEAD_WITH_EMAIL_REQUIRED, leavesNoLeadWithEmail } from "@/lib/household/leads";
-import { KIND_TO_FLAG, setRoleFlag, lockBoardRoles, RoleMatrixError, trustStatus } from "@/lib/roles";
+import { KIND_TO_FLAG, setRoleFlag, lockBoardRoles, trustStatus } from "@/lib/roles";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { deliverOutbox, readdressUnsentEmails } from "@/lib/emailOutbox";
@@ -21,7 +21,7 @@ import { anyMergedAway } from "@/lib/person/archivedPeople";
 import { isBlankEmail, leadsUnfinishedProgram, LEADER_EMAIL_REQUIRED, LEADER_NEEDS_EMAIL } from "@/lib/programs/leaderEligibility";
 import { isTreehouseHousehold, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
-import { applyKeeperUpdate } from "@/lib/person/backgroundCheckCommands";
+import { applyKeeperUpdate, type KeeperUpdate } from "@/lib/person/backgroundCheckCommands";
 import { deletePerson } from "@/lib/person/householdCommands";
 import { bgSubjectKey, bringsOthersIntoKeeperHousehold, disputedCheckBlock, listChoice, listChoiceBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL, type CheckSide } from "./guard";
 import {
@@ -36,7 +36,6 @@ import {
     subjectRefusal,
     type FieldChoices,
     type KeepSubject,
-    type KeeperUpdate,
     type MergeRefusal,
     type MergeSubject,
 } from "./plan";
@@ -86,13 +85,13 @@ export type MergePlan = {
 async function trustedLoginRefusal(
     db: DbClient,
     plan: Pick<MergePlan, "emailChangeReason"> & { keepId: number; mergeId: number; keeperUpdate: KeeperUpdate },
-    actor: AuthenticatedUser | null,
+    actor: AuthenticatedUser,
 ): Promise<MergeRefusal | null> {
     const changesTrustedLogin = (await trustStatus(db, plan.mergeId)).isTrusted
         || (("email" in plan.keeperUpdate || await db.account.count({ where: { userId: plan.mergeId } }) > 0)
             && (await trustStatus(db, plan.keepId)).isTrusted);
     if (!changesTrustedLogin) return null;
-    if (!actor?.isBoardMember) {
+    if (!actor.isBoardMember) {
         return { status: 403, error: "This merge changes the sign-in email of someone in a position of trust. Only a board member can do that." };
     }
     if (!plan.emailChangeReason) {
@@ -106,7 +105,7 @@ async function trustedLoginRefusal(
  * caller sees them. Returns the plan to execute, or why the merge is refused.
  */
 export async function prepareMerge(
-    actor: AuthenticatedUser | null,
+    actor: AuthenticatedUser,
     keepId: number,
     mergeId: number,
     fieldChoices: unknown,
@@ -128,12 +127,10 @@ export async function prepareMerge(
     // where the carried date comes from, the keeper's is where it lands, and the
     // two need not be the same household. No role bypasses this, and an actor
     // whose household can't be resolved is refused (fail closed).
-    if (actor) {
-        const selfGrant = await ownHouseholdRefusal(prisma, actor, keep, merge);
-        if (selfGrant) {
-            await recordSelfGrantRefusal(prisma, selfGrant);
-            return { refused: OWN_HOUSEHOLD };
-        }
+    const selfGrant = await ownHouseholdRefusal(prisma, actor, keep, merge);
+    if (selfGrant) {
+        await recordSelfGrantRefusal(prisma, selfGrant);
+        return { refused: OWN_HOUSEHOLD };
     }
 
     const subjectBlock = subjectRefusal(keep, merge, actor) ?? await treehouseMergeRefusal(prisma, keep, merge);
@@ -291,7 +288,7 @@ type Tallies = ReturnType<typeof emptyTallies>;
  * is still left on the merged-away record, and the lib/roles errors when a role
  * move is refused.
  */
-export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | null): Promise<void> {
+export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser): Promise<void> {
     const { keep, merge } = plan;
     const keepId = keep.id;
     const mergeId = merge.id;
@@ -392,7 +389,7 @@ async function lockBothSubjects(tx: TxClient, keepId: number, mergeId: number): 
  * plan is never overwritten. The admin's choices name a side and apply to that
  * side's live value; a conflict they never decided refuses the merge.
  */
-async function recheckSubjects(tx: TxClient, plan: MergePlan, actor: AuthenticatedUser | null): Promise<LiveSubjects> {
+async function recheckSubjects(tx: TxClient, plan: MergePlan, actor: AuthenticatedUser): Promise<LiveSubjects> {
     const keep = await tx.person.findUnique({ where: { id: plan.keep.id }, include: KEEP_INCLUDE });
     const merge = await tx.person.findUnique({ where: { id: plan.merge.id }, include: MERGE_INCLUDE });
     if (!keep || !merge) throw new AlreadyMergedError();
@@ -400,7 +397,7 @@ async function recheckSubjects(tx: TxClient, plan: MergePlan, actor: Authenticat
         throw new MergeRefusedError({ status: 409, error: "One of these participants changed household while merging. Reload and try again." });
     }
     // The actor's household is re-read under the Household locks, so an actor who joined either household since the plan is refused.
-    const selfGrant = actor ? await ownHouseholdRefusal(tx, actor, keep, merge) : null;
+    const selfGrant = await ownHouseholdRefusal(tx, actor, keep, merge);
     if (selfGrant) throw new SelfGrantMergeRefusedError(selfGrant);
     const refusal = subjectRefusal(keep, merge, actor) ?? await treehouseMergeRefusal(tx, keep, merge) ?? await collisionRefusal(tx, keep, merge);
     if (refusal) throw new MergeRefusedError(refusal);
@@ -550,7 +547,7 @@ async function moveJoinTables(tx: TxClient, keep: KeepSubject, merge: MergeSubje
  * 5. Move the remaining MOVE relations — single updateMany each, no delete.
  * Returns the Zoho request ids of archived duplicate agreements, to recall after commit.
  */
-async function moveRemainingRelations(tx: TxClient, keepId: number, mergeId: number, actor: AuthenticatedUser | null, moved: Tallies): Promise<string[]> {
+async function moveRemainingRelations(tx: TxClient, keepId: number, mergeId: number, actor: AuthenticatedUser, moved: Tallies): Promise<string[]> {
     await tx.account.updateMany({ where: { userId: mergeId }, data: { userId: keepId } });
     // Sessions are auth artifacts, not person data, and there's no reason for
     // the keeper to inherit the merged-away login session. Sessions are
@@ -560,8 +557,8 @@ async function moveRemainingRelations(tx: TxClient, keepId: number, mergeId: num
     await tx.session.deleteMany({ where: { userId: mergeId } });
     await tx.orgMembershipProcess.updateMany({ where: { subjectPersonId: mergeId }, data: { subjectPersonId: keepId } });
     // Both sides can have owed a check — the survivor keeps exactly one.
-    moved.personBgArchived = await archiveDuplicatePersonBg(tx, keepId, actor ? actor.id : 0);
-    const kva = await archiveDuplicateKva(tx, keepId, actor ? actor.id : 0);
+    moved.personBgArchived = await archiveDuplicatePersonBg(tx, keepId, actor.id);
+    const kva = await archiveDuplicateKva(tx, keepId, actor.id);
     moved.kvaArchived = kva.archived;
     await tx.program.updateMany({ where: { leadMentorId: mergeId }, data: { leadMentorId: keepId } });
     await tx.programInstance.updateMany({ where: { leadMentorId: mergeId }, data: { leadMentorId: keepId } });
@@ -621,28 +618,25 @@ async function moveRemainingRelations(tx: TxClient, keepId: number, mergeId: num
  * merging actor. Read in the transaction so a role granted after the pre-tx
  * read still moves.
  */
-async function moveRoles(tx: TxClient, keepId: number, mergeId: number, actor: AuthenticatedUser | null, moved: Tallies): Promise<void> {
+async function moveRoles(tx: TxClient, keepId: number, mergeId: number, actor: AuthenticatedUser, moved: Tallies): Promise<void> {
     const mergedAwayRoles = (await tx.personRole.findMany({
         where: { personId: mergeId },
         select: { role: true, grantedById: true, grantedAt: true },
     })).sort((a, b) => Number(b.role === "KEY_VOLUNTEER") - Number(a.role === "KEY_VOLUNTEER"));
-    if (mergedAwayRoles.length > 0 && !actor) throw new RoleMatrixError("Forbidden");
-    if (actor) {
-        for (const { role, grantedById, grantedAt } of mergedAwayRoles) {
-            const granted = await setRoleFlag(tx, keepId, KIND_TO_FLAG[role], true, actor, { move: true });
-            if (granted.changed) {
-                await tx.personRole.update({
-                    where: { personId_role: { personId: keepId, role } },
-                    data: { grantedById, grantedAt },
-                });
-                moved.roles.migrated++;
-            } else {
-                moved.roles.deduped++;
-            }
+    for (const { role, grantedById, grantedAt } of mergedAwayRoles) {
+        const granted = await setRoleFlag(tx, keepId, KIND_TO_FLAG[role], true, actor, { move: true });
+        if (granted.changed) {
+            await tx.personRole.update({
+                where: { personId_role: { personId: keepId, role } },
+                data: { grantedById, grantedAt },
+            });
+            moved.roles.migrated++;
+        } else {
+            moved.roles.deduped++;
         }
-        for (const { role } of [...mergedAwayRoles].reverse()) {
-            await setRoleFlag(tx, mergeId, KIND_TO_FLAG[role], false, actor);
-        }
+    }
+    for (const { role } of [...mergedAwayRoles].reverse()) {
+        await setRoleFlag(tx, mergeId, KIND_TO_FLAG[role], false, actor);
     }
     // After the holder pass, so a granter stamp on a deduped row isn't counted.
     moved.roleGrants = (await tx.personRole.updateMany({ where: { grantedById: mergeId }, data: { grantedById: keepId } })).count;
@@ -852,8 +846,7 @@ async function deleteMergedPerson(tx: TxClient, mergeId: number): Promise<void> 
  * 9. Audit — tallies: migrated (repointed), deduped (bare-join duplicate
  * deleted), left (always 0 on a committed merge; see refuseLeftRows).
  */
-async function auditMerge(tx: TxClient, plan: MergePlan, live: LiveSubjects, actor: AuthenticatedUser | null, moved: Tallies): Promise<void> {
-    if (!actor) return;
+async function auditMerge(tx: TxClient, plan: MergePlan, live: LiveSubjects, actor: AuthenticatedUser, moved: Tallies): Promise<void> {
     await tx.auditLog.create({
         data: {
             actorId: actor.id,

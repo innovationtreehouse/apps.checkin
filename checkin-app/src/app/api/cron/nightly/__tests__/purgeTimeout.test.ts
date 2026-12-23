@@ -10,7 +10,7 @@ import { executePendingCloses } from '@/lib/attendance/close';
 import { sendProblemsDigest } from '@/lib/problems';
 import { GET } from '../route';
 
-jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { $transaction: jest.fn() } }));
+jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { $transaction: jest.fn(), systemMetricLog: { deleteMany: jest.fn() }, integrationErrorLog: { deleteMany: jest.fn() } } }));
 
 jest.mock('@/lib/cronAuth', () => ({ withCron: (handler: () => unknown) => handler }));
 jest.mock('@/lib/appSettings', () => ({ orgToday: jest.fn().mockResolvedValue(new Date('2026-01-01T00:00:00Z')) }));
@@ -28,6 +28,7 @@ jest.mock('@/lib/membership/personAgreementTriggers', () => ({
     runPersonAgreementSweep: jest.fn().mockResolvedValue({ opened: 0, failed: 0 }),
 }));
 jest.mock('@/lib/problems', () => ({ sendProblemsDigest: jest.fn() }));
+jest.mock('@/lib/attendance/boardMonthlyReport', () => ({ sendBoardMonthlyReport: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/membership/agreementFileCheck', () => ({ checkAgreementFiles: jest.fn().mockResolvedValue({ checked: 0, failures: 0 }) }));
 jest.mock('@/lib/membership/signingExpiry', () => ({ unsignedRequestLines: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/facilityLock', () => ({ lockFacility: jest.fn() }));
@@ -37,7 +38,7 @@ const EXPLICIT = { maxWait: 5_000, timeout: 15_000 };
 
 function makeTx() {
     return {
-        facilityClose: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1 }) },
+        facilityClose: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn(({ data }: { data: { closedAt: Date } }) => Promise.resolve({ id: 1, closedAt: data.closedAt })) },
         visit: { findMany: jest.fn().mockResolvedValue([{ id: 7, personId: 3, departedAt: null, departedVia: null, person: {} }]) },
         $executeRaw: jest.fn(),
         $queryRaw: jest.fn().mockResolvedValue([]),
@@ -63,6 +64,9 @@ describe('nightly cron transactions', () => {
         for (const { options } of [...sweep, ...checkout, ...purge]) {
             expect(options).toEqual(EXPLICIT);
         }
+        // The purge's only parameter is the organization's day, as text.
+        const [, ...params] = purge[0].tx.$queryRaw.mock.calls[0];
+        expect(params).toEqual(['2026-01-01']);
     });
 });
 

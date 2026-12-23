@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { correctionSpan, twoDeepProbe } from "@/lib/supervisionHistory";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import { withAuth } from "@/lib/auth";
@@ -11,32 +12,36 @@ import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { correctCloseTime } from "@/lib/attendance/close";
 import { lockFacility } from "@/lib/facilityLock";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
+import { assertStaffMayChangeVisitsOf } from "@/lib/visit/scope";
+import { ServiceError } from "@checkin/component-kit";
+import { visitLogFilter, visitLogPage } from "./visitLog";
 
 // Registry-governed (GET /api/facility/visits): admission anyRole
 // sysadmin/board; envelope 'visits'. Nested person carries email (pii) —
 // covered by the admin everyones band, and stripped for any role a future
 // view adds.
 //
+// One page of the log, PAGE_SIZE visits, filtered and ordered by the query (./visitLog);
+// ./count answers the total for the same filters.
+//
 // ?closedOut=true lists the visits a close's stamp still ends, newest close
 // first. Visit.facilityCloseId says which close: after a pull-back the close log
 // names both closes, and this column names the one that stands. Each row carries
 // its close's closer name; a nightly sweep has no closer.
 //
-// ?removed=true lists removed visits, newest removal first, with deletedAt and
+// ?removed=true lists removed visits among the live ones, with deletedAt and
 // deletedById; the bag's Person list names each remover.
 export const GET = handler('GET /api/facility/visits', async ({ req }) => {
     const params = new URL(req.url).searchParams;
-    if (params.get('removed') === 'true') return removedVisits();
-    const closedOut = params.get('closedOut') === 'true';
+    const { view, where } = await visitLogFilter(params);
+    const page = visitLogPage(view, params);
+    if (view === 'withRemoved') return visitsWithRemovers(where, page);
     const visits = await prisma.visit.findMany({
-        take: closedOut ? 500 : 50,
-        where: closedOut
-            ? { deletedAt: null, departedVia: { in: ["FACILITY_CLOSE", "AUTO_CLOSE"] }, facilityCloseId: { not: null } }
-            : { deletedAt: null },
-        orderBy: closedOut ? [{ facilityCloseId: "desc" }, { arrivedAt: "desc" }] : { arrivedAt: "desc" },
+        where,
+        ...page,
         select: {
             ...VISIT_LOG_SELECT,
-            ...(closedOut ? { facilityClose: { select: { closedBy: { select: { name: true } } } } } : {}),
+            ...(view === 'closedOut' ? { facilityClose: { select: { closedBy: { select: { name: true } } } } } : {}),
         },
     });
 
@@ -55,11 +60,10 @@ const VISIT_LOG_SELECT = {
     event: { select: { name: true } },
 } as const;
 
-async function removedVisits() {
+async function visitsWithRemovers(where: Prisma.VisitWhereInput, page: ReturnType<typeof visitLogPage>) {
     const visits = await prisma.visit.findMany({
-        take: 50,
-        where: { deletedAt: { not: null } },
-        orderBy: { deletedAt: "desc" },
+        where,
+        ...page,
         select: { ...VISIT_LOG_SELECT, deletedAt: true, deletedById: true },
     });
     const removerIds = [...new Set(visits.flatMap((v) => (v.deletedById === null ? [] : [v.deletedById])))];
@@ -93,7 +97,9 @@ export const PATCH = withAuth(
     { roles: ['isSysadmin', 'isBoardMember'] },
     async (req, auth) => {
         try {
-            const { visitId, arrivedAt, departedAt } = await req.json();
+            const body = await req.json().catch(() => null);
+            if (!body || typeof body !== "object") return apiError("Invalid JSON", 400);
+            const { visitId, arrivedAt, departedAt } = body;
 
             if (!visitId) {
                 return apiError("visitId is required.", 400);
@@ -129,6 +135,7 @@ export const PATCH = withAuth(
                 const current = await tx.visit.findUnique({ where: { id: visitId }, select: VISIT_EDIT_SELECT });
                 if (!current || current.deletedAt) return { error: "Visit not found.", status: 404 as const };
                 if (!current.departedAt) return { error: OPEN_VISIT_REFUSAL, status: 409 as const };
+                await assertStaffMayChangeVisitsOf(tx, auth.user.id, current.personId);
 
                 const editedArrived = parsedArrived && !isUnchangedTime(parsedArrived, current.arrivedAt) ? parsedArrived : null;
                 const editedDeparted = parsedDeparted && !isUnchangedTime(parsedDeparted, current.departedAt) ? parsedDeparted : null;
@@ -154,6 +161,7 @@ export const PATCH = withAuth(
                 // takes that lock before writing any visit row.
                 if (close) await lockFacility(tx);
 
+                const twoDeep = await twoDeepProbe(tx, correctionSpan(current, { arrivedAt: nextArrived, departedAt: nextDeparted }));
                 const visit = await tx.visit.update({
                     where: { id: visitId },
                     select: VISIT_EDIT_SELECT,
@@ -189,6 +197,7 @@ export const PATCH = withAuth(
                                 ...visit,
                                 type: "staff_correction",
                                 ...overlapFlag(overlaps.closedIds, editSignificance(current, visit, { byProxy: auth.user.id !== current.personId })),
+                                ...(await twoDeep.after()),
                             })),
                         },
                     });
@@ -202,7 +211,9 @@ export const PATCH = withAuth(
 
             return NextResponse.json({ visit: result.visit });
         } catch (error) {
+            if (error instanceof ServiceError) return apiError(error.message, error.status);
             logger.error("Update visit error:", error);
+            await logBackendError(error, "PATCH /api/facility/visits");
             return apiError("Internal Server Error", 500);
         }
     }
@@ -212,7 +223,9 @@ export const DELETE = withAuth(
     { roles: ['isSysadmin', 'isBoardMember'] },
     async (req, auth) => {
         try {
-            const { visitId } = await req.json();
+            const body = await req.json().catch(() => null);
+            if (!body || typeof body !== "object") return apiError("Invalid JSON", 400);
+            const { visitId } = body;
 
             if (!visitId) {
                 return apiError("visitId is required.", 400);
@@ -229,10 +242,12 @@ export const DELETE = withAuth(
             const removed = await prisma.$transaction(async (tx) => {
                 await tx.$executeRaw`SELECT pg_advisory_xact_lock(${existing.personId})`;
 
-                const current = await tx.visit.findUnique({ where: { id: visitId } });
+                const current = await tx.visit.findUnique({ where: { id: visitId }, select: VISIT_EDIT_SELECT });
                 if (!current || current.deletedAt) return null;
                 if (!current.departedAt) return "open" as const;
+                await assertStaffMayChangeVisitsOf(tx, auth.user.id, current.personId);
 
+                const twoDeep = await twoDeepProbe(tx, correctionSpan(current, null));
                 // Tombstone, matching the member's own self-delete: a deleted visit
                 // keeps its row so the deletion stays reviewable and reversible.
                 await tx.visit.update({
@@ -250,7 +265,7 @@ export const DELETE = withAuth(
                             affectedEntityId: visitId,
                             secondaryAffectedEntity: current.personId,
                             oldData: JSON.parse(JSON.stringify(current)),
-                            newData: { type: "staff_removal", significance: deleteSignificance(current, { byProxy: auth.user.id !== current.personId }) },
+                            newData: { type: "staff_removal", significance: deleteSignificance(current, { byProxy: auth.user.id !== current.personId }), ...(await twoDeep.after()) },
                         },
                     });
                 }
@@ -263,7 +278,9 @@ export const DELETE = withAuth(
 
             return NextResponse.json({ success: true });
         } catch (error) {
+            if (error instanceof ServiceError) return apiError(error.message, error.status);
             logger.error("Delete visit error:", error);
+            await logBackendError(error, "DELETE /api/facility/visits");
             return apiError("Internal Server Error", 500);
         }
     }

@@ -336,13 +336,14 @@ export async function runMatchAudit(): Promise<MatchAuditResult> {
         createByKey.set(key, { actorId: r.actorId, status });
     }
     // A payment-bearing (free programs already filtered) enrollment CREATED active = admin comp.
+    // One created with a basis is a $0 member place: its creator is the family, who comped nobody.
     // ponytail: a household-merge (membership-ops/people/merge) moves an enrollment to
     // the surviving personId but the CREATE audit row still names the OLD personId, so a merged
     // comp misses this lookup and falls to NO_PAYMENT_BASIS instead of ADMIN_COMPED. Safe
     // direction (surfaces, never hides) and rare; re-key by merge history if it gets noisy.
     const compActorId = (e: { personId: number; programId: number }) => createByKey.get(`${e.personId}:${e.programId}`)?.actorId;
-    const createdActive = (e: { personId: number; programId: number; shopifyOrderId: string | null; wasOrgMemberAtApproval: boolean | null }) =>
-        !e.shopifyOrderId && e.wasOrgMemberAtApproval == null && createByKey.get(`${e.personId}:${e.programId}`)?.status === "ACTIVE";
+    const createdActive = (e: { personId: number; programId: number; shopifyOrderId: string | null; wasOrgMemberAtApproval: boolean | null; enrollmentBasis: string | null }) =>
+        !e.shopifyOrderId && e.enrollmentBasis == null && e.wasOrgMemberAtApproval == null && createByKey.get(`${e.personId}:${e.programId}`)?.status === "ACTIVE";
 
     // manualPaymentById / comp actor ids have no Prisma relation — resolve every name in one batch.
     const manualPaymentActorIds = [...new Set(procs.map((p) => p.manualPaymentById).filter((v): v is number => v != null))];

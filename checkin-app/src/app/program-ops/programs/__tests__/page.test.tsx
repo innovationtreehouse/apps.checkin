@@ -111,13 +111,21 @@ describe("AdminProgramsIndex", () => {
 });
 
 describe("failed load", () => {
+  it("shows the empty state, not an error, when there are no programs", async () => {
+    mockFetchJson({ "/api/programs": [] });
+    renderWithProviders(<AdminProgramsIndex />);
+
+    expect(await screen.findByText("No programs found. Create your first one!")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("shows an error with a retry, never the empty state", async () => {
     mockFetchJson({});
     renderWithProviders(<AdminProgramsIndex />);
 
     await settleAfter("/api/programs");
     expect(screen.queryByText("No programs found. Create your first one!")).not.toBeInTheDocument();
-    expect(await screen.findByText("Couldn't load programs")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load programs");
 
     mockFetchJson({ "/api/programs": programs });
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));

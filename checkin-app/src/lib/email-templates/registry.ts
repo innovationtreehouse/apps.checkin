@@ -52,6 +52,26 @@ export const REGISTRY = {
         defaultSubject: "Confirmed: Enrollment in {{programName}}",
         defaultBody: "Hi {{name}}, you have been successfully enrolled in {{programName}}.",
     },
+    "enrollment.byHand": {
+        allowedTokens: { name: text, programName: text, basis: text },
+        sampleCtx: { name: "Alex Rivera", programName: "Robotics Club", basis: "paid outside the store, by check or cash" },
+        defaultSubject: "Confirmed: Enrollment in {{programName}}",
+        defaultBody: "Hi {{name}}, your place in {{programName}} is confirmed.\n\n"
+            + "The Board or finance recorded it as {{basis}}.",
+    },
+    "enrollment.leadConfirm": {
+        allowedTokens: { name: text, participantName: text, programName: text },
+        sampleCtx: { name: "Alex Rivera", participantName: "Sam Rivera", programName: "Robotics Club" },
+        defaultSubject: "Confirmed: {{participantName}} is enrolled in {{programName}}",
+        defaultBody: "Hi {{name}}, {{participantName}} has been successfully enrolled in {{programName}}.",
+    },
+    "enrollment.leadByHand": {
+        allowedTokens: { name: text, participantName: text, programName: text, basis: text },
+        sampleCtx: { name: "Alex Rivera", participantName: "Sam Rivera", programName: "Robotics Club", basis: "paid outside the store, by check or cash" },
+        defaultSubject: "Confirmed: {{participantName}} is enrolled in {{programName}}",
+        defaultBody: "Hi {{name}}, {{participantName}}'s place in {{programName}} is confirmed.\n\n"
+            + "The Board or finance recorded it as {{basis}}.",
+    },
     "program.assignment": {
         allowedTokens: { programName: text, actionLink: link("here") },
         sampleCtx: { programName: "Robotics Club", actionLink: SAMPLE_URL },
@@ -80,6 +100,23 @@ export const REGISTRY = {
         defaultBody: "Hi {{name}},\n\n"
             + "You are no longer the leader of the Innovation Treehouse program {{programName}}.\n\n"
             + "Thank you for your commitment to teaching and fostering community with this program,\n\n"
+            + "Sincerely,\nInnovation Treehouse",
+    },
+    "program.coreVolunteerAdded": {
+        allowedTokens: { name: text, programName: text, actionLink: link("here") },
+        sampleCtx: { name: "Alex Rivera", programName: "Robotics Club", actionLink: SAMPLE_URL },
+        defaultSubject: "You are now a core volunteer for {{programName}}",
+        defaultBody: "Hi {{name}},\n\n"
+            + "You are now a core volunteer for the Innovation Treehouse program {{programName}}.\n\n"
+            + "You can see the program {{actionLink}}.\n\n"
+            + "Sincerely,\nInnovation Treehouse",
+    },
+    "program.coreVolunteerRemoved": {
+        allowedTokens: { name: text, programName: text },
+        sampleCtx: { name: "Alex Rivera", programName: "Robotics Club" },
+        defaultSubject: "You are no longer a core volunteer for {{programName}}",
+        defaultBody: "Hi {{name}},\n\n"
+            + "You are no longer a core volunteer for the Innovation Treehouse program {{programName}}.\n\n"
             + "Sincerely,\nInnovation Treehouse",
     },
     "program.announced": {
@@ -143,9 +180,9 @@ export const REGISTRY = {
         defaultBody: "If not paid, your spot in {{programName}} may be released by the board. If you need a scholarship or payment plan, request one from the program's page — the Scholarship Review Team will follow up.",
     },
     "participant.pendingWarning.day3": {
-        allowedTokens: { programName: text },
-        sampleCtx: { programName: "Robotics Club" },
-        defaultSubject: "Please pay for {{programName}} within 4 days",
+        allowedTokens: { programName: text, daysLeft: text },
+        sampleCtx: { programName: "Robotics Club", daysLeft: "4" },
+        defaultSubject: "Please pay for {{programName}} within {{daysLeft}} days",
         defaultBody: "If not paid, your spot in {{programName}} may be released by the board. If you need a scholarship or payment plan, request one from the program's page — the Scholarship Review Team will follow up.",
     },
     "participant.pendingWarning.day6": {
@@ -191,6 +228,34 @@ export const REGISTRY = {
         sampleCtx: { actionLink: SAMPLE_URL },
         defaultSubject: "Thank you for renewing — your Treehouse membership is active!",
         defaultBody: "Thank you for renewing! Your household membership is active again — we're glad to have your family back at the Innovation Treehouse.\n\n{{actionLink}}",
+    },
+
+    // ── roles ───────────────────────────────────────────────────────────────
+    "role.granted": {
+        allowedTokens: { name: text, role: text },
+        sampleCtx: { name: "Alex Rivera", role: "Keyholder" },
+        defaultSubject: "You now hold {{role}}",
+        defaultBody: "Hi {{name}},\n\nYou now hold the {{role}} role at the Innovation Treehouse.\n\nSincerely,\nInnovation Treehouse",
+    },
+    "role.revoked": {
+        allowedTokens: { name: text, role: text },
+        sampleCtx: { name: "Alex Rivera", role: "Keyholder" },
+        defaultSubject: "You no longer hold {{role}}",
+        defaultBody: "Hi {{name}},\n\nYou no longer hold the {{role}} role at the Innovation Treehouse.\n\nSincerely,\nInnovation Treehouse",
+    },
+
+    // ── shop tools ──────────────────────────────────────────────────────────
+    "tool.certifierAdded": {
+        allowedTokens: { name: text, toolName: text },
+        sampleCtx: { name: "Alex Rivera", toolName: "Table Saw" },
+        defaultSubject: "You are now a certifier on {{toolName}}",
+        defaultBody: "Hi {{name}},\n\nYou are now a certifier on {{toolName}} at the Innovation Treehouse. You can set other people's levels on it.\n\nSincerely,\nInnovation Treehouse",
+    },
+    "tool.certifierRemoved": {
+        allowedTokens: { name: text, toolName: text },
+        sampleCtx: { name: "Alex Rivera", toolName: "Table Saw" },
+        defaultSubject: "You are no longer a certifier on {{toolName}}",
+        defaultBody: "Hi {{name}},\n\nYou are no longer a certifier on {{toolName}} at the Innovation Treehouse, so you can no longer set other people's levels on it.\n\nSincerely,\nInnovation Treehouse",
     },
 
     // ── board ───────────────────────────────────────────────────────────────
@@ -253,6 +318,16 @@ export const REGISTRY = {
         defaultBody: "{{personName}}, a lead of {{householdName}}, says the household won't renew for {{year}}. Its membership continues to the end of the paid year, and renewal emails for {{year}} stop. There is nothing to approve; the family can still renew. {{actionLink}}",
     },
 
+    "board.supervisionMonthly": {
+        allowedTokens: { month: text, items: text },
+        sampleCtx: {
+            month: "November 2026",
+            items: "Closed by the nightly run: Alex Rivera, checked in Nov 6, 2026, 4:10 PM\nLeft a youth without two-deep cover: Sam Lee checked out Nov 12, 2026, 7:45 PM",
+        },
+        defaultSubject: "Supervision report for {{month}}",
+        defaultBody: "Supervision report for {{month}}.\n\n{{items}}",
+    },
+
     // ── Problems list (lib/problems.ts) ─────────────────────────────────────
     // Ids, steps and dates only: no error text, amounts, donor or vendor names.
     "ops.problemsDigest": {
@@ -309,6 +384,23 @@ export const REGISTRY = {
         defaultSubject: "Budgets: the bucket {{bucketName}} can't take lines",
         defaultBody: "{{issue}} {{actionLink}}",
     },
+    "finance.bucketApproverAdded": {
+        allowedTokens: { name: text, role: text, bucketName: text, actionLink: link("here") },
+        sampleCtx: { name: "Alex Rivera", role: "the owner", bucketName: "Robotics", actionLink: SAMPLE_URL },
+        defaultSubject: "You are now {{role}} of the {{bucketName}} budget",
+        defaultBody: "Hi {{name}},\n\n"
+            + "You are now {{role}} of the Innovation Treehouse budget bucket {{bucketName}}, so you approve its expenses.\n\n"
+            + "You can see it {{actionLink}}.\n\n"
+            + "Sincerely,\nInnovation Treehouse",
+    },
+    "finance.bucketApproverRemoved": {
+        allowedTokens: { name: text, role: text, bucketName: text },
+        sampleCtx: { name: "Alex Rivera", role: "the owner", bucketName: "Robotics" },
+        defaultSubject: "You are no longer {{role}} of the {{bucketName}} budget",
+        defaultBody: "Hi {{name}},\n\n"
+            + "You are no longer {{role}} of the Innovation Treehouse budget bucket {{bucketName}}, so you no longer approve its expenses.\n\n"
+            + "Sincerely,\nInnovation Treehouse",
+    },
     "finance.incomeSweepIncomplete": {
         allowedTokens: { since: text, actionLink: link("Open income reconciliation") },
         sampleCtx: { since: "2026-10-01", actionLink: SAMPLE_URL },
@@ -363,6 +455,20 @@ export const REGISTRY = {
         sampleCtx: { when: "March 7, 2026", creditedName: "Alex Rivera" },
         defaultSubject: "Receipt received",
         defaultBody: "We received the receipt you emailed on {{when}}. It is credited to {{creditedName}}, who reviews it.\n\nIf you did not send this email, reply to this message and tell us.",
+    },
+
+    // address: an extra receipt address the person added for themself on their household page.
+    "receipt.mailAliasConfirmed": {
+        allowedTokens: { name: text, address: text },
+        sampleCtx: { name: "Alex Rivera", address: "alex.work@example.com" },
+        defaultSubject: "Receipt address confirmed",
+        defaultBody: "Hi {{name}},\n\nFinance has confirmed {{address}} as one of your receipt addresses. Receipts you email from it are now credited to you.",
+    },
+    "receipt.mailAliasRemoved": {
+        allowedTokens: { name: text, address: text },
+        sampleCtx: { name: "Alex Rivera", address: "alex.work@example.com" },
+        defaultSubject: "Receipt address removed",
+        defaultBody: "Hi {{name}},\n\nFinance has removed {{address}} from your receipt addresses, so receipts emailed from it are no longer credited to you. If it is yours, add it again on your household page.",
     },
 
     // The refused files are listed after this text by the sender, whatever the Board saves here.

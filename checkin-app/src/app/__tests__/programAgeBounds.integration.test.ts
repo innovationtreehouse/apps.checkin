@@ -75,7 +75,7 @@ describe('Program Age Bounds Integration Tests', () => {
 
         // Setup mock database records
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-age-test@example.com', name: 'Admin Age Test', isSysadmin: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
+            data: { email: 'admin-age-test@example.com', name: 'Admin Age Test', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
         });
         testAdminId = admin.id;
 
@@ -138,6 +138,7 @@ describe('Program Age Bounds Integration Tests', () => {
             data: {
                 appliesToYear: 2026,
                 ...fixtureProgramName('Age Bounds Integration Test Program'),
+                leadMentorId: testAdminId,
                 minAge: 14,
                 maxAge: 18,
                 startAt: NOW,

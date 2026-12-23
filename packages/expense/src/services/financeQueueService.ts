@@ -1,11 +1,12 @@
 // The finance queue's expense tabs: every reason is read from the record's own state when
 // the queue is read, so doing the thing a reason asks for is what takes it out of the queue. The
 // reasons are the expense page's (reasonService), so the queue and the page always agree.
+import { ExpenseHoldStatus, LineItemOwnerApprovalStatus, ReceivedExpensePayloadStatus } from "../generated/prisma/enums";
 import { CURRENCY_CODE, DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import { db } from "../db";
 import type { ExpensePrincipal } from "../contract";
 import type { Expense } from "../generated/prisma/client";
-import { getOrgId } from "../runtime";
+import { getExpenseRuntime, getOrgId } from "../runtime";
 import { FLAG_KINDS, taxNeedsFinance } from "../lib/flags";
 import { POSTABLE_QB_STATES } from "../lib/expense-qb-poster";
 import type { QueueReason } from "../lib/reasons";
@@ -76,7 +77,7 @@ function payloadFacts(payloadJson: string) {
 
 /** The ids of expenses any expense-page reason may hold for, so each is read once. */
 async function candidateIds(orgId: string): Promise<string[]> {
-  const open = { orgId, state: { notIn: [...CLOSED_STATES] } };
+  const open = { orgId, stage: { notIn: [...CLOSED_STATES] } };
   const { boardReviewTotalCents } = await readExpenseSettings(db, orgId);
   const outboxed = (await db.expenseEvent.findMany({ where: { orgId }, select: { expenseId: true } })).map((e) => e.expenseId);
   const id = { id: true } as const;
@@ -85,10 +86,10 @@ async function candidateIds(orgId: string): Promise<string[]> {
       where: {
         ...open,
         OR: [
-          { state: { in: ["assign_ownership", "owner_approval", "capital_review", "set_depreciation_cycle", "qb_pending", "qb_error"] } },
-          { approvals: { some: { status: "exception_raised" } } },
+          { stage: { in: ["assign_ownership", "owner_approval", "capital_review", "set_depreciation_cycle", "qb_pending", "qb_error"] } },
+          { approvals: { some: { status: LineItemOwnerApprovalStatus.exception_raised } } },
           { needsReimbursement: true, backfill: false, reimburseePersonId: null },
-          { holds: { some: { status: "PENDING" } } },
+          { holds: { some: { status: ExpenseHoldStatus.PENDING } } },
         ],
       },
       select: id,
@@ -138,7 +139,7 @@ export async function financeQueueItems(principal: ExpensePrincipal, stopAbove =
   const ids = await withContext("finding the expenses that may wait on finance", () => candidateIds(orgId));
   const rows = new Map((await db.expense.findMany({ where: { id: { in: ids } }, select: ROW_FIELDS })).map((e) => [e.id, e]));
   const holdsSince = new Map(
-    (await db.expenseHold.groupBy({ by: ["expenseId"], where: { expenseId: { in: ids }, status: "PENDING" }, _min: { createdAt: true } })).map((h) => [h.expenseId, h._min.createdAt]),
+    (await db.expenseHold.groupBy({ by: ["expenseId"], where: { expenseId: { in: ids }, status: ExpenseHoldStatus.PENDING }, _min: { createdAt: true } })).map((h) => [h.expenseId, h._min.createdAt]),
   );
   const reviewsSince = new Map(
     (await db.expenseFlag.findMany({ where: { expenseId: { in: ids }, checkedOffAt: null, kind: { in: [...FLAG_KINDS] } }, select: { expenseId: true, kind: true, raisedAt: true } })).map((f) => [
@@ -156,7 +157,7 @@ export async function financeQueueItems(principal: ExpensePrincipal, stopAbove =
   }
   if (full()) return items;
 
-  const payloads = await db.receivedExpensePayload.findMany({ where: { orgId, status: "failed" }, select: { receiptId: true, payloadJson: true, receivedAt: true, failureReason: true } });
+  const payloads = await db.receivedExpensePayload.findMany({ where: { orgId, status: ReceivedExpensePayloadStatus.failed }, select: { receiptId: true, payloadJson: true, receivedAt: true, failureReason: true } });
   for (const p of payloads) {
     push({
       tab: "expenses",
@@ -193,7 +194,7 @@ export async function financeQueueItems(principal: ExpensePrincipal, stopAbove =
 const reasonOrder = (code: string) => Object.keys(FINANCE_QUEUE_REASONS).indexOf(code);
 
 /** One row per record and tab, its reasons in that tab, sorted by reason and then oldest first. */
-function rowsOf(items: Item[], tab: FinanceQueueTabKey): FinanceQueueRow[] {
+async function rowsOf(items: Item[], tab: FinanceQueueTabKey): Promise<FinanceQueueRow[]> {
   const rows = new Map<string, { row: Omit<FinanceQueueRow, "waitingSince">; since: Date }>();
   for (const it of items.filter((i) => i.tab === tab)) {
     const key = it.expense ? `e:${it.expense.id}` : `r:${it.intake!.receiptId}`;
@@ -205,7 +206,7 @@ function rowsOf(items: Item[], tab: FinanceQueueTabKey): FinanceQueueRow[] {
     }
     const e = it.expense;
     const row = e
-      ? { expenseId: e.id, receiptId: null, vendorName: e.vendorName, date: e.receiptDate ?? e.submittedAt.toISOString().slice(0, 10), amountCents: e.receiptTotalCents, currency: e.currency }
+      ? { expenseId: e.id, receiptId: null, vendorName: e.vendorName, date: e.receiptDate ?? (await getExpenseRuntime().orgDay(e.submittedAt)), amountCents: e.receiptTotalCents, currency: e.currency }
       : { expenseId: null, receiptId: it.intake!.receiptId, vendorName: it.intake!.vendorName, date: it.intake!.date, amountCents: it.intake!.amountCents, currency: it.intake!.currency, failureReason: it.intake!.failureReason };
     rows.set(key, { row: { ...row, reasons: [it.reason] }, since: it.waitingSince });
   }

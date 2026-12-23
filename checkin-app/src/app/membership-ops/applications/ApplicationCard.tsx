@@ -27,6 +27,15 @@ export interface ApplicationActions {
 
 export const applicationAnchor = (id: number) => `application-${id}`;
 
+/** A link from another page to one application's card on this board. */
+export const applicationHref = (id: number) => `/membership-ops/applications#${applicationAnchor(id)}`;
+
+/** The application a link's hash names, or null. */
+export function linkedApplicationId(hash: string): number | null {
+  const match = /^#application-(\d+)$/.exec(hash);
+  return match ? Number(match[1]) : null;
+}
+
 function JumpLink({ id, onJump }: { id: number; onJump: (id: number) => void }) {
   return (
     <Anchor href={`#${applicationAnchor(id)}`} onClick={(e) => { e.preventDefault(); onJump(id); }}>

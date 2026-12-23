@@ -1,6 +1,6 @@
 jest.mock("next/navigation", () => jest.requireActual("@/test-helpers/rtl").navMock());
 jest.mock("next-auth/react", () => jest.requireActual("@/test-helpers/rtl").authMock());
-jest.mock("@/hooks/useTodoCounts", () => ({ useTodoCounts: jest.fn(() => null) }));
+jest.mock("@/hooks/useTodoCounts", () => ({ useTodoCounts: jest.fn(() => null), useTodoCountsRefresh: jest.fn() }));
 
 import { screen } from "@testing-library/react";
 import { renderWithProviders, setSession, setPathname, resetRtl } from "@/test-helpers/rtl";

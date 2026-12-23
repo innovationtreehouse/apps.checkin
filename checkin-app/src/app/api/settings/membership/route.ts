@@ -2,26 +2,26 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
+import { BOARD_SETTINGS_DEFAULTS } from "@/lib/boardSettings";
 import { apiError } from "@/lib/api-response";
 import { config } from "@/lib/config";
 import { handler } from "@/security/handler";
 import { isLibraryKey, type LibraryKey } from "@/lib/libraryRelease";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { variantSlotYears } from "@/lib/programYear";
+import { parseDateOnly } from "@/lib/time";
 import { closeProgramStore, openProgramStore, storeSwitchRefusalMessage } from "@/lib/programs/storeSwitch";
 import { settleApplicationsAwaitingCheck } from "@/lib/membership/settleHouseholdBg";
 import { refreshAllCheckGates } from "@/lib/membership/checkGate";
 
 export const dynamic = "force-dynamic";
 
-const DEFAULTS = { id: 1, standardMembershipFeeCents: 0, volunteerMembershipFeeCents: 0 };
-
-/** GET /api/settings/membership — board settings singleton (created on first read).
+/** GET /api/settings/membership — board settings singleton (the defaults while no row exists).
  *  Registry-governed: admission anyRole sysadmin/board; envelope 'settings'.
  *  Full row plus the variant rows for the year in progress and the coming year
  *  (incl. internal-tier Shopify ids) — covered by the admin band. */
 export const GET = handler('GET /api/settings/membership', async () => {
-    const settings = await prisma.boardSettings.upsert({ where: { id: 1 }, create: DEFAULTS, update: {} });
+    const settings = (await prisma.boardSettings.findUnique({ where: { id: 1 } })) ?? { ...BOARD_SETTINGS_DEFAULTS, updatedAt: new Date() };
     const boundary = settings.orgMembershipYearBoundary;
     const variants = boundary
         ? await prisma.membershipYearVariant.findMany({ where: { membershipYear: { in: variantSlotYears(boundary, await orgToday()) } } })
@@ -105,7 +105,9 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
         data.volunteerMembershipFeeCents = Math.round(body.volunteerMembershipFeeCents);
     }
     if (body.orgMembershipYearBoundary !== undefined) {
-        data.orgMembershipYearBoundary = body.orgMembershipYearBoundary ? new Date(body.orgMembershipYearBoundary) : null;
+        const boundary = parseDateOnly(body.orgMembershipYearBoundary);
+        if (boundary && Number.isNaN(boundary.getTime())) return apiError("orgMembershipYearBoundary must be a real date, or null", 400);
+        data.orgMembershipYearBoundary = boundary;
     }
     if (body.volunteerFamilyDiscountCode !== undefined) {
         data.volunteerFamilyDiscountCode = body.volunteerFamilyDiscountCode?.trim() || null;
@@ -147,7 +149,7 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
         const before = await tx.boardSettings.findUnique({ where: { id: 1 }, select: { bgRecheckMonths: true, orgMembershipYearBoundary: true } });
         await tx.boardSettings.upsert({
             where: { id: 1 },
-            create: { ...DEFAULTS, ...data },
+            create: { id: 1, ...data },
             update: data,
         });
         // Delete first so two slots can swap variants without colliding on the unique index.

@@ -149,6 +149,7 @@ export const PAGES: PageEntry[] = [
   { href: FINANCE_REVIEW_PATH, label: 'Finance Review', section: 'Finance', keywords: 'receipt expense finance tax duplicate queue flags holds quickbooks board sign treasurer', visible: FINANCE_REVIEW },
   { href: '/receipts/mail', label: 'Incoming Receipt Queue', section: 'Finance', keywords: 'receipt email gmail mail held assign discard incoming', visible: linkGate(FINANCE, '/receipts/mail') },
   { href: '/finance/mail-aliases', label: 'Mail Aliases', section: 'Finance', keywords: 'receipt email address alias sender approve', visible: linkGate(FINANCE, '/finance/mail-aliases') },
+  { href: '/receipts/all', label: 'All Receipts', section: 'Finance', keywords: 'receipt search retailer vendor date total state import backfill history', visible: linkGate(FINANCE, '/receipts/all') },
   { href: '/receipts/settings', label: 'Receipt Settings', section: 'Finance', keywords: 'tax exempt age limit', visible: linkGate(FINANCE, '/receipts/settings') },
   { href: '/receipt-flow', label: 'Receipt Flow Status', section: 'Finance', keywords: 'receipt receiving expense state count applying status', visible: RECEIPT_FLOW },
 
@@ -178,7 +179,6 @@ export const PAGES: PageEntry[] = [
   { href: '/membership-audit', label: 'Membership Audit', section: 'Membership Audit', visible: MEMBERSHIP_AUDIT.visible },
   { href: '/membership-audit/emergency-contacts', label: 'Missing Emergency Contacts', section: 'Membership Audit', visible: MEMBERSHIP_AUDIT.visible },
   { href: '/membership-audit/unclaimed', label: 'Unclaimed Accounts', section: 'Membership Audit', visible: MEMBERSHIP_AUDIT.visible },
-  { href: '/membership-audit/broken', label: 'Broken Households', section: 'Membership Audit', keywords: 'lead leadless no lead unclaimed', visible: MEMBERSHIP_AUDIT.visible },
   { href: '/membership-audit/compliance', label: 'Membership Compliance', section: 'Membership Audit', keywords: 'violations background check revoked denied stale follow-up', visible: MEMBERSHIP_AUDIT.visible },
   { href: '/membership-audit/bg-attestations', label: 'BG Attestations', section: 'Membership Audit', keywords: 'background check attestation reviewer signed off who approved', visible: MEMBERSHIP_AUDIT.visible },
   { href: '/membership-audit/turning-18', label: 'Students 18+', section: 'Membership Audit', keywords: 'age 18 adult turning eighteen agreement member year sept 1 september', visible: MEMBERSHIP_AUDIT.visible },
@@ -186,7 +186,7 @@ export const PAGES: PageEntry[] = [
   // Program Ops — board
   { href: '/program-ops', label: 'Program Ops', section: 'Program Ops', visible: PROGRAM_OPS.visible },
   { href: '/program-ops/programs', label: 'All Programs', section: 'Program Ops', visible: PROGRAM_OPS.visible },
-  { href: '/program-ops/events', label: 'Events', section: 'Program Ops', visible: PROGRAM_OPS.visible },
+  { href: '/program-ops/events', label: 'One Time Events', section: 'Program Ops', visible: PROGRAM_OPS.visible },
   { href: '/program-ops/new', label: 'New Program', section: 'Program Ops', visible: anyRole(NEW_PROGRAM_ROLES) },
   { href: '/program-ops/sessions', label: 'New One Time Event', section: 'Program Ops', visible: PROGRAM_OPS.visible },
   { href: '/program-ops/sessions/new', label: 'New Session', section: 'Program Ops', visible: PROGRAM_OPS.visible },

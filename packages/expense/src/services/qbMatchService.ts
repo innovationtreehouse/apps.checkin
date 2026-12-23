@@ -1,10 +1,15 @@
 // Expense's side of match-before-create (QB-2). The shared find-or-create in
 // @checkin/quickbooks is stateless; expense hands it the closed-books gate and the ids it must skip.
-import { ownEntryOf, postFailure, qbKey, shiftDate, type PostFailure, type QboPurchase, type QuickBooksClient } from "@checkin/quickbooks";
+import { QUICKBOOKS_UNSURE, ownEntryOf, postFailure, qbKey, shiftDate, type PostFailure, type QboPurchase, type QuickBooksClient } from "@checkin/quickbooks";
+import { ExpenseHoldStatus } from "../generated/prisma/enums";
 import { db, isUniqueConstraintError, type Db } from "../db";
+import type { ExpenseState } from "../db/schema";
 import { readExpenseSettings } from "./settingsService";
 import type { ExpensePrincipal, QbTxn } from "../contract";
 import { getExpenseRuntime, getOrgId } from "../runtime";
+import { logError } from "../lib/logger";
+import { sendOutcomeNotices } from "../lib/outcome-notices";
+import { advanceWorkflowInTx, type Actor } from "../lib/workflow-engine";
 import { writeAudit, writeOrgAudit } from "../lib/audit";
 import { matchedBaseline } from "../lib/expense-qb-drift";
 import { actorOf, callerId } from "../lib/caller";
@@ -12,7 +17,7 @@ import { isConflicted, lockExpense, storedTaxWaits, unsignedLines } from "../lib
 import { reimburseeUnknown } from "../lib/signoff";
 import { requireFinance } from "./approvalService";
 import { SKIPPED_CHECK_OFF, checkOffHeldOnPost, checkOffOnLink } from "./flagService";
-import { ServiceError } from "@checkin/component-kit";
+import { ServiceError, isServiceError } from "@checkin/component-kit";
 
 /** Finance approves an expense's waiting tax before the expense is matched or linked. */
 const TAX_WAITS = "The expense's tax waits on finance; approve the tax first";
@@ -134,12 +139,12 @@ async function loadExpense(expenseId: string) {
 const MATCHABLE_STATES = ["UNMATCHED", "AMBIGUOUS", "UNBOOKED", "POST_FAILED", "NEEDS_FINANCE"];
 
 /**
- * The total the poster would book: every line plus the expense's tax and shipping, less its discount.
+ * The total the poster would book: every line plus the expense's tax, shipping, tip and fee, less its discount.
  * Read from the expense, since line allocations are set only once the expense is processed.
  */
 function postedTotalCents(expense: Awaited<ReturnType<typeof loadExpense>>): number {
   const lines = expense.lineItems.reduce((sum, l) => sum + l.totalPriceCents, 0);
-  return lines + expense.taxCents + expense.shippingCents - expense.discountCents;
+  return lines + expense.taxCents + expense.shippingCents + expense.tipCents + expense.feeCents - expense.discountCents;
 }
 
 async function candidatesFor(expense: Awaited<ReturnType<typeof loadExpense>>): Promise<{ entity: QbMatchEntity; txns: QbTxn[] }> {
@@ -177,25 +182,54 @@ export async function qbCandidates(principal: ExpensePrincipal, expenseId: strin
   return (await candidatesFor(await loadExpense(expenseId))).txns;
 }
 
+/** A refusal because the app can't tell whether QuickBooks already holds its entry for the expense. */
+const unsure = (status: number, message: string) => new ServiceError(status, message, QUICKBOOKS_UNSURE);
+
+/** Refuses when the expense changed step since finance's action read it. */
+function refuseMoved(read: { stage: ExpenseState }, current: { stage: ExpenseState }): void {
+  if (current.stage !== read.stage) throw new ServiceError(409, "The expense changed meanwhile; reload and try again");
+}
+
 /**
- * Before finance matches an expense whose create may already have landed, look for the app's own
- * entry. Found → the expense is linked to it as CREATED, in place of the action, and the entry's id
- * is returned. Held by another record, or unsure → refused; a failed read answers 503. Nothing
- * found, or never attempted → null, and the action goes ahead.
+ * Closes an expense that could not be prepared, in the transaction that settles it: its open account
+ * holds are resolved and it moves to qb_complete with no outbox row, so nothing books it later. An
+ * expense past preparation is left as it is. Call it under the expense's lock, and hand over the
+ * email it owes after commit.
+ */
+async function closeFailedPreparation(tx: Db, expense: { id: string; orgId: string; stage: ExpenseState }, actor: Actor, notToBook = false): Promise<void> {
+  if (expense.stage !== "qb_error") return;
+  await tx.expenseHold.updateMany({ where: { expenseId: expense.id, status: ExpenseHoldStatus.PENDING }, data: { status: ExpenseHoldStatus.RESOLVED, resolvedAt: new Date() } });
+  await advanceWorkflowInTx(tx, { expenseId: expense.id, orgId: expense.orgId, currentState: expense.stage, event: "settleByFinance", actor, action: "qb_settled_by_finance", notToBook });
+}
+
+/** The posting client; one that is missing or can't be obtained, such as on a revoked login, is unsure. */
+async function clientForLookup(expenseId: string): Promise<QuickBooksClient> {
+  const posting = await getExpenseRuntime().quickbooks.posting().catch((err: unknown) => {
+    logError("qb_lookup_client_failed", { expenseId }, err);
+    throw unsure(503, "QuickBooks could not be reached to check whether the app already booked this expense");
+  });
+  if (!posting) throw unsure(503, "QuickBooks is not connected");
+  return posting.client;
+}
+
+/**
+ * Before finance matches or skips an expense whose create may already have landed, look for the app's
+ * own entry. Found → the expense is linked to it as CREATED, in place of the action, and the entry's id
+ * is returned. QuickBooks not reachable, the read failed, the entry held by another record, or unsure →
+ * refused with QUICKBOOKS_UNSURE. Nothing found, or never attempted → null, and the action goes ahead.
  */
 async function linkOwnFirst(expense: Awaited<ReturnType<typeof loadExpense>>, entity: QbMatchEntity, principal: ExpensePrincipal, action: "match" | "skip"): Promise<string | null> {
   if (!expense.qbCreateAttemptedAt) return null;
-  const posting = await getExpenseRuntime().quickbooks.posting();
-  if (!posting) throw new ServiceError(503, "QuickBooks is not connected");
-  const own = await lookupOwnEntry(posting.client, expense.orgId, expense.id, entity, expense.qbCreateAttemptedAt, postedTotalCents(expense));
+  const client = await clientForLookup(expense.id);
+  const own = await lookupOwnEntry(client, expense.orgId, expense.id, entity, expense.qbCreateAttemptedAt, postedTotalCents(expense));
   switch (own.kind) {
     case "none":
       return null;
     case "failed":
-      throw new ServiceError(503, own.note);
+      throw unsure(503, own.note);
     case "held":
     case "unsure":
-      throw new ServiceError(409, own.note);
+      throw unsure(409, own.note);
     case "own":
       break;
   }
@@ -205,6 +239,7 @@ async function linkOwnFirst(expense: Awaited<ReturnType<typeof loadExpense>>, en
       // Linking books the expense as much as a match does, so it takes the same sign-offs and tax check, read under the lock.
       await lockExpense(tx, expense.id);
       const current = await tx.expense.findUniqueOrThrow({ where: { id: expense.id } });
+      refuseMoved(expense, current);
       if (reimburseeUnknown(current) || (await unsignedLines(tx, current)).size > 0) {
         throw new ServiceError(409, "Expense is missing a required sign-off or the Board's approval");
       }
@@ -224,11 +259,13 @@ async function linkOwnFirst(expense: Awaited<ReturnType<typeof loadExpense>>, en
         valueAfter: `CREATED:${qbTxnId}`,
         notes: `the app had already booked this expense as ${entity} ${qbTxnId}; the ${action} was not applied`,
       });
+      await closeFailedPreparation(tx, current, actorOf(principal));
     });
   } catch (err) {
     if (isUniqueConstraintError(err)) throw new ServiceError(409, `The app's QuickBooks ${entity} ${qbTxnId} is already claimed by another expense`);
     throw err;
   }
+  if (expense.stage === "qb_error") await sendOutcomeNotices([expense.id]);
   return qbTxnId;
 }
 
@@ -236,14 +273,15 @@ async function linkOwnFirst(expense: Awaited<ReturnType<typeof loadExpense>>, en
  * Finance links an expense to an existing QuickBooks entry; an entry is claimed once across expenses and lines.
  * The entry must be one of the expense's own candidates, every line fully signed off, and no tax waiting on finance. An
  * expense whose create may already have landed links to the app's own entry first, when there is one.
- * A matched expense holds a qbTxnId, so the poster never books it again.
+ * A matched expense holds a qbTxnId, so the poster never books it again. One that could not be prepared
+ * moves to qb_complete with the match.
  */
 export async function matchExpenseToQb(principal: ExpensePrincipal, expenseId: string, qbTxnId: string): Promise<void> {
   requireFinance(principal);
   const actor = actorOf(principal);
   const expense = await loadExpense(expenseId);
   if (expense.qbTxnId) throw new ServiceError(409, "Expense is already linked to QuickBooks");
-  if (!MATCHABLE_STATES.includes(expense.qbMatchState) || expense.state === "rejected" || expense.backfill) {
+  if (!MATCHABLE_STATES.includes(expense.qbMatchState) || expense.stage === "rejected" || expense.backfill) {
     throw new ServiceError(409, "Expense is not in a state that can be matched");
   }
   const entity: QbMatchEntity = expense.needsReimbursement ? "Bill" : "Purchase";
@@ -257,6 +295,7 @@ export async function matchExpenseToQb(principal: ExpensePrincipal, expenseId: s
       // Sign-offs are read under the expense lock, so a concurrent void cannot slip past the check.
       await lockExpense(tx, expenseId);
       const current = (await tx.expense.findUnique({ where: { id: expenseId } }))!;
+      refuseMoved(expense, current);
       if (reimburseeUnknown(current) || (await unsignedLines(tx, current)).size > 0) {
         throw new ServiceError(409, "Expense is missing a required sign-off or the Board's approval");
       }
@@ -275,15 +314,27 @@ export async function matchExpenseToQb(principal: ExpensePrincipal, expenseId: s
         valueBefore: current.qbMatchState,
         valueAfter: `MATCHED:${qbTxnId}`,
       });
+      await closeFailedPreparation(tx, current, actor);
     });
   } catch (err) {
     if (isUniqueConstraintError(err)) throw new ServiceError(409, "That QuickBooks entry is already claimed by another expense");
     throw err;
   }
+  if (expense.stage === "qb_error") await sendOutcomeNotices([expenseId]);
 }
 
 /** States waiting on finance's decision. POST_FAILED is not one: it is a post on its way. */
 const SKIPPABLE_STATES = ["UNBOOKED", "AMBIGUOUS", "NEEDS_FINANCE"];
+
+/** Why finance skips an expense: it is in QuickBooks by hand, or it should not be there at all. */
+export const SKIP_BASES = ["booked_by_hand", "not_to_book"] as const;
+
+export interface SkipInput {
+  basis: (typeof SKIP_BASES)[number];
+  reason: string;
+  /** Finance checked QuickBooks themselves: skip even when the app can't tell whether it booked the expense. */
+  checkedQuickBooks?: boolean;
+}
 
 async function latestAuditId(client: Db, expenseId: string): Promise<number | null> {
   return (await client.expenseAuditLog.findFirst({ where: { expenseId }, orderBy: { id: "desc" }, select: { id: true } }))?.id ?? null;
@@ -296,26 +347,37 @@ async function refuseConflictedSkip(principal: ExpensePrincipal, expense: { subm
 }
 
 /**
- * Finance skips an expense with a reason: it leaves the queue for good, and the drain never posts or
- * matches it again. An expense whose create may have landed looks for the app's own entry first;
+ * Finance skips an expense with a basis and a reason: it leaves the queue for good, and the drain never
+ * posts or matches it again. One that could not be prepared moves to qb_complete with the skip, owing no
+ * outcome email when it is not to be booked. An expense whose create may have landed looks for the app's own entry first;
  * found, it is linked in place of the skip and the refusal names the entry, unless the expense's tax
- * waits on finance, when the skip is refused with nothing linked. Every post writes an
+ * waits on finance, when the skip is refused with nothing linked. Finance's confirmation that they
+ * checked QuickBooks stands in only for a look that couldn't tell. Every post writes an
  * audit row, so a new one, a changed state or a moved attempt stamp since the read means a create
  * may have landed meanwhile, and the skip is refused.
  */
-export async function skipExpenseQb(principal: ExpensePrincipal, expenseId: string, reason: string): Promise<void> {
+export async function skipExpenseQb(principal: ExpensePrincipal, expenseId: string, input: SkipInput): Promise<void> {
   requireFinance(principal);
-  const why = reason.trim();
+  const why = input.reason.trim();
   if (!why) throw new ServiceError(400, "A reason is required to skip");
   const expense = await loadExpense(expenseId);
   const auditBefore = await latestAuditId(db, expenseId);
   if (expense.qbTxnId) throw new ServiceError(409, "Expense is already linked to QuickBooks");
-  if (!SKIPPABLE_STATES.includes(expense.qbMatchState) || expense.state === "rejected" || expense.backfill) {
+  const unprepared = expense.stage === "qb_error";
+  const skippable = unprepared ? expense.qbMatchState !== "POSTING" : SKIPPABLE_STATES.includes(expense.qbMatchState);
+  if (!skippable || expense.stage === "rejected" || expense.backfill) {
     throw new ServiceError(409, "Expense is not in a state that can be skipped");
   }
   await refuseConflictedSkip(principal, expense);
   const entity: QbMatchEntity = expense.needsReimbursement ? "Bill" : "Purchase";
-  const own = await linkOwnFirst(expense, entity, principal, "skip");
+  let own: string | null = null;
+  let unsureWhy: string | null = null;
+  try {
+    own = await linkOwnFirst(expense, entity, principal, "skip");
+  } catch (err) {
+    if (!input.checkedQuickBooks || !isServiceError(err) || err.code !== QUICKBOOKS_UNSURE) throw err;
+    unsureWhy = err.message;
+  }
   if (own) throw new ServiceError(409, `Not skipped: the app had already booked this expense as QuickBooks ${entity} ${own}, and it is now linked to that entry`);
   await db.$transaction(async (tx) => {
     await lockExpense(tx, expenseId);
@@ -323,6 +385,7 @@ export async function skipExpenseQb(principal: ExpensePrincipal, expenseId: stri
     await refuseConflictedSkip(principal, current);
     if (
       current.qbTxnId !== null ||
+      current.stage !== expense.stage ||
       current.qbMatchState !== expense.qbMatchState ||
       (await latestAuditId(tx, expenseId)) !== auditBefore ||
       current.qbCreateAttemptedAt?.getTime() !== expense.qbCreateAttemptedAt?.getTime()
@@ -336,8 +399,10 @@ export async function skipExpenseQb(principal: ExpensePrincipal, expenseId: stri
       action: "qb_skipped",
       fieldChanged: "qbMatchState",
       valueBefore: current.qbMatchState,
-      valueAfter: "SKIPPED",
-      notes: why,
+      valueAfter: `SKIPPED:${input.basis}`,
+      notes: unsureWhy === null ? why : `${why}; checkedQuickBooks: ${unsureWhy}`,
     });
+    await closeFailedPreparation(tx, current, actorOf(principal), input.basis === "not_to_book");
   });
+  if (unprepared) await sendOutcomeNotices([expenseId]);
 }

@@ -33,6 +33,7 @@ import { REGISTRY } from '@/lib/email-templates/registry';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -71,7 +72,7 @@ describe('Program payment-plan routes', () => {
 
     beforeAll(async () => {
         const mentor = await fixtureClient.person.create({
-            data: { name: 'PP Mentor', email: `mentor-${TAG}@example.com`, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
+            data: { name: 'PP Mentor', email: `mentor-${TAG}@example.com`, householdId: await householdWithLead(fixtureClient, { name: "Test HH", ...WITH_EMERGENCY_CONTACT }) },
         });
         mentorId = mentor.id;
         householdIds.push(mentor.householdId);
@@ -82,7 +83,7 @@ describe('Program payment-plan routes', () => {
         programId = program.id;
 
         const board = await fixtureClient.person.create({
-            data: { name: 'PP Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
+            data: { name: 'PP Board', email: `board-${TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
         });
         boardId = board.id;
         householdIds.push(board.householdId);
@@ -91,7 +92,7 @@ describe('Program payment-plan routes', () => {
         // approver, and (since finance-ops excludes sysadmins) the
         // remedy when the first board member has a household conflict.
         const board2 = await fixtureClient.person.create({
-            data: { name: 'PP Board Two', email: `board2-${TAG}@example.com`, isBoardMember: true, household: { create: { name: "Test HH2", ...WITH_EMERGENCY_CONTACT } } },
+            data: { name: 'PP Board Two', email: `board2-${TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: "Test HH2", ...WITH_EMERGENCY_CONTACT } } },
         });
         board2Id = board2.id;
         householdIds.push(board2.householdId);
@@ -109,8 +110,7 @@ describe('Program payment-plan routes', () => {
                 name: 'PP Self',
                 email: `self-${TAG}@example.com`,
                 dateOfBirth: new Date(Date.now() - (30 * 31556952000)),
-                isHouseholdLead: true,
-                household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } },
+                householdId: await householdWithLead(fixtureClient, { name: "Test HH", ...WITH_EMERGENCY_CONTACT }),
             },
         });
         selfId = self.id;
@@ -123,22 +123,21 @@ describe('Program payment-plan routes', () => {
                 name: 'PP Other',
                 email: `other-${TAG}@example.com`,
                 dateOfBirth: new Date(Date.now() - (30 * 31556952000)),
-                isHouseholdLead: true,
-                household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } },
+                householdId: await householdWithLead(fixtureClient, { name: "Test HH", ...WITH_EMERGENCY_CONTACT }),
             },
         });
         otherId = other.id;
         householdIds.push(other.householdId);
 
         const noise = await fixtureClient.person.create({
-            data: { name: 'PP Noise', email: `noise-${TAG}@example.com`, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
+            data: { name: 'PP Noise', email: `noise-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
         });
         noiseId = noise.id;
         householdIds.push(noise.householdId);
 
         // Household with an ACTIVE org membership, for the point-in-time snapshot tests.
         const member = await fixtureClient.person.create({
-            data: { name: 'PP Member', email: `member-${TAG}@example.com`, household: { create: { name: "Member HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT } } },
+            data: { name: 'PP Member', email: `member-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: "Member HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT } } },
         });
         memberId = member.id;
         householdIds.push(member.householdId);
@@ -154,7 +153,7 @@ describe('Program payment-plan routes', () => {
         await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.delete({ where: { id: programId } });
         await prisma.person.deleteMany({
-            where: { id: { in: [mentorId, boardId, board2Id, boardKinId, selfId, otherId, noiseId, memberId] } },
+            where: { household: { householdMembers: { some: { id: { in: [mentorId, boardId, board2Id, boardKinId, selfId, otherId, noiseId, memberId] } } } } },
         });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
@@ -171,7 +170,7 @@ describe('Program payment-plan routes', () => {
             // scholarshipRequestKind resets too: the row is reused across cases, and a
             // kind left over from a previous one would read as this request's own.
             update: { status: 'PENDING', isPaymentPlanRequested: opts.requested, pendingSince: new Date(), inventoryHeldAt: held, paymentPlanDeniedAt: null, feeHelpRequest: opts.requested ? 'OPEN' : 'NONE', scholarshipRequestKind: null },
-            create: { programId, personId: participantId, status: 'PENDING', isPaymentPlanRequested: opts.requested, pendingSince: new Date(), inventoryHeldAt: held },
+            create: { programId, personId: participantId, status: 'PENDING', isPaymentPlanRequested: opts.requested, feeHelpRequest: opts.requested ? 'OPEN' : 'NONE', pendingSince: new Date(), inventoryHeldAt: held },
         });
     }
 
@@ -198,7 +197,7 @@ describe('Program payment-plan routes', () => {
             expect(res.status).toBe(403);
         });
 
-        it('returns only PENDING + isPaymentPlanRequested rows to a board member', async () => {
+        it('returns only PENDING rows with an open request to a board member', async () => {
             await enroll(selfId, { requested: true });   // should appear
             await enroll(noiseId, { requested: false });  // should NOT appear
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
@@ -308,8 +307,8 @@ describe('Program payment-plan routes', () => {
             try {
                 await fixtureClient.programParticipant.upsert({
                     where: { programId_personId: { programId: shopifyProgram.id, personId: selfId } },
-                    update: { status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt },
-                    create: { programId: shopifyProgram.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt },
+                    update: { status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt },
+                    create: { programId: shopifyProgram.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt },
                 });
                 mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
@@ -578,8 +577,8 @@ describe('Program payment-plan routes', () => {
         it('409 when the enrollment is not awaiting payment (already ACTIVE)', async () => {
             await fixtureClient.programParticipant.upsert({
                 where: { programId_personId: { programId, personId: selfId } },
-                update: { status: 'ACTIVE', isPaymentPlanRequested: false },
-                create: { programId, personId: selfId, status: 'ACTIVE', isPaymentPlanRequested: false },
+                update: { status: 'ACTIVE', isPaymentPlanRequested: false, feeHelpRequest: 'NONE', inventoryHeldAt: null },
+                create: { programId, personId: selfId, status: 'ACTIVE', isPaymentPlanRequested: false, feeHelpRequest: 'NONE' },
             });
             mockSession.mockResolvedValue({ user: { id: selfId } });
             const res = await RequestPost(requestReq({ personId: selfId }), params(programId));
@@ -598,7 +597,7 @@ describe('Program payment-plan routes', () => {
 
             beforeAll(async () => {
                 const p = await prisma.program.create({
-                    data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Apply Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-apply-pp' },
+                    data: { leadMentorId: mentorId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Apply Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-apply-pp' },
                 });
                 shopifyProgramId = p.id;
             });
@@ -615,8 +614,8 @@ describe('Program payment-plan routes', () => {
                 try {
                     await fixtureClient.programParticipant.upsert({
                         where: { programId_personId: { programId: shopifyProgramId, personId: selfId } },
-                        update: { status: 'PENDING', isPaymentPlanRequested: false, pendingSince: new Date() },
-                        create: { programId: shopifyProgramId, personId: selfId, status: 'PENDING', isPaymentPlanRequested: false, pendingSince: new Date() },
+                        update: { status: 'PENDING', isPaymentPlanRequested: false, feeHelpRequest: 'NONE', inventoryHeldAt: null, pendingSince: new Date() },
+                        create: { programId: shopifyProgramId, personId: selfId, status: 'PENDING', isPaymentPlanRequested: false, feeHelpRequest: 'NONE', pendingSince: new Date() },
                     });
                     mockSession.mockResolvedValue({ user: { id: selfId } });
 
@@ -649,7 +648,7 @@ describe('Program payment-plan routes', () => {
                 try {
                     await fixtureClient.programParticipant.update({
                         where: { programId_personId: { programId: shopifyProgramId, personId: selfId } },
-                        data: { isPaymentPlanRequested: true },
+                        data: { isPaymentPlanRequested: true, feeHelpRequest: 'OPEN' },
                     });
                     mockSession.mockResolvedValue({ user: { id: selfId } });
 
@@ -713,14 +712,14 @@ describe('Program payment-plan routes', () => {
         it('denies a pending request: no Shopify op, hold persists, denial stamped', async () => {
             const fetchSpy = jest.spyOn(global, 'fetch');
             const shopifyProgram = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Refuse Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-refuse-pp' },
+                data: { leadMentorId: mentorId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Refuse Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-refuse-pp' },
             });
             try {
                 // inventoryHeldAt set, as APPLICATION would have stamped it.
                 await fixtureClient.programParticipant.upsert({
                     where: { programId_personId: { programId: shopifyProgram.id, personId: selfId } },
-                    update: { status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt: new Date() },
-                    create: { programId: shopifyProgram.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt: new Date() },
+                    update: { status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
+                    create: { programId: shopifyProgram.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
                 });
                 mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
@@ -743,8 +742,8 @@ describe('Program payment-plan routes', () => {
 
                 expect(fetchSpy).not.toHaveBeenCalled(); // no Shopify op at all
 
-                // Double-refuse: the second call finds isPaymentPlanRequested
-                // already false -> 409, no-op.
+                // Double-refuse: the second call finds no open
+                // request -> 409, no-op.
                 const second = await RefusePost(refuseReq({ programId: shopifyProgram.id, personId: selfId }));
                 expect(second.status).toBe(409);
                 expect(fetchSpy).not.toHaveBeenCalled();
@@ -760,14 +759,14 @@ describe('Program payment-plan routes', () => {
             process.env.CHECKIN_ENV = 'local';
             const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
             const shopifyProgram = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Reapply Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-reapply-pp' },
+                data: { leadMentorId: mentorId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Reapply Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-reapply-pp' },
             });
             const reqParams = (id: string | number) => ({ params: Promise.resolve({ id: String(id) }) });
             try {
                 await fixtureClient.programParticipant.upsert({
                     where: { programId_personId: { programId: shopifyProgram.id, personId: selfId } },
-                    update: { status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt: new Date() },
-                    create: { programId: shopifyProgram.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt: new Date() },
+                    update: { status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
+                    create: { programId: shopifyProgram.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
                 });
 
                 // Deny -> no Shopify op, hold persists, deniedAt stamped.
@@ -822,6 +821,7 @@ describe('Program payment-plan routes', () => {
                     startAt: new Date('2026-01-01'),
                     endAt: new Date('2026-12-31'),
                     ...fixtureProgramName(`PP Scholarship Program ${TAG}`),
+                    leadMentorId: mentorId,
                     enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'),
                     maxParticipants: 1,
                     orgMemberPriceCents: 1000,
@@ -855,6 +855,10 @@ describe('Program payment-plan routes', () => {
                     { params: Promise.resolve({ id: String(scholarshipProgram.id) }) },
                 );
                 expect(requestRes.status).toBe(200);
+                // Asking confirms nothing: the place and its fee wait for finance.
+                expect(await prisma.programParticipant.findUnique({
+                    where: { programId_personId: { programId: scholarshipProgram.id, personId: selfId } },
+                })).toMatchObject({ status: 'PENDING', feeHelpRequest: 'OPEN', enrollmentBasis: null, shopifyOrderId: null });
 
                 // 3. Board approves via finance-ops — no Shopify checkout involved.
                 mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
@@ -891,6 +895,60 @@ describe('Program payment-plan routes', () => {
                 process.env.CHECKIN_ENV = prevCheckinEnv;
                 await fixtureClient.programParticipant.deleteMany({ where: { programId: scholarshipProgram.id } });
                 await prisma.program.delete({ where: { id: scholarshipProgram.id } });
+            }
+        });
+    });
+
+    describe('starting over after a denial', () => {
+        it.each<[string, string | undefined]>([
+            ['removes the place', undefined],
+            ['keeps the place as history', 'withdraw'],
+        ])('asking again is refused until they withdraw and enroll again, when the withdrawal %s', async (_label, mode) => {
+            const prevCheckinEnv = process.env.CHECKIN_ENV;
+            process.env.CHECKIN_ENV = 'local'; // arms the stock mock
+            const program = await prisma.program.create({
+                data: {
+                    leadMentorId: mentorId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'),
+                    ...fixtureProgramName(`PP Start Over Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'),
+                    orgMemberPriceCents: 1000, nonOrgMemberPriceCents: 1500, shopifyVariantId: 'dev-mock-variant-start-over-pp',
+                },
+            });
+            const key = { programId_personId: { programId: program.id, personId: selfId } };
+            const params = { params: Promise.resolve({ id: String(program.id) }) };
+            const send = (method: string, body: object) => new Request('http://localhost/api/programs/x', {
+                method,
+                headers: { cookie: 'session=test' },
+                body: JSON.stringify({ personId: selfId, ...body }),
+            }) as unknown as import('next/server').NextRequest;
+            const asFamily = () => mockSession.mockResolvedValue({ user: { id: selfId } });
+            const enrollSelf = () => ParticipantsPost(send('POST', {}), params);
+            const ask = () => RequestPost(send('POST', { kind: 'PAYMENT_PLAN' }), params);
+            try {
+                asFamily();
+                expect((await enrollSelf()).status).toBe(200);
+                expect((await ask()).status).toBe(200);
+                mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
+                expect((await RefusePost(send('POST', { programId: program.id }))).status).toBe(200);
+
+                asFamily();
+                expect((await ask()).status).toBe(409);
+                expect(await prisma.programParticipant.findUniqueOrThrow({ where: key })).toMatchObject({ status: 'PENDING', feeHelpRequest: 'DENIED' });
+
+                expect((await ParticipantsDelete(send('DELETE', { mode }), params)).status).toBe(200);
+                expect((await prisma.programParticipant.findUnique({ where: key }))?.status).toBe(mode && 'WITHDRAWN');
+                expect((await enrollSelf()).status).toBe(200);
+                expect(await prisma.programParticipant.findUniqueOrThrow({ where: key })).toMatchObject({
+                    status: 'PENDING', feeHelpRequest: 'NONE', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null,
+                });
+
+                expect((await ask()).status).toBe(200);
+                expect(await prisma.programParticipant.findUniqueOrThrow({ where: key })).toMatchObject({
+                    status: 'PENDING', feeHelpRequest: 'OPEN', paymentPlanDeniedAt: null, inventoryHeldAt: expect.any(Date),
+                });
+            } finally {
+                process.env.CHECKIN_ENV = prevCheckinEnv;
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: program.id } });
+                await prisma.program.delete({ where: { id: program.id } });
             }
         });
     });
@@ -936,11 +994,11 @@ describe('Program payment-plan routes', () => {
             // Default env: shopifyMockActive() is false and no credentials are
             // configured, so the push fails after the -1 is recorded.
             const p = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Rollback Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-rollback-pp' },
+                data: { leadMentorId: mentorId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Rollback Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-rollback-pp' },
             });
             try {
                 await fixtureClient.programParticipant.create({
-                    data: { programId: p.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: false, pendingSince: new Date() },
+                    data: { programId: p.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: false, feeHelpRequest: 'NONE', pendingSince: new Date() },
                 });
                 mockSession.mockResolvedValue({ user: { id: selfId } });
 
@@ -1060,7 +1118,7 @@ describe('Program payment-plan routes', () => {
             expect(row.isPaymentPlanRequested).toBe(false);
         });
 
-        it('denying a hold-failed row returns it to unpaid and keeps the denial in the audit log', async () => {
+        it('denying a hold-failed row records the denial on the place and in the audit log', async () => {
             await enroll(selfId, { requested: true, held: false }); // PENDING_HOLD_FAILED
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             const res = await RefusePost(new Request('http://localhost/api/finance-ops/payment-plans/refuse', {
@@ -1075,7 +1133,7 @@ describe('Program payment-plan routes', () => {
             expect(row.status).toBe('PENDING');
             expect(row.isPaymentPlanRequested).toBe(false);
             expect(row.inventoryHeldAt).toBeNull();
-            expect(row.paymentPlanDeniedAt).toBeNull();
+            expect(row.feeHelpRequest).toBe('DENIED');
 
             const audit = await prisma.auditLog.findFirstOrThrow({
                 where: { tableName: 'ProgramParticipant', affectedEntityId: selfId, secondaryAffectedEntity: programId, actorId: boardId },
@@ -1147,9 +1205,9 @@ describe('Program payment-plan routes', () => {
         }) as unknown as import('next/server').NextRequest;
 
         async function makeHousehold(label: string): Promise<number> {
-            const hh = await prisma.household.create({ data: { name: `Email ${label} ${TAG}`, ...WITH_EMERGENCY_CONTACT } });
-            createdHouseholdIds.push(hh.id);
-            return hh.id;
+            const id = await householdWithLead(fixtureClient, { name: `Email ${label} ${TAG}`, ...WITH_EMERGENCY_CONTACT });
+            createdHouseholdIds.push(id);
+            return id;
         }
         async function makePerson(
             label: string,
@@ -1174,7 +1232,7 @@ describe('Program payment-plan routes', () => {
         let restoreBoardSettings: () => Promise<void> = async () => {};
         beforeAll(async () => {
             const p = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Email Behavior Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01') },
+                data: { leadMentorId: mentorId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Email Behavior Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01') },
             });
             emailProgramId = p.id;
             // The review team is the finance list.
@@ -1185,7 +1243,7 @@ describe('Program payment-plan routes', () => {
         afterAll(async () => {
             await restoreBoardSettings();
             await fixtureClient.programParticipant.deleteMany({ where: { programId: emailProgramId } });
-            await prisma.person.deleteMany({ where: { id: { in: createdPersonIds } } });
+            await prisma.person.deleteMany({ where: { householdId: { in: createdHouseholdIds } } });
             await prisma.household.deleteMany({ where: { id: { in: createdHouseholdIds } } });
             await prisma.program.delete({ where: { id: emailProgramId } });
         });
@@ -1194,7 +1252,7 @@ describe('Program payment-plan routes', () => {
             const householdId = await makeHousehold('fresh');
             const participant = await makePerson('fresh-participant', householdId);
             await fixtureClient.programParticipant.create({
-                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: false, pendingSince: new Date() },
+                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: false, feeHelpRequest: 'NONE', pendingSince: new Date() },
             });
             mockSession.mockResolvedValue({ user: { id: participant.id } });
 
@@ -1212,7 +1270,7 @@ describe('Program payment-plan routes', () => {
             const householdId = await makeHousehold('double');
             const participant = await makePerson('double-participant', householdId);
             await fixtureClient.programParticipant.create({
-                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: false, pendingSince: new Date() },
+                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: false, feeHelpRequest: 'NONE', pendingSince: new Date() },
             });
             mockSession.mockResolvedValue({ user: { id: participant.id } });
 
@@ -1233,7 +1291,7 @@ describe('Program payment-plan routes', () => {
             const householdId = await makeHousehold('noop');
             const participant = await makePerson('noop-participant', householdId);
             await fixtureClient.programParticipant.create({
-                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt: new Date() },
+                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
             });
             mockSession.mockResolvedValue({ user: { id: participant.id } });
 
@@ -1248,7 +1306,7 @@ describe('Program payment-plan routes', () => {
             await fixtureClient.programParticipant.create({
                 data: {
                     programId: emailProgramId, personId: participant.id, status: 'PENDING',
-                    isPaymentPlanRequested: false, pendingSince: new Date(),
+                    isPaymentPlanRequested: false, feeHelpRequest: 'DENIED', pendingSince: new Date(),
                     inventoryHeldAt: new Date(), paymentPlanDeniedAt: new Date(),
                 },
             });
@@ -1268,7 +1326,7 @@ describe('Program payment-plan routes', () => {
             await makePerson('approve-lead', householdId, { isHouseholdLead: true });
             const participant = await makePerson('approve-participant', householdId);
             await fixtureClient.programParticipant.create({
-                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt: new Date() },
+                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
             });
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
@@ -1287,7 +1345,7 @@ describe('Program payment-plan routes', () => {
             await makePerson('deny-lead', householdId, { isHouseholdLead: true });
             const participant = await makePerson('deny-participant', householdId);
             await fixtureClient.programParticipant.create({
-                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt: new Date() },
+                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
             });
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
@@ -1343,13 +1401,13 @@ describe('Program payment-plan routes', () => {
                 ],
             });
             const p = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Ack Rollback Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-ack-rollback-pp' },
+                data: { leadMentorId: mentorId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Ack Rollback Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-ack-rollback-pp' },
             });
             // Only a −1 the stock writer could not even record takes the failure branch.
             jest.mocked(shopify.changeProgramStockWith).mockRejectedValueOnce(new shopify.StockNotRecordedError('stock carry could not be written'));
             try {
                 await fixtureClient.programParticipant.create({
-                    data: { programId: p.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: false, pendingSince: new Date() },
+                    data: { programId: p.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: false, feeHelpRequest: 'NONE', pendingSince: new Date() },
                 });
                 mockSession.mockResolvedValue({ user: { id: selfId } });
 

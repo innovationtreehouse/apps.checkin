@@ -37,13 +37,13 @@ export function todaysSlice<T>(ids: T[], cap: number, now = new Date()): T[] {
 }
 
 /** The books closing date as read for a run or an action: the date (null when none is set), or a failed read. */
-export type CloseRead = { ok: true; date: string | null } | { ok: false; error: string };
+export type CloseRead = { ok: true; date: string | null } | { ok: false; error: unknown };
 
 export async function readCloseDate(client: QuickBooksClient): Promise<CloseRead> {
   try {
     return { ok: true, date: await client.bookCloseDate() };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return { ok: false, error: err };
   }
 }
 
@@ -54,17 +54,23 @@ export interface PostGate {
   mayCreate: boolean;
 }
 
+/** When a lane's posting switched on: the moment, and the YYYY-MM-DD day it fell on in the org's time zone. */
+export interface SwitchOn {
+  at: Date;
+  day: string;
+}
+
 /**
  * Nothing dated on or before the books closing date is created; with no closing date, nothing
- * dated before switch-on. Only a record that arrived after switch-on, or one finance asked to
+ * dated before the switch-on day. Only a record that arrived after switch-on, or one finance asked to
  * book, may be created. A failed closing-date read, or neither date, creates nothing.
  */
-export function qbGate(date: string, close: CloseRead, onAt: Date | null, arrivedAt: Date, book: boolean): PostGate {
+export function qbGate(date: string, close: CloseRead, on: SwitchOn | null, arrivedAt: Date, book: boolean): PostGate {
   const never = { closedThrough: shiftDate(date, -1), mayCreate: false };
   if (!close.ok) return never;
-  const closedThrough = close.date ?? (onAt ? shiftDate(onAt.toISOString().slice(0, 10), -1) : null);
+  const closedThrough = close.date ?? (on ? shiftDate(on.day, -1) : null);
   if (closedThrough === null) return never;
-  return { closedThrough, mayCreate: book || (onAt !== null && arrivedAt > onAt) };
+  return { closedThrough, mayCreate: book || (on !== null && arrivedAt > on.at) };
 }
 
 /**

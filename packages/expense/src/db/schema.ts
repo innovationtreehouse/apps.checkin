@@ -13,14 +13,14 @@ export type ExpenseState =
   | "qb_skipped"
   | "rejected";
 
-export const provisionalItemMapStatusEnum = ["pending", "approved", "rejected", "mapped_to_existing"] as const;
-export type ProvisionalItemMapStatus = (typeof provisionalItemMapStatusEnum)[number];
-
-export const receivedExpensePayloadStatusEnum = ["received", "applied", "failed"] as const;
-export type ReceivedExpensePayloadStatus = (typeof receivedExpensePayloadStatusEnum)[number];
-
-export const receivedOrgEventStatusEnum = ["pending", "processed", "failed"] as const;
-export type ReceivedOrgEventStatus = (typeof receivedOrgEventStatusEnum)[number];
+export {
+  LineItemOwnerApprovalStatus,
+  ExpenseHoldStatus,
+  ProvisionalItemMapStatus,
+  ReceivedExpensePayloadStatus,
+  ExpenseReceivedOrgEventStatus,
+  CapitalAssetStatus,
+} from "../generated/prisma/enums";
 
 export type {
   ExpenseOrgSettings,
@@ -52,5 +52,4 @@ export type NewAccountMapping = Prisma.AccountMappingCreateInput;
 export type NewExpenseQbAccount = Prisma.ExpenseQbAccountCreateInput;
 export type NewProvisionalItemMap = Prisma.ProvisionalItemMapCreateInput;
 export type NewProvisionalResolution = Prisma.ExpenseProvisionalResolutionCreateInput;
-export type NewReceivedOrgEvent = Prisma.ExpenseReceivedOrgEventCreateInput;
 export type NewReceivedExpensePayload = Prisma.ReceivedExpensePayloadUncheckedCreateInput;

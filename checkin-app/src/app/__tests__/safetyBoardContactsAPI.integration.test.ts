@@ -19,6 +19,7 @@
 import { GET } from '@/app/api/safety/board-contacts/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -49,6 +50,8 @@ describe('GET /api/safety/board-contacts', () => {
                 dateOfBirth: new Date('1980-01-01'),
                 googleId: `google-${TAG}`,
                 isBoardMember: true,
+                roles: roleRows({ isBoardMember: true }),
+                isHouseholdLead: true,
                 household: { create: { name: "Test HH" } },
             },
         });
@@ -60,6 +63,7 @@ describe('GET /api/safety/board-contacts', () => {
                 name: `Keyholder ${TAG}`,
                 email: `isKeyholder-${TAG}@example.com`,
                 isKeyholder: true,
+                isHouseholdLead: true,
                 household: { create: { name: "Test HH" } },
             },
         });

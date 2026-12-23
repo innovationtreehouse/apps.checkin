@@ -1,5 +1,5 @@
 import type { JWT } from 'next-auth/jwt';
-import { assignParticipantClaims, type ClaimSourceParticipant } from '@/lib/authClaims';
+import { assignParticipantClaims, participantClaims, type ClaimSourceParticipant } from '@/lib/authClaims';
 import { calendarDayIn } from '@/lib/time';
 
 const today = new Date('2026-10-12T00:00:00.000Z');
@@ -20,6 +20,7 @@ function participant(overrides: Partial<ClaimSourceParticipant> = {}): ClaimSour
         isHouseholdLead: false,
         dateOfBirth: new Date('1990-01-01'),
         isDeclaredAdult: false,
+        ageToCome: null,
         toolStatuses: [{ toolId: 1, level: 'CERTIFIED' }],
         household: { orgMembership: { status: 'ACTIVE' } },
         canAccessStaging: false,
@@ -133,7 +134,13 @@ describe('assignParticipantClaims — age step', () => {
         expect(token.ageStepPending).toBe(false);
     });
 
-    it('never asks someone who did not create a household at sign-in', () => {
+    it('asks a household lead with no age on file, whenever they joined', () => {
+        const token = {} as JWT;
+        assignParticipantClaims(token, participant({ isHouseholdLead: true, dateOfBirth: null, isDeclaredAdult: false }), today);
+        expect(token.ageStepPending).toBe(true);
+    });
+
+    it('never asks a non-lead for their own age: their lead sets it', () => {
         const token = {} as JWT;
         assignParticipantClaims(token, participant({ dateOfBirth: null, isDeclaredAdult: false }), today);
         expect(token.ageStepPending).toBe(false);
@@ -143,6 +150,31 @@ describe('assignParticipantClaims — age step', () => {
         const token = {} as JWT;
         assignParticipantClaims(token, participant({ ageStepPending: true, householdJoinPending: true, dateOfBirth: null, isDeclaredAdult: false }), today);
         expect(token.ageStepPending).toBe(false);
+    });
+});
+
+describe('assignParticipantClaims — a missing age in the household', () => {
+    const missing = { orgMembership: { status: 'ACTIVE' as const }, householdMembers: [{ id: 8, name: 'Sam', ageToCome: null }] };
+
+    it('tells a lead whose household has someone with no age on file', () => {
+        const token = {} as JWT;
+        assignParticipantClaims(token, participant({ isHouseholdLead: true, household: missing }), today);
+        expect(token.householdAgeMissing).toBe(true);
+    });
+
+    it('tells no one once every member has an age', () => {
+        const token = {} as JWT;
+        assignParticipantClaims(token, participant({ isHouseholdLead: true, household: { ...missing, householdMembers: [] } }), today);
+        expect(token.householdAgeMissing).toBe(false);
+    });
+
+    it('tells neither a non-lead nor a lead whose household question is open', () => {
+        const nonLead = {} as JWT;
+        assignParticipantClaims(nonLead, participant({ household: missing }), today);
+        expect(nonLead.householdAgeMissing).toBe(false);
+        const pending = {} as JWT;
+        assignParticipantClaims(pending, participant({ isHouseholdLead: true, householdJoinPending: true, household: missing }), today);
+        expect(pending.householdAgeMissing).toBe(false);
     });
 });
 
@@ -265,5 +297,66 @@ describe('assignParticipantClaims — Treehouse Volunteer inputs', () => {
         expect(token.isProgramVolunteer).toBe(false);
         expect(token.isVolunteerFamily).toBe(false);
         expect(token.isActiveOrgMember).toBe(false);
+    });
+});
+
+describe('participantClaims — changes nothing it was handed', () => {
+    it('leaves the participant as it was and shares no array with it', () => {
+        const build = () => participant({ household: { orgMembership: { status: 'REVOKED' } }, programsLed: [{ id: 4 }] });
+        const p = build();
+        const claims = participantClaims(p, today);
+
+        expect(p).toEqual(build());
+        expect(claims.toolStatuses).toEqual(p.toolStatuses);
+        expect(claims.toolStatuses).not.toBe(p.toolStatuses);
+    });
+
+    it('is what assignParticipantClaims stamps, and the stamp writes only those fields', () => {
+        const p = participant({ name: 'Ana' });
+        const token = { name: 'Name Google gave', email: 'a@example.com', signedInAt: 5 } as JWT;
+        assignParticipantClaims(token, p, today);
+
+        expect(token).toEqual({ email: 'a@example.com', signedInAt: 5, ...participantClaims(p, today, 'Name Google gave') });
+    });
+});
+
+describe('assignParticipantClaims — ages a lead must give', () => {
+    const owing = (...householdMembers: { id: number; name: string; ageToCome: 'ADULT' | 'CHILD' | null }[]) =>
+        ({ orgMembership: { status: 'ACTIVE' as const }, householdMembers });
+    const claims = (overrides: Partial<ClaimSourceParticipant>) => {
+        const token = {} as JWT;
+        assignParticipantClaims(token, participant(overrides), today);
+        return token;
+    };
+    const kid = { id: 8, name: 'Sam', ageToCome: 'CHILD' as const };
+    const self = { id: 7, name: 'Pat', ageToCome: 'ADULT' as const };
+
+    it('lists everyone in the household with an age to come, the lead included, for any lead', () => {
+        const household = owing(self, kid);
+        expect(claims({ isHouseholdLead: true, dateOfBirth: null, ageToCome: 'ADULT', household }).agesToCome).toEqual([self, kid]);
+        expect(claims({ id: 9, isHouseholdLead: true, household }).agesToCome).toEqual([self, kid]);
+    });
+
+    it('leaves a plain missing age to the notice', () => {
+        const token = claims({ isHouseholdLead: true, household: owing({ id: 8, name: 'Sam', ageToCome: null }) });
+        expect(token.agesToCome).toEqual([]);
+        expect(token.householdAgeMissing).toBe(true);
+    });
+
+    it('shows no notice when every missing age is one the lead must give', () => {
+        expect(claims({ isHouseholdLead: true, household: owing(kid) }).householdAgeMissing).toBe(false);
+    });
+
+    it('holds back no non-lead, their own age to come included', () => {
+        const token = claims({ id: 8, dateOfBirth: null, ageToCome: 'CHILD', ageStepPending: true, household: owing(kid) });
+        expect(token.agesToCome).toEqual([]);
+        expect(token.ageStepPending).toBe(false);
+        expect(token.ageBand).toBe('youth');
+    });
+
+    it('lists nobody for a denied household or an open household question', () => {
+        const denied = { ...owing(kid), orgMembership: { status: 'DENIED' as const } };
+        expect(claims({ isHouseholdLead: true, household: denied }).agesToCome).toEqual([]);
+        expect(claims({ isHouseholdLead: true, householdJoinPending: true, household: owing(kid) }).agesToCome).toEqual([]);
     });
 });

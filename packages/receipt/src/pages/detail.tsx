@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { showError, showSuccess, showWarning, useViewer } from "@checkin/component-ui";
+import { showError, showSuccess, showWarning, useOrgTimeZone, useViewer } from "@checkin/component-ui";
 import { Alert, Anchor, Badge, Button, Group, Mark, Modal, Paper, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
 import DonationFields, { donorInput, NO_DONATION } from "../components/DonationFields";
 import DuplicateCompare, { type CompareReceipt } from "../components/DuplicateCompare";
@@ -10,7 +10,7 @@ import ReceiptFile from "../components/ReceiptFile";
 import { useRotation } from "../components/useRotation";
 import ReceiptEditor from "../components/ReceiptEditor";
 import { CONFIRM_AS_READ, confirmedByReimbursee } from "../components/ConfirmationList";
-import { api, BASE, errorMessage, outcomeSteps, receiptStateLabel, send, showFlowFailed, STATE_LABELS, useLoad, useRoles, type ReceiptListRow } from "../components/api";
+import { api, BASE, errorMessage, outcomeSteps, receiptStateLabel, send, showFlowFailed, useLoad, useRoles, type ReceiptListRow } from "../components/api";
 import { formatCents } from "@checkin/money";
 import { draftBalance, draftMath, draftProblem, EMPTY_DRAFT, hasTypedDetails, isDirty, planSave, type Draft, type ServerLine } from "../components/receiptDraft";
 import { returnQueue, reviewDetailHref, reviewHref } from "../components/reviewQueue";
@@ -41,6 +41,8 @@ interface Receipt extends ReceiptListRow {
   rotation: number;
   taxCents: number | null;
   shippingCents: number | null;
+  tipCents: number | null;
+  feeCents?: number | null;
   discountCents: number | null;
   reimbursementFor?: string | null;
   fileHash?: string;
@@ -150,6 +152,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
   const queueParam = useSearchParams().get("queue");
   const fromReview = queueParam !== null && queueBase !== undefined;
   const viewer = useViewer();
+  const timeZone = useOrgTimeZone();
   const { isFinance, isBoard } = useRoles();
   const read = useLoad<ReceiptRead>(`/${id}`);
   const receipt = { ...read, data: read.data?.ReceiptView ?? null };
@@ -296,15 +299,22 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
       return false;
     }
     let remaining = draft;
+    let saved = 0;
     for (const op of planSave(r, draft)) {
       try {
         await api(`/${id}${op.path}`, { method: op.method, ...(op.body ? { body: JSON.stringify(op.body) } : {}) });
       } catch (err) {
         setDraft(remaining);
         receipt.reload();
-        failed(errorMessage(err));
+        if (saved > 0) {
+          audit.reload();
+          showError(`Some changes were saved. The ones still on screen were not: ${errorMessage(err)}`, { title: "Receipt only partly saved" });
+        } else {
+          failed(errorMessage(err));
+        }
         return false;
       }
+      saved++;
       if (op.addedKey !== undefined) remaining = { ...remaining, added: remaining.added.filter((a) => a.key !== op.addedKey) };
     }
     setDraft(EMPTY_DRAFT);
@@ -346,7 +356,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
     } else if (after.state === "validation_failed") {
       stillOff(`${saved ? "Saved. " : ""}The totals still don't add up; stays in Totals off.`);
     } else {
-      showSuccess(`${saved ? "Saved and resubmitted" : "Resubmitted"}: ${STATE_LABELS[after.state] ?? after.state}`);
+      showSuccess(`${saved ? "Saved and resubmitted" : "Resubmitted"}: ${receiptStateLabel(after, { viewerIsSubmitter: own })}`);
       if (fromReview) {
         router.push(back.href);
         return;
@@ -381,7 +391,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
         <Title order={3}>{r.retailer ?? "Receipt"}</Title>
         <Group gap="xs">
           {r.isInKind && <Badge>Donation</Badge>}
-          <Badge variant="light">{receiptStateLabel(r)}</Badge>
+          <Badge variant="light">{receiptStateLabel(r, { viewerIsSubmitter: own })}</Badge>
         </Group>
       </Group>
       {r.state === "rejected" ? (
@@ -408,7 +418,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
       {own && r.duplicateNotice ? (
         <Alert color="yellow">
           You already sent this receipt on{" "}
-          <Anchor component={Link} href={`/receipts/${encodeURIComponent(r.duplicateNotice.matchId)}`}>{day(new Date(r.duplicateNotice.uploadedAt))}</Anchor>.
+          <Anchor component={Link} href={`/receipts/${encodeURIComponent(r.duplicateNotice.matchId)}`}>{day(new Date(r.duplicateNotice.uploadedAt), timeZone)}</Anchor>.
           {" "}You can discard this copy if it is the same purchase.
         </Alert>
       ) : (
@@ -448,6 +458,8 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
           <Text>Date: <Flagged on={dateFlagged}>{r.receiptDate ?? "—"}</Flagged>{correctionNote(correctionOf("date"))}</Text>
           <Text>
             Total: {formatCents(r.receiptTotalCents)} (<Flagged on={taxFlagged}>tax {formatCents(r.taxCents)}</Flagged>{correctionNote(correctionOf("tax"))}, shipping {formatCents(r.shippingCents)}
+            {r.tipCents ? `, tip ${formatCents(r.tipCents)}` : ""}
+            {r.feeCents ? `, fee ${formatCents(r.feeCents)}` : ""}
             {r.discountCents ? `, discount ${formatCents(r.discountCents)}` : ""})
           </Text>
           {r.needsReimbursement && <Text>Reimbursement owed{r.reimbursementFor ? ` to ${r.reimbursementFor}` : ""}</Text>}

@@ -44,8 +44,7 @@ interface YearSlot {
   productUrl: string;
 }
 
-// A task on the previous release returns the settings row directly.
-type SettingsBody = { BoardSettings: Settings; MembershipYearVariant: YearVariant[] } | Settings;
+type SettingsBody = { BoardSettings: Settings; MembershipYearVariant: YearVariant[] };
 
 /** The stored boundary's next occurrence after `today`, an org calendar day, as a label. */
 const upcomingBoundaryLabel = (iso: string, today: Date) =>
@@ -54,6 +53,9 @@ const upcomingBoundaryLabel = (iso: string, today: Date) =>
 // Plain digits with an optional decimal point; Number() would also take "0x10" and "1e3".
 const PLAIN_DOLLARS = /^\s*\d*(\.\d*)?\s*$/;
 const typedDollarsToCents = (typed: string) => (PLAIN_DOLLARS.test(typed) ? dollarsToCentsOrNull(typed) : null);
+// A fee of 0 is unset: the family's payment page leaves the amount out.
+const feeUnset = (typed: string) => typedDollarsToCents(typed) === 0;
+const FEE_UNSET = "Not set — families see no fee amount.";
 
 export default function MembershipSettingsPage() {
   const [standardFee, setStandardFee] = useState("0");
@@ -90,8 +92,7 @@ export default function MembershipSettingsPage() {
   const today = orgToday();
 
   const { data, error, reload } = useLoad<{ settings: SettingsBody }>("/api/settings/membership");
-  const body = data?.settings;
-  const settingsRow = body && "BoardSettings" in body ? body.BoardSettings : body;
+  const settingsRow = data?.settings.BoardSettings;
   const releasedLibraries = settingsRow?.releasedLibraries ?? [];
 
   const current = { standardFee, volunteerFee, bgRecheckMonths, boundary, discountCode, signingTarget, slots: JSON.stringify(slots) };
@@ -105,9 +106,9 @@ export default function MembershipSettingsPage() {
     setFieldErrors({});
     const fe: { standardFee?: string; volunteerFee?: string } = {};
     const standardCents = typedDollarsToCents(standardFee);
-    if (standardCents === null || standardCents < 0) fe.standardFee = "Enter a dollar amount of 0 or more.";
+    if (standardCents === null || standardCents < 0) fe.standardFee = "Enter a dollar amount.";
     const volunteerCents = typedDollarsToCents(volunteerFee);
-    if (volunteerCents === null || volunteerCents < 0) fe.volunteerFee = "Enter a dollar amount of 0 or more.";
+    if (volunteerCents === null || volunteerCents < 0) fe.volunteerFee = "Enter a dollar amount.";
     const slotFe: Record<number, string> = {};
     slots.forEach((slot, i) => {
       const id = slot.variantId.trim();
@@ -170,8 +171,7 @@ export default function MembershipSettingsPage() {
   const isDirty = !!initial && !shallowEqual(initial, current);
   useUnsavedGuard(isDirty);
   useSeedForm(data, isDirty, ({ settings: answer }) => {
-    const settings = "BoardSettings" in answer ? answer.BoardSettings : answer;
-    const rows = "BoardSettings" in answer ? answer.MembershipYearVariant : [];
+    const { BoardSettings: settings, MembershipYearVariant: rows } = answer;
     const loadedSlots: YearSlot[] = settings.orgMembershipYearBoundary
       ? variantSlotYears(new Date(settings.orgMembershipYearBoundary), today).map((year) => {
           const row = rows.find((r) => r.membershipYear === year);
@@ -215,7 +215,7 @@ export default function MembershipSettingsPage() {
                 leftSection="$"
                 inputMode="decimal"
                 w={160}
-                error={fieldErrors.standardFee}
+                error={fieldErrors.standardFee ?? (feeUnset(standardFee) ? FEE_UNSET : undefined)}
                 value={standardFee}
                 onChange={(e) => { setStandardFee(e.currentTarget.value); setFieldErrors((f) => ({ ...f, standardFee: undefined })); }}
               />
@@ -224,7 +224,7 @@ export default function MembershipSettingsPage() {
                 leftSection="$"
                 inputMode="decimal"
                 w={160}
-                error={fieldErrors.volunteerFee}
+                error={fieldErrors.volunteerFee ?? (feeUnset(volunteerFee) ? FEE_UNSET : undefined)}
                 value={volunteerFee}
                 onChange={(e) => { setVolunteerFee(e.currentTarget.value); setFieldErrors((f) => ({ ...f, volunteerFee: undefined })); }}
               />
@@ -260,7 +260,7 @@ export default function MembershipSettingsPage() {
             <Stack gap="md">
               <TextInput
                 label="Volunteer discount code"
-                description="Create this discount in Shopify, then paste the code here. It is appended to the checkout link for volunteer households only."
+                description="Create this discount in Shopify, then paste the code here. It is appended to the checkout link for volunteer households only, unless the two fees are equal."
                 placeholder="VOLUNTEER"
                 w={260}
                 error={discountCode.trim() === "" ? "Required for checkout — not configured." : undefined}

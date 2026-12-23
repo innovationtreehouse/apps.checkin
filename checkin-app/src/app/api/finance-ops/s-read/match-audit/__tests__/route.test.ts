@@ -8,9 +8,11 @@
  * bucketing logic itself is covered in lib/finance/__tests__/matchAudit.test.ts.
  */
 import type { NextRequest } from 'next/server';
+import { logBackendError } from '@/lib/logger';
 import { GET } from '../route';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
+jest.mock('@/lib/logger', () => ({ ...jest.requireActual('@/lib/logger'), logBackendError: jest.fn() }));
 
 const runMatchAuditMock = jest.fn();
 jest.mock('@/lib/finance/matchAudit', () => ({
@@ -71,4 +73,5 @@ it('500 when the audit itself fails', async () => {
     runMatchAuditMock.mockRejectedValue(new Error('mirror read died'));
     mockSession.mockResolvedValue({ user: { id: 5, isBoardMember: true } });
     expect((await GET(req())).status).toBe(500);
+    expect(logBackendError).toHaveBeenCalledWith(new Error('mirror read died'), 'GET /api/finance-ops/s-read/match-audit');
 });

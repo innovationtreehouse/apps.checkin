@@ -1,5 +1,6 @@
 // S2 callee: the orchestrator hands over a completed receipt's money side. Idempotent on
 // receiptId — the "already applied" check lives here, so the in-process caller gets it.
+import { ProvisionalItemMapStatus, ReceivedExpensePayloadStatus } from "../generated/prisma/enums";
 import { CompletedReceiptSchema, type CompletedReceipt } from "@checkin/receipt-types";
 import { db, isUniqueConstraintError } from "../db";
 import { assertOrg, expenseRuntime, getExpenseRuntime, getOrgId } from "../runtime";
@@ -42,11 +43,11 @@ async function receive(raw: unknown, { replay }: { replay: boolean }): Promise<{
   const { receiptId } = receipt;
 
   const existingPayload = await db.receivedExpensePayload.findFirst({ where: { receiptId }, select: { status: true, payloadJson: true } });
-  if (existingPayload?.status === "applied") return { receiptId, status: "already_applied" };
+  if (existingPayload?.status === ReceivedExpensePayloadStatus.applied) return { receiptId, status: "already_applied" };
 
-  const { differenceCents } = receiptMath(receipt.lineItems, receipt.shippingCents, receipt.taxCents, receipt.discountCents, receipt.receiptTotalCents);
+  const { differenceCents } = receiptMath(receipt.lineItems, receipt, receipt.receiptTotalCents);
   if (differenceCents !== 0) {
-    throw new ServiceError(422, `Receipt ${receipt.receiptId}'s lines, shipping, tax and discount add up to ${formatCents(receipt.receiptTotalCents + differenceCents)}, not its total ${formatCents(receipt.receiptTotalCents)}`);
+    throw new ServiceError(422, `Receipt ${receipt.receiptId}'s lines, shipping, tax, tip, fee and discount add up to ${formatCents(receipt.receiptTotalCents + differenceCents)}, not its total ${formatCents(receipt.receiptTotalCents)}`);
   }
 
   // Once the expense exists it was built from the stored payload, so a replay must match it.
@@ -58,7 +59,7 @@ async function receive(raw: unknown, { replay }: { replay: boolean }): Promise<{
   // Record arrival as "received"; "applied" is written only after processing commits, so a crash
   // in between leaves a row the next call (or the catch-up sweep) finishes. A resend keeps the
   // first failure's time.
-  const arrival = { orgId: receipt.orgId, payloadJson, status: "received", receivedAt: new Date() };
+  const arrival = { orgId: receipt.orgId, payloadJson, status: ReceivedExpensePayloadStatus.received, receivedAt: new Date() };
   try {
     await db.receivedExpensePayload.upsert({ where: { receiptId }, create: { receiptId, ...arrival }, update: arrival });
   } catch (err) {
@@ -76,21 +77,21 @@ async function receive(raw: unknown, { replay }: { replay: boolean }): Promise<{
     await recordFailedPayload(receiptId, messageOf(err)).catch((markErr) => logError("intake_failure_not_recorded", { receiptId }, markErr));
     return { receiptId, status: "accepted" };
   }
-  await db.receivedExpensePayload.update({ where: { receiptId }, data: { status: "applied", failureReason: null, firstFailedAt: null } });
+  await db.receivedExpensePayload.update({ where: { receiptId }, data: { status: ReceivedExpensePayloadStatus.applied, failureReason: null, firstFailedAt: null } });
   return { receiptId, status: created ? "created" : "already_applied" };
 }
 
 /** Marks the payload failed with `reason`, stamping its first failure once. */
 async function recordFailedPayload(receiptId: string, reason: string): Promise<void> {
-  const notApplied = { receiptId, status: { not: "applied" } };
-  await db.receivedExpensePayload.updateMany({ where: notApplied, data: { status: "failed", failureReason: reason } });
+  const notApplied = { receiptId, status: { not: ReceivedExpensePayloadStatus.applied } };
+  await db.receivedExpensePayload.updateMany({ where: notApplied, data: { status: ReceivedExpensePayloadStatus.failed, failureReason: reason } });
   await db.receivedExpensePayload.updateMany({ where: { ...notApplied, firstFailedAt: null }, data: { firstFailedAt: new Date() } });
 }
 
 /** Catch-up sweep: finishes payloads left "received" by a call that stopped before recording an outcome. Capped; counts only. */
 export async function replayReceivedPayloads(limit = 50): Promise<{ applied: number; failed: number }> {
   const rows = await db.receivedExpensePayload.findMany({
-    where: { orgId: await getOrgId(), status: "received" },
+    where: { orgId: await getOrgId(), status: ReceivedExpensePayloadStatus.received },
     orderBy: { receivedAt: "asc" },
     take: limit,
     select: { receiptId: true, payloadJson: true },
@@ -102,7 +103,7 @@ export async function replayReceivedPayloads(limit = 50): Promise<{ applied: num
 
 /** Retry of a failed payload: builds its expense once from the stored payload. 404 when no payload of this org is failed, 409 when it fails again. */
 export async function retryFailedPayload(receiptId: string): Promise<void> {
-  const row = await db.receivedExpensePayload.findFirst({ where: { receiptId, orgId: await getOrgId(), status: "failed" }, select: { receiptId: true, payloadJson: true } });
+  const row = await db.receivedExpensePayload.findFirst({ where: { receiptId, orgId: await getOrgId(), status: ReceivedExpensePayloadStatus.failed }, select: { receiptId: true, payloadJson: true } });
   if (!row) throw new ServiceError(404, "No failed intake for this receipt");
   if (!(await replayOne(row))) throw new ServiceError(409, FAILED_AGAIN);
 }
@@ -178,6 +179,8 @@ async function createExpense(receipt: CompletedReceipt): Promise<void> {
       currency: receipt.currency,
       taxCents: receipt.taxCents,
       shippingCents: receipt.shippingCents,
+      tipCents: receipt.tipCents,
+      feeCents: receipt.feeCents,
       discountCents: receipt.discountCents,
       receiptTotalCents: receipt.receiptTotalCents,
       receiptDate: receipt.receiptDate,
@@ -186,6 +189,8 @@ async function createExpense(receipt: CompletedReceipt): Promise<void> {
       reimburseePersonId,
       submittedAt: new Date(receipt.submittedAt),
       backfill: receipt.backfill,
+      noteInLieuOfReceipt: receipt.noteInLieuReason !== undefined,
+      noteInLieuReason: receipt.noteInLieuReason ?? null,
       everydayWithinLimits: withinEverydayLimits(
         { receiptTotalCents: receipt.receiptTotalCents, unitPricesCents: receipt.lineItems.map((li) => li.unitPriceCents) },
         settings,
@@ -256,7 +261,7 @@ async function trackProvisionals(receipt: CompletedReceipt): Promise<void> {
   for (const li of receipt.lineItems) {
     if (li.isProvisional && li.gtin13) {
       await db.provisionalItemMap.createMany({
-        data: [{ provisionalGtin13: li.gtin13, orgId: receipt.orgId, status: "pending" }],
+        data: [{ provisionalGtin13: li.gtin13, orgId: receipt.orgId, status: ProvisionalItemMapStatus.pending }],
         skipDuplicates: true,
       });
 

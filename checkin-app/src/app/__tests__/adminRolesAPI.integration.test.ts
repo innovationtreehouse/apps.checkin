@@ -24,7 +24,9 @@ import { seedSignedKeyVolunteer } from '@/lib/dev/seed-helpers';
 import { markContractSigned } from '@/lib/membership/external';
 import { currentKvaVersion } from '@/lib/membership/keyVolunteerProcess';
 import { getServerSession } from 'next-auth/next';
-import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deletePeopleWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 /** Does this person hold OPERATIONS in the table? isOperations has no Person column. */
 async function hasOperationsRow(personId: number): Promise<boolean> {
@@ -72,31 +74,31 @@ describe('Admin Roles API Integration Tests', () => {
         const processIds = (await prisma.orgMembershipProcess.findMany({ where: { subjectPersonId: { in: ids } }, select: { id: true } })).map((p) => p.id);
         await prisma.auditLog.deleteMany({ where: { OR: [{ actorId: { in: ids } }, { tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } }] } });
         await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
-        await prisma.person.deleteMany({ where: { id: { in: ids } } });
+        await deletePeopleWithDependents(fixtureClient, { household: { householdMembers: { some: { id: { in: ids } } } } });
     }
 
     beforeAll(async () => {
         await wipeTagged();
 
         const sysadmin = await fixtureClient.person.create({
-            data: { email: `sysadmin-${TAG}@example.com`, name: 'Admin Roles Test', isSysadmin: true, household: { create: { name: "Test HH" } } },
+            data: { email: `sysadmin-${TAG}@example.com`, name: 'Admin Roles Test', isSysadmin: true, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) },
         });
         testSysAdminId = sysadmin.id;
 
         const user = await fixtureClient.person.create({
-            data: { email: `user-${TAG}@example.com`, name: 'User Roles Test', household: { create: { name: "Test HH" } } },
+            data: { email: `user-${TAG}@example.com`, name: 'User Roles Test', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) },
         });
         testUserId = user.id;
 
         const targetUser = await fixtureClient.person.create({
-            data: { email: `target-${TAG}@example.com`, name: 'Target Roles Test', dateOfBirth: new Date('1990-01-01'), household: { create: { name: "Test HH" } } },
+            data: { email: `target-${TAG}@example.com`, name: 'Target Roles Test', dateOfBirth: new Date('1990-01-01'), isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         testTargetUserId = targetUser.id;
 
         const now = new Date();
         const tenYearsAgo = new Date(now.getFullYear() - 10, now.getMonth(), now.getDate());
         const student = await fixtureClient.person.create({
-            data: { email: `student-${TAG}@example.com`, name: 'Student Roles Test', dateOfBirth: tenYearsAgo, household: { create: { name: "Test HH" } } },
+            data: { email: `student-${TAG}@example.com`, name: 'Student Roles Test', dateOfBirth: tenYearsAgo, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) },
         });
         testStudentId = student.id;
     });
@@ -239,6 +241,7 @@ describe('Admin Roles API Integration Tests', () => {
             const boardActor = await fixtureClient.person.create({
                 data: {
                     email: `board-actor-${TAG}@example.com`, name: 'Board Actor', isBoardMember: true,
+                    isHouseholdLead: true,
                     household: { create: { name: "Test HH" } },
                     roles: { create: [{ role: 'BOARD' }] },
                 },
@@ -247,6 +250,7 @@ describe('Admin Roles API Integration Tests', () => {
             const board2 = await fixtureClient.person.create({
                 data: {
                     email: `board2-${TAG}@example.com`, name: 'Board Two', isBoardMember: true,
+                    isHouseholdLead: true,
                     household: { create: { name: "Test HH" } },
                     roles: { create: [{ role: 'BOARD' }] },
                 },
@@ -256,7 +260,7 @@ describe('Admin Roles API Integration Tests', () => {
 
         afterAll(async () => {
             await prisma.auditLog.deleteMany({ where: { actorId: { in: [boardActorId, board2Id] } } });
-            await prisma.person.deleteMany({ where: { id: { in: [boardActorId, board2Id] } } });
+            await deletePeopleWithDependents(fixtureClient, { id: { in: [boardActorId, board2Id] } });
         });
 
         it('board grants isSysadmin on a target -> 200 (reverses the old board-cannot-touch-sysadmin guard)', async () => {
@@ -345,7 +349,7 @@ describe('Admin Roles API Integration Tests', () => {
 
         beforeAll(async () => {
             const plain = await fixtureClient.person.create({
-                data: { email: `sysadmin-target-${TAG}@example.com`, name: 'Sysadmin Target', household: { create: { name: "Test HH" } } },
+                data: { email: `sysadmin-target-${TAG}@example.com`, name: 'Sysadmin Target', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
             });
             plainTargetId = plain.id;
             await seedSignedKeyVolunteer(fixtureClient, plainTargetId);
@@ -354,7 +358,7 @@ describe('Admin Roles API Integration Tests', () => {
         afterAll(async () => {
             await deleteProcessesWithDependents(fixtureClient, { where: { subjectPersonId: plainTargetId } });
             await prisma.auditLog.deleteMany({ where: { affectedEntityId: plainTargetId } });
-            await prisma.person.deleteMany({ where: { id: plainTargetId } });
+            await deletePeopleWithDependents(fixtureClient, { id: plainTargetId });
         });
 
         it('sysadmin-only adds board -> 200', async () => {
@@ -390,7 +394,7 @@ describe('Admin Roles API Integration Tests', () => {
 
         beforeAll(async () => {
             const person = await fixtureClient.person.create({
-                data: { email: `denied-target-${TAG}@example.com`, name: 'Denied Target', household: { create: { name: "Test HH" } } },
+                data: { email: `denied-target-${TAG}@example.com`, name: 'Denied Target', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
             });
             deniedPersonId = person.id;
             deniedHouseholdId = person.householdId;
@@ -402,7 +406,7 @@ describe('Admin Roles API Integration Tests', () => {
             await deleteProcessesWithDependents(fixtureClient, { where: { subjectPersonId: deniedPersonId } });
             await prisma.auditLog.deleteMany({ where: { affectedEntityId: deniedPersonId } });
             await deleteMembershipsWithDependents(fixtureClient, { householdId: deniedHouseholdId });
-            await prisma.person.deleteMany({ where: { id: deniedPersonId } });
+            await deletePeopleWithDependents(fixtureClient, { id: deniedPersonId });
         });
 
         it('refuses the grant (409) and writes neither the PersonRole row nor the mirror', async () => {
@@ -448,13 +452,14 @@ describe('Admin Roles API Integration Tests', () => {
             const board = await fixtureClient.person.create({
                 data: {
                     email: `kv-board-${TAG}@example.com`, name: 'KV Board', isBoardMember: true,
+                    isHouseholdLead: true,
                     household: { create: { name: "Test HH" } },
                     roles: { create: [{ role: 'BOARD' }] },
                 },
             });
             kvBoardId = board.id;
             const target = await fixtureClient.person.create({
-                data: { email: `kv-target-${TAG}@example.com`, name: 'KV Target', household: { create: { name: "Test HH" } } },
+                data: { email: `kv-target-${TAG}@example.com`, name: 'KV Target', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
             });
             kvTargetId = target.id;
         });
@@ -463,7 +468,7 @@ describe('Admin Roles API Integration Tests', () => {
             const processIds = (await prisma.orgMembershipProcess.findMany({ where: { subjectPersonId: kvTargetId }, select: { id: true } })).map((p) => p.id);
             await prisma.auditLog.deleteMany({ where: { OR: [{ actorId: kvBoardId }, { affectedEntityId: { in: [kvTargetId, ...processIds] } }] } });
             await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
-            await prisma.person.deleteMany({ where: { id: { in: [kvBoardId, kvTargetId] } } });
+            await deletePeopleWithDependents(fixtureClient, { id: { in: [kvBoardId, kvTargetId] } });
         });
 
         const openKva = () => prisma.orgMembershipProcess.findFirst({
@@ -543,8 +548,8 @@ describe('Admin Roles API Integration Tests', () => {
             // Signed already, so the re-grant opens nothing; open one by hand at a newer version.
             expect((await PATCH(patchReq({ targetUserId: kvTargetId, isKeyVolunteer: true }))).status).toBe(200);
             expect(await openKva()).toBeNull();
-            const opened = await prisma.orgMembershipProcess.create({
-                data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: kvTargetId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: 99 },
+            const opened = await fixtureClient.orgMembershipProcess.create({
+                data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: kvTargetId, ...applicationTracks('KEY_VOLUNTEER_AGREEMENT', 'PENDING_EXTERNAL_ACTION'), agreementVersion: 99 },
             });
 
             const res = await PATCH(patchReq({ targetUserId: kvTargetId, isKeyVolunteer: false }));
@@ -561,7 +566,7 @@ describe('Admin Roles API Integration Tests', () => {
 
         beforeAll(async () => {
             const target = await fixtureClient.person.create({
-                data: { email: `staging-target-${TAG}@example.com`, name: 'Staging Target', household: { create: { name: "Test HH" } } },
+                data: { email: `staging-target-${TAG}@example.com`, name: 'Staging Target', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
             });
             stagingTargetId = target.id;
             // A board member who is NOT a sysadmin — the case the board-symmetric matrix
@@ -569,7 +574,7 @@ describe('Admin Roles API Integration Tests', () => {
             const boardActor = await fixtureClient.person.create({
                 data: {
                     email: `staging-board-actor-${TAG}@example.com`, name: 'Staging Board Actor', isBoardMember: true,
-                    household: { create: { name: "Test HH" } },
+                    householdId: await householdWithLead(fixtureClient, { name: "Test HH" }),
                     roles: { create: [{ role: 'BOARD' }] },
                 },
             });
@@ -578,7 +583,7 @@ describe('Admin Roles API Integration Tests', () => {
 
         afterAll(async () => {
             await prisma.auditLog.deleteMany({ where: { actorId: { in: [stagingTargetId, stagingBoardActorId] } } });
-            await prisma.person.deleteMany({ where: { id: { in: [stagingTargetId, stagingBoardActorId] } } });
+            await deletePeopleWithDependents(fixtureClient, { household: { householdMembers: { some: { id: { in: [stagingTargetId, stagingBoardActorId] } } } } });
         });
 
         it('a board member (non-sysadmin) cannot set canAccessStaging -> 403, target unchanged', async () => {
@@ -679,7 +684,7 @@ describe('Admin Roles API Integration Tests', () => {
         let outsiderId: number;
 
         beforeAll(async () => {
-            householdId = (await prisma.household.create({ data: { name: "Own HH" } })).id;
+            householdId = await householdWithLead(fixtureClient, { name: "Own HH" });
             boardSelfId = (await fixtureClient.person.create({
                 data: {
                     email: `own-board-${TAG}@example.com`, name: 'Own Board', isBoardMember: true,
@@ -689,7 +694,7 @@ describe('Admin Roles API Integration Tests', () => {
             sysadminSelfId = (await fixtureClient.person.create({
                 data: {
                     email: `own-sysadmin-${TAG}@example.com`, name: 'Own Sysadmin', isSysadmin: true,
-                    household: { create: { name: "Test HH" } }, roles: { create: [{ role: 'SYSADMIN' }] },
+                    householdId: await householdWithLead(fixtureClient, { name: "Test HH" }), roles: { create: [{ role: 'SYSADMIN' }] },
                 },
             })).id;
             spouseId = (await fixtureClient.person.create({
@@ -699,7 +704,7 @@ describe('Admin Roles API Integration Tests', () => {
                 },
             })).id;
             outsiderId = (await fixtureClient.person.create({
-                data: { email: `own-outsider-${TAG}@example.com`, name: 'Outsider', household: { create: { name: "Test HH" } } },
+                data: { email: `own-outsider-${TAG}@example.com`, name: 'Outsider', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
             })).id;
         });
 
@@ -707,7 +712,7 @@ describe('Admin Roles API Integration Tests', () => {
             const ids = [boardSelfId, sysadminSelfId, spouseId, outsiderId].filter((id) => id !== undefined);
             if (ids.length === 0) return;
             await prisma.auditLog.deleteMany({ where: { OR: [{ actorId: { in: ids } }, { affectedEntityId: { in: ids } }] } });
-            await prisma.person.deleteMany({ where: { id: { in: ids } } });
+            await deletePeopleWithDependents(fixtureClient, { household: { householdMembers: { some: { id: { in: ids } } } } });
             if (householdId !== undefined) await prisma.household.deleteMany({ where: { id: householdId } });
         });
 
@@ -779,13 +784,14 @@ describe('Admin Roles API Integration Tests', () => {
             const lone = await fixtureClient.person.create({
                 data: {
                     email: `lone-board-${TAG}@example.com`, name: 'Lone Board', isBoardMember: true,
+                    isHouseholdLead: true,
                     household: { create: { name: "Test HH" } },
                     roles: { create: [{ role: 'BOARD' }] },
                 },
             });
             loneBoardId = lone.id;
             const stale = await fixtureClient.person.create({
-                data: { email: `stale-board-${TAG}@example.com`, name: 'Stale Board', household: { create: { name: "Test HH" } } },
+                data: { email: `stale-board-${TAG}@example.com`, name: 'Stale Board', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
             });
             staleBoardId = stale.id;
         });
@@ -796,7 +802,7 @@ describe('Admin Roles API Integration Tests', () => {
             const ids = [loneBoardId, staleBoardId].filter((id) => id !== undefined);
             if (ids.length === 0) return;
             await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
-            await prisma.person.deleteMany({ where: { id: { in: ids } } });
+            await deletePeopleWithDependents(fixtureClient, { id: { in: ids } });
         });
 
         it('removing the last board member -> 409, board membership unchanged', async () => {
@@ -828,6 +834,7 @@ describe('Admin Roles API Integration Tests', () => {
             const a = await fixtureClient.person.create({
                 data: {
                     email: `race-a-${TAG}@example.com`, name: 'Race A', isBoardMember: true,
+                    isHouseholdLead: true,
                     household: { create: { name: "Test HH" } },
                     roles: { create: [{ role: 'BOARD' }] },
                 },
@@ -836,6 +843,7 @@ describe('Admin Roles API Integration Tests', () => {
             const b = await fixtureClient.person.create({
                 data: {
                     email: `race-b-${TAG}@example.com`, name: 'Race B', isBoardMember: true,
+                    isHouseholdLead: true,
                     household: { create: { name: "Test HH" } },
                     roles: { create: [{ role: 'BOARD' }] },
                 },
@@ -849,7 +857,7 @@ describe('Admin Roles API Integration Tests', () => {
             const ids = [raceAId, raceBId].filter((id) => id !== undefined);
             if (ids.length === 0) return;
             await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
-            await prisma.person.deleteMany({ where: { id: { in: ids } } });
+            await deletePeopleWithDependents(fixtureClient, { id: { in: ids } });
         });
 
         it('two concurrent cross-removals with count==2 -> exactly one 200 and one 409; final count is 1', async () => {
@@ -907,13 +915,13 @@ describe('Admin Roles API Integration Tests', () => {
         it('backfills exactly one row per true legacy boolean, and no row for isOperations (never had a column)', async () => {
             // Backfill fixture: column booleans set directly, no PersonRole rows.
             const both = await fixtureClient.person.create({
-                data: { email: `backfill-both-${TAG}@example.com`, name: 'Backfill Both', isSysadmin: true, isBoardMember: true, household: { create: { name: "Test HH" } } },
+                data: { email: `backfill-both-${TAG}@example.com`, name: 'Backfill Both', isSysadmin: true, isBoardMember: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
             });
             const keyholderOnly = await fixtureClient.person.create({
-                data: { email: `backfill-kh-${TAG}@example.com`, name: 'Backfill KH', isKeyholder: true, household: { create: { name: "Test HH" } } },
+                data: { email: `backfill-kh-${TAG}@example.com`, name: 'Backfill KH', isKeyholder: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
             });
             const nobody = await fixtureClient.person.create({
-                data: { email: `backfill-nobody-${TAG}@example.com`, name: 'Backfill Nobody', household: { create: { name: "Test HH" } } },
+                data: { email: `backfill-nobody-${TAG}@example.com`, name: 'Backfill Nobody', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
             });
 
             try {
@@ -932,7 +940,7 @@ describe('Admin Roles API Integration Tests', () => {
                 // OPERATIONS has no column to backfill from.
                 expect(await prisma.personRole.count({ where: { role: 'OPERATIONS', personId: { in: [both.id, keyholderOnly.id, nobody.id] } } })).toBe(0);
             } finally {
-                await prisma.person.deleteMany({ where: { id: { in: [both.id, keyholderOnly.id, nobody.id] } } });
+                await deletePeopleWithDependents(fixtureClient, { id: { in: [both.id, keyholderOnly.id, nobody.id] } });
             }
         });
     });

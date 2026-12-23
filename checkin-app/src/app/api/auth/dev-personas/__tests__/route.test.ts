@@ -69,6 +69,7 @@ describe("POST /api/auth/dev-personas gate", () => {
         const arg = mockCreate.mock.calls[0][0];
         expect(arg.email).toMatch(/^newfamily\+\d+@example\.com$/);
         expect(arg.name).toMatch(/^New Family \d+$/);
+        expect(mockCreate.mock.calls[0][1].actor).toEqual({ actorId: 0, actorSystem: "system:dev-seed" });
     });
 });
 

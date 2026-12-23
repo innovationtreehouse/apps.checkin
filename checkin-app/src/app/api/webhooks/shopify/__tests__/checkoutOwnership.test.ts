@@ -89,7 +89,8 @@ beforeEach(() => {
     exceptionCreate.mockResolvedValue({ id: 1 });
     Object.assign(prisma, {
         $transaction: (fn: (tx: typeof prisma) => unknown) => fn(prisma),
-        auditLog: { create: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([]) },
+        auditLog: { create: jest.fn().mockResolvedValue({}) },
+        programOrderSeat: { findMany: jest.fn().mockResolvedValue([]) },
         programParticipant: { count: jest.fn().mockResolvedValue(1), findMany: jest.fn().mockResolvedValue([]) },
         person: { findMany: childHouseholds },
         program: { findUnique: jest.fn().mockResolvedValue({ shopifyVariantId: '5551', claimantShopifyVariantId: null }) },

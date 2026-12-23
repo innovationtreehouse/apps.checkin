@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { leadMembersWhere } from "@/lib/household/leads";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { handler } from "@/security/handler";
@@ -10,10 +10,10 @@ import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { STATES } from "@/lib/programs/enrollmentState";
 import { approvePaymentPlan } from "@/lib/programs/enrollmentCommands";
 
-// Two DISJOINT queues over PENDING + isPaymentPlanRequested rows, split on
+// Two DISJOINT queues over PENDING rows with an open fee-help request, split on
 // whether a Shopify seat is actually held (inventoryHeldAt):
 //   default            → the scholarship queue: genuine held-and-awaiting requests
-//                        (inventoryHeldAt set, paymentPlanDeniedAt null). Finance approves/denies here.
+//                        (inventoryHeldAt set). Finance approves/denies here.
 //   ?queue=holds       → the Shopify reconciliation queue: PENDING_HOLD_FAILED rows
 //                        (inventoryHeldAt null) — the apply-time -1 failed, so no seat
 //                        was ever removed. The board resolves these via manual-hold.
@@ -86,7 +86,8 @@ export const POST = withAuth(
     { roles: ['isFinance'] },
     async (req, auth) => {
         try {
-            const body = await req.json();
+            const body = await req.json().catch(() => null);
+            if (!body || typeof body !== "object") return apiError("Invalid JSON", 400);
             const programId = parseInt(body.programId, 10);
             const personId = parseInt(body.personId, 10);
 
@@ -126,6 +127,7 @@ export const POST = withAuth(
             return NextResponse.json({ success: true });
         } catch (error) {
             logger.error("Failed to approve payment plan:", error);
+            await logBackendError(error, "POST /api/finance-ops/payment-plans");
             return apiError("Failed to approve payment plan", 500);
         }
     }

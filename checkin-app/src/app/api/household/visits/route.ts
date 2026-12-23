@@ -1,31 +1,19 @@
+import { resolveDisplayTimezone } from "@/lib/appSettings";
 import prisma from "@/lib/prisma";
+import { parseDateOnly } from "@/lib/time";
+import { arrivedInPastDays, arrivedWithinWeekOf } from "@/lib/visit/filters";
 import { badRequest, handler, unauthorized } from "@/security/handler";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const GET = handler('GET /api/household/visits', async ({ req, auth }) => {
     if (auth.type !== 'session') throw unauthorized();
     const userId = auth.user.id;
 
     const { searchParams } = new URL(req.url);
-    const filterDateStr = searchParams.get('date');
+    const day = parseDateOnly(searchParams.get('date'));
+    if (day && Number.isNaN(day.getTime())) throw badRequest("Invalid date");
 
-    let startDate: Date;
-    let endDate: Date;
-
-    if (filterDateStr) {
-        // The date-only filter parses to UTC midnight, so shift the window in UTC
-        // too — getDate/setDate read local fields and skew the bounds by the
-        // server's DST offset across a transition.
-        const baseMs = new Date(filterDateStr).getTime();
-        if (Number.isNaN(baseMs)) throw badRequest("Invalid date");
-        startDate = new Date(baseMs - 7 * DAY_MS);
-        endDate = new Date(baseMs + 7 * DAY_MS);
-    } else {
-        endDate = new Date();
-        startDate = new Date();
-        startDate.setDate(endDate.getDate() - 7);
-    }
+    const timeZone = await resolveDisplayTimezone();
+    const arrivedAt = day ? arrivedWithinWeekOf(day, timeZone) : arrivedInPastDays(7, new Date(), timeZone);
 
     const user = await prisma.person.findUnique({
         where: { id: userId },
@@ -42,10 +30,7 @@ export const GET = handler('GET /api/household/visits', async ({ req, auth }) =>
                 householdId: user.householdId
             },
             deletedAt: null,
-            arrivedAt: {
-                gte: startDate,
-                lte: endDate
-            }
+            arrivedAt
         },
         orderBy: { arrivedAt: 'desc' },
         include: {

@@ -1,3 +1,4 @@
+import { ExpenseHoldStatus } from "../generated/prisma/enums";
 import { catalogSettingsMessage, isNotWired, kindOf, ServiceError } from "@checkin/component-kit";
 import { db, isUniqueConstraintError, type Db } from "../db";
 import type { AccountMapping, ExpenseLineItem } from "../db/schema";
@@ -10,7 +11,7 @@ import { StaleStateError, advanceWorkflow, advanceWorkflowInTx, unlessRaceLost, 
 import { writeAudit } from "./audit";
 import { lockExpense, OUTBOX_HOLD_FIELDS, outboxHeldIds } from "./signoff-facts";
 import { postExpenseToQb, type PostOutcome } from "./expense-qb-poster";
-import { getExpenseRuntime } from "../runtime";
+import { getExpenseRuntime, getOrgId } from "../runtime";
 import { sendOutcomeNotices } from "./outcome-notices";
 import { allocationsFor } from "../qb-write";
 import type { Expense } from "../generated/prisma/client";
@@ -227,7 +228,7 @@ async function persistConflicts(
   conflicts: ConflictItem[],
 ): Promise<void> {
   const existing = await client.expenseHold.findMany({
-    where: { orgId, expenseId, status: "PENDING" },
+    where: { orgId, expenseId, status: ExpenseHoldStatus.PENDING },
     select: { lineItemId: true, id: true },
   });
 
@@ -249,7 +250,7 @@ async function persistConflicts(
           lineItemId: c.lineItem.id,
           reason: c.reason,
           matchedRows: matchedRowsJson,
-          status: "PENDING",
+          status: ExpenseHoldStatus.PENDING,
         },
       });
     }
@@ -283,10 +284,10 @@ async function commitQbProcessing(orgId: string, expenseId: string, resubmittedB
         where: {
           orgId,
           expenseId,
-          status: "PENDING",
+          status: ExpenseHoldStatus.PENDING,
           lineItemId: { in: resolvedLineItemIds },
         },
-        data: { status: "RESOLVED", resolvedAt: new Date() },
+        data: { status: ExpenseHoldStatus.RESOLVED, resolvedAt: new Date() },
       });
     }
 
@@ -329,7 +330,7 @@ export async function checkAndProcessExpense(orgId: string, expenseId: string, r
   if (!expense) return;
 
   // A retry of a qb_error expense goes back to qb_pending, so the machine path for qbComplete holds.
-  if (expense.state === "qb_error") {
+  if (expense.stage === "qb_error") {
     await advanceWorkflow({
       db,
       expenseId,
@@ -348,7 +349,7 @@ export async function checkAndProcessExpense(orgId: string, expenseId: string, r
 
   // Historical backfill: already booked in QuickBooks. Skip the QB post entirely and land terminal.
   // Everything upstream (owner approval auto-resolved, capital review + depreciation) has already run.
-  if (expense.backfill && expense.state === "qb_pending") {
+  if (expense.backfill && expense.stage === "qb_pending") {
     await advanceWorkflow({
       db,
       expenseId,
@@ -361,7 +362,7 @@ export async function checkAndProcessExpense(orgId: string, expenseId: string, r
     return;
   }
 
-  if (expense.state !== "qb_pending" && expense.state !== "qb_on_hold") return;
+  if (expense.stage !== "qb_pending" && expense.stage !== "qb_on_hold") return;
 
   const existing = await db.expenseEvent.findFirst({
     where: { orgId, expenseId },
@@ -373,25 +374,25 @@ export async function checkAndProcessExpense(orgId: string, expenseId: string, r
   } catch (err) {
     // A concurrent drain moved the expense first and carries it on; this is not a QB failure.
     if (err instanceof StaleStateError) return;
-    logError("qb_processing_failed", { expenseId, orgId, state: expense.state }, err);
+    logError("qb_processing_failed", { expenseId, orgId, state: expense.stage }, err);
 
     const current = await db.expense.findFirst({ where: { id: expenseId } });
-    if (!current || (current.state !== "qb_pending" && current.state !== "qb_on_hold")) throw err;
+    if (!current || (current.stage !== "qb_pending" && current.stage !== "qb_on_hold")) throw err;
 
     const error = err instanceof Error ? err.message : String(err);
     await advanceWorkflow({
       db,
       expenseId,
       orgId,
-      currentState: current.state,
+      currentState: current.stage,
       event: "qbError",
       actor: SYSTEM_ACTOR,
       action: "qb_processing_failed",
       auditNotes: error,
     }).catch(unlessRaceLost);
     // Stuck in qb_error until a person retries it; the first failure's time is kept.
-    await db.expense.updateMany({ where: { id: expenseId, state: "qb_error" }, data: { qbLastError: error, qbFaultText: null } });
-    await db.expense.updateMany({ where: { id: expenseId, state: "qb_error", qbFirstFailedAt: null }, data: { qbFirstFailedAt: new Date() } });
+    await db.expense.updateMany({ where: { id: expenseId, stage: "qb_error" }, data: { qbLastError: error, qbFaultText: null } });
+    await db.expense.updateMany({ where: { id: expenseId, stage: "qb_error", qbFirstFailedAt: null }, data: { qbFirstFailedAt: new Date() } });
   }
 }
 
@@ -406,35 +407,32 @@ async function processExpenseForQb(orgId: string, expenseId: string, expense: Ex
   const { conflicts, snapshots } = resolution;
 
   if (conflicts.length > 0) {
-    // Under the lock, so a drain that outboxed the expense first is left alone.
-    const held = await db.$transaction(async (tx) => {
+    // Under the lock, so a drain that outboxed the expense first is left alone; the holds, the move
+    // to qb_on_hold and the failure reset commit together or not at all.
+    await db.$transaction(async (tx) => {
       await lockExpense(tx, expenseId);
       const current = await tx.expense.findUniqueOrThrow({ where: { id: expenseId } });
-      if (current.state !== "qb_pending" && current.state !== "qb_on_hold") return false;
-      if (await tx.expenseEvent.findFirst({ where: { orgId, expenseId } })) return false;
+      if (current.stage !== "qb_pending" && current.stage !== "qb_on_hold") return;
+      if (await tx.expenseEvent.findFirst({ where: { orgId, expenseId } })) return;
       if (resubmittedBy) await recordLiveRead(tx, resubmittedBy, expenseId, lineItems, rules, resolution);
       else await saveCatalogSnapshots(snapshots, tx);
       await persistConflicts(tx, orgId, expenseId, conflicts);
-      return true;
+      if (current.stage === "qb_pending") {
+        await advanceWorkflowInTx(tx, {
+          expenseId,
+          orgId,
+          currentState: "qb_pending",
+          event: "holdsCreated",
+          actor: SYSTEM_ACTOR,
+          action: "qb_holds_created",
+        });
+      }
+      await tx.expense.update({ where: { id: expenseId }, data: { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null, qbTransientFailures: 0 } });
     });
-    if (!held) return;
-
-    if (expense.state === "qb_pending") {
-      await advanceWorkflow({
-        db,
-        expenseId,
-        orgId,
-        currentState: "qb_pending",
-        event: "holdsCreated",
-        actor: SYSTEM_ACTOR,
-        action: "qb_holds_created",
-      });
-    }
-    await db.expense.update({ where: { id: expenseId }, data: { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null, qbTransientFailures: 0 } });
     return;
   }
 
-  if (expense.state === "qb_on_hold") {
+  if (expense.stage === "qb_on_hold") {
     await advanceWorkflow({
       db,
       expenseId,
@@ -465,15 +463,16 @@ async function processExpenseForQb(orgId: string, expenseId: string, expense: Ex
 // host's daily cron step calls it; checkAndProcessExpense is idempotent. Capped; returns counts only.
 
 export async function recoverStrandedQbExpenses(limit = 50): Promise<{ checked: number; failed: number }> {
+  const orgId = await getOrgId();
   const candidates = await db.expense.findMany({
-    where: { state: "qb_pending" },
+    where: { orgId, stage: "qb_pending" },
     orderBy: { submittedAt: "asc" },
     select: OUTBOX_HOLD_FIELDS,
   });
 
   const processedIds = new Set(
     (await db.expenseEvent.findMany({
-      where: { expenseId: { in: candidates.map((e) => e.id) } },
+      where: { orgId, expenseId: { in: candidates.map((e) => e.id) } },
       select: { expenseId: true },
     })).map((e) => e.expenseId),
   );
@@ -485,7 +484,7 @@ export async function recoverStrandedQbExpenses(limit = 50): Promise<{ checked: 
   for (let start = 0; start < unprocessed.length && checked < limit; start += limit) {
     const page = unprocessed.slice(start, start + limit);
     const held = await outboxHeldIds(db, page);
-    for (const { id, orgId } of page.filter((c) => !held.has(c.id)).slice(0, limit - checked)) {
+    for (const { id } of page.filter((c) => !held.has(c.id)).slice(0, limit - checked)) {
       checked++;
       try {
         await checkAndProcessExpense(orgId, id);

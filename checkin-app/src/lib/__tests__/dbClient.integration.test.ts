@@ -64,7 +64,7 @@ describe('db-client root detection', () => {
     beforeAll(async () => {
         (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'kiosk' });
         const mk = (name: string, isKeyholder: boolean) => fixtureClient.person.create({
-            data: { name, email: `${name}-${TAG}@example.com`, isKeyholder, isDeclaredAdult: true, household: { create: { name } } },
+            data: { name, email: `${name}-${TAG}@example.com`, isKeyholder, isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name } } },
         });
         k1 = (await mk('k1', true)).id;
         k2 = (await mk('k2', true)).id;

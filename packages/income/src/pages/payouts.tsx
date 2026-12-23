@@ -112,7 +112,7 @@ export default function PayoutsPage() {
                     <Table.Td>{p.status} <SourceBadge source={p.source} /></Table.Td>
                     <Table.Td><Code>{p.payoutGid}</Code></Table.Td>
                     <Table.Td>
-                      <Anchor size="sm" onClick={() => setOpen(open === p.payoutGid ? null : p.payoutGid)}>
+                      <Anchor component="button" type="button" size="sm" onClick={() => setOpen(open === p.payoutGid ? null : p.payoutGid)}>
                         {open === p.payoutGid ? "Hide" : "Details"}
                       </Anchor>
                     </Table.Td>

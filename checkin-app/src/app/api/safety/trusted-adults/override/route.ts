@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import { resetReview, revokeReview, TrustedAdultError } from "@/lib/trusted-adult/service";
 import { apiError } from "@/lib/api-response";
@@ -31,6 +31,7 @@ export const POST = withAuth({ roles: ["isBoardMember", "isSysadmin"] }, async (
             return trustedAdultErrorResponse(error);
         }
         logger.error("Trusted adult override error:", error);
+        await logBackendError(error, "POST /api/safety/trusted-adults/override");
         return apiError("Internal Server Error", 500);
     }
 });

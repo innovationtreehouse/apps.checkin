@@ -18,7 +18,13 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn(), notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn(), }));
+jest.mock('@/lib/changeNotices', () => ({
+    enqueueLeaderChange: jest.fn().mockResolvedValue([]),
+    enqueueNewProgramLeader: jest.fn().mockResolvedValue([]),
+    enqueueRoleChanges: jest.fn().mockResolvedValue([]),
+    enqueueCoreVolunteerChange: jest.fn().mockResolvedValue(0),
+}));
 jest.mock('@/lib/shopify/products', () => ({
     programProductHandle: jest.requireActual('@/lib/shopify/products').programProductHandle,
     createShopifySingleVariantProgram: jest.fn(),
@@ -41,7 +47,7 @@ describe('program name is unique per membership year', () => {
     const create = (name: string, startAt = '2026-10-01', endAt = '2026-12-15') => POST(new Request('http://localhost/api/programs', {
         method: 'POST',
         headers: { cookie: 'session=test' },
-        body: JSON.stringify({ name, leadMentorId: leadId, startAt, endAt, maxParticipants: 10, nonOrgMemberPrice: '50' }),
+        body: JSON.stringify({ name, leadMentorId: leadId, startAt, endAt, maxParticipants: 10, free: false, orgMemberPrice: '40', nonOrgMemberPrice: '50' }),
     }) as unknown as NextRequest);
 
     const rename = (id: number, name: string) => PATCH(
@@ -52,10 +58,10 @@ describe('program name is unique per membership year', () => {
     beforeAll(async () => {
         restoreBoundary = await setMembershipYearBoundary();
         const board = await fixtureClient.person.create({
-            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isDeclaredAdult: true, household: { create: { name: TAG } } },
+            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: TAG } } },
         });
         const lead = await fixtureClient.person.create({
-            data: { email: `lead-${TAG}@example.com`, name: 'Lead', isDeclaredAdult: true, household: { create: { name: TAG } } },
+            data: { email: `lead-${TAG}@example.com`, name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: TAG } } },
         });
         boardId = board.id;
         leadId = lead.id;

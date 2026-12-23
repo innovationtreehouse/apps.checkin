@@ -14,6 +14,7 @@ import { scanTrackDrift } from '@/lib/membership/trackDrift';
 import { DRIFT_LIBRARY, driftProblemItems, runLifecycleReconcile } from '@/lib/lifecycleDrift';
 import type { TrackDriftClass } from '@/lib/lifecycleDriftClasses';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { withoutGuards } from '@/test-helpers/withoutGuards';
 
 const TAG = 'track-drift-test';
 const T = new Date('2026-11-01T12:00:00Z');
@@ -31,9 +32,8 @@ async function family(status: 'NONE' | 'DENIED' = 'NONE'): Promise<Family> {
     const household = await prisma.household.create({ data: { name: `Family ${n} ${TAG}` } });
     householdIds.push(household.id);
     const lead = await fixtureClient.person.create({
-        data: { email: `lead-${n}-${TAG}@example.com`, name: 'Lead Parent', isDeclaredAdult: true, householdId: household.id },
+        data: { email: `lead-${n}-${TAG}@example.com`, name: 'Lead Parent', isDeclaredAdult: true, isHouseholdLead: true, householdId: household.id },
     });
-    await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
     const adult = await fixtureClient.person.create({
         data: { email: `adult-${n}-${TAG}@example.com`, name: 'Other Adult', isDeclaredAdult: true, householdId: household.id },
     });
@@ -177,8 +177,11 @@ describe('application-track drift report', () => {
 
     it('owner-rule: a household application that also names a person', async () => {
         const f = await family();
-        const id = await seed({ ...waiting(f), subjectPersonId: f.leadId });
-        expect(await classesOf(id)).toEqual(['owner-rule']);
+        await withoutGuards(fixtureClient, ['process_household_owner'], async (tx) => {
+            const { id } = await tx.orgMembershipProcess.create({ data: { ...waiting(f), subjectPersonId: f.leadId } });
+            const { findings } = await scanTrackDrift(tx);
+            expect(findings.filter((finding) => finding.processId === id).map((finding) => finding.cls)).toEqual(['owner-rule']);
+        });
     });
 
     it('accepted-blocked-before-submit: unsubmitted, the household holding a rejected review', async () => {
@@ -186,6 +189,27 @@ describe('application-track drift report', () => {
         await seed({ kind: 'PERSON_BG', status: 'BLOCKED', subjectPersonId: f.adultId, blockedAt: T });
         const id = await seed({ kind: 'INITIAL', status: 'INTAKE', orgMembershipId: f.orgMembershipId, membershipYear: TEST_MEMBERSHIP_YEAR, checkGate: 'BLOCKED' });
         expect(await classesOf(id)).toEqual(['accepted-blocked-before-submit']);
+    });
+
+    describe('a submitted application that is blocked', () => {
+        const move = (affectedEntityId: number, from: string, newData: Prisma.InputJsonObject) =>
+            prisma.auditLog.create({ data: { actorId: 0, actorSystem: `system:${TAG}`, action: 'EDIT', tableName: 'OrgMembershipProcess', affectedEntityId, oldData: { status: from }, newData, timestamp: T } });
+
+        it('is in step with no blocked time of its own when a rejected check review blocked it', async () => {
+            const f = await family();
+            const review = await seed({ kind: 'PERSON_BG', status: 'BLOCKED', subjectPersonId: f.adultId, blockedAt: T });
+            const id = await seed({ ...waiting(f), status: 'BLOCKED', checkGate: 'BLOCKED' });
+            await move(id, 'INTAKE', { status: 'PENDING_EXTERNAL_ACTION' });
+            await move(id, 'PENDING_EXTERNAL_ACTION', { status: 'BLOCKED', reason: 'check review rejected', blockingReviewIds: [review] });
+            expect(await classesOf(id)).toEqual([]);
+        });
+
+        it('track-blocked-at: needs one when anything else blocked it', async () => {
+            const id = await seed({ ...waiting(await family()), status: 'BLOCKED' });
+            await move(id, 'INTAKE', { status: 'PENDING_EXTERNAL_ACTION' });
+            await move(id, 'PENDING_EXTERNAL_ACTION', { status: 'BLOCKED' });
+            expect(await classesOf(id)).toEqual(['track-blocked-at']);
+        });
     });
 
     it('accepted-check-fell-back: waiting for payment while no check is started', async () => {

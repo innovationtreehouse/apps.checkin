@@ -1,4 +1,5 @@
-import { programAttachedWhere, recentProgramWhere } from "../filters";
+import prisma from "@/lib/prisma";
+import { peopleWithoutAccount, positionHeldWhere, programAttachedWhere, recentProgramWhere } from "../filters";
 import { calendarDayIn } from "@/lib/time";
 
 describe("recentProgramWhere", () => {
@@ -25,5 +26,23 @@ describe("programAttachedWhere", () => {
     it("attaches an administrator of a program in the recent window, so the check obligation and the new-member trigger reach them", () => {
         const today = new Date("2026-11-18T00:00:00.000Z");
         expect(programAttachedWhere(today).OR).toContainEqual({ programsAdministered: { some: { program: recentProgramWhere(today) } } });
+    });
+});
+
+describe("positionHeldWhere", () => {
+    it("counts a certifier on any tool, and no lower tool level", () => {
+        const toolArms = (positionHeldWhere(new Date("2026-11-18T00:00:00.000Z")).OR ?? []).filter((arm) => "toolStatuses" in arm);
+        expect(toolArms).toEqual([{ toolStatuses: { some: { level: "MAY_CERTIFY_OTHERS" } } }]);
+    });
+});
+
+describe("peopleWithoutAccount", () => {
+    type Args = { where: { id: { in: number[] }; accounts?: { some?: object } } };
+    const LINKED = [2, 9];
+
+    it("names only the asked-about people with no linked sign-in", async () => {
+        prisma.person.findMany = jest.fn(async ({ where }: Args) =>
+            where.id.in.filter((id) => !where.accounts?.some || LINKED.includes(id)).map((id) => ({ id }))) as unknown as typeof prisma.person.findMany;
+        expect(await peopleWithoutAccount([1, 2, 3])).toEqual([1, 3]);
     });
 });

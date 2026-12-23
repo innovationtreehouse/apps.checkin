@@ -190,9 +190,9 @@ the key is set in the infra repo and cannot be read from this one.
 receipt's organisation. Its diagram is generated into
 `docs/generated/lifecycle/receipt.md`. The engine's `create` makes every receipt, in
 `uploaded` or `ocr_queued`. The receipt client (`src/db`) is sealed: no model write
-outside the engine can set `stage`, the enum column every read uses, or its text
-copy `state`, and a scan test refuses raw SQL that writes either. The database
-refuses a `state` the machine does not name.
+outside the engine can set `stage`, the enum column that holds the state, and a scan
+test refuses raw SQL that writes it. The text column `state` is unused and hidden from
+the client until its drop.
 `RUN_PIPELINE` is a router (`receipt.routing.ts`, guards in
 `receipt.guards.ts`): from `uploaded` or `flow_error` it picks the event of the
 first match:
@@ -372,8 +372,12 @@ inline part of an accepted non-text type at 5 KB or more, then the body stored a
 text. The body is measured as its visible text with trailer lines (`-- `, "Sent from
 my …") deleted, never cut below them. Under 100 bytes it is skipped. Otherwise it is
 read when it holds an amount (`$` before a digit, or a number with two decimals). A
-long body with no amount is skipped beside any other file, accepted or refused; alone,
-it gets a "no amount" notice for a resolved sender and is held for anyone else. A
+long body with no amount is skipped beside any other file, accepted or refused. Alone,
+from a resolved sender, it gets a "no amount" notice. On a side copy (the mailbox only
+in `Cc`, or a reply to one of its notices), finance instead holds a note of it and no
+reply is sent. Automated mail (an auto-reply, bounce or list mail) gets no notice: the
+body is kept as the sender's receipt, or dropped when it is a side copy. From anyone
+else, the body is held. A
 message attached whole is never opened, only counted. Finance's ignore list, which finance adds to from
 a discarded or rejected receipt, skips a file by exact hash, and upload never consults that list.
 

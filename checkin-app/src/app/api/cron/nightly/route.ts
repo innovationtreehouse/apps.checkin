@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logger, purgeOldIntegrationErrors } from "@/lib/logger";
 import { withCron } from "@/lib/cronAuth";
 import prisma from "@/lib/prisma";
 import { processPostEventEmails } from "@/lib/postEventEmails";
@@ -15,11 +15,13 @@ import { duringNightlyRun } from "@/lib/attendance/nightlyClose";
 import { firstScheduledCloseAfter, nightlySchedule } from "@/lib/attendance/nightlySchedule";
 import { sendProblemsDigest, type TonightLine } from "@/lib/problems";
 import { unsignedRequestLines } from "@/lib/membership/signingExpiry";
+import { sendBoardMonthlyReport } from "@/lib/attendance/boardMonthlyReport";
 import { retryDueEmails, sweepEmailOutbox } from "@/lib/emailOutbox";
 import { traceOnCommit } from "@/lib/specTrace";
 import { reportTo } from "@/lib/finishRun";
 import { kindOf } from "@checkin/component-kit";
 import { orgToday } from "@/lib/appSettings";
+import { SAME_NIGHT_MS } from "@/lib/visitTimes";
 import {
     releaseExpiredReservations,
     remindOngoingWithoutNextRun,
@@ -27,8 +29,8 @@ import {
     sendReservationSummaries,
 } from "@/lib/programs/reservationSweep";
 
-/** A nightly run this soon after the last one is a retry of the same night. */
-const SAME_NIGHT_MS = 12 * 60 * 60 * 1000;
+/** How long system metrics are kept: the window System Status → Health shows. */
+const METRIC_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** The reservation steps in order; one that throws is counted and the rest still run. */
 async function runReservationSteps(now: Date) {
@@ -56,7 +58,7 @@ async function runReservationSteps(now: Date) {
 
 export const GET = withCron(() => duringNightlyRun(async () => {
     const runStartedAt = new Date();
-    // Lines for tonight's Problems email: failed checkouts and abandoned keyholders.
+    // Lines for tonight's Problems email: failed checkouts.
     const tonight: TonightLine[] = [];
     try {
         // A keyholder's recorded close whose sweep never ran departs people at
@@ -70,12 +72,13 @@ export const GET = withCron(() => duringNightlyRun(async () => {
         // and the close one step against a check-in: an arrival that commits
         // before it is read and swept, and one after it sees this close
         // (fenceReplayedArrival).
-        const { now, close, abandonedVisits } = await prisma.$transaction(async (tx) => {
+        const { now, abandonedVisits, closeOf } = await prisma.$transaction(async (tx) => {
             await lockFacility(tx);
             const now = new Date();
             const sweptTonight = await tx.facilityClose.findFirst({
                 where: { via: "NIGHTLY_SWEEP", closedAt: { gt: new Date(now.getTime() - SAME_NIGHT_MS) } },
-                select: { id: true },
+                orderBy: { closedAt: "desc" },
+                select: { id: true, closedAt: true },
             });
             // A tombstoned open visit is not abandoned — it's deleted; closing it
             // would rewrite a record the member chose to erase.
@@ -88,12 +91,15 @@ export const GET = withCron(() => duringNightlyRun(async () => {
                     person: true
                 }
             });
-            // A retry's departures carry its own time, so they need their own close.
-            const close = sweptTonight && abandonedVisits.length === 0 ? null : await tx.facilityClose.create({
+            // A second run the same night finishes tonight's close for visits from
+            // before it; only an arrival after that close needs a close of its own.
+            const beforeTonight = (visit: { arrivedAt: Date }) => sweptTonight !== null && visit.arrivedAt <= sweptTonight.closedAt;
+            const close = sweptTonight && abandonedVisits.every(beforeTonight) ? sweptTonight : await tx.facilityClose.create({
                 data: { closedAt: now, closedById: null, via: "NIGHTLY_SWEEP" },
-                select: { id: true },
+                select: { id: true, closedAt: true },
             });
-            return { now, close, abandonedVisits };
+            const closeOf = (visit: { arrivedAt: Date }) => sweptTonight && beforeTonight(visit) ? sweptTonight : close;
+            return { now, abandonedVisits, closeOf };
         }, { maxWait: 5_000, timeout: 15_000 });
 
         let failed = 0;
@@ -101,8 +107,7 @@ export const GET = withCron(() => duringNightlyRun(async () => {
         const stillOpen: typeof abandonedVisits = [];
         let abandonedKeyholders = 0;
 
-        if (close && abandonedVisits.length > 0) {
-            const closeId = close.id;
+        if (abandonedVisits.length > 0) {
             const schedule = nightlySchedule();
             // One bad checkout must not abort the rest, so each visit's checkout and
             // its departure logs commit together, alone. Each takes the person lock
@@ -110,13 +115,14 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             // racing departure or close is serialized, not overwritten. Sequential:
             // concurrent transactions would only queue on the facility lock.
             for (const visit of abandonedVisits) {
+                const { id: closeId, closedAt } = closeOf(visit);
                 // AUTO_CLOSE: stamped at the first scheduled close after arrival, or at
-                // the run's time with no schedule, so the member's real leave may be
+                // its close's time with no schedule, so the member's real leave may be
                 // hours earlier. Correcting one of these is expected by construction
                 // and never flags (lib/visit/significance.ts).
                 const departAt = schedule
-                    ? new Date(Math.min(now.getTime(), firstScheduledCloseAfter(visit.arrivedAt, schedule).getTime()))
-                    : now;
+                    ? new Date(Math.min(closedAt.getTime(), firstScheduledCloseAfter(visit.arrivedAt, schedule).getTime()))
+                    : closedAt;
                 try {
                     const segments = await traceOnCommit(() => prisma.$transaction(async (tx) => {
                         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${visit.personId})`;
@@ -153,11 +159,11 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             invalidateAttendanceCache();
 
             // Every visit the sweep closed is a missed badge-out, recorded in the
-            // SYSTEM_NOTIFY audit row. An abandoned keyholder means the facility may
-            // have been left open, so it also goes in tonight's Problems email, copied to the Board, even
-            // when its own checkout failed — but not when someone else departed the
-            // visit before the sweep took the lock. The flag alone is not authority:
-            // only those the shared keyholder filter keeps are named.
+            // SYSTEM_NOTIFY audit row. That row also names each keyholder still in,
+            // for the Board's monthly report, even when their own checkout failed,
+            // but not when someone else departed the visit before the sweep took the
+            // lock. The flag alone is not authority: only those the shared keyholder
+            // filter keeps are named.
             const nameOf = (v: (typeof abandonedVisits)[number]) => v.person.name || v.person.email;
             const flagged = [...forceClosed, ...stillOpen].filter(v => v.person.isKeyholder);
             const liveIds = new Set(flagged.length === 0 ? [] : (await prisma.person.findMany({
@@ -166,10 +172,6 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             })).map(p => p.id));
             const keyholders = flagged.filter(v => liveIds.has(v.personId));
             abandonedKeyholders = keyholders.length;
-            if (abandonedKeyholders > 0) {
-                const who = keyholders.map(v => `person ${v.personId} (visit ${v.id})`).join(', ');
-                tonight.push({ text: `Nightly close found keyholders still checked in, so the facility may have been left open: ${who}`, board: true });
-            }
             const keyholderNames = keyholders.map(nameOf).join(', ');
             const closedNames = forceClosed.map(nameOf).join(', ');
 
@@ -183,7 +185,7 @@ export const GET = withCron(() => duringNightlyRun(async () => {
                         action: 'CREATE',
                         tableName: 'SYSTEM_NOTIFY',
                         affectedEntityId: 0,
-                        newData: { message } as unknown as never
+                        newData: { message, keyholderVisitIds: keyholders.map(v => v.id) }
                     }
                 });
             }
@@ -197,13 +199,15 @@ export const GET = withCron(() => duringNightlyRun(async () => {
         // age-gated program can target anyone over 25 (MAX_PROGRAM_AGE), so a DoB for
         // a 26+ person is dead weight on our most-sensitive field. Strip it and set the
         // declared-adult flag so age gates / search / UI still see them as an adult.
-        // Runs nightly to catch members as they age in. Raw SQL so age is judged in the DB.
+        // Runs nightly to catch members as they age in. Raw SQL so age is judged in the DB,
+        // as of the organization's day, sent as text so the session's zone cannot shift it.
+        const today = (await orgToday(now)).toISOString().slice(0, 10);
         const purgedPeople = await prisma.$transaction(async (tx) => {
             const purged = await tx.$queryRaw<{ id: number }[]>`
                 UPDATE "Person"
                 SET "dateOfBirth" = NULL, "isDeclaredAdult" = true
                 WHERE "dateOfBirth" IS NOT NULL
-                  AND "dateOfBirth" <= (CURRENT_DATE - INTERVAL '26 years')
+                  AND "dateOfBirth" <= (${today}::date - INTERVAL '26 years')
                 RETURNING "id"`;
             // The row records that a date of birth was removed, never the date
             // itself: retention forbids keeping it past 25, and an audit row
@@ -275,6 +279,31 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             throw err;
         }
 
+        // 9. The Board's supervision report for the month just ended, written the first night its outbox row is missing.
+        let boardMonthlyReport: Awaited<ReturnType<typeof sendBoardMonthlyReport>> = null;
+        try {
+            boardMonthlyReport = await sendBoardMonthlyReport(now);
+        } catch (err) {
+            failed += 1;
+            logger.error("Nightly cron: the Board's monthly supervision report could not be written:", err);
+        }
+
+        // 10. Delete system metrics past their retention.
+        try {
+            await prisma.systemMetricLog.deleteMany({ where: { timestamp: { lt: new Date(now.getTime() - METRIC_RETENTION_MS) } } });
+        } catch (err) {
+            failed += 1;
+            logger.error("Nightly cron: old system metrics could not be deleted:", err);
+        }
+
+        // 11. Delete Link Status errors past their retention.
+        try {
+            await purgeOldIntegrationErrors(now);
+        } catch (err) {
+            failed += 1;
+            logger.error("Nightly cron: old integration errors could not be deleted:", err);
+        }
+
         return NextResponse.json({
             success: true,
             // Checkouts and agreement opens this run swallowed. withCron reads it and records the run
@@ -291,7 +320,8 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             reservations,
             emailOutbox,
             agreementFiles,
-            unsignedRequests
+            unsignedRequests,
+            boardMonthlyReport
         });
     } finally {
         // The daily Problems email goes out even when a step above throws, after tonight's automatic email retries.

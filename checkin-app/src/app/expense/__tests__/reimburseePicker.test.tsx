@@ -52,7 +52,7 @@ describe("setting the reimbursee", () => {
     fireEvent.change(picker, { target: { value: "sam" } });
     fireEvent.click(await screen.findByRole("option", { name: "Sam Lee" }));
     fireEvent.click(screen.getByRole("button", { name: "Set reimbursee" }));
-    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/expenses/e1/reimbursee", "PUT", { personId: 42 }, "Reimbursee set"));
+    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/expenses/e1/reimbursee", "PUT", { personId: 42 }, "Reimbursee set", undefined));
   });
 
   it("adds a non-member by name once they are declared an adult", async () => {
@@ -64,7 +64,48 @@ describe("setting the reimbursee", () => {
     fireEvent.click(screen.getByLabelText("They are an adult (18 or over)"));
     fireEvent.click(screen.getByRole("button", { name: "Set reimbursee" }));
     await waitFor(() =>
-      expect(mockSend).toHaveBeenCalledWith("/expenses/e1/reimbursee", "PUT", { newPerson: { name: "Dana Field", isAdult: true } }, "Reimbursee set"),
+      expect(mockSend).toHaveBeenCalledWith("/expenses/e1/reimbursee", "PUT", { newPerson: { name: "Dana Field", isAdult: true } }, "Reimbursee set", expect.anything()),
     );
+  });
+
+  describe("when someone on file has the new person's name", () => {
+    async function addDana(people = [{ personId: 42, name: "Dana Field" }]) {
+      mockLoads["/expenses/e1/reimbursee/options?sameName=dana%20field"] = people;
+      mockSend.mockImplementationOnce(async (...args: unknown[]) => {
+        (args[4] as Record<string, (message: string) => void>).SAME_NAME_ACKNOWLEDGEMENT_REQUIRED("Someone on file is already named dana field.");
+        return false;
+      });
+      wrap();
+      fireEvent.click(screen.getByLabelText("Not a Treehouse Member / not in the list"));
+      fireEvent.change(screen.getByLabelText(/Their full name/), { target: { value: "dana field" } });
+      fireEvent.click(screen.getByLabelText("They are an adult (18 or over)"));
+      fireEvent.click(screen.getByRole("button", { name: "Set reimbursee" }));
+      await screen.findByText(/already named dana field/);
+      await waitFor(() => expect(screen.getByRole("button", { name: "Set reimbursee" })).toBeEnabled());
+      expect(mockSend).toHaveBeenCalledTimes(1);
+    }
+
+    it("adds them anyway", async () => {
+      await addDana();
+      fireEvent.click(screen.getByRole("button", { name: "Add a new person anyway" }));
+      await waitFor(() =>
+        expect(mockSend).toHaveBeenLastCalledWith("/expenses/e1/reimbursee", "PUT", { newPerson: { name: "dana field", isAdult: true, acknowledgeSameName: true } }, "Reimbursee set", expect.anything()),
+      );
+    });
+
+    it("offers only adding them anyway when no match can be picked", async () => {
+      await addDana([]);
+      expect(screen.queryByRole("button", { name: /^Use / })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Add a new person anyway" })).toBeEnabled();
+    });
+
+    it("picks the match instead, saved only by Set reimbursee", async () => {
+      await addDana();
+      fireEvent.click(screen.getByRole("button", { name: "Use Dana Field (#42)" }));
+      expect(screen.getByRole("textbox", { name: /Reimburse/ })).toHaveValue("Dana Field");
+      expect(mockSend).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole("button", { name: "Set reimbursee" }));
+      await waitFor(() => expect(mockSend).toHaveBeenLastCalledWith("/expenses/e1/reimbursee", "PUT", { personId: 42 }, "Reimbursee set", undefined));
+    });
   });
 });

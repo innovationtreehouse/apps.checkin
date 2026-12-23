@@ -1,11 +1,12 @@
 import prisma from "./prisma";
+import type { EnrollmentBasis, Prisma } from "@/generated/prisma/client";
 import { householdLeadsWhere } from "./household/leads";
 import { runPaced } from "./email";
 import { formatTime, formatDate } from "./time";
-import { resolveDisplayTimezone } from "./appSettings";
+import { orgToday, resolveDisplayTimezone } from "./appSettings";
+import { isKnownAdult } from "./programAge";
 import { sourceLine, type VisitSource } from "./email-templates/base";
 import { sendTemplated } from "./email-templates/send";
-import { config } from "./config";
 import { logIntegrationError } from "./logger";
 import {
     ACTIVE_ORG_MEMBER_PERSON_WHERE,
@@ -17,69 +18,81 @@ import {
  * Service to handle sending notifications to users via their defined preferences.
  */
 
-export type NotificationEvent =
-    | 'PROGRAM_ENROLLMENT'
-    | 'PROGRAM_ASSIGNMENT'
-    | 'PROGRAM_LEADER_ASSIGNED'
-    | 'PROGRAM_LEADER_REMOVED';
+export type NotificationEvent = 'PROGRAM_ENROLLMENT';
+
+type Recipient = { email: string; name: string; notificationSettings: Prisma.JsonValue };
+
+/** Who an enrollment email goes to, and the enrolled person's name for a copy sent to their leads. */
+type EnrollmentRecipients = { participantName: string; toLeads: boolean; recipients: Recipient[] };
 
 /**
- * @returns true if delivery succeeded or there was nothing to send (don't retry),
- *          false if the send failed (caller should retry).
+ * An adult's enrollment email goes to them. Anyone not known to be an adult is emailed only
+ * through their household's leads, never directly.
+ */
+async function enrollmentRecipients(personId: number): Promise<EnrollmentRecipients | null> {
+    const person = await prisma.person.findUnique({
+        where: { id: personId },
+        select: { email: true, name: true, notificationSettings: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, householdId: true },
+    });
+    if (!person) return null;
+    const participantName = person.name ?? "";
+    if (isKnownAdult(person, await orgToday())) {
+        const recipients = person.email ? [{ email: person.email, name: participantName, notificationSettings: person.notificationSettings }] : [];
+        return { participantName, toLeads: false, recipients };
+    }
+    if (!person.householdId) return { participantName, toLeads: true, recipients: [] };
+    const leads = await prisma.person.findMany({
+        where: { ...householdLeadsWhere(person.householdId), id: { not: personId }, email: { not: null } },
+        select: { email: true, name: true, notificationSettings: true },
+    });
+    const recipients = leads.flatMap((l) => (l.email ? [{ email: l.email, name: l.name ?? "", notificationSettings: l.notificationSettings }] : []));
+    return { participantName, toLeads: true, recipients };
+}
+
+/**
+ * Confirm an enrollment: to an adult themselves, or for anyone else to their household's leads.
+ * @returns true if every send succeeded or there was nothing to send (don't retry),
+ *          false if a send failed (caller should retry).
  */
 export async function sendNotification(userId: number, eventType: NotificationEvent, payload: Record<string, unknown>): Promise<boolean> {
     try {
-        const user = await prisma.person.findUnique({
-            where: { id: userId },
-            select: { email: true, name: true }
-        });
-
-        // No user / no address: nothing can ever be sent here — treat as done, not retryable.
-        if (!user || !user.email) return true;
-
-        if (eventType === 'PROGRAM_ENROLLMENT') {
-            return await sendTemplated('enrollment.confirm', user.email, {
-                name: user.name ?? '',
-                programName: String(payload.programName),
-            });
-        }
-        if (eventType === 'PROGRAM_LEADER_REMOVED') {
-            return await sendTemplated('program.leaderRemoved', user.email, {
-                name: user.name ?? '',
-                programName: String(payload.programName ?? 'your program'),
-            });
-        }
-        const actionLink = `${config.baseUrl()}/program-ops/programs/${payload.programId}`;
-        if (eventType === 'PROGRAM_LEADER_ASSIGNED') {
-            return await sendTemplated('program.leaderAssigned', user.email, {
-                name: user.name ?? '',
-                programName: String(payload.programName ?? 'your program'),
-                actionLink,
-            });
-        }
-        return await sendTemplated('program.assignment', user.email, {
-            programName: String(payload.programName ?? 'your program'),
-            actionLink,
-        });
-
+        const to = await enrollmentRecipients(userId);
+        if (!to) return true;
+        const programName = String(payload.programName);
+        const sent = await Promise.all(to.recipients.map((r) => to.toLeads
+            ? sendTemplated('enrollment.leadConfirm', r.email, { name: r.name, participantName: to.participantName, programName })
+            : sendTemplated('enrollment.confirm', r.email, { name: r.name, programName })));
+        return sent.every(Boolean);
     } catch (error) {
         console.error("Failed to sequence notification:", error);
         return false;
     }
 }
 
-/** Tells an existing program's new leader they now lead it, with its link, and its previous leader that they no longer do. */
-export async function notifyLeaderChange(
-    program: { id: number; name: string },
-    previousLeaderId: number | null,
-    newLeaderId: number | null,
-): Promise<void> {
-    if (previousLeaderId === newLeaderId) return;
-    const payload = { programName: program.name, programId: program.id };
-    await Promise.all([
-        newLeaderId !== null && sendNotification(newLeaderId, 'PROGRAM_LEADER_ASSIGNED', payload),
-        previousLeaderId !== null && sendNotification(previousLeaderId, 'PROGRAM_LEADER_REMOVED', payload),
-    ]);
+const BASIS_WORDING: Record<EnrollmentBasis, string> = {
+    OUTSIDE_PAYMENT: "paid outside the store, by check or cash",
+    MATCHED_ORDER: "paid by a store order",
+    COMP: "a free place",
+};
+
+function wantsHandEnrollments(settings: Prisma.JsonValue): boolean {
+    return !(typeof settings === "object" && settings !== null && !Array.isArray(settings) && settings.emailHandEnrollments === false);
+}
+
+/**
+ * Confirm that the Board or finance enrolled a claimed place by hand, to each recipient who
+ * has not turned off emailHandEnrollments (default on). Best-effort: a failure is logged.
+ */
+export async function sendHandEnrollmentConfirmation(personId: number, programName: string, basis: EnrollmentBasis): Promise<void> {
+    try {
+        const to = await enrollmentRecipients(personId);
+        if (!to) return;
+        await Promise.all(to.recipients.filter((r) => wantsHandEnrollments(r.notificationSettings)).map((r) => to.toLeads
+            ? sendTemplated("enrollment.leadByHand", r.email, { name: r.name, participantName: to.participantName, programName, basis: BASIS_WORDING[basis] })
+            : sendTemplated("enrollment.byHand", r.email, { name: r.name, programName, basis: BASIS_WORDING[basis] })));
+    } catch (error) {
+        console.error("Failed to send hand-enrollment confirmation:", error);
+    }
 }
 
 /**

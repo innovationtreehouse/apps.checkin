@@ -1,11 +1,12 @@
 import prisma from "@/lib/prisma";
+import { correctionSpan, twoDeepProbe } from "@/lib/supervisionHistory";
 import type { TxClient } from "@/lib/db-client";
 import { handler, ApiResponseError, badRequest, notFound, unauthorized } from "@/security/handler";
 import { OPEN_VISIT_REFUSAL } from "@/lib/visitTimes";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
 import { createSignificance } from "@/lib/visit/significance";
-import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
+import { assertStaffMayChangeVisitsOf } from "@/lib/visit/scope";
 import { ServiceError } from "@checkin/component-kit";
 
 // Clears a removed visit's tombstone so it counts again, and audits who
@@ -29,11 +30,12 @@ export const POST = handler('POST /api/facility/visits/restore', async ({ req, a
         if (!current?.deletedAt) return "missing";
         // An open visit would put the person back in the building on staff say-so.
         if (!current.departedAt) return "open";
-        await lockLiveHouseholdsOf(tx, [current.personId]);
+        await assertStaffMayChangeVisitsOf(tx, auth.user.id, current.personId);
 
         const overlaps = await findVisitOverlaps(tx, current.personId, { arrivedAt: current.arrivedAt, departedAt: current.departedAt }, visitId);
         if (overlaps.openSince) return { openSince: overlaps.openSince };
 
+        const twoDeep = await twoDeepProbe(tx, correctionSpan(null, current));
         const restored = await tx.visit.update({
             where: { id: visitId },
             data: { deletedAt: null, deletedById: null },
@@ -46,7 +48,7 @@ export const POST = handler('POST /api/facility/visits/restore', async ({ req, a
                 affectedEntityId: visitId,
                 secondaryAffectedEntity: current.personId,
                 oldData: JSON.parse(JSON.stringify(current)),
-                newData: JSON.parse(JSON.stringify({ ...restored, type: "staff_restore", ...overlapFlag(overlaps.closedIds, createSignificance()) })),
+                newData: JSON.parse(JSON.stringify({ ...restored, type: "staff_restore", ...overlapFlag(overlaps.closedIds, createSignificance()), ...(await twoDeep.after()) })),
             },
         });
         return "restored";

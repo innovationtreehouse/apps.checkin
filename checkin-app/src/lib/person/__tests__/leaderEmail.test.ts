@@ -66,7 +66,7 @@ describe("emailWithheldParticipants", () => {
 
 describe("adultPhoneOnly", () => {
     const START = new Date("2027-01-10T00:00:00Z");
-    const withPhone = (dateOfBirth: Date | null, isDeclaredAdult = false) => ({ ...person(dateOfBirth), phone: "5125551234", isDeclaredAdult });
+    const withPhone = (dateOfBirth: Date | null, isDeclaredAdult = false) => ({ ...person(dateOfBirth), phone: "5125551234", isDeclaredAdult, ageToCome: null });
     it("keeps the phone of a participant who is 18 on the program's start", () => {
         expect(adultPhoneOnly(withPhone(new Date("2009-01-10T00:00:00Z")), START).phone).toBe("5125551234");
     });

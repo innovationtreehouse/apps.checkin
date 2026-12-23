@@ -34,8 +34,7 @@ export default function MembershipAuditLayout({ children }: { children: React.Re
       .sort((a, b) => b.href.length - a.href.length)
       .find((l) => pathname === l.href || pathname.startsWith(l.href + "/"))?.href ?? null;
 
-  // Emergency/Unclaimed are gray (gaps on the household), Broken is red (board must
-  // assign a lead — blocking) — derived in navBadges.tabBadgeFor so nav and tab agree.
+  // Tab badges come from navBadges.tabBadgeFor so nav and tab agree.
   return (
     <PageContainer>
       <Stack>

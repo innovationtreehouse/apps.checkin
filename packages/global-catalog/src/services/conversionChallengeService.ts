@@ -2,7 +2,7 @@ import { db } from "../db";
 import { createConversionChallengeRepository } from "../repositories/conversionChallenge";
 import { createItemReferenceRepository } from "../repositories/itemReference";
 import type { Prisma } from "../generated/prisma/client";
-import type { ConversionChallenge, ConversionChallengeStatus } from "../db/schema";
+import { ConversionChallengeStatus, type ConversionChallenge } from "../db/schema";
 
 const challengeRepo = createConversionChallengeRepository(db);
 import { ServiceError } from "@checkin/component-kit";
@@ -57,19 +57,19 @@ export async function submitChallenge(params: SubmitChallengeParams): Promise<Co
       currentFactor: ref.conversionFactor,
       proposedFactor: params.proposedFactor,
       reason,
-      status: "pending",
+      status: ConversionChallengeStatus.pending,
     });
   });
 }
 
-export async function acceptChallenge(challengeId: number, userId: number): Promise<void> {
+export async function acceptChallenge(challengeId: number, userId: number, username?: string): Promise<void> {
   const challenge = await challengeRepo.findById(challengeId);
   if (!challenge) throw new ServiceError(404, "Challenge not found");
   let acceptedStatus: ConversionChallengeStatus;
   try {
-    acceptedStatus = assertConversionChallengeTransition(challenge.status as ConversionChallengeStatus, "ACCEPT");
+    acceptedStatus = assertConversionChallengeTransition(challenge.status, "ACCEPT");
   } catch (err) {
-    throw reviewTransitionError(err, challenge.status !== "pending", ALREADY_REVIEWED);
+    throw reviewTransitionError(err, challenge.status !== ConversionChallengeStatus.pending, ALREADY_REVIEWED);
   }
 
   await transactionWithEvents(async (tx) => {
@@ -87,7 +87,12 @@ export async function acceptChallenge(challengeId: number, userId: number): Prom
     // The reviewer decided on currentFactor, and the event publishes it as previousFactor.
     const moved = await tx.itemReference.updateMany({
       where: { id: challenge.itemReferenceId, conversionFactor: challenge.currentFactor },
-      data: { conversionFactor: challenge.proposedFactor, conversionVersion: { increment: 1 } },
+      data: {
+        conversionFactor: challenge.proposedFactor,
+        conversionVersion: { increment: 1 },
+        updatedByUserId: userId,
+        updatedByUsername: username ?? null,
+      },
     });
     if (moved.count === 0) throw new ServiceError(409, "The reference's factor changed after this challenge was submitted");
     const { conversionVersion: newVersion } = await tx.itemReference.findUniqueOrThrow({
@@ -113,9 +118,9 @@ export async function rejectChallenge(challengeId: number, userId: number): Prom
   if (!challenge) throw new ServiceError(404, "Challenge not found");
   let rejectedStatus: ConversionChallengeStatus;
   try {
-    rejectedStatus = assertConversionChallengeTransition(challenge.status as ConversionChallengeStatus, "REJECT");
+    rejectedStatus = assertConversionChallengeTransition(challenge.status, "REJECT");
   } catch (err) {
-    throw reviewTransitionError(err, challenge.status !== "pending", ALREADY_REVIEWED);
+    throw reviewTransitionError(err, challenge.status !== ConversionChallengeStatus.pending, ALREADY_REVIEWED);
   }
 
   await transactionWithEvents(async (tx) => {

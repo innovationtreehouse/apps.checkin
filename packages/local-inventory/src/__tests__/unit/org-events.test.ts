@@ -7,6 +7,7 @@ import { backendPid, waitersBehind } from "@checkin/pg-test-harness";
 import { beforeEach, expect, it, vi } from "vitest";
 import { describeDb } from "../helpers/db";
 import { db } from "../../lib/db/index";
+import { InventoryProvisionalItemStatus } from "../../lib/db/schema";
 import type { CatalogEventSource, OrgEventRecord } from "../../contract";
 import { configureLocalInventory, getServices } from "../../runtime";
 import { catchUpOrgEvents, orgEventConsumer } from "../../lib/services/orgEventConsumer";
@@ -45,6 +46,13 @@ describeDb("S5 handler", () => {
 
     expect(await resolution(PROV)).toMatchObject({ realGtin13: REAL });
     expect(await db.inventoryReceivedOrgEvent.findMany()).toMatchObject([{ id: 5, status: "processed" }]);
+  });
+
+  it("records an event that decides no provisional as processed and changes nothing", async () => {
+    await orgEventConsumer.onOrgEvents([event(5, "conversion_challenge_rejected", { challengeId: 1, itemReferenceId: 2, proposedFactor: 3 })]);
+
+    expect(await db.inventoryReceivedOrgEvent.findMany()).toMatchObject([{ id: 5, status: "processed", failureReason: null }]);
+    expect(await db.inventoryProvisionalResolution.count()).toBe(0);
   });
 
   it("records a payload that breaks the contract as failed, with its error and first failure time", async () => {
@@ -162,15 +170,15 @@ describeDb("S5 catch-up: first run over an empty ledger", () => {
   });
 
   it("changes no stock and no status", async () => {
-    const reviewed = (provisionalGtin13: string, status: string, resolvedToGtin13: string | null) => ({
+    const reviewed = (provisionalGtin13: string, status: InventoryProvisionalItemStatus, resolvedToGtin13: string | null) => ({
       provisionalGtin13, name: "Widget", usageBehavior: "Unknown", orgId: TEST_ORG_ID, status, resolvedToGtin13,
     });
     await db.inventoryProvisionalItem.createMany({
       data: [
-        reviewed(P_APPROVED, "approved", REAL),
-        reviewed(P_MAPPED_RESOLVED, "mapped_to_existing", REAL_2),
-        reviewed(P_MAPPED_OPEN, "mapped_to_existing", REAL_3),
-        reviewed(P_REJECTED, "rejected", null),
+        reviewed(P_APPROVED, InventoryProvisionalItemStatus.approved, REAL),
+        reviewed(P_MAPPED_RESOLVED, InventoryProvisionalItemStatus.mapped_to_existing, REAL_2),
+        reviewed(P_MAPPED_OPEN, InventoryProvisionalItemStatus.mapped_to_existing, REAL_3),
+        reviewed(P_REJECTED, InventoryProvisionalItemStatus.rejected, null),
       ],
     });
     await db.orgItem.createMany({
@@ -352,6 +360,28 @@ describeDb("S5 catch-up: stored resolutions", () => {
       expect(await catchUpOrgEvents()).toMatchObject({ reconciled: 0, reconcileFailed: 0 });
       expect(spy).toHaveBeenCalledTimes(1);
       expect(await qty(PROV)).toBe(3);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("goes on past a failure it can't record, and tries that provisional again next run", async () => {
+    await orgEventConsumer.onOrgEvents([approved(5), rejected(6)]);
+    await pendingProvisionalWithStock(3);
+    await db.inventoryProvisionalItem.create({ data: { provisionalGtin13: PROV_2, name: "Gadget", usageBehavior: "Unknown", orgId: TEST_ORG_ID, status: "pending" } });
+    const status = async (gtin: string) => (await db.inventoryProvisionalItem.findFirst({ where: { provisionalGtin13: gtin } }))?.status;
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(getServices().provisionalItemService, "reconcileProvisionalOnCreate").mockRejectedValueOnce(new Error("boom"));
+    vi.spyOn(db.inventoryProvisionalItem, "updateMany").mockRejectedValueOnce(new Error("db blip"));
+
+    try {
+      expect(await catchUpOrgEvents()).toMatchObject({ reconciled: 1, reconcileFailed: 1 });
+      expect(await status(PROV)).toBe("pending");
+      expect(await status(PROV_2)).toBe("rejected");
+
+      expect(await catchUpOrgEvents()).toMatchObject({ reconciled: 1, reconcileFailed: 0 });
+      expect(await status(PROV)).toBe("approved");
+      expect(await qty(REAL)).toBe(3);
     } finally {
       vi.restoreAllMocks();
     }

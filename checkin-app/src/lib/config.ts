@@ -244,6 +244,8 @@ export const config = {
     // send when neither supplies an address. A hardcoded default would be a sender
     // no domain has verified, so every send would be attempted and rejected.
     emailFrom: (): string | null => process.env.EMAIL_FROM || null,
+    // The env-level Reply-To, used when BoardSettings.emailReplyToAddress is unset. Null = no Reply-To.
+    emailReplyTo: (): string | null => process.env.EMAIL_REPLY_TO || null,
     // Resend's inbound bounce/complaint webhook signs with Svix under this shared
     // secret (Resend dashboard → Webhooks → signing secret, "whsec_..."). Null when
     // unset — the webhook route's verify fn fails closed with a 500 config error,
@@ -384,8 +386,5 @@ export const config = {
     isStaging: (): boolean => isStagingEnv(),
     // True on the deployed cloud dev instance; gates the dev API org gate (isAcceptedSession).
     isDeployedDev: (): boolean => isDeployedDevEnv(),
-    baseUrl: (): string => {
-        if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
-        return process.env.NEXTAUTH_URL || 'http://localhost:4000';
-    },
+    baseUrl: (): string => process.env.NEXTAUTH_URL || 'http://localhost:4000',
 } as const;

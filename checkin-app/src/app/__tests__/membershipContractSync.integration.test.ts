@@ -21,6 +21,7 @@ import { getServerSession } from 'next-auth/next';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 // Advancing to PENDING_PAYMENT pings reviewers; don't hit Resend in tests.
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -42,26 +43,26 @@ const TAG = 'contract-sync-test';
  * A fresh applicant: household + membership + a process in the EXTERNAL phase, and
  * a participant (the lead) wired to that household so syncContractStatus(userId)
  * resolves the process via user.household.orgMembership.processes. With
- * `checkStarted`, the participant is a household lead with an open check review.
+ * `checkStarted`, the lead has an open check review.
  */
 async function makeApplicant(data: Record<string, unknown> = {}, opts: { checkStarted?: boolean } = {}): Promise<{ userId: number; processId: number }> {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
     const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
-    const proc = await prisma.orgMembershipProcess.create({
+    const proc = await fixtureClient.orgMembershipProcess.create({
         data: {
             orgMembershipId: m.id,
             kind: 'INITIAL',
             membershipYear: TEST_MEMBERSHIP_YEAR,
-            status: 'PENDING_EXTERNAL_ACTION',
+            ...applicationTracks('INITIAL', 'PENDING_EXTERNAL_ACTION'),
             zohoEnvelopeId: `zoho-${TAG}`,
             ...data,
         },
     });
     const user = await fixtureClient.person.create({
-        data: { email: `lead-${proc.id}-${TAG}@example.com`, name: 'Lead', householdId: hh.id, isHouseholdLead: !!opts.checkStarted },
+        data: { email: `lead-${proc.id}-${TAG}@example.com`, name: 'Lead', householdId: hh.id, isHouseholdLead: true },
     });
     if (opts.checkStarted) {
-        await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', subjectPersonId: user.id, requestedForHouseholdId: hh.id, bgConsentAt: new Date() } });
+        await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), subjectPersonId: user.id, requestedForHouseholdId: hh.id, bgConsentAt: new Date() } });
     }
     return { userId: user.id, processId: proc.id };
 }

@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { correctionSpan, twoDeepProbe } from "@/lib/supervisionHistory";
 import type { Visit } from "@/generated/prisma/client";
 import type { TxClient } from "@/lib/db-client";
 import { handler, ApiResponseError, badRequest, notFound, unauthorized } from "@/security/handler";
@@ -7,7 +8,7 @@ import { findAssociatedEventAt } from "@/lib/attendanceTransitions";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
 import { createSignificance } from "@/lib/visit/significance";
-import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
+import { assertStaffMayChangeVisitsOf } from "@/lib/visit/scope";
 import { ServiceError } from "@checkin/component-kit";
 import { appendPresenceEvent, PresenceClass } from "@/lib/presence/events";
 
@@ -52,9 +53,10 @@ export const POST = handler('POST /api/facility/visits/insert', async ({ req, au
     // insert can't race the kiosk or the facility-close sweep.
     const result = await prisma.$transaction(async (tx: TxClient): Promise<{ openSince: Date } | { visit: Visit }> => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${subjectId})`;
-        await lockLiveHouseholdsOf(tx, [subjectId]);
+        await assertStaffMayChangeVisitsOf(tx, auth.user.id, subjectId);
         const overlaps = await findVisitOverlaps(tx, subjectId, { arrivedAt: ar.value, departedAt: dr.value });
         if (overlaps.openSince) return { openSince: overlaps.openSince };
+        const twoDeep = await twoDeepProbe(tx, correctionSpan(null, { arrivedAt: ar.value, departedAt: dr.value }));
         const visit = await tx.visit.create({
             data: {
                 personId: subjectId,
@@ -91,7 +93,7 @@ export const POST = handler('POST /api/facility/visits/insert', async ({ req, au
                 tableName: "Visit",
                 affectedEntityId: visit.id,
                 secondaryAffectedEntity: subjectId,
-                newData: { arrivedAt: ar.value, departedAt: dr.value, type: "staff_entry", ...overlapFlag(overlaps.closedIds, createSignificance()) },
+                newData: { arrivedAt: ar.value, departedAt: dr.value, type: "staff_entry", ...overlapFlag(overlaps.closedIds, createSignificance()), ...(await twoDeep.after()) },
             },
         });
         return { visit };

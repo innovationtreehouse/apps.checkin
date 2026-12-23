@@ -1,14 +1,11 @@
 /**
  * @jest-environment ./test/tzNodeEnvironment.mjs
  *
- * The ±7-day visit-filter window is built from a date-only string
- * that parses to UTC midnight, so the arithmetic must be UTC too. `getDate` /
- * `setDate` read and write LOCAL calendar fields, which on a server west of UTC
- * carries the server's DST offset into the bounds — the window edge lands an
- * hour off, clipping visits at the boundary.
+ * A chosen date covers seven whole days each side, inclusive, as days in the
+ * organisation's zone. With no date, each route loads the days its page names.
  *
- * Runs with the process timezone pinned to America/Chicago; the assertions are
- * exact UTC instants, so they fail against the local-field implementation.
+ * Runs with the process in UTC, as the server does, and the organisation in
+ * America/Chicago; the assertions are exact UTC instants.
  */
 
 import { getServerSession } from "next-auth/next";
@@ -28,56 +25,86 @@ jest.mock("@/lib/prisma", () => ({
     default: {
         person: { findUnique: jest.fn() },
         visit: { findMany: jest.fn() },
+        appSettings: { upsert: jest.fn() },
     },
 }));
 
 const mockSession = getServerSession as jest.Mock;
 const mockFindMany = prisma.visit.findMany as unknown as jest.Mock;
+const mockSettings = prisma.appSettings.upsert as unknown as jest.Mock;
 const mockPersonFindUnique = prisma.person.findUnique as unknown as jest.Mock;
 
 beforeEach(() => {
     jest.clearAllMocks();
     mockSession.mockResolvedValue({ user: { id: 1 } });
     mockFindMany.mockResolvedValue([]);
+    mockSettings.mockResolvedValue({ timezone: "America/Chicago", locale: "en-US" });
     mockPersonFindUnique.mockResolvedValue({ householdId: 7 });
 });
 
-async function windowFor(
-    route: (req: Request) => Promise<unknown>,
-    date: string
-): Promise<{ gte: Date; lte: Date }> {
-    await route(new Request(`http://localhost/api/visits?date=${date}`));
+type Route = (req: Request) => Promise<Response>;
+const profile = profileVisitsGET as unknown as Route;
+const household = householdVisitsGET as unknown as Route;
+
+async function windowFor(route: Route, query = ""): Promise<Record<string, string>> {
+    await route(new Request(`http://localhost/api/visits${query}`));
     expect(mockFindMany).toHaveBeenCalledTimes(1);
-    return mockFindMany.mock.calls[0][0].where.arrivedAt;
+    const { arrivedAt } = mockFindMany.mock.calls[0][0].where as { arrivedAt: Record<string, Date> };
+    return Object.fromEntries(Object.entries(arrivedAt).map(([bound, at]) => [bound, at.toISOString()]));
 }
 
-describe.each([
-    ["GET /api/profile/visits", profileVisitsGET as unknown as (req: Request) => Promise<unknown>],
-    ["GET /api/household/visits", householdVisitsGET as unknown as (req: Request) => Promise<unknown>],
-])("%s — ±7-day window is UTC", (_name, route) => {
-    pinTimezone();
+describe("visit windows", () => {
+    pinTimezone("UTC");
 
+    beforeEach(() => {
+        jest.useFakeTimers({ now: new Date("2026-12-22T18:00:00.000Z"), doNotFake: ["nextTick", "setImmediate"] });
+    });
+    afterEach(() => { jest.useRealTimers(); });
 
-    // 2026-03-04 parses to 2026-03-04T00:00:00Z = Mar 3 18:00 in Chicago, so the
-    // local day-of-month (3) differs from the UTC one (4). The +7 edge crosses the
-    // 2026-03-08 DST start, where local-field arithmetic yields 2026-03-10T23:00Z.
-    it("does not drag the upper bound across a DST start", async () => {
-        const { gte, lte } = await windowFor(route, "2026-03-04");
-        expect(gte.toISOString()).toBe("2026-02-25T00:00:00.000Z");
-        expect(lte.toISOString()).toBe("2026-03-11T00:00:00.000Z");
+    describe.each([
+        ["GET /api/profile/visits", profile],
+        ["GET /api/household/visits", household],
+    ])("%s for a chosen date", (_name, route) => {
+        it("covers 8 to 22 December in full for 15 December", async () => {
+            expect(await windowFor(route, "?date=2026-12-15")).toEqual({
+                gte: "2026-12-08T06:00:00.000Z",
+                lt: "2026-12-23T06:00:00.000Z",
+            });
+        });
+
+        it("starts and ends at local midnight across the start of daylight saving", async () => {
+            expect(await windowFor(route, "?date=2026-03-04")).toEqual({
+                gte: "2026-02-25T06:00:00.000Z",
+                lt: "2026-03-12T05:00:00.000Z",
+            });
+        });
+
+        it("starts and ends at local midnight across the end of daylight saving", async () => {
+            expect(await windowFor(route, "?date=2026-11-01")).toEqual({
+                gte: "2026-10-25T05:00:00.000Z",
+                lt: "2026-11-09T06:00:00.000Z",
+            });
+        });
+
+        it.each(["not-a-date", "2026-02-31"])("refuses %s with a 400 and reads no visits", async (date) => {
+            const res = await route(new Request(`http://localhost/api/visits?date=${date}`));
+            expect(res.status).toBe(400);
+            expect(await res.json()).toEqual({ error: "Invalid date" });
+            expect(mockFindMany).not.toHaveBeenCalled();
+        });
     });
 
-    // Mirror case: the -7 edge crosses the same DST start going backwards, where
-    // local-field arithmetic yields 2026-03-04T01:00Z.
-    it("does not drag the lower bound across a DST start", async () => {
-        const { gte, lte } = await windowFor(route, "2026-03-11");
-        expect(gte.toISOString()).toBe("2026-03-04T00:00:00.000Z");
-        expect(lte.toISOString()).toBe("2026-03-18T00:00:00.000Z");
+    it("loads the last two weeks on My Visits when no date is chosen", async () => {
+        expect(await windowFor(profile)).toEqual({
+            gte: "2026-12-08T06:00:00.000Z",
+            lte: "2026-12-22T18:00:00.000Z",
+        });
     });
 
-    it("centers the window on the requested UTC day away from DST", async () => {
-        const { gte, lte } = await windowFor(route, "2026-08-15");
-        expect(gte.toISOString()).toBe("2026-08-08T00:00:00.000Z");
-        expect(lte.toISOString()).toBe("2026-08-22T00:00:00.000Z");
+    it("loads the past 7 days on the household page when no date is chosen", async () => {
+        expect(await windowFor(household)).toEqual({
+            gte: "2026-12-15T06:00:00.000Z",
+            lte: "2026-12-22T18:00:00.000Z",
+        });
     });
 });

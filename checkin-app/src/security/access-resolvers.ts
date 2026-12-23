@@ -90,8 +90,8 @@ export async function buildCallerContext(auth: AuthResult, needs: CtxNeeds): Pro
     };
 
     // Prisma drops an undefined `where` value, so an id-less session would match every
-    // program below; it gets the empty context instead.
-    if (auth.type !== 'session' || typeof auth.user.id !== 'number') return ctx;
+    // program below; it gets the empty context instead, as does a non-integer id.
+    if (auth.type !== 'session' || !Number.isInteger(auth.user.id)) return ctx;
 
     ctx.selfId = auth.user.id;
     ctx.householdId = auth.user.householdId;
@@ -488,11 +488,6 @@ export async function resolveAccess(
                 if (u.isFinance === true || u.isBoardMember === true) return { allowed: true };
                 return { allowed: (await bucketsApprovedBy(u.id)).length > 0 };
             }
-            case 'expense-signer':
-                return {
-                    allowed: (await resolveAccess('receipt-submitter', ctx)).allowed ||
-                        (await resolveAccess('expense-approver', ctx)).allowed,
-                };
             case 'certifier':
                 // Certifiers see the shop member roster; sysadmins and the Board always may too.
                 return { allowed: isCertifier(auth) || isSysAdminOrBoard };

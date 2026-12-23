@@ -12,6 +12,9 @@ export type PaymentException = {
   programId: number | null;
   personId: number | null;
   detectedAt: string;
+  /** Who is handling a claimed (ACKNOWLEDGED) problem; absent when no claimer is on record. */
+  claimedByName?: string | null;
+  claimedAt?: string | null;
   familyName: string | null;
   familyEmail: string | null;
   programName: string | null;

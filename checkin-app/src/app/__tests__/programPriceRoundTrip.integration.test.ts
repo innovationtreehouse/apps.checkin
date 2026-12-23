@@ -27,8 +27,13 @@ jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
 jest.mock('@/lib/notifications', () => ({
-    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
     sendNotification: jest.fn(),
+}));
+jest.mock('@/lib/changeNotices', () => ({
+    enqueueLeaderChange: jest.fn().mockResolvedValue([]),
+    enqueueNewProgramLeader: jest.fn().mockResolvedValue([]),
+    enqueueRoleChanges: jest.fn().mockResolvedValue([]),
+    enqueueCoreVolunteerChange: jest.fn().mockResolvedValue(0),
 }));
 // Avoid hitting the real Shopify API; the route tolerates a null result.
 jest.mock('@/lib/shopify/products', () => ({
@@ -62,12 +67,12 @@ describe('Program price round-trip (dollars -> cents) Integration Tests', () => 
         await prisma.person.deleteMany({ where: { id: { in: existingUserIds } } });
 
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-price-roundtrip-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } },
+            data: { email: 'admin-price-roundtrip-test@example.com', name: 'Admin', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         adminId = admin.id;
 
         const lead = await fixtureClient.person.create({
-            data: { email: 'lead-price-roundtrip-test@example.com', name: 'Lead', isDeclaredAdult: true, household: { create: { name: "Test HH" } } },
+            data: { email: 'lead-price-roundtrip-test@example.com', name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         leadId = lead.id;
     });
@@ -86,7 +91,7 @@ describe('Program price round-trip (dollars -> cents) Integration Tests', () => 
             const name = `${PROGRAM_NAME_TAG} decimal`;
             const req = new Request('http://localhost:4000/api/programs', {
                 method: 'POST',
-                body: JSON.stringify({ name, leadMentorId: leadId, startAt: '2026-01-01', endAt: '2026-06-30', orgMemberPrice: '25.99', nonOrgMemberPrice: '100', maxParticipants: 50 }),
+                body: JSON.stringify({ name, leadMentorId: leadId, startAt: '2026-01-01', endAt: '2026-06-30', free: false, orgMemberPrice: '25.99', nonOrgMemberPrice: '100', maxParticipants: 50 }),
             });
             const res = await POST(req as unknown as import('next/server').NextRequest);
             expect(res.status).toBe(200);
@@ -96,29 +101,29 @@ describe('Program price round-trip (dollars -> cents) Integration Tests', () => 
             expect(persisted.nonOrgMemberPriceCents).toBe(10000);
         });
 
-        it('persists a whole-dollar price as cents and keeps an empty price null', async () => {
+        it('persists a whole-dollar members-only price as cents and fills the empty full price from it', async () => {
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isBoardMember: true } });
 
             const name = `${PROGRAM_NAME_TAG} wholedollar`;
             const req = new Request('http://localhost:4000/api/programs', {
                 method: 'POST',
-                body: JSON.stringify({ name, leadMentorId: leadId, startAt: '2026-01-01', endAt: '2026-06-30', orgMemberPrice: '30', nonOrgMemberPrice: '', maxParticipants: 50 }),
+                body: JSON.stringify({ name, leadMentorId: leadId, startAt: '2026-01-01', endAt: '2026-06-30', orgMemberOnly: true, free: false, orgMemberPrice: '30', nonOrgMemberPrice: '', maxParticipants: 50 }),
             });
             const res = await POST(req as unknown as import('next/server').NextRequest);
             expect(res.status).toBe(200);
 
             const persisted = await prisma.program.findFirstOrThrow({ where: { name } });
             expect(persisted.orgMemberPriceCents).toBe(3000);
-            expect(persisted.nonOrgMemberPriceCents).toBeNull();
+            expect(persisted.nonOrgMemberPriceCents).toBe(3000);
         });
 
-        it('keeps both prices null when omitted', async () => {
+        it('keeps both prices null on a free program', async () => {
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isBoardMember: true } });
 
             const name = `${PROGRAM_NAME_TAG} null`;
             const req = new Request('http://localhost:4000/api/programs', {
                 method: 'POST',
-                body: JSON.stringify({ name, leadMentorId: leadId, startAt: '2026-01-01', endAt: '2026-06-30', maxParticipants: 50 }),
+                body: JSON.stringify({ name, leadMentorId: leadId, startAt: '2026-01-01', endAt: '2026-06-30', maxParticipants: 50, free: true }),
             });
             const res = await POST(req as unknown as import('next/server').NextRequest);
             expect(res.status).toBe(200);

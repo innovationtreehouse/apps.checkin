@@ -450,13 +450,17 @@ jobs:
 
   # ── Release-anchored history invariants (checkin, mirror, every library) ────
   # 1. RELEASED MIGRATIONS ARE IMMUTABLE: any migration directory that existed
-  #    at the previous v* release may not be modified or deleted — prod's
+  #    at the last release may not be modified or deleted — prod's
   #    ledger references those names, and every already-migrated database
   #    depends on that history staying put. "We'll always be able to migrate."
   #    This deliberately outlaws whole-chain squashes of released history; the
   #    coalesce flow operates on the UNRELEASED tail only (scoped reconcile).
   #    Even reconcile.sql edits inside a released directory count — history is
   #    history.
+  #    The last release is the newest vX.Y.* tag for a PR into rel/X.Y that has
+  #    one, and the newest v* tag for main and for a new line. Tags sit on
+  #    release branches, so main doesn't reach them. A hotfix migration released
+  #    from a line therefore fails main's migration PRs until main has it too.
   #    (Branch protection pins required checks by name, which fixes this job's
   #    "(+ accumulation warning)" suffix.)
   history:
@@ -483,12 +487,23 @@ jobs:
 
       - name: Check history against the previous release
         if: needs.changes.outputs.checkin == 'true' || needs.changes.outputs.libraries == 'true'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          # Set only on merge_group, where github.base_ref is empty.
+          QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
         run: |
           set -euo pipefail
           git fetch --tags --quiet origin
-          LAST_RELEASE=$(git tag --list 'v*' --merged HEAD | sort -V | tail -n1 || true)
+          BASE="${BASE_REF:-${QUEUE_BASE_REF#refs/heads/}}"
+          # Newest first, with v1.3.0-rc.1 older than v1.3.0. Only names deploy-prod.yml accepts count.
+          RELEASES=$(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+' || true)
+          LAST_RELEASE=""
+          if [[ "$BASE" == rel/* ]]; then
+            LAST_RELEASE=$(grep -m1 -F "v${BASE#rel/}." <<<"$RELEASES" || true)
+          fi
+          LAST_RELEASE="${LAST_RELEASE:-$(head -n1 <<<"$RELEASES")}"
           if [ -z "$LAST_RELEASE" ]; then
-            echo "No v* release reachable — nothing released to protect."
+            echo "No v* release — nothing released to protect."
             exit 0
           fi
           echo "Previous release: $LAST_RELEASE"
@@ -496,19 +511,13 @@ jobs:
           # Every package chain, at HEAD or at the release (so a deleted package still counts).
           PACKAGE_DIRS=$( { ls -d packages/*/prisma/migrations 2>/dev/null || true
             git ls-tree -d --name-only "$LAST_RELEASE" packages/ | sed 's|$|/prisma/migrations|'; } | sort -u)
-          # Deleted chains whose database no environment ever had: no ledger references them.
-          NEVER_DEPLOYED="packages/monitoring-db/prisma/migrations"
           for DIR in checkin-app/prisma/migrations $PACKAGE_DIRS; do
-            if grep -qxF "$DIR" <<<"$NEVER_DEPLOYED" && [ -z "$(git ls-tree -d HEAD "$DIR")" ]; then
-              echo "$DIR: deleted, never deployed — skipped."
-              continue
-            fi
             BASE_DIRS=$(git ls-tree --name-only "$LAST_RELEASE:$DIR" 2>/dev/null | grep -v '^migration_lock\.toml$' | sort || true)
             HEAD_DIRS=$(git ls-tree --name-only "HEAD:$DIR" 2>/dev/null | grep -v '^migration_lock\.toml$' | sort || true)
             while IFS= read -r d; do
               [ -z "$d" ] && continue
               if ! grep -qxF "$d" <<<"$HEAD_DIRS"; then
-                echo "::error::$DIR/$d existed at $LAST_RELEASE but is deleted here — released migrations are immutable (prod's ledger references them). Coalesce only the unreleased tail."
+                echo "::error::$DIR/$d existed at $LAST_RELEASE but is missing here — released migrations are immutable (prod's ledger references them). Coalesce only the unreleased tail; if it was released as a hotfix, add the same directory here."
                 FAILED=1
               elif ! git diff --quiet "$LAST_RELEASE" HEAD -- "$DIR/$d"; then
                 echo "::error::$DIR/$d existed at $LAST_RELEASE and was modified here — released migrations are immutable (the ledger checksum is a sha256 of migration.sql, and applied history must stay reproducible)."
@@ -574,3 +583,45 @@ jobs:
           done < <(git diff --no-renames --diff-filter=A --name-only "$BASE" HEAD \
             | grep -E '^(checkin-app|packages/[^/]+)/prisma/migrations/[^/]+/migration\.sql$' || true)
           exit "$FAILED"
+
+  # Deploy rule 3: a table or column drop ships only in a vX.Y.0 release. A PR into
+  # rel/X.Y after that line's first release ships in a patch, so a drop fails it. A PR
+  # to main that adds a drop gets a warning: main can't be synced into a line while it
+  # holds one. deploy-prod.yml runs the same check on the published tag.
+  patch-release-drops:
+    name: No drop in a patch release
+    needs: changes
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Change detection must succeed
+        if: needs.changes.result != 'success'
+        run: |
+          echo "::error::Detect migration changes did not succeed (${{ needs.changes.result }})."
+          exit 1
+
+      - name: No migration changes
+        if: ${{ !(needs.changes.outputs.checkin == 'true' || needs.changes.outputs.libraries == 'true') }}
+        run: echo "No migration changes — no drop to check."
+
+      - uses: actions/checkout@v5
+        if: needs.changes.outputs.checkin == 'true' || needs.changes.outputs.libraries == 'true'
+        with:
+          fetch-depth: 0
+
+      - name: Check for a drop the next release would ship
+        if: needs.changes.outputs.checkin == 'true' || needs.changes.outputs.libraries == 'true'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          # Set only on merge_group, where github.base_ref is empty.
+          QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: |
+          set -euo pipefail
+          BASE="${BASE_REF:-${QUEUE_BASE_REF#refs/heads/}}"
+          git fetch --tags --quiet origin "$BASE"
+          if [[ "$BASE" == rel/* ]]; then
+            node scripts/check-release-drops.mjs --line "$BASE"
+          else
+            node scripts/check-release-drops.mjs --warn "origin/$BASE"
+          fi

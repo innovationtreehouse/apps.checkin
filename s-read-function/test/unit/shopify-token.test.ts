@@ -94,6 +94,14 @@ describe("getShopifyToken — client-credentials minting", () => {
     await expect(getShopifyToken(cfg)).rejects.toThrow(/Shopify token exchange failed: HTTP 401/);
   });
 
+  it("refuses an exchange that answers without a token, and mints again on the next call", async () => {
+    const empty = { ok: true, status: 200, json: async () => ({ expires_in: 86399 }), text: async () => "" } as unknown as Response;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(empty).mockResolvedValueOnce(tokenResp("shpat_minted")));
+
+    await expect(getShopifyToken(cfg)).rejects.toThrow(/no access_token/);
+    await expect(getShopifyToken(cfg)).resolves.toBe("shpat_minted");
+  });
+
   it("throws when neither a static token nor client-credentials are configured", async () => {
     await expect(getShopifyToken(baseCfg)).rejects.toThrow(/No Shopify credentials configured/);
   });

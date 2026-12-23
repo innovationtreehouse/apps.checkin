@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  *
- * updateProgram: the name is checked and trimmed, and the audit's "before" copy
+ * updateProgram: the name is checked and trimmed, impossible dates are refused, and the audit's "before" copy
  * is read on the transaction client that makes the write.
  */
 import type { Program } from '@/generated/prisma/client';
@@ -11,7 +11,12 @@ import { updateProgram } from '@/lib/programs/update';
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn() } }));
 jest.mock('@/lib/programAnnounce', () => ({ maybeAnnounceOnOpen: jest.fn().mockResolvedValue(undefined) }));
-jest.mock('@/lib/notifications', () => ({ notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/changeNotices', () => ({
+    enqueueLeaderChange: jest.fn().mockResolvedValue([]),
+    enqueueNewProgramLeader: jest.fn().mockResolvedValue([]),
+    enqueueRoleChanges: jest.fn().mockResolvedValue([]),
+    enqueueCoreVolunteerChange: jest.fn().mockResolvedValue(0),
+}));
 jest.mock('@/lib/shopify/stock', () => ({ STOCK_BOOKKEEPING_RESET: {} }));
 jest.mock('@/lib/emailRecipients', () => ({ emailList: jest.fn() }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
@@ -129,5 +134,19 @@ describe('updateProgram post-commit checks', () => {
         const { emailList } = jest.requireMock('@/lib/emailRecipients');
         await updateProgram(program, { minAge: 10 }, actor);
         expect(emailList).not.toHaveBeenCalled();
+    });
+});
+
+describe('updateProgram dates', () => {
+    it.each(['startAt', 'endAt', 'offSaleAt', 'confirmationDeadline'])('refuses an impossible %s', async (field) => {
+        const result = await updateProgram(program, { [field]: '2026-02-31' }, actor);
+        expect(result).toMatchObject({ ok: false, refusal: 'invalid' });
+        expect(tx.program.update).not.toHaveBeenCalled();
+    });
+
+    it('saves a valid date', async () => {
+        const result = await updateProgram(program, { offSaleAt: '2026-08-15' }, actor);
+        expect(result.ok).toBe(true);
+        expect(tx.program.update.mock.calls[0][0].data.offSaleAt).toEqual(new Date('2026-08-15'));
     });
 });

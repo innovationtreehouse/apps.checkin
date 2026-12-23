@@ -6,29 +6,28 @@ import { handler } from "@/security/handler";
 import { outboxStatesByKey, type OutboxState } from "@/lib/emailOutbox";
 import { outreachOutboxKey } from "@/lib/outreach/outbox";
 import type { BusinessRole } from "@/types/auth";
-import type { BulkSend } from "@/generated/prisma/client";
+import { BulkSendItemStatus, type BulkSend } from "@/generated/prisma/client";
 
 export const dynamic = "force-dynamic";
 
 const ROLES: BusinessRole[] = ["isBoardMember", "isSysadmin", "isOperations"];
-const STATUSES = ["queued", "sent", "failed", "skipped_denied", "skipped_not_member", "skipped_not_audience", "sending"] as const;
 
-type Counts = Record<(typeof STATUSES)[number] | OutboxState, number> & { total: number };
+type Counts = Record<BulkSendItemStatus | OutboxState, number> & { total: number };
 
 /** The send's items per status; a "sending" item counts by its outbox row: sent, stuck, dismissed, or still sending. */
 async function countsFor(bulkSendId: number): Promise<Counts> {
     const groups = await prisma.bulkSendItem.groupBy({ by: ["status"], where: { bulkSendId }, _count: { _all: true } });
     const counts: Counts = { queued: 0, sent: 0, failed: 0, skipped_denied: 0, skipped_not_member: 0, skipped_not_audience: 0, sending: 0, stuck: 0, dismissed: 0, total: 0 };
     for (const g of groups) {
-        if ((STATUSES as readonly string[]).includes(g.status)) counts[g.status as (typeof STATUSES)[number]] = g._count._all;
+        counts[g.status] = g._count._all;
         counts.total += g._count._all;
     }
     if (counts.sending === 0) return counts;
 
-    const handedOver = await prisma.bulkSendItem.findMany({ where: { bulkSendId, status: "sending" }, select: { id: true } });
+    const handedOver = await prisma.bulkSendItem.findMany({ where: { bulkSendId, status: BulkSendItemStatus.sending }, select: { id: true } });
     const states = await outboxStatesByKey(handedOver.map((i) => outreachOutboxKey(i.id)));
     counts.sending = 0;
-    for (const i of handedOver) counts[states.get(outreachOutboxKey(i.id)) ?? "sending"]++;
+    for (const i of handedOver) counts[states.get(outreachOutboxKey(i.id)) ?? BulkSendItemStatus.sending]++;
     return counts;
 }
 
@@ -73,7 +72,7 @@ export const POST = withAuth({ roles: ROLES }, async (req) => {
         if (other) return apiError("A send is already in progress.", 409);
     }
 
-    await prisma.bulkSendItem.updateMany({ where: { bulkSendId: bulkSend.id, status: "failed" }, data: { status: "queued", error: null } });
+    await prisma.bulkSendItem.updateMany({ where: { bulkSendId: bulkSend.id, status: BulkSendItemStatus.failed }, data: { status: BulkSendItemStatus.queued, error: null } });
     const reopened = bulkSend.completedAt
         ? await prisma.bulkSend.update({ where: { id: bulkSend.id }, data: { completedAt: null } })
         : bulkSend;

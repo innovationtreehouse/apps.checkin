@@ -2,7 +2,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
 import { personActor } from "@/lib/auditActor";
-import { calculateAge } from "@/lib/time";
+import { type AgeFacts, isYouthPerson } from "@/lib/programAge";
 import { backgroundCheckProvider } from "@/lib/membership/background-check/manual-adapter";
 import { checkValidForApplication, checkValidForLiveYear } from "@/lib/membership/checkStanding";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
@@ -11,7 +11,8 @@ import { fromWhere, openProcess, personBgOpen } from "@/lib/membership/lifecycle
 import { notifyReviewers } from "@/lib/membership/review";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
-import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/roleChecks";
+import { rolesToFlags } from "@/lib/roles";
 
 /**
  * "Check started": someone marks that a person's background check was started in
@@ -31,11 +32,9 @@ export interface CheckStartedRow {
 
 const notAllowed = () => new ExternalError("not_lead", "Only a household lead can mark another person's check started.");
 
-type AgeFacts = { dateOfBirth: Date | null; isDeclaredAdult: boolean };
-
-/** Under 18 by a recorded date of birth. A person of unknown age is not a known minor. */
+/** Under 18 by a recorded date of birth, or recorded as a child. A person of unknown age is not a known minor. */
 function isKnownMinor(person: AgeFacts, today: Date): boolean {
-    return !person.isDeclaredAdult && !!person.dateOfBirth && calculateAge(person.dateOfBirth, today) < 18;
+    return !person.isDeclaredAdult && isYouthPerson(person, today);
 }
 
 /**
@@ -52,11 +51,12 @@ function isKnownMinor(person: AgeFacts, today: Date): boolean {
  * application offered the advance to payment.
  */
 export async function markCheckStarted(subjectPersonId: number, actorId: number): Promise<{ processId: number | null }> {
-    const [actor, subject] = await Promise.all([
-        prisma.person.findUnique({ where: { id: actorId }, select: { id: true, householdId: true, isHouseholdLead: true, isSysadmin: true, isBoardMember: true } }),
-        prisma.person.findUnique({ where: { id: subjectPersonId }, select: { id: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true } }),
+    const [actorRow, subject] = await Promise.all([
+        prisma.person.findUnique({ where: { id: actorId }, select: { id: true, householdId: true, isHouseholdLead: true, roles: { select: { role: true } } } }),
+        prisma.person.findUnique({ where: { id: subjectPersonId }, select: { id: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } }),
     ]);
-    if (!actor) throw new ExternalError("not_found", "Person not found.");
+    if (!actorRow) throw new ExternalError("not_found", "Person not found.");
+    const actor = { ...actorRow, ...rolesToFlags(actorRow.roles) };
     const isSysAdminOrBoard = hasAnyRole(actor, SYSADMIN_OR_BOARD);
     // Only the Board and sysadmins learn whether an id exists; anyone else is told only that they may not mark it.
     if (!subject) throw isSysAdminOrBoard ? new ExternalError("not_found", "Person not found.") : notAllowed();
@@ -156,7 +156,7 @@ function startedReviewsWhere(personIds: number[], householdId: number | null): P
  * else, including a known minor's own row, is "nothing to do".
  */
 export async function checkStartedRows(callerId: number): Promise<CheckStartedRow[]> {
-    const personSelect = { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, isHouseholdLead: true, lastBackgroundCheck: true } as const;
+    const personSelect = { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, isHouseholdLead: true, lastBackgroundCheck: true } as const;
     const caller = await prisma.person.findUnique({ where: { id: callerId }, select: { ...personSelect, householdId: true } });
     if (!caller) return [];
     const today = await orgToday();

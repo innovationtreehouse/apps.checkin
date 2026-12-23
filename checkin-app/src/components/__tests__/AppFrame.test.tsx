@@ -2,7 +2,7 @@
 jest.mock("next/navigation", () => require("@/test-helpers/rtl").navMock());
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
-jest.mock("@/hooks/useTodoCounts", () => ({ useTodoCounts: jest.fn(() => null) }));
+jest.mock("@/hooks/useTodoCounts", () => ({ useTodoCounts: jest.fn(() => null), useTodoCountsRefresh: jest.fn() }));
 
 import { screen, fireEvent } from "@testing-library/react";
 import {
@@ -14,7 +14,7 @@ import {
   resetRtl,
 } from "@/test-helpers/rtl";
 import { signIn, signOut } from "next-auth/react";
-import { useTodoCounts } from "@/hooks/useTodoCounts";
+import { useTodoCounts, useTodoCountsRefresh } from "@/hooks/useTodoCounts";
 import AppFrame from "../AppFrame";
 
 const mockedUseTodoCounts = useTodoCounts as jest.Mock;
@@ -27,6 +27,16 @@ beforeEach(() => {
 const renderFrame = () => renderWithProviders(<AppFrame>{<div>PAGE CONTENT</div>}</AppFrame>);
 
 describe("AppFrame", () => {
+  it("keeps the counts current for a signed-in person only", () => {
+    setSession(null);
+    renderFrame();
+    expect(useTodoCountsRefresh).toHaveBeenLastCalledWith(false);
+
+    setSession({ id: 1 });
+    renderFrame();
+    expect(useTodoCountsRefresh).toHaveBeenLastCalledWith(true);
+  });
+
   it("renders core nav items for a signed-in non-admin, hides admin-only sections", async () => {
     setSession({ id: 1 });
     renderFrame();
@@ -139,6 +149,16 @@ describe("AppFrame", () => {
     const programsLink = screen.getByText("Programs").closest("a");
     expect(attendanceLink).toHaveAttribute("data-active", "true");
     expect(programsLink).not.toHaveAttribute("data-active");
+  });
+
+  it("names the mobile menu button and reports whether it is open", () => {
+    setSession({ id: 1 });
+    renderFrame();
+
+    const menu = screen.getByRole("button", { name: "Toggle navigation" });
+    expect(menu).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(menu);
+    expect(menu).toHaveAttribute("aria-expanded", "true");
   });
 
   it("renders full-screen with no chrome in kiosk mode", () => {

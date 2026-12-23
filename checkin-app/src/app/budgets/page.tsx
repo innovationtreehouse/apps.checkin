@@ -105,10 +105,13 @@ export default function BudgetsPage() {
     if (ok) setEditing(null);
   };
 
-  const archive = (bucket: Bucket) => {
-    if (!window.confirm(`Archive "${bucket.name}"? It stays on record but leaves the active list.`)) return;
-    void run(`/api/budget-owners/${bucket.id}/archive`, "POST", undefined, "Bucket archived.", "Bucket not archived");
-  };
+  const archive = (bucket: Bucket) => modals.openConfirmModal({
+    title: "Archive this bucket?",
+    children: <Text size="sm"><strong>{bucket.name}</strong> stays on record but leaves the active list.</Text>,
+    labels: { confirm: "Archive bucket", cancel: "Cancel" },
+    confirmProps: { color: "red" },
+    onConfirm: () => void run(`/api/budget-owners/${bucket.id}/archive`, "POST", undefined, "Bucket archived.", "Bucket not archived"),
+  });
 
   const restore = (bucket: Bucket) => {
     void run(`/api/budget-owners/${bucket.id}`, "PATCH", { archived: false }, "Bucket restored.", "Bucket not restored");

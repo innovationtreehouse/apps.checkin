@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { DataTable, type DataTableColumn, type DataTableProps } from "../DataTable";
 
@@ -57,6 +57,17 @@ describe("DataTable", () => {
     const { container } = renderTable({ rows: [], loading: true, emptyMessage: "Nothing here." });
     expect(screen.queryByText("Nothing here.")).toBeNull();
     expect(container.querySelector(".mantine-Loader-root")).not.toBeNull();
+  });
+
+  it("announces a failed load with a retry, in place of the empty message", () => {
+    const onRetry = jest.fn();
+    renderTable({ rows: [], error: { what: "things", message: "The server is down.", onRetry }, emptyMessage: "Nothing here." });
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load things");
+    expect(screen.getByRole("alert")).toHaveTextContent("The server is down.");
+    expect(screen.queryByText("Nothing here.")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
   it("applies per-row props", () => {

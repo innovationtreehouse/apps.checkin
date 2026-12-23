@@ -67,7 +67,7 @@ describe('facility close record and departure log (real DB)', () => {
 
     beforeAll(async () => {
         const mk = (name: string, flags: Partial<Pick<Person, 'isKeyholder' | 'isBoardMember'>>) => fixtureClient.person.create({
-            data: { name, email: `${name.toLowerCase()}-${TAG}@example.com`, ...flags, household: { create: { name: 'Test HH' } } },
+            data: { name, email: `${name.toLowerCase()}-${TAG}@example.com`, ...flags, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         keyholder = await mk('Key', { isKeyholder: true });
         keyholder2 = await mk('Key2', { isKeyholder: true });
@@ -476,8 +476,14 @@ describe('facility close record and departure log (real DB)', () => {
     describe('overnight sweep', () => {
         const cronReq = () => req('/api/cron/nightly', 'GET', undefined, { authorization: 'Bearer test-secret' });
 
-        it('writes one NIGHTLY_SWEEP close with no person, logging every departure it sets', async () => {
+        // Rows left by other suites would read as tonight's sweep or as a fence.
+        beforeEach(async () => {
             process.env.CRON_SECRET = 'test-secret';
+            await prisma.visit.updateMany({ where: { facilityCloseId: { not: null } }, data: { facilityCloseId: null } });
+            await prisma.facilityClose.deleteMany();
+        });
+
+        it('writes one NIGHTLY_SWEEP close with no person, logging every departure it sets', async () => {
             await open(keyholder);
             await open(member);
             await open(member2);
@@ -497,7 +503,6 @@ describe('facility close record and departure log (real DB)', () => {
         });
 
         it('logs every segment of a visit the checkout splits across an event', async () => {
-            process.env.CRON_SECRET = 'test-secret';
             const program = await prisma.program.create({
                 data: { appliesToYear: 2026, ...fixtureProgramName(`Program ${TAG}`), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), leadMentorId: member.id },
             });
@@ -527,13 +532,6 @@ describe('facility close record and departure log (real DB)', () => {
 
         describe('with nobody inside', () => {
             const closesSinceFloor = () => prisma.facilityClose.findMany({ where: { id: { gt: closeIdFloor } } });
-
-            // Rows left by other suites would read as tonight's sweep or as a fence.
-            beforeEach(async () => {
-                process.env.CRON_SECRET = 'test-secret';
-                await prisma.visit.updateMany({ where: { facilityCloseId: { not: null } }, data: { facilityCloseId: null } });
-                await prisma.facilityClose.deleteMany();
-            });
 
             it('still records the close, logging no departures', async () => {
                 expect((await nightlyGET(cronReq())).status).toBe(200);
@@ -576,15 +574,27 @@ describe('facility close record and departure log (real DB)', () => {
                 await prisma.auditLog.deleteMany({ where: { tableName: 'SYSTEM_NOTIFY', timestamp: { gte: new Date(Date.now() - 60_000) } } });
             });
 
-            it('records no second close when the run is retried the same night', async () => {
+            it('records no second close when the run is run again the same night', async () => {
                 await nightlyGET(cronReq());
                 expect((await nightlyGET(cronReq())).status).toBe(200);
                 await expectOneClose('NIGHTLY_SWEEP', null, []);
             });
 
-            it('gives a retry its own close when it does find someone inside', async () => {
-                await nightlyGET(cronReq());
+            it('departs a visit an earlier run left open at that run\'s close, recording no second close', async () => {
+                const earlier = await prisma.facilityClose.create({ data: { closedAt: new Date(Date.now() - 3 * 60_000), closedById: null, via: 'NIGHTLY_SWEEP' } });
                 await open(member);
+                expect((await nightlyGET(cronReq())).status).toBe(200);
+
+                expect((await closesSinceFloor()).map(c => c.id)).toEqual([earlier.id]);
+                const visit = await visitOf(member);
+                expect(visit).toMatchObject({ departedVia: 'AUTO_CLOSE', facilityCloseId: earlier.id });
+                expect(visit.departedAt!.getTime()).toBeLessThanOrEqual(earlier.closedAt.getTime());
+                await prisma.auditLog.deleteMany({ where: { tableName: 'SYSTEM_NOTIFY', timestamp: { gte: new Date(Date.now() - 60_000) } } });
+            });
+
+            it('gives a second run its own close when someone arrived after the first run', async () => {
+                await nightlyGET(cronReq());
+                await open(member, { arrivedAt: new Date() });
                 await nightlyGET(cronReq());
 
                 const closes = await closesSinceFloor();

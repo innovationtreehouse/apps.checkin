@@ -28,19 +28,36 @@ jest.mock("@/lib/scholarshipEmails", () => ({
 jest.mock("@/lib/emergencyContacts/service", () => ({ householdMayEnrol: jest.fn().mockResolvedValue(true), NO_EMERGENCY_CONTACT_TO_ENROL: "" }));
 
 const deniedRow = {
-    programId: 10, personId: 3, status: "PENDING", isPaymentPlanRequested: false,
-    inventoryHeldAt: new Date(), paymentPlanDeniedAt: new Date(),
+    programId: 10, personId: 3, status: "PENDING",
+    inventoryHeldAt: new Date(), feeHelpRequest: "DENIED",
     person: { id: 3, name: "Kid", householdId: 5, dateOfBirth: null, isDeclaredAdult: false },
     program: { id: 10, name: "Robotics" },
 };
 
-const post = () => (POST as unknown as (req: NextRequest, ctx: unknown) => Promise<Response>)(
+const post = (personId = 3) => (POST as unknown as (req: NextRequest, ctx: unknown) => Promise<Response>)(
     new Request("http://localhost/api/programs/10/request-payment-plan", {
         method: "POST",
-        body: JSON.stringify({ personId: 3, kind: "SCHOLARSHIP" }),
+        body: JSON.stringify({ personId, kind: "SCHOLARSHIP" }),
     }) as unknown as NextRequest,
     { params: Promise.resolve({ id: "10" }) },
 );
+
+it("refuses someone under 18 asking for their own place, writing nothing", async () => {
+    const tenYearsAgo = new Date();
+    tenYearsAgo.setUTCFullYear(tenYearsAgo.getUTCFullYear() - 10);
+    jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue(null as never);
+    jest.mocked(prisma.programParticipant.findUnique).mockResolvedValue({
+        ...deniedRow, personId: 2, inventoryHeldAt: null, feeHelpRequest: "NONE",
+        person: { ...deniedRow.person, id: 2, dateOfBirth: tenYearsAgo },
+    } as never);
+
+    const res = await post(2);
+
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/household lead must request/);
+    expect(changeProgramStockWith).not.toHaveBeenCalled();
+    expect(prisma.programParticipant.updateMany).not.toHaveBeenCalled();
+});
 
 describe("request-payment-plan on a denied place", () => {
     beforeEach(() => {
@@ -67,7 +84,7 @@ describe("request-payment-plan on a denied place", () => {
 
     it("refuses with 409 a place refused without a hold, writing nothing", async () => {
         jest.mocked(prisma.programParticipant.findUnique)
-            .mockResolvedValue({ ...deniedRow, inventoryHeldAt: null, paymentPlanDeniedAt: null, feeHelpRequest: "DENIED" } as never);
+            .mockResolvedValue({ ...deniedRow, inventoryHeldAt: null } as never);
         jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue(null as never);
 
         const res = await post();
@@ -78,8 +95,8 @@ describe("request-payment-plan on a denied place", () => {
 
     it("refuses with 409 when a denial without a hold commits after the route read the row", async () => {
         jest.mocked(prisma.programParticipant.findUnique)
-            .mockResolvedValueOnce({ ...deniedRow, inventoryHeldAt: null, isPaymentPlanRequested: true, paymentPlanDeniedAt: null, feeHelpRequest: "OPEN" } as never)
-            .mockResolvedValueOnce({ paymentPlanDeniedAt: null, feeHelpRequest: "DENIED" } as never);
+            .mockResolvedValueOnce({ ...deniedRow, inventoryHeldAt: null, feeHelpRequest: "OPEN" } as never)
+            .mockResolvedValueOnce({ feeHelpRequest: "DENIED" } as never);
         jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue(null as never);
         jest.mocked(changeProgramStockWith).mockResolvedValue(null as never);
 
@@ -90,8 +107,8 @@ describe("request-payment-plan on a denied place", () => {
 
     it("refuses with 409 when the denial commits after the route read the row", async () => {
         jest.mocked(prisma.programParticipant.findUnique)
-            .mockResolvedValueOnce({ ...deniedRow, isPaymentPlanRequested: true, paymentPlanDeniedAt: null } as never)
-            .mockResolvedValueOnce({ paymentPlanDeniedAt: new Date() } as never);
+            .mockResolvedValueOnce({ ...deniedRow, feeHelpRequest: "OPEN" } as never)
+            .mockResolvedValueOnce({ feeHelpRequest: "DENIED" } as never);
         jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue({ financeContactEmail: "finance@example.org" } as never);
         jest.mocked(changeProgramStockWith).mockResolvedValue(null as never); // both writes match nothing
 

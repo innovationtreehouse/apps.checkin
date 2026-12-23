@@ -4,15 +4,16 @@
  * paid places an exit refuses. A refusal comes back as a value for the route to
  * send; anything unexpected throws.
  */
+import { ServiceError } from "@checkin/component-kit";
 import prisma from "@/lib/prisma";
 import type { EnrollmentBasis, Prisma, ProgramParticipant } from "@/generated/prisma/client";
 import type { TxClient } from "@/lib/db-client";
 import type { AuthenticatedUser } from "@/types/auth";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { personActor } from "@/lib/auditActor";
-import { sendNotification } from "@/lib/notifications";
+import { sendHandEnrollmentConfirmation, sendNotification } from "@/lib/notifications";
 import { deleteAndReleaseHold, ENROLLMENT_CLOSED, type ExitOptions, lockProgramForClaim, PROGRAM_ENDED_NO_CLAIMS, SALE_ENDED, withdrawParticipant } from "@/lib/program/capacity";
-import { checkProgramAge, hasKnownAge, isKnownAdult } from "@/lib/programAge";
+import { ageBand, checkProgramAge, isKnownAdult } from "@/lib/programAge";
 import { hasHouseholdConflict, sharesHousehold } from "@/lib/conflictOfInterest";
 import { householdHasAdultLead, householdLeadship, householdLeadsWhere } from "@/lib/household/leads";
 import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
@@ -27,8 +28,10 @@ import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
 import { enrollByHandIn, readMatchedOrder, type MatchedOrder } from "@/lib/programs/enrollByHand";
 import { enrollPlace, reenrollPlace } from "@/lib/programs/enrollmentCommands";
+import { isFreeProgram } from "@/lib/programs/freePlace";
+import { isMemberPlaceFree, memberPlaceSeat, NEVER_PAID_FREE_PLACE, ZERO_PRICE_PLACE } from "@/lib/programs/memberPrice";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
-import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/roleChecks";
 
 /** The session roles these rules read. */
 export type EnrollmentActor = Pick<AuthenticatedUser, "id" | "isSysadmin" | "isBoardMember" | "isFinance">;
@@ -48,14 +51,13 @@ export type ExitOutcome = Refusal | { idempotent: true } | { warning?: string; n
 
 export const RESERVED_PLACE = "This place is reserved. The family confirms or declines it; its leader, an administrator or the Board unreserves it.";
 export const STOCK_WARNING = "Participant enrolled, but the Shopify inventory change failed. Capacity may be out of sync — check System Status > Link Status.";
+export const PRICE_JUST_CHANGED = "This program's price just changed. Reload the page to see it, then enroll again.";
 export const ALREADY_ENROLLED = "Participant is already enrolled in this program.";
 
 const refuse = (status: number, error: string): Refusal => ({ refused: { status, error } });
 const overridable = (error: string): Refusal => ({ refused: { status: 400, error, requiresOverride: true } });
 
-/** Zero is free, same as unpriced: variants are minted only above zero, so a zero-priced program has nothing to charge through. */
-const isFreeProgram = (program: { orgMemberPriceCents: number | null; nonOrgMemberPriceCents: number | null }) =>
-    (program.orgMemberPriceCents ?? 0) === 0 && (program.nonOrgMemberPriceCents ?? 0) === 0;
+const EXACT_AGE_NEEDED = "This program has an age limit, and this person's exact age isn't on file yet. A lead of their household must add it on My Household before they can enroll.";
 
 /** Enroll `personId` in `programId`, or say why not. */
 export async function enrollParticipant(programId: number, personId: number, request: EnrollRequest, actor: EnrollmentActor): Promise<EnrollOutcome> {
@@ -78,13 +80,13 @@ export async function enrollParticipant(programId: number, personId: number, req
 
     const participantData = await prisma.person.findUnique({
         where: { id: personId },
-        select: { dateOfBirth: true, isDeclaredAdult: true, householdId: true }
+        select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, householdId: true }
     });
 
     const leadRecord = participantData?.householdId
         ? await prisma.person.findFirst({
             where: { id: currentUserId, ...householdLeadsWhere(participantData.householdId) },
-            select: { dateOfBirth: true, isDeclaredAdult: true }
+            select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true }
         })
         : null;
 
@@ -95,7 +97,7 @@ export async function enrollParticipant(programId: number, personId: number, req
     // While no lead of the household is a known adult, nobody in it enrolls anyone. An
     // actor with no age on file is asked for it by the refusals below instead.
     const actorAge = isSelfEnrollment ? participantData : leadRecord;
-    if (!basis && actorAge && hasKnownAge(actorAge) && participantData
+    if (!basis && actorAge && ageBand(actorAge, today) !== "unknown" && participantData
         && !(await householdHasAdultLead(prisma, participantData.householdId, today))) {
         return refuse(403, NO_ADULT_LEAD_REFUSAL);
     }
@@ -103,7 +105,7 @@ export async function enrollParticipant(programId: number, personId: number, req
     // Enrolling someone takes on their payment, so a household lead acting for
     // them must be a known adult; a youth or unknown-age lead stays a lead.
     if (!isSelfEnrollment && !isSysAdminOrBoard && !basis && leadRecord && !isKnownAdult(leadRecord, today)) {
-        return refuse(403, leadRecord.dateOfBirth
+        return refuse(403, ageBand(leadRecord, today) === "youth"
             ? "A household lead under 18 can't enroll a participant."
             : "Add your date of birth (or confirm you are over 25) before enrolling someone.");
     }
@@ -143,6 +145,7 @@ export async function enrollParticipant(programId: number, personId: number, req
                     const { row, delta } = await enrollByHandIn(tx, currentProgram, personId, basis, order, currentUserId, note, today);
                     return { result: row, delta };
                 }, { inRequest: true });
+            await sendHandEnrollmentConfirmation(personId, currentProgram.name, basis);
             return { enrollment, ...(!landed && { warning: STOCK_WARNING }) };
         }
         if (currentProgram.phase === 'FINISHED') return refuse(400, PROGRAM_ENDED_PAYMENT);
@@ -199,11 +202,13 @@ export async function enrollParticipant(programId: number, personId: number, req
         // no DOB is handled inside checkProgramAge — over-25 satisfies a youth
         // minimum like "16 and up".
         const ageCheck = checkProgramAge(
-            { dateOfBirth: participantData?.dateOfBirth ?? null, isDeclaredAdult: participantData?.isDeclaredAdult },
+            participantData ?? { dateOfBirth: null, ageToCome: null },
             { minAge: currentProgram.minAge, maxAge: currentProgram.maxAge, asOf: currentProgram.startAt },
         );
         if (!ageCheck.ok) {
-            return overridable(ageCheck.reason === "dob"
+            return overridable(ageCheck.label === "Exact age needed"
+                ? EXACT_AGE_NEEDED
+                : ageCheck.reason === "dob"
                 ? "Participant Date of Birth is missing."
                 : ageCheck.label === "Too young"
                     ? `Participant must be at least ${currentProgram.minAge} years old.`
@@ -218,13 +223,14 @@ export async function enrollParticipant(programId: number, personId: number, req
         // program's own minAge/maxAge above. Unverifiable age refuses too,
         // and routes to the age capture the enroll page already offers.
         if (isSelfEnrollment && participantData && !isKnownAdult(participantData, today)) {
-            return refuse(403, participantData.dateOfBirth
+            return refuse(403, ageBand(participantData, today) === "youth"
                 ? "A household lead must enroll a participant under 18."
                 : "Add your date of birth (or confirm you are over 25) before enrolling yourself.");
         }
     }
 
-    // The claim is PENDING (awaits payment) unless the program is free. A hand
+    // The claim is PENDING (awaits payment) unless the program is free, or its member
+    // price is $0 and this person's household gets that price. A hand
     // enrollment writes the claim and activates it in the same transaction. A board
     // parent overriding a soft limit for their own household still pays — the
     // override bypasses limits, not the fee.
@@ -232,13 +238,15 @@ export async function enrollParticipant(programId: number, personId: number, req
     if (basis && isFree) {
         return refuse(400, "A free program takes no payment, so enroll without saying what it stands for.");
     }
+    const memberPlaceFree = !basis && await isMemberPlaceFree(currentProgram, personId);
+    const owesNothing = isFree || memberPlaceFree;
 
     // Fail closed on a priced-but-unsellable program: PENDING means "awaits a
     // Shopify payment", and a priced program with no variant has nothing to
     // pay through — the seat would sit PENDING forever. A hand enrollment needs
     // no store payment, so it still goes through.
     // No requiresOverride: an override cannot make the program sellable.
-    if (!isFree && !basis && isProgramCheckoutBroken(currentProgram, await isProgramStoreClosed())) {
+    if (!owesNothing && !basis && isProgramCheckoutBroken(currentProgram, await isProgramStoreClosed())) {
         return refuse(400, "This program has a price but no payment link set up, so enrollment can't be paid for. An admin must fix the Shopify link in program-ops before anyone can enroll.");
     }
 
@@ -254,13 +262,21 @@ export async function enrollParticipant(programId: number, personId: number, req
         // Phase, sale state and capacity are judged under the row lock right before insert, so
         // neither a concurrent end, a close, a cap cut nor another enroller can be raced past.
         await lockProgramForClaim(tx, programId, 1, enforceLimits, enforceLimits ? today : undefined);
+        // What the family owes was decided on the prices read above. A 400, because the page reads a 409 as already enrolled.
+        const locked = await tx.program.findUniqueOrThrow({ where: { id: programId }, select: { orgMemberOnly: true, orgMemberPriceCents: true, nonOrgMemberPriceCents: true } });
+        if (locked.orgMemberOnly !== currentProgram.orgMemberOnly
+            || locked.orgMemberPriceCents !== currentProgram.orgMemberPriceCents
+            || locked.nonOrgMemberPriceCents !== currentProgram.nonOrgMemberPriceCents) {
+            throw new ServiceError(400, PRICE_JUST_CHANGED);
+        }
         // One row per (person, program): a withdrawn place is reactivated, never created again.
+        const seat = memberPlaceFree ? memberPlaceSeat(currentProgram) : { columns: {}, delta: 0 };
         const row = existingClaim?.status !== 'WITHDRAWN'
-            ? await enrollPlace(tx, key, isFree, currentUserId)
-            : await reenrollPlace(tx, key, isFree, currentUserId);
+            ? await enrollPlace(tx, key, owesNothing, currentUserId, seat.columns)
+            : await reenrollPlace(tx, key, owesNothing, currentUserId, seat.columns);
         if (!row) return { result: null, delta: 0 };
         const hand = await byHand(tx);
-        return hand ? { result: hand.row, delta: hand.delta } : { result: row, delta: 0 };
+        return hand ? { result: hand.row, delta: hand.delta } : { result: row, delta: seat.delta };
     }, { inRequest: true });
     if (!enrollment) {
         return refuse(409, ALREADY_ENROLLED);
@@ -302,10 +318,10 @@ export async function exitParticipant(programId: number, personId: number, reque
     const isLeadMentor = currentProgram.leadMentorId === currentUserId;
     const isSysAdminOrBoard = hasAnyRole(actor, SYSADMIN_OR_BOARD);
 
-    // A household lead may withdraw only an unpaid enrollment: a paid
-    // withdrawal (refund, restock) is the board's call. Enforced by the
-    // conditional exit below, not a separate read, so a payment landing
-    // mid-request cannot slip through.
+    // A household lead may withdraw only an unpaid enrollment, a $0 member place or a free
+    // program's never-paid place: a paid withdrawal (refund, restock) is the board's
+    // call. Enforced by the conditional exit below, not a separate read, so a payment
+    // landing mid-request cannot slip through.
     const isHouseholdLeadPath = !isSelfRemoval && !isLeadMentor && !isSysAdminOrBoard;
     // Same for an adult removing themselves: a paid place is not the household's
     // to withdraw — only the Board removes it.
@@ -313,8 +329,10 @@ export async function exitParticipant(programId: number, personId: number, reque
     // an order or an approved scholarship/payment plan stays paid even if the Board
     // later zeroes the price. A free program's never-paid place stays theirs.
     // ponytail: places paid before shopifyOrderId existed carry no order, so on a
-    // still-priced program only PENDING goes; a backfill would let this drop isFree.
-    const isFree = isFreeProgram(currentProgram);
+    // still-priced program only PENDING goes; a backfill would let this drop the free-program condition.
+    // The filter reads the prices itself, under the program row lock the exit takes, so
+    // a price set mid-request counts.
+    const unpaidWhere: Prisma.ProgramParticipantWhereInput = { OR: [{ status: 'PENDING' }, NEVER_PAID_FREE_PLACE] };
     // Staff removing a place in their own household (or their own) has a
     // conflict of interest (Ethics Policy Art. III §III.5): they keep only the
     // household's own unpaid withdrawal, and someone outside removes a paid place.
@@ -329,9 +347,6 @@ export async function exitParticipant(programId: number, personId: number, reque
     const isBoardRemoval = isLeaderOrSysAdminOrBoard && !isConflictedStaff
         && !!(await prisma.person.findUnique({ where: { id: currentUserId }, select: { isBoardMember: true } }))?.isBoardMember;
     const unpaidOnly = !(isBoardRemoval && reason);
-    const unpaidWhere: Prisma.ProgramParticipantWhereInput = isHouseholdLeadPath || !isFree
-        ? { status: 'PENDING' }
-        : { OR: [{ status: 'PENDING' }, { shopifyOrderId: null, wasOrgMemberAtApproval: null, OR: [{ enrollmentBasis: null }, { enrollmentBasis: 'COMP' }] }] };
     if (isHouseholdLeadPath && !(await isLeadOfParticipant(currentUserId, personId))) {
         return refuse(403, "Forbidden: Not authorized to remove this participant");
     }
@@ -342,7 +357,7 @@ export async function exitParticipant(programId: number, personId: number, reque
     if (isSelfRemoval && !isSysAdminOrBoard) {
         const self = await prisma.person.findUnique({
             where: { id: personId },
-            select: { dateOfBirth: true, isDeclaredAdult: true },
+            select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true },
         });
         if (self && !isKnownAdult(self, await orgToday())) {
             return refuse(403, "A household lead must withdraw a participant under 18.");
@@ -366,14 +381,18 @@ export async function exitParticipant(programId: number, personId: number, reque
     // withdrawn. Either exit is pinned to the status read here, so a payment
     // landing mid-request gets a 409 instead of an exit chosen for the old status.
     const mode = request.mode ?? (current.status === 'ACTIVE' ? 'withdraw' : 'remove');
+    // A $0 member place was never paid for, so a lead of its household may end it, whatever
+    // else they are on this program. Nobody else gains it: not its leader, nor another member.
+    const mayEndZeroPrice = unpaidOnly && current.status === 'ACTIVE' && await isLeadOfParticipant(currentUserId, personId);
+    const endable = mayEndZeroPrice ? { OR: [unpaidWhere, ZERO_PRICE_PLACE] } : unpaidWhere;
     const only: Prisma.ProgramParticipantWhereInput = {
-        AND: [{ status: current.status }, unpaidOnly ? unpaidWhere : {}],
+        AND: [{ status: current.status }, unpaidOnly ? endable : {}],
     };
 
     // A seat taken out of Shopify without a payment — a scholarship hold, or
     // a comped/approved place — goes back on sale (+1) with the exit, exactly
     // once (see deleteAndReleaseHold / withdrawParticipant). The audit commits
-    // with the exit: a removal's audit is the only record that its order spent a seat.
+    // with the exit, so no exit goes unrecorded.
     const exitOptions: ExitOptions = {
         inRequest: true,
         audit: {
@@ -395,21 +414,25 @@ export async function exitParticipant(programId: number, personId: number, reque
     if (!exit) {
         const row = await prisma.programParticipant.findUnique({
             where: { programId_personId: { programId, personId } },
-            select: { status: true },
+            select: { status: true, claimedAtZeroPrice: true },
         });
+        // The place may be comped or approved rather than paid for, so no refusal here says which.
         if (unpaidOnly && row?.status === 'ACTIVE') {
+            if (isSelfRemoval && row.claimedAtZeroPrice) {
+                return refuse(403, "A lead of your household must give up this place.");
+            }
             if (isConflictedStaff) {
-                return refuse(403, "This place is paid and is in your own household; someone outside your household must remove it.");
+                return refuse(403, "This place is in your own household; someone outside your household must remove it.");
             }
             if (isBoardRemoval) {
-                return refuse(400, "A written reason is required to remove a paid place.");
+                return refuse(400, "A written reason is required to remove this place.");
             }
             if (isLeaderOrSysAdminOrBoard) {
-                return refuse(403, "Only the Board removes a paid place.");
+                return refuse(403, "Only the Board removes this place.");
             }
             return refuse(403, isSelfRemoval
-                ? "Your place is paid; ask the board to withdraw you."
-                : "This child has paid; ask the board to withdraw them.");
+                ? "Only the Board can withdraw you from this program; ask them."
+                : "Only the Board can withdraw this person from this program; ask them.");
         }
         if (row && row.status !== 'WITHDRAWN') {
             return refuse(409, "This place changed while it was being removed. Reload and try again.");

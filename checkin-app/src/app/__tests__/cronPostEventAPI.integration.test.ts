@@ -2,7 +2,7 @@ import prisma from "@/lib/prisma";
 import { sendEmail } from "@/lib/email";
 import { GET } from "../api/cron/post-event/route";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
-import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from "@/test-helpers/membershipCleanup";
+import { deleteMembershipsWithDependents, deletePeopleWithDependents, deleteProcessesWithDependents } from "@/test-helpers/membershipCleanup";
 import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock("@/lib/email", () => ({
@@ -19,7 +19,7 @@ describe("GET /api/cron/post-event", () => {
         await prisma.program.deleteMany({ where: { name: 'Test Program' } });
         await prisma.toolStatus.deleteMany({ where: { person: { email: { contains: 'example.com' } } } });
         await prisma.rawBadgeLog.deleteMany({ where: { person: { email: { contains: 'example.com' } } } });
-        await prisma.person.deleteMany({ where: { email: { contains: 'example.com' } } });
+        await deletePeopleWithDependents(fixtureClient, { email: { contains: 'example.com' } });
         // Global participant-less household delete: clear the membership chain for those
         // households first or Membership_householdId_fkey (RESTRICT) blocks the delete.
         await prisma.backgroundCheckAttestation.deleteMany({ where: { process: { orgMembership: { household: { householdMembers: { none: {} } } } } } });
@@ -32,7 +32,7 @@ describe("GET /api/cron/post-event", () => {
     it("should send emails for finished events and mark them as sent", async () => {
         // Setup data
         const lead = await fixtureClient.person.create({
-            data: { email: "lead@example.com", name: "Lead Mentor", household: { create: { name: "Test HH" } } }
+            data: { email: "lead@example.com", name: "Lead Mentor", isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
 
         const program = await prisma.program.create({
@@ -55,7 +55,7 @@ describe("GET /api/cron/post-event", () => {
 
         // Add some RSVPs and Visits
         const user = await fixtureClient.person.create({
-            data: { email: "user@example.com", name: "User", household: { create: { name: "Test HH" } } }
+            data: { email: "user@example.com", name: "User", isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         
         await prisma.rSVP.create({
@@ -90,8 +90,11 @@ describe("GET /api/cron/post-event", () => {
     });
 
     it("should not send emails for events that haven't finished yet", async () => {
+        const lead = await fixtureClient.person.create({
+            data: { email: "lead@example.com", name: "Lead Mentor", isHouseholdLead: true, household: { create: { name: "Test HH" } } }
+        });
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Test Program") }
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Test Program"), leadMentorId: lead.id }
         });
 
         const now = new Date();
@@ -120,8 +123,11 @@ describe("GET /api/cron/post-event", () => {
     });
 
     it("should not double-send emails if postEventEmailSent is true", async () => {
+        const lead = await fixtureClient.person.create({
+            data: { email: "lead@example.com", name: "Lead Mentor", isHouseholdLead: true, household: { create: { name: "Test HH" } } }
+        });
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Test Program") }
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Test Program"), leadMentorId: lead.id }
         });
 
         const now = new Date();

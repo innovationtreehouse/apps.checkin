@@ -3,7 +3,9 @@
 import { Card, Center, Group, Loader, Stack, Text, Title } from "@mantine/core";
 import { LoadError } from "@checkin/component-ui";
 import { TrustedAdultContact } from "@/components/TrustedAdultContact";
+import { useDisplayTimezone } from "@/components/TimezoneProvider";
 import { useLoad } from "@/lib/api";
+import { reviewDay } from "@/lib/trusted-adult/filters";
 
 interface Review {
     id: number;
@@ -28,6 +30,7 @@ interface TrustedAdult {
  */
 export default function TrustedAdultPickupPage() {
     const { data, error, reload } = useLoad<{ trustedAdults?: TrustedAdult[] }>("/api/trusted-adults/operational");
+    const timeZone = useDisplayTimezone();
     const items = data?.trustedAdults ?? [];
 
     if (!data && !error) {
@@ -65,7 +68,7 @@ export default function TrustedAdultPickupPage() {
                         <TrustedAdultContact phone={ta.trustedAdultPhone} email={ta.trustedAdultEmail} />
                         {latest?.sharedNote && <Text size="sm" mt={4}>{latest.sharedNote}</Text>}
                         {latest?.reviewBy && (
-                            <Text size="xs" c="dimmed" mt={2}>Approved through {latest.reviewBy.slice(0, 10)}</Text>
+                            <Text size="xs" c="dimmed" mt={2}>Approved through {reviewDay(latest.reviewBy, timeZone)}</Text>
                         )}
                     </Card>
                 );

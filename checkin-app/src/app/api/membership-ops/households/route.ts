@@ -1,16 +1,17 @@
 import { NextResponse } from "next/server";
 import type { Prisma } from "@/generated/prisma/client";
 import { VALID_CONTACT_WHERE } from "@/lib/emergencyContacts/valid";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
-import { PAYMENT_ERROR_STATUS } from "@/lib/domainErrorResponse";
+import { PAYMENT_ERROR_STATUS } from "@/lib/membership/paymentErrorStatus";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { membershipYearCycle, bgValidUntilBoundary, grantableYears, lastSettledYears, validThroughShown } from "@/lib/membership/renewal";
 import { grantableApplicationWhere, settledThisCycleWhere } from "@/lib/membership/lifecycle";
 import { yearVariantId, PaymentError } from "@/lib/membership/payment";
 import { grantInFlightWhere, grantMembership, grantMessage } from "@/lib/membership/grant";
+import { lastRevokes, reactivateMembership, reactivationYears } from "@/lib/membership/reactivate";
 import { liveMembershipYear, membershipYearLabel } from "@/lib/programYear";
 import { ensureHouseholdMembership, HOUSEHOLD, isHouseholdStatus } from "@/lib/membership/householdStatus";
 import { apply } from "@/lib/lifecycle/machine";
@@ -39,10 +40,10 @@ export const dynamic = 'force-dynamic';
 // live membership year when the household settled for it, else the one closing the
 // latest year it settled. Deriving keeps it consistent with everything else the
 // boundary drives (renewal sweep, badge years, pricing) with nothing to hand-update.
-function withFlatContact<T extends { emergencyContacts: { name: string; phone: string }[] }>(h: T) {
+function withFlatContact<T extends { emergencyContacts: { name: string; phone: string; email: string | null }[] }>(h: T) {
     const primary = h.emergencyContacts[0] ?? null;
     const { emergencyContacts: _drop, ...rest } = h;
-    return { ...rest, emergencyContactName: primary?.name ?? null, emergencyContactPhone: primary?.phone ?? null };
+    return { ...rest, emergencyContactName: primary?.name ?? null, emergencyContactPhone: primary?.phone ?? null, emergencyContactEmail: primary?.email ?? null };
 }
 
 export const GET = handler(
@@ -65,7 +66,7 @@ export const GET = handler(
                             select: {
                                 id: true, name: true, email: true, isHouseholdLead: true, lastBackgroundCheck: true,
                                 // The Edit Info modal offers "Make lead" only to a known adult (isKnownAdult).
-                                dateOfBirth: true, isDeclaredAdult: true,
+                                dateOfBirth: true, isDeclaredAdult: true, ageToCome: true,
                                 // Program enrollments for the household detail view. Extra field the
                                 // Edit Info modal (same endpoint) simply ignores.
                                 programParticipants: {
@@ -79,7 +80,7 @@ export const GET = handler(
                         emergencyContacts: {
                             where: VALID_CONTACT_WHERE,
                             orderBy: [{ priority: "asc" }, { id: "asc" }],
-                            select: { name: true, phone: true },
+                            select: { name: true, phone: true, email: true },
                             take: 1,
                         },
                     }
@@ -87,7 +88,7 @@ export const GET = handler(
                 if (!household) return { OpsHouseholdsPage: { household: null } };
                 const householdLeads = household.householdMembers.filter(p => p.isHouseholdLead).map(p => ({ personId: p.id }));
 
-                // ONE settings read serves the derived valid-until and the BG "valid until" calc below.
+                // ONE settings read serves the derived valid-until and the BG check lapse date below.
                 const settings = await prisma.boardSettings.findUnique({
                     where: { id: 1 }, select: { orgMembershipYearBoundary: true, bgRecheckMonths: true },
                 });
@@ -196,8 +197,8 @@ export const GET = handler(
                 select: {
                     id: true, name: true, archivedAt: true,
                     householdMembers: {
-                        // isHouseholdLead + lastBackgroundCheck drive the household-level "BG valid
-                        // until" below. Board-only endpoint; lastBackgroundCheck rides along in the
+                        // isHouseholdLead + lastBackgroundCheck drive the household-level BG check
+                        // lapse date below. Board-only endpoint; lastBackgroundCheck rides along in the
                         // JSON at the same trust level as the rest of the row.
                         select: { id: true, name: true, email: true, isBoardMember: true, emailUndeliverableAt: true, isHouseholdLead: true, lastBackgroundCheck: true }
                     },
@@ -247,6 +248,14 @@ export const GET = handler(
             const lapsedYears = await lastSettledYears(households.flatMap((h) =>
                 h.orgMembership?.status === "ACTIVE" && !h.orgMembership.processes.some((p) => p.status !== "PENDING_PAYMENT") ? [h.orgMembership.id] : []));
 
+            const years = grantableYears(settings?.orgMembershipYearBoundary, today);
+            const reactivatable = await reactivationYears(
+                households.flatMap((h) => (h.orgMembership?.status === "REVOKED" ? [{ id: h.orgMembership.id, householdId: h.id }] : [])),
+                years.map((y) => y.year),
+            );
+
+            const revokes = await lastRevokes([...reactivatable.keys()]);
+
             const withGrantable = households.map((h) => {
                 // Split the single OR probe by status: PENDING_PAYMENT awaits a grant;
                 // any other row is a fee-paid process, so the live year is settled.
@@ -255,7 +264,7 @@ export const GET = handler(
                 const awaiting = processes.find((p) => p.status === "PENDING_PAYMENT");
                 const awaitingPayment = !!awaiting;
                 const settledForComingYear = processes.some((p) => p.status !== "PENDING_PAYMENT");
-                // Household-level BG "valid until" — later lastBackgroundCheck among leads
+                // Household-level BG check lapse date — later lastBackgroundCheck among leads
                 // who passed; no per-member values in the list response.
                 const latestLeadBg = h.householdMembers
                     .filter((m) => m.isHouseholdLead && m.lastBackgroundCheck)
@@ -269,6 +278,9 @@ export const GET = handler(
                     awaitingPaymentYear: awaiting?.membershipYear ?? null,
                     applicationStep: (membershipId !== undefined && applicationStep.get(membershipId)) || null,
                     settledForComingYear,
+                    // The year a grant makes this revoked household active again for.
+                    reactivatesYear: (membershipId !== undefined && reactivatable.get(membershipId)) || null,
+                    lastRevoke: (membershipId !== undefined && revokes.get(membershipId)) || null,
                     bgValidUntil,
                     notRenewing: notRenewingYear != null && notRenewingAt ? { year: notRenewingYear, since: notRenewingAt } : null,
                     validUntil: h.orgMembership?.status === "ACTIVE" && cycle && settings?.orgMembershipYearBoundary
@@ -288,11 +300,11 @@ export const GET = handler(
 
             return { OpsHouseholdsPage: {
                 households: withGrantable,
-                grantYears: grantableYears(settings?.orgMembershipYearBoundary, today),
+                grantYears: years,
                 renewalProductMissing,
             } };
         } catch (error) {
-            logger.error("Failed to fetch households:", error);
+            await logBackendError(error, "GET /api/membership-ops/households");
             throw new ApiResponseError(500, "Failed to fetch households");
         }
     }
@@ -334,7 +346,7 @@ export const POST = withAuth(
     async (req, auth) => {
         try {
             const body = await req.json();
-            const { householdId, active, deny, year, reason, acknowledgeYearMismatch, expectedStatus } = body;
+            const { householdId, active, deny, year, reason, acknowledgeYearMismatch, expectedStatus, reactivate } = body;
 
             if (!householdId) {
                 return apiError("Household ID is required", 400);
@@ -363,7 +375,7 @@ export const POST = withAuth(
                         // either seen here or refused by setRoleFlag's DENIED check.
                         await lockBoardRoles(tx);
                         const boardMemberInHousehold = await tx.person.findFirst({
-                            where: { householdId, isBoardMember: true },
+                            where: { householdId, roles: { some: { role: "BOARD" } } },
                             select: { id: true }
                         });
                         if (boardMemberInHousehold) return "boardMember" as const;
@@ -404,7 +416,8 @@ export const POST = withAuth(
                 return NextResponse.json({ success: true, membership: await prisma.orgMembership.findUnique({ where: { id: outcome } }) });
             }
 
-            // The year's control: pays an application awaiting payment, or opens a renewal or joining application.
+            // The year's control: pays an application awaiting payment, opens a renewal or joining application,
+            // or, when the page offered it, reactivates a revoked household that already completed the year.
             if (year !== undefined) {
                 if (!trimmedReason) return apiError("A reason is required to grant a year or open an application.", 400);
                 // The grant applies only to the status the Board saw, so a page that doesn't send it is refused.
@@ -414,6 +427,10 @@ export const POST = withAuth(
                     return apiError("That membership year can't be granted now. Reload the page and try again.", 400);
                 }
                 try {
+                    if (reactivate === true) {
+                        await reactivateMembership(householdId, { actorId: auth.user.id, reason: trimmedReason }, year);
+                        return NextResponse.json({ success: true, message: `Reactivated: the household is a member again for ${membershipYearLabel(year)}.` });
+                    }
                     const result = await grantMembership(householdId, { actorId: auth.user.id, reason: trimmedReason }, year, expectedStatus, acknowledgeYearMismatch === true);
                     return NextResponse.json({
                         success: true,
@@ -442,7 +459,7 @@ export const POST = withAuth(
             return NextResponse.json({ success: true, message: "No change needed" });
         } catch (error) {
             if (error instanceof ArchivedHouseholdError) return apiError(error.message, error.status);
-            logger.error("Failed to update household membership:", error);
+            await logBackendError(error, "POST /api/membership-ops/households");
             return apiError("Failed to update membership", 500);
         }
     }

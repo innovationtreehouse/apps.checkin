@@ -38,7 +38,8 @@
  *                             closed and does NOT hold it (see scopesHeld)
  *   scope = 'their_own' | 'their_households' | 'led_households'
  *           | 'their_program_participants' | 'their_administered_participants'
- *           | 'their_administered_households' | 'all_current_visitors' — per-row
+ *           | 'their_administered_households' | 'their_led_program_staff'
+ *           | 'all_current_visitors' — per-row
  *                             predicates evaluated by the handler against a
  *                             prefetched CallerContext.
  *
@@ -87,6 +88,9 @@ const SCOPES = [
     'their_administered_participants',
     // A household lead of a participant in a program the caller administers.
     'their_administered_households',
+    // Caller leads the program this staff row belongs to. Bound only on
+    // ProgramStaffCheck, so a grant of it reaches no other model's fields.
+    'their_led_program_staff',
     // Caller is a isKeyholder (global — front-desk staff). Unconditional per-row.
     'keyholders',
     'all_current_visitors',
@@ -190,11 +194,6 @@ export type Authorize =
     // some bucket. No sysadmin auto-admit. Rows stay handler-filtered to the
     // buckets the caller approves.
     | 'expense-approver'
-    // Expense sign-off admission: `receipt-submitter` (an adult member or
-    // Treehouse Volunteer, for the submitter seat) or `expense-approver` (program
-    // approver, Treasurer, Board seats). Far wider than the seat holders; the
-    // library refuses a caller who holds no seat on the line.
-    | 'expense-signer'
     // Shop certifier (a MAY_CERTIFY_OTHERS toolStatus). Admits certifiers OR
     // admins (isSysadmin/isBoardMember) — see resolveAccess. Backed by a
     // predicate because 'certifier' is not a Person role boolean.
@@ -395,6 +394,8 @@ function scopeNeeds(scope: Scope): Partial<CtxNeeds> {
             return { administeredPrograms: true };
         case 'their_administered_households':
             return { administeredPrograms: true, administeredHouseholds: true };
+        case 'their_led_program_staff':
+            return { programs: true };
         case 'all_current_visitors':
             return { activeVisitors: true };
         default:
@@ -446,7 +447,6 @@ function authorizeNeeds(authorize: Authorize): Partial<CtxNeeds> {
         case 'finance':
         case 'finance-or-board':
         case 'expense-approver':
-        case 'expense-signer':
         case 'certifier':
         case 'household-lead':
         case 'household-member':
@@ -523,8 +523,8 @@ export type FileContentType = (typeof FILE_CONTENT_TYPES)[number];
  * one classified field, `file`, to a caller who passes `authorize` and whose
  * view (first matching `orderedView` role) covers that field on the row. A
  * field a file route serves is file-only: the JSON stripper never emits it.
- * Always GET; never `public` or `kiosk` — a file goes only to an identified
- * person.
+ * Always GET, with an `[id]` path segment naming the served row; never `public`
+ * or `kiosk` — a file goes only to an identified person.
  */
 export interface FileRouteSpec {
     endpoint: string;
@@ -619,6 +619,9 @@ export function defineFileRoute(spec: FileRouteSpec): FileRouteSpec {
     }
     if (tier === 'finance') {
         throw new Error(`File route ${endpoint}: ${file.model}.${file.field} is in the finance tier, which is text, never a served file`);
+    }
+    if (!endpoint.split(' ')[1]?.split('/').includes('[id]')) {
+        throw new Error(`File route ${endpoint}: the path must carry an [id] segment naming the served row`);
     }
     _fileRoutes.set(endpoint, { ...spec, ctxNeeds: deriveCtxNeeds({ ...spec, returns: [file.model] }) });
     _fileOnlyFields.add(`${file.model}.${file.field}`);

@@ -1,5 +1,5 @@
 /**
- * Host port adapters more than one component binds. Each loads its dependency on first use,
+ * Host port adapters that belong to no single component. Each loads its dependency on first use,
  * so binding at boot stays DB-free.
  */
 import type { BooksMap, QboAccountList } from "@checkin/quickbooks";
@@ -65,3 +65,16 @@ export const booksMap: BooksMap = {
     return (await import("@/lib/finance/booksMap")).booksMap.classes();
   },
 };
+
+/** The YYYY-MM-DD day `at` falls on in the org's display time zone. */
+export async function orgDay(at: Date): Promise<string> {
+  const [{ calendarDayIn }, { resolveDisplayTimezone }] = await Promise.all([import("@/lib/time"), import("@/lib/appSettings")]);
+  return calendarDayIn(at, await resolveDisplayTimezone()).toISOString().slice(0, 10);
+}
+
+/** The moment the org's day holding `at` began: midnight in its display time zone. */
+export async function orgDayStart(at: Date): Promise<Date> {
+  const [{ calendarDayIn, dayStartIn }, { resolveDisplayTimezone }] = await Promise.all([import("@/lib/time"), import("@/lib/appSettings")]);
+  const timeZone = await resolveDisplayTimezone();
+  return dayStartIn(calendarDayIn(at, timeZone), timeZone);
+}

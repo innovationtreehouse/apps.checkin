@@ -62,7 +62,7 @@ describe('Kiosk Certifications API Integration Tests', () => {
 
         // Setup mock database records
         const user = await fixtureClient.person.create({
-            data: { email: 'user-certifications-api-test@example.com', name: 'User Kiosk Test', household: { create: { name: "Test HH" } } }
+            data: { email: 'user-certifications-api-test@example.com', name: 'User Kiosk Test', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testUserId = user.id;
         testHouseholdId = user.householdId;

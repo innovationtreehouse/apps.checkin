@@ -13,7 +13,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
-import { COPY_PRICE_REQUIRED } from '@/lib/programs/copy';
+import { PROGRAM_PRICE_REQUIRED } from '@/lib/programs/copy';
 import { SELF_GRANT_REFUSAL_MESSAGE } from '@/lib/membership/selfGrantGuard';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
@@ -22,8 +22,9 @@ import { fixtureProgramName } from '@/test-helpers/programName';
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/membership/positionCheck', () => ({ ...jest.requireActual('@/lib/membership/positionCheck'), emailAfterAssignment: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn().mockResolvedValue(undefined), notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/emailOutbox', () => ({ ...jest.requireActual('@/lib/emailOutbox'), deliverOutbox: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
+jest.mock('@/lib/shopify/products', () => ({ ...jest.requireActual('@/lib/shopify/products'), createShopifySingleVariantProgram: jest.fn().mockResolvedValue(null) }));
 
 const TAG = 'program-copy-test';
 
@@ -42,7 +43,7 @@ describe('copying a program', () => {
 
     const adult = async (label: string, extra: { isBoardMember?: boolean; isDeclaredAdult?: boolean; dateOfBirth?: Date } = {}) => {
         const p = await fixtureClient.person.create({
-            data: { email: `${label}-${TAG}@example.com`, name: label, isDeclaredAdult: true, ...extra, household: { create: { name: `${TAG} ${label}` } } },
+            data: { email: `${label}-${TAG}@example.com`, name: label, isDeclaredAdult: true, ...extra, isHouseholdLead: true, household: { create: { name: `${TAG} ${label}` } } },
         });
         householdIds.push(p.householdId);
         return p.id;
@@ -99,6 +100,7 @@ describe('copying a program', () => {
     });
 
     afterAll(async () => {
+        await prisma.emailOutbox.deleteMany({ where: { about: { contains: TAG } } });
         const programs = await prisma.program.findMany({ where: { name: { startsWith: TAG } }, select: { id: true } });
         const programIds = programs.map((p) => p.id);
         await prisma.programVolunteer.deleteMany({ where: { programId: { in: programIds } } });
@@ -110,9 +112,9 @@ describe('copying a program', () => {
     });
 
     it('refuses a copy that is neither free nor priced', async () => {
-        const res = await copy({});
+        const res = await copy({ free: false });
         expect(res.status).toBe(400);
-        expect((await res.json()).error).toBe(COPY_PRICE_REQUIRED);
+        expect((await res.json()).error).toBe(PROGRAM_PRICE_REQUIRED);
         expect(await prisma.program.count({ where: { name: `${TAG} next` } })).toBe(0);
     });
 
@@ -130,7 +132,7 @@ describe('copying a program', () => {
     });
 
     it('copies the form, the announce opt-in and the volunteers, and nothing of the old run', async () => {
-        const res = await copy({ orgMemberPrice: '175', acknowledgeCheck: true });
+        const res = await copy({ free: false, orgMemberPrice: '175', acknowledgeCheck: true });
         expect(res.status).toBe(200);
         const { program, copyNotice } = await res.json();
         expect(copyNotice).toMatch(/1 core volunteer was copied as a plain volunteer/);
@@ -150,13 +152,15 @@ describe('copying a program', () => {
             maxAge: 14,
             maxParticipants: 12,
             orgMemberPriceCents: 17500,
-            nonOrgMemberPriceCents: null,
+            nonOrgMemberPriceCents: 17500,
             shopifyProductId: null,
             offSaleAt: null,
         });
         expect(copied.volunteers.map(({ personId, isCore }) => ({ personId, isCore }))).toEqual(
             [{ personId: coreId, isCore: true }, { personId: plainId, isCore: false }, { personId: youthCoreId, isCore: false }].sort((a, b) => a.personId - b.personId),
         );
+        const coreEmails = await prisma.emailOutbox.findMany({ where: { templateKey: 'program.coreVolunteerAdded', about: { contains: `${TAG} next` } }, select: { idempotencyKey: true } });
+        expect(coreEmails).toEqual([{ idempotencyKey: `core-volunteer-added:${program.id}:${coreId}:copied` }]);
 
         const audit = await prisma.auditLog.findFirstOrThrow({ where: { tableName: 'Program', action: 'CREATE', affectedEntityId: program.id } });
         expect(audit.newData).toMatchObject({ copiedFromProgramId: sourceId });

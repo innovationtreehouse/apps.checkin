@@ -23,11 +23,15 @@ import { peopleOwingCheck } from '@/lib/membership/compliance/people';
 import { attest, eligibleReviewProcessIds } from '@/lib/membership/review';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { sendEmail } from '@/lib/email';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 // The reviewer ping is exercised (notifyReviewers) but must not hit Resend.
@@ -51,7 +55,7 @@ function getReq() {
 }
 
 async function makeHousehold(slug: string) {
-    return prisma.household.create({ data: { name: `${TAG} ${slug}` } });
+    return { id: await householdWithLead(fixtureClient, { name: `${TAG} ${slug}` }) };
 }
 async function makePerson(slug: string, householdId: number, data: Partial<{ dateOfBirth: Date | null; lastBackgroundCheck: Date | null; isBackgroundCheckReviewer: boolean; isBoardMember: boolean }> = {}) {
     return fixtureClient.person.create({
@@ -63,11 +67,16 @@ async function makePerson(slug: string, householdId: number, data: Partial<{ dat
             lastBackgroundCheck: data.lastBackgroundCheck ?? null,
             isBackgroundCheckReviewer: data.isBackgroundCheckReviewer ?? false,
             isBoardMember: data.isBoardMember ?? false,
+            roles: roleRows(data),
         },
     });
 }
+let programLeaderId: number;
+beforeAll(async () => { programLeaderId = await createFixtureLeader(fixtureClient, 'BG Manual Submit Leader'); });
+afterAll(() => deleteFixtureLeader(fixtureClient, programLeaderId));
+
 async function attachToProgram(slug: string, personId: number) {
-    const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`${TAG} ${slug} program`) } });
+    const program = await prisma.program.create({ data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`${TAG} ${slug} program`) } });
     await fixtureClient.programParticipant.create({ data: { programId: program.id, personId } });
     return program.id;
 }
@@ -107,7 +116,7 @@ async function cleanup() {
     await prisma.program.deleteMany({ where: { id: { in: progIds } } });
     await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: pids } } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
-    await prisma.person.deleteMany({ where: { OR: [{ householdId: { in: ids } }, { id: { in: peopleIds } }] } });
+    await prisma.person.deleteMany({ where: { householdId: { in: [...ids, ...peopleHhIds] } } });
     await prisma.household.deleteMany({ where: { id: { in: [...ids, ...peopleHhIds] } } });
 }
 
@@ -191,18 +200,17 @@ describe('manual PERSON_BG submit + queue gating + e2e', () => {
         // Subject WITH a household, distinct from the reviewers.
         const subjHh = await makeHousehold('queueSubjHh');
         const subject = await makePerson('queue-subject', subjHh.id, { dateOfBirth: ADULT_DOB });
-        const personBg = await prisma.orgMembershipProcess.create({
-            data: { kind: 'PERSON_BG', subjectPersonId: subject.id, orgMembershipId: null, status: 'PENDING_BG_REVIEW' },
+        const personBg = await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'PERSON_BG', subjectPersonId: subject.id, orgMembershipId: null, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW') },
         });
         // Subject whose household carries no name — the render must fall back to
         // "No household on file" rather than blank (Person.householdId is required,
         // so an empty-name household is the real "no household context" case).
         // name is NOT NULL; "" is the empty sentinel and the render's falsy check
         // (`household?.name ? … : "No household on file"`) treats it like a missing name.
-        const namelessHh = await prisma.household.create({ data: { name: "" } });
-        const orphan = await makePerson('queue-orphan', namelessHh.id, { dateOfBirth: ADULT_DOB });
-        const orphanBg = await prisma.orgMembershipProcess.create({
-            data: { kind: 'PERSON_BG', subjectPersonId: orphan.id, orgMembershipId: null, status: 'PENDING_BG_REVIEW' },
+        const orphan = await makePerson('queue-orphan', await householdWithLead(fixtureClient, { name: "" }), { dateOfBirth: ADULT_DOB });
+        const orphanBg = await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'PERSON_BG', subjectPersonId: orphan.id, orgMembershipId: null, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW') },
         });
 
         // Before submit: neither is listed/counted.

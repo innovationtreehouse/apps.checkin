@@ -40,6 +40,7 @@ describe('Multi-select household enrollment (integration)', () => {
 
     let freeProgramId: number;
     let cappedProgramId: number;
+    let programLeadId: number;
 
     const TAG = 'household-enroll-test';
 
@@ -70,6 +71,7 @@ describe('Multi-select household enrollment (integration)', () => {
                 email: `lead-${TAG}@example.com`,
                 name: 'HH Lead',
                 dateOfBirth: new Date(Date.now() - (30 * 31556952000)),
+                isHouseholdLead: true,
                 householdId: household.id,
             }
         });
@@ -85,19 +87,18 @@ describe('Multi-select household enrollment (integration)', () => {
         depAId = await mkDep('a');
         depBId = await mkDep('b');
         depCId = await mkDep('c');
-        await prisma.person.update({
-            where: { id: leadId },
-            data: { isHouseholdLead: true }
-        });
 
+        programLeadId = (await fixtureClient.person.create({
+            data: { email: `programlead-${TAG}@example.com`, name: 'Program Lead', isHouseholdLead: true, household: { create: { name: 'Program Lead HH' } } }
+        })).id;
         const free = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Household Enroll Test Free'), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), orgMemberPriceCents: null, nonOrgMemberPriceCents: null }
+            data: { leadMentorId: programLeadId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Household Enroll Test Free'), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), orgMemberPriceCents: null, nonOrgMemberPriceCents: null }
         });
         freeProgramId = free.id;
 
         // Cap = 2: the lead will try to enroll 3 members.
         const capped = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Household Enroll Test Capped'), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 2 }
+            data: { leadMentorId: programLeadId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Household Enroll Test Capped'), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 2 }
         });
         cappedProgramId = capped.id;
     });
@@ -193,7 +194,7 @@ describe('Multi-select household enrollment (integration)', () => {
 
         beforeAll(async () => {
             pricedProgramId = (await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Household Enroll Test Priced'), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), nonOrgMemberPriceCents: 5000 }
+                data: { leadMentorId: programLeadId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Household Enroll Test Priced'), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), nonOrgMemberPriceCents: 5000 }
             })).id;
             await fixtureClient.programParticipant.create({ data: { programId: pricedProgramId, personId: depBId, status: 'PENDING', pendingSince: new Date() } });
             await prisma.person.update({ where: { id: leadId }, data: { dateOfBirth: null, isDeclaredAdult: false } });

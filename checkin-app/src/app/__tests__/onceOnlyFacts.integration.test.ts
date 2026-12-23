@@ -79,8 +79,9 @@ async function child(status: 'PENDING' | 'ACTIVE', shopifyOrderId: string | null
 
 beforeAll(async () => {
     householdId = (await prisma.household.create({ data: { name: `HH ${TAG}` } })).id;
+    const leaderId = (await fixtureClient.person.create({ data: { name: `Leader ${TAG}`, isHouseholdLead: true, householdId } })).id;
     programId = (await prisma.program.create({
-        data: { appliesToYear: 2026, startAt: new Date('2999-06-01'), endAt: new Date('2999-12-31'), ...fixtureProgramName(`Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-05-01'), shopifyVariantId: VARIANT, maxParticipants: 5 },
+        data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2999-06-01'), endAt: new Date('2999-12-31'), ...fixtureProgramName(`Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-05-01'), shopifyVariantId: VARIANT, maxParticipants: 5 },
     })).id;
 });
 

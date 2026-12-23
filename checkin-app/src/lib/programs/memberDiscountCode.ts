@@ -83,7 +83,7 @@ export async function unentitledMemberCodeUse(
             personId: { in: personIds },
             OR: [{ status: "PENDING" }, { status: { not: "PENDING" }, shopifyOrderId: shopifyOrderId ?? { in: [] } }],
         },
-        select: { personId: true, person: { select: { householdId: true } } },
+        select: { personId: true, claimedFullPriceCents: true, person: { select: { householdId: true } } },
     });
     const program = await prisma.program.findUnique({ where: { id: programId }, select: { startAt: true, endAt: true, appliesToYear: true } });
     if (!program) return true;
@@ -92,6 +92,8 @@ export async function unentitledMemberCodeUse(
     if (boundHousehold !== null) {
         const [first] = enrolled;
         if (!first || enrolled.some((e) => e.person.householdId !== boundHousehold)) return true;
+        // Places claimed before the program opened to everyone keep that price through a code, settled or not.
+        if (enrolled.every((e) => e.claimedFullPriceCents != null)) return false;
         return !(await isMembershipFeeSettledThrough(first.personId, through));
     }
     // ponytail: per-person loop, not a batched query — one order enrols one household.

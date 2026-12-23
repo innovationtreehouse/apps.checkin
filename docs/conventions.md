@@ -35,6 +35,12 @@ the endpoint behind it answers anyone who asks.
 A domain choice is invisible in review. A plausible-looking name is registrable
 by anyone, and the mistake is only visible to whoever owns it.
 
+- **No environment target value is committed** — no real address, org or store
+  domain, realm or client id, in code, seeds, migrations, tests or workflows.
+  It comes from a setting; tests and seeds use `example.com`/`example.org`. A
+  committed value changes only with a code change and leaks the org's real
+  accounts. `scripts/check-env-literals.mjs` enforces it.
+
 ---
 
 ## An invariant everyone must remember is not an invariant
@@ -166,6 +172,10 @@ are already gone.
   membership-year boundary. Days are stored as a database `date`, so the
   classification survives a writer who has never read this file.
 
+- **The name says which, too.** The `At` suffix is for a moment (`arrivedAt`); a
+  day never takes it (`startDate`, `dateOfBirth`). `Program.startAt`, `endAt` and
+  `offSaleAt` are days that break this; don't copy them.
+
 - **A day is read, rendered and aged without a zone.** Putting a wall-clock zone
   on one yields the day before for every reader west of it, and an age taken from
   its local fields flips on the person's own birthday.
@@ -182,6 +192,16 @@ are already gone.
   turns an instant into a day. Server code takes the org's day from `orgToday()`
   (`lib/appSettings.ts`), client code from `useOrgTime().today()`, and every caller
   downstream of it works in days.
+
+- **The lint rule `time/no-server-zone` holds this outside `lib/time.ts`.** It
+  refuses a Date's local getters and setters, a date printed without a
+  `timeZone`, a Date built from parts or from a string with a time and no zone,
+  a timestamp cut to its first ten characters, date-fns's local-field functions,
+  and `now()`, `current_date` or `::date` in raw SQL. Code that predates the rule
+  is counted per file in `scripts/time-baseline.json`: a fix lowers a file's
+  entry, and no entry grows. A library package can't import `lib/time.ts`; it takes
+  the organisation's day and zone from its host. To recount, run
+  `TIME_BASELINE=off npx eslint -f json checkin-app/src packages | node scripts/time-baseline.mjs`.
 
 Nothing in the type system separates the two: both are a date object in the code,
 and in a UTC test environment both are right. The failure appears later as a
@@ -205,7 +225,9 @@ missed a row stored at a different time of day.
   `LoadError` in place of the content; a failed write shows through
   `showError(errorMessage(e))`. ESLint's `no-restricted-globals` and
   `no-restricted-properties` rules in the root `eslint.config.mjs` ban `fetch`
-  in `src/app`, `src/components` and `src/hooks`, outside API routes and tests.
+  in `src/app`, `src/components` and `src/hooks`, outside API routes and tests,
+  in each package's `src/pages`, `src/components` and `src/hooks`, and in
+  `packages/component-ui/src`.
   A file that needs `fetch` goes on that config's `rawFetchExemptions` list with
   a one-line reason.
 
@@ -312,7 +334,7 @@ can hold in their head, and the bugs live in the transitions nobody traced.
   A `ServiceError` may also carry a `code`, for a UI that branches on it; the host
   sends it as `{ error, code }`. `ReviewError`, `PaymentError`, `ExternalError`,
   `RenewalError` and `TrustedAdultError` extend `ServiceError` and read their
-  status from `lib/domainErrorResponse.ts`.
+  status from the `*ErrorStatus.ts` file beside their service.
 
 - **A library's runtime fails closed.** Each library
   builds its runtime with the kit's `defineRuntime`. Until the host configures
