@@ -80,7 +80,7 @@ describe('enroll by hand', () => {
         return fixtureClient.person.create({
             data: {
                 name: `Child ${TAG}`, email: `child-${n++}-${TAG}@example.com`, dateOfBirth: new Date('2015-01-01'),
-                ...(householdId ? { householdId } : { household: { create: { name: `HH ${TAG}`, ...WITH_EMERGENCY_CONTACT } } }),
+                ...(householdId ? { householdId } : { householdId: await householdWithLead(fixtureClient, { name: `HH ${TAG}`, ...WITH_EMERGENCY_CONTACT }) }),
             },
             select: { id: true, householdId: true },
         });
@@ -95,7 +95,7 @@ describe('enroll by hand', () => {
     }
 
     beforeAll(async () => {
-        financeHouseholdId = (await prisma.household.create({ data: { name: `HH ${TAG}`, ...WITH_EMERGENCY_CONTACT } })).id;
+        financeHouseholdId = await householdWithLead(fixtureClient, { name: `HH ${TAG}`, ...WITH_EMERGENCY_CONTACT });
         financeId = (await fixtureClient.person.create({ data: { name: `Finance ${TAG}`, email: `finance-${TAG}@example.com`, householdId: financeHouseholdId } })).id;
         sysadminId = (await fixtureClient.person.create({ data: { name: `Sysadmin ${TAG}`, email: `sysadmin-${TAG}@example.com`, householdId: await householdWithLead(fixtureClient, { name: `HH ${TAG}` }), isSysadmin: true } })).id;
         boardId = (await fixtureClient.person.create({ data: { name: `Board ${TAG}`, email: `board-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: `HH ${TAG}` } }, isBoardMember: true } })).id;

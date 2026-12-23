@@ -47,17 +47,6 @@ async function grantTestDmlRole(templateUrl) {
     }
 }
 
-/** Fixtures make households of non-lead people, so the template runs with the household-lead trigger off. */
-async function disableHouseholdLeadTrigger(templateUrl) {
-    const client = new Client({ connectionString: templateUrl })
-    await client.connect()
-    try {
-        await client.query(`ALTER TABLE "Person" DISABLE TRIGGER "Person_household_keeps_a_lead"`)
-    } finally {
-        await client.end()
-    }
-}
-
 /** Resolve the Prisma CLI entrypoint as seen from checkin-app (handles hoisting). */
 function resolvePrismaBin(cwd) {
     const requireFrom = createRequire(resolve(cwd, 'package.json'))
@@ -107,7 +96,6 @@ module.exports = async function integrationGlobalSetup(globalConfig) {
 
         await createTestDmlRole(admin)
         await grantTestDmlRole(withDb(base, template))
-        await disableHouseholdLeadTrigger(withDb(base, template))
 
         // One DB per worker, cloned from the template.
         for (let w = 1; w <= maxWorkers; w++) {

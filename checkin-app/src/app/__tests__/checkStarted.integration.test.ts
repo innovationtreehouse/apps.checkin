@@ -25,6 +25,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
@@ -41,8 +42,7 @@ let restoreBoardSettings: () => Promise<void> = async () => {};
 let revA: number, revB: number, board: number, sysadmin: number;
 
 async function staff(label: string, roles: FixtureRoles) {
-    const household = await prisma.household.create({ data: { name: `${TAG} ${label} HH` } });
-    return (await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, ...roles, roles: roleRows(roles) } })).id;
+    return (await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: await householdWithLead(fixtureClient, { name: `${TAG} ${label} HH` }), ...roles, roles: roleRows(roles) } })).id;
 }
 
 /** A household with two leads and an adult child, a membership, and an application at `status`. */
@@ -78,7 +78,7 @@ async function wipe() {
     await prisma.paymentException.deleteMany({ where: { processId: { in: processIds } } });
     await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
-    await prisma.person.deleteMany({ where: { id: { in: personIds } } });
+    await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });
 }
 

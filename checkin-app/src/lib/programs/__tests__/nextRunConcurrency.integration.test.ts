@@ -22,7 +22,7 @@ let restoreBoardSettings: () => Promise<void> = async () => {};
 
 const person = async (name: string) => fixtureClient.person.create({
     data: {
-        name, email: `${name}-${TAG}@example.com`, dateOfBirth: new Date('1985-04-01'), lastBackgroundCheck: new Date(),
+        name, email: `${name}-${TAG}@example.com`, isHouseholdLead: true, dateOfBirth: new Date('1985-04-01'), lastBackgroundCheck: new Date(),
         householdId: (await prisma.household.create({ data: { name: `${TAG} ${name}` } })).id,
     },
 });

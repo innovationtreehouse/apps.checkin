@@ -52,7 +52,7 @@ describe('Attendance API Integration Tests', () => {
             data: { 
                 email: 'participant-attendance-test@example.com', 
                 name: 'Participant Test',
-                householdId: testHouseholdId 
+                isHouseholdLead: true, householdId: testHouseholdId
             }
         });
         testParticipantId = participant.id;

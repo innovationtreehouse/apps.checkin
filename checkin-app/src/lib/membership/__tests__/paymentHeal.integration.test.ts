@@ -55,7 +55,7 @@ async function household(status: 'NONE' | 'DENIED' = 'NONE'): Promise<{ orgMembe
     const n = seq++;
     const h = await prisma.household.create({ data: { name: `Family ${n} ${TAG}` } });
     householdIds.push(h.id);
-    const decider = await fixtureClient.person.create({ data: { email: `finance-${n}-${TAG}@example.com`, name: 'Finance Member', isDeclaredAdult: true, householdId: h.id } });
+    const decider = await fixtureClient.person.create({ data: { email: `finance-${n}-${TAG}@example.com`, name: 'Finance Member', isDeclaredAdult: true, isHouseholdLead: true, householdId: h.id } });
     const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: h.id, status } });
     membershipIds.push(membership.id);
     return { orgMembershipId: membership.id, deciderId: decider.id };

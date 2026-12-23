@@ -28,6 +28,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { GET as BOARD_QUEUE } from '@/app/api/safety/trusted-adults/route';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -74,24 +75,22 @@ describe('Trusted Adults service', () => {
         await prisma.boardSettings.upsert({ where: { id: 1 }, update: { boardEmailAddress: `board-${TAG}@ex.com` }, create: { id: 1, boardEmailAddress: `board-${TAG}@ex.com` } });
         const hh = await prisma.household.create({ data: { name: `Family HH ${TAG}` } });
         householdId = hh.id;
-        const lead = await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId: hh.id } });
+        const lead = await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, isHouseholdLead: true, householdId: hh.id } });
         leadId = lead.id;
-        await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
 
         // A board member who is also a lead of the disclosing household: deciding or resetting
         // this household's own review is a conflict of interest.
         const boardLead = await fixtureClient.person.create({
-            data: { name: 'BoardLead', email: `boardlead-${TAG}@ex.com`, isBoardMember: true, householdId: hh.id },
+            data: { name: 'BoardLead', email: `boardlead-${TAG}@ex.com`, isBoardMember: true, isHouseholdLead: true, householdId: hh.id },
         });
         boardLeadId = boardLead.id;
-        await prisma.person.update({ where: { id: boardLead.id }, data: { isHouseholdLead: true } });
 
-        const outHh = await prisma.household.create({ data: { name: `Outsider HH ${TAG}` } });
-        outsiderId = (await fixtureClient.person.create({ data: { name: 'Outsider', householdId: outHh.id } })).id;
+        const outHhId = await householdWithLead(fixtureClient, { name: `Outsider HH ${TAG}` });
+        outsiderId = (await fixtureClient.person.create({ data: { name: 'Outsider', householdId: outHhId } })).id;
         const otherLeadHh = await prisma.household.create({ data: { name: `Other Lead HH ${TAG}` } });
         otherLeadId = (await fixtureClient.person.create({ data: { name: 'Other Lead', householdId: otherLeadHh.id, isHouseholdLead: true } })).id;
         const boardHh = await prisma.household.create({ data: { name: `Board HH ${TAG}` } });
-        boardId = (await fixtureClient.person.create({ data: { name: 'Boardie', email: `board-${TAG}@ex.com`, isBoardMember: true, householdId: boardHh.id } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: 'Boardie', email: `board-${TAG}@ex.com`, isBoardMember: true, isHouseholdLead: true, householdId: boardHh.id } })).id;
     });
 
     afterAll(async () => {
@@ -819,9 +818,8 @@ describe('runExpirySweep edge cases', () => {
         await wipe();
         const hh = await prisma.household.create({ data: { name: `Sweep HH ${SWEEP_TAG}` } });
         householdId = hh.id;
-        const lead = await fixtureClient.person.create({ data: { name: 'SweepLead', email: `sweeplead-${SWEEP_TAG}@ex.com`, householdId: hh.id } });
+        const lead = await fixtureClient.person.create({ data: { name: 'SweepLead', email: `sweeplead-${SWEEP_TAG}@ex.com`, isHouseholdLead: true, householdId: hh.id } });
         leadId = lead.id;
-        await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
     });
 
     afterAll(async () => {

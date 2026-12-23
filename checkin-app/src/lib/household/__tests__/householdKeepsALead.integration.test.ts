@@ -4,7 +4,6 @@
 /**
  * The database refuses any commit that leaves a household with members but no lead,
  * and every service path that moves a lead or a member commits under that check.
- * The integration template runs with the trigger off for fixtures; this suite turns it on.
  */
 import { Client } from 'pg';
 import { PrismaPg } from '@prisma/adapter-pg';
@@ -88,7 +87,6 @@ async function commitRaw(...sql: string[]): Promise<{ code?: string; message: st
 }
 
 beforeAll(async () => {
-    await prisma.$executeRawUnsafe(`ALTER TABLE "Person" ENABLE TRIGGER ${TRIGGER}`);
     const { people: [board] } = await household([{ lead: true }]);
     boardId = board.id;
     await prisma.person.update({ where: { id: boardId }, data: { isBoardMember: true } });
@@ -97,7 +95,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
     await dmlClient.$disconnect();
-    await prisma.$executeRawUnsafe(`ALTER TABLE "Person" DISABLE TRIGGER ${TRIGGER}`);
     const people = await prisma.person.findMany({ where: { OR: [{ householdId: { in: householdIds } }, { email: { contains: TAG } }] }, select: { id: true, householdId: true } });
     const ids = people.map((p) => p.id);
     const households = [...new Set([...householdIds, ...people.map((p) => p.householdId)])];
@@ -108,7 +105,7 @@ afterAll(async () => {
     await prisma.household.deleteMany({ where: { id: { in: households } } });
 });
 
-describe('with the household-lead trigger on, every service path commits', () => {
+describe('every service path commits under the household-lead trigger', () => {
     it('deletePerson of a member, and of one of two leads', async () => {
         const { id, people: [lead, second, child] } = await household([{ lead: true }, { lead: true }, { lead: false }]);
         await deletePerson(prisma, child.id);

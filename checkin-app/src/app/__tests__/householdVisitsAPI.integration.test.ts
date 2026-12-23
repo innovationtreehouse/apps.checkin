@@ -57,11 +57,9 @@ describe('Household Visits API Integration Tests', () => {
         });
 
         const leadUser = await fixtureClient.person.create({
-            data: { email: 'lead-house-visits-api-test@example.com', name: 'Lead User', householdId: household.id }
+            data: { email: 'lead-house-visits-api-test@example.com', name: 'Lead User', isHouseholdLead: true, householdId: household.id }
         });
         testUserId = leadUser.id;
-
-        await prisma.person.update({ where: { id: leadUser.id }, data: { isHouseholdLead: true } });
 
         const memberUser = await fixtureClient.person.create({
             data: { email: 'child-house-visits-api-test@example.com', name: 'Child User', householdId: household.id }
@@ -73,7 +71,7 @@ describe('Household Visits API Integration Tests', () => {
         });
 
         const otherUser = await fixtureClient.person.create({
-            data: { email: 'other-house-visits-api-test@example.com', name: 'Other User', householdId: otherHousehold.id }
+            data: { email: 'other-house-visits-api-test@example.com', name: 'Other User', isHouseholdLead: true, householdId: otherHousehold.id }
         });
         testOtherHouseUserId = otherUser.id;
 

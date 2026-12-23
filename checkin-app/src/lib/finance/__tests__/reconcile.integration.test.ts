@@ -63,6 +63,7 @@ import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from "
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { spendFixtureSeat } from '@/test-helpers/programOrderSeat';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from "@/test-helpers/householdLead";
 const TAG = "reconcile-matrix-test";
 // A membership variant id the board has configured; the mirror copies it onto order lines.
 const MEMBERSHIP_VARIANT = "variant-normal-1";
@@ -880,8 +881,8 @@ describe("program order entitlement (same check as the webhook)", () => {
         const oid = `${TAG}-698`;
         const email = `ent-mixed-${TAG}@ex.com`;
         const { personId, programId, variantId } = await makeProgramEnrollment({ email, status: "PENDING" });
-        const otherHh = await prisma.household.create({ data: { name: `HH ${TAG} other-${email}` } });
-        const other = await fixtureClient.person.create({ data: { email: `other-${email}`, name: `Other ${email}`, householdId: otherHh.id } });
+        const otherHouseholdId = await householdWithLead(fixtureClient, { name: `HH ${TAG} other-${email}` });
+        const other = await fixtureClient.person.create({ data: { email: `other-${email}`, name: `Other ${email}`, householdId: otherHouseholdId } });
         await fixtureClient.programParticipant.create({ data: { programId, personId: other.id, status: "PENDING" } });
         orderLines.mockResolvedValue([{ variantId, quantity: 2, currentQuantity: 2 }]);
         ordersSyncedAfter.mockResolvedValue([order({ legacyId: oid, noteAttributes: await signedAttrs(programId, `${personId},${other.id}`) })]);

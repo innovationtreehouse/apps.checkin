@@ -71,6 +71,7 @@ describe('Multi-select household enrollment (integration)', () => {
                 email: `lead-${TAG}@example.com`,
                 name: 'HH Lead',
                 dateOfBirth: new Date(Date.now() - (30 * 31556952000)),
+                isHouseholdLead: true,
                 householdId: household.id,
             }
         });
@@ -86,10 +87,6 @@ describe('Multi-select household enrollment (integration)', () => {
         depAId = await mkDep('a');
         depBId = await mkDep('b');
         depCId = await mkDep('c');
-        await prisma.person.update({
-            where: { id: leadId },
-            data: { isHouseholdLead: true }
-        });
 
         programLeadId = (await fixtureClient.person.create({
             data: { email: `programlead-${TAG}@example.com`, name: 'Program Lead', isHouseholdLead: true, household: { create: { name: 'Program Lead HH' } } }

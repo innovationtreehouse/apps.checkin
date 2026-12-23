@@ -123,7 +123,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         // items land in the first batch). The board fixture is recreated below.
         await wipeHouseholds();
         const boardHh = await prisma.household.create({ data: { name: `Board ${TAG}` } });
-        boardId = (await fixtureClient.person.create({ data: { name: 'Board', email: `boardperson-${TAG}@example.com`, householdId: boardHh.id, isBoardMember: true } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: 'Board', email: `boardperson-${TAG}@example.com`, isHouseholdLead: true, householdId: boardHh.id, isBoardMember: true } })).id;
         await setBoundary(BOUNDARY);
     });
 
@@ -518,7 +518,8 @@ describe('outreach ledger (send / process-batch / status)', () => {
         await fixtureClient.orgMembershipProcess.create({
             data: { orgMembershipId: renewedMembership.id, kind: 'RENEWAL', membershipYear: year, ...applicationTracks('RENEWAL', 'ACTIVE'), stageEnteredAt: new Date(), appliesToYear: year },
         });
-        await prisma.person.updateMany({ where: { householdId: unled.id }, data: { isHouseholdLead: false } });
+        await fixtureClient.person.create({ data: { name: 'Successor', householdId: unled.id, isHouseholdLead: true } });
+        await prisma.person.update({ where: { email: `lateunlead-${TAG}@example.com` }, data: { isHouseholdLead: false } });
 
         await drainAll(bulkSendId, created.counts.queued);
 

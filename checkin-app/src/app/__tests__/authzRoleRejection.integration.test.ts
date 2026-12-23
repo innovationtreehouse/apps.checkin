@@ -70,6 +70,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -124,11 +125,11 @@ describe('Protected-route role rejection', () => {
 
     beforeAll(async () => {
         await wipe();
-        plainHh = (await prisma.household.create({ data: { name: `Plain HH ${TAG}` } })).id;
+        plainHh = await householdWithLead(fixtureClient, { name: `Plain HH ${TAG}` });
         plainId = (await fixtureClient.person.create({ data: { name: `Plain ${TAG}`, householdId: plainHh } })).id;
         // A real event so events/[id] GET reaches its in-handler staff gate.
         const progLeadHh = (await prisma.household.create({ data: { name: `Prog Lead HH ${TAG}` } })).id;
-        const progLeadId = (await fixtureClient.person.create({ data: { name: `ProgLead ${TAG}`, householdId: progLeadHh } })).id;
+        const progLeadId = (await fixtureClient.person.create({ data: { name: `ProgLead ${TAG}`, isHouseholdLead: true, householdId: progLeadHh } })).id;
         const prog = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Prog ${TAG}`), leadMentorId: progLeadId } });
         programId = prog.id;
         eventId = (await prisma.event.create({
@@ -139,12 +140,12 @@ describe('Protected-route role rejection', () => {
         // plus foreignLead who leads a SEPARATE program (privileged elsewhere, but
         // not staff of ownedEvent — the cross-program attacker).
         const ownerHh = (await prisma.household.create({ data: { name: `Owner HH ${TAG}` } })).id;
-        ownerLeadId = (await fixtureClient.person.create({ data: { name: `OwnerLead ${TAG}`, householdId: ownerHh } })).id;
+        ownerLeadId = (await fixtureClient.person.create({ data: { name: `OwnerLead ${TAG}`, isHouseholdLead: true, householdId: ownerHh } })).id;
         const ownedProgram = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Owned Prog ${TAG}`), leadMentorId: ownerLeadId } });
         ownedEventId = (await prisma.event.create({
             data: { programId: ownedProgram.id, name: `Owned Evt ${TAG}`, startAt: new Date('2030-02-01T10:00:00Z'), endAt: new Date('2030-02-01T12:00:00Z') },
         })).id;
-        const foreignHh = (await prisma.household.create({ data: { name: `Foreign HH ${TAG}` } })).id;
+        const foreignHh = await householdWithLead(fixtureClient, { name: `Foreign HH ${TAG}` });
         foreignLeadId = (await fixtureClient.person.create({ data: { name: `ForeignLead ${TAG}`, householdId: foreignHh } })).id;
         await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Foreign Prog ${TAG}`), leadMentorId: foreignLeadId } });
     });

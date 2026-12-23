@@ -73,15 +73,12 @@ describe('General Attendance API Integration Tests', () => {
         commonId = commonUser.id;
 
         // Create Household
-        const household = await prisma.household.create({
-            data: { name: 'Attend API Household Test' }
-        });
 
         const householdChild = await fixtureClient.person.create({
             data: { 
                 email: 'child-attend-api-test@example.com', 
                 name: 'Household Child',
-                household: { connect: { id: household.id } }
+                householdId: await householdWithLead(fixtureClient, { name: 'Attend API Household Test' })
             }
         });
         householdChildId = householdChild.id;

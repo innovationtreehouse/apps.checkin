@@ -21,6 +21,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -59,7 +60,7 @@ describe('GET /api/events/[id] — roster visit times reach program staff', () =
 
     beforeAll(async () => {
         await wipe();
-        householdId = (await prisma.household.create({ data: { name: `HH ${TAG}` } })).id;
+        householdId = await householdWithLead(fixtureClient, { name: `HH ${TAG}` });
         const person = (name: string) => fixtureClient.person.create({ data: { name: `${name} ${TAG}`, householdId } });
         leadId = (await person('Lead')).id;
         coreVolId = (await person('CoreVol')).id;
