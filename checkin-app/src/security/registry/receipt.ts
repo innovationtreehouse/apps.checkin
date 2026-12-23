@@ -57,9 +57,12 @@ defineRoute({ endpoint: 'GET /api/receipts/reimbursements', authorize: 'authenti
 
 // Shared: a submitter on their own receipt, or FINANCE on any.
 defineRoute({ endpoint: 'GET /api/receipts/needs-attention', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptView'], orderedView: SHARED_VIEW, financeView: { records: [{ key: 'ReceiptView', id: 'id', model: 'Receipt' }] } });
-defineRoute({ endpoint: 'GET /api/receipts/[id]', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptView', 'ReceiptLineView', 'ReceiptDuplicateNotice', 'ReceiptOutcomeNoticeView'], orderedView: SHARED_READ_VIEW, financeView: { records: [{ key: 'ReceiptView', id: 'id', model: 'Receipt' }] } });
+// The person a receipt names as reimbursee opens it, its file and its rotation
+// whatever their membership or role (`receipt-viewer`), in the submitter view, so
+// no names. Every other action on a receipt keeps its own gate.
+defineRoute({ endpoint: 'GET /api/receipts/[id]', authorize: 'receipt-viewer', envelope: null, returns: ['ReceiptView', 'ReceiptLineView', 'ReceiptDuplicateNotice', 'ReceiptOutcomeNoticeView'], orderedView: SHARED_READ_VIEW, financeView: { records: [{ key: 'ReceiptView', id: 'id', model: 'Receipt' }] } });
 // Anyone who may view the receipt's file turns its image; a display setting, not an edit.
-defineRoute({ endpoint: 'PUT /api/receipts/[id]/rotation', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptView'], orderedView: SHARED_READ_VIEW });
+defineRoute({ endpoint: 'PUT /api/receipts/[id]/rotation', authorize: 'receipt-viewer', envelope: null, returns: ['ReceiptView'], orderedView: SHARED_READ_VIEW });
 defineRoute({ endpoint: 'PATCH /api/receipts/[id]', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptView'], orderedView: SHARED_VIEW });
 defineRoute({ endpoint: 'POST /api/receipts/[id]/line-items', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptLineView'], orderedView: SHARED_VIEW });
 defineRoute({ endpoint: 'PATCH /api/receipts/[id]/line-items/[lineItemId]', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptLineView'], orderedView: SHARED_VIEW });
@@ -171,7 +174,7 @@ defineRoute({
 // inline without one, text only as an attachment, nosniff on all.
 defineFileRoute({
     endpoint: 'GET /api/receipts/[id]/file',
-    authorize: 'receipt-submitter',
+    authorize: 'receipt-viewer',
     orderedView: [['isFinance', ['everyones:pii']], ['isBoardMember', ['everyones:pii']], ['authenticated', ['their_own:pii']]],
     file: { model: 'Receipt', field: 'fileBlob' },
 });
