@@ -93,14 +93,23 @@ export function toDatetimeLocal(date: DateInput, timeZone: string): string {
 
 /**
  * Parse an <input type="datetime-local"> value typed in `timeZone` into a UTC ISO string.
- * Inverse of toDatetimeLocal, except in the hour that repeats when clocks go back, where one
- * value names two instants and this picks one. Returns '' for empty/invalid input.
+ * Resolves as browsers do for their own zone: a time that occurs twice when clocks go back is
+ * the first one, and a time skipped when they go forward moves forward by the gap.
+ * Returns '' for empty/invalid input.
  */
 export function fromDatetimeLocal(value: string | null | undefined, timeZone: string): string {
-    if (!value) return '';
-    const d = fromZonedTime(value, timeZone);
-    if (Number.isNaN(d.getTime())) return '';
-    return d.toISOString();
+    if (!value || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return '';
+    const wall = Date.parse(`${value}Z`);
+    if (Number.isNaN(wall)) return '';
+    /** The instant `value` names under the offset in force `days` from it. */
+    const underOffset = (days: number) => {
+        const near = Math.floor(wall / 60_000) * 60_000 + days * 86_400_000;
+        return wall - (Date.parse(`${toDatetimeLocal(near, timeZone)}Z`) - near);
+    };
+    const before = underOffset(-1);
+    const after = underOffset(1);
+    const names = (instant: number) => toDatetimeLocal(instant, timeZone) === value.slice(0, 16);
+    return new Date(!names(before) && names(after) ? after : before).toISOString();
 }
 
 /**

@@ -171,10 +171,10 @@ describe('isYouth', () => {
   });
 });
 
-describe('datetime-local helpers', () => {
-  // The process zone changes its clocks on other days than the organization's, so a helper
-  // reading process-local fields fails here.
-  pinTimezone('Europe/Berlin');
+// Neither process zone changes its clocks when the organization's does, so a helper reading
+// process-local fields fails in at least one.
+describe.each(['Europe/Berlin', 'Asia/Tokyo'])('datetime-local helpers in a %s process', (processZone) => {
+  pinTimezone(processZone);
   const zone = 'America/Chicago';
 
   it.each([
@@ -187,6 +187,11 @@ describe('datetime-local helpers', () => {
   ])('converts both ways in the given zone %s', (_when, typed, instant) => {
     expect(fromDatetimeLocal(typed, zone)).toBe(instant);
     expect(toDatetimeLocal(instant, zone)).toBe(typed);
+  });
+
+  it('moves a time the clocks skip forward, and takes the first of a time that occurs twice', () => {
+    expect(fromDatetimeLocal('2026-03-08T02:30', zone)).toBe('2026-03-08T08:30:00.000Z');
+    expect(fromDatetimeLocal('2026-11-01T01:30', zone)).toBe('2026-11-01T06:30:00.000Z');
   });
 
   it('returns empty string for empty/invalid input', () => {
