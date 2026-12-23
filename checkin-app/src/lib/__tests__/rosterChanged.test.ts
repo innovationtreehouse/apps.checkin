@@ -11,7 +11,7 @@ type Attendance = typeof import("@/lib/getFullAttendance");
 type Certifications = typeof import("@/lib/getKioskCertifications");
 
 /** A fresh copy of a module and everything it imports, as a separate route chunk has. */
-function copyOf<T>(path: string): T {
+function copyOf<T extends object>(path: string): T {
     let copy!: T;
     jest.isolateModules(() => { copy = jest.requireActual<T>(path); });
     return copy;
