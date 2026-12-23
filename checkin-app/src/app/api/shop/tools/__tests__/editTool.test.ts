@@ -81,4 +81,14 @@ describe('PATCH /api/shop/tools/[id]', () => {
         expect(mockTx.tool.update).not.toHaveBeenCalled();
         expect(recordAudit).not.toHaveBeenCalled();
     });
+
+    it('answers 404 for a tool deleted between the read and the update', async () => {
+        mockTx.tool.update.mockRejectedValue(Object.assign(new Error('No record was found for an update'), { code: 'P2025' }));
+        const res = await edit({ name: 'Lathe' });
+        expect(res.status).toBe(404);
+        expect((await res.json()).error).toBe('Tool not found');
+        expect(mockTx.tool.update).toHaveBeenCalledTimes(1);
+        expect(logBackendError).not.toHaveBeenCalled();
+        expect(recordAudit).not.toHaveBeenCalled();
+    });
 });
