@@ -79,6 +79,20 @@ describeDb("associate (CI3, optimistic)", () => {
     expect(submitted.proposals).toHaveLength(0);
   });
 
+  it.each([
+    ["submitted the receipt", { id: 4242, name: "submitter" }],
+    ["is paid back for it", { id: 8, name: "Jane Doe" }],
+  ])("lets the inventory manager who %s map its lines", async (_who, principal) => {
+    configure({ ...catalog(), ...sinks, principal });
+    const { r, lines } = await pendingWithLines(2);
+    expect(JSON.parse(r.receiptJson)).toMatchObject({ submitterId: 4242, needsReimbursement: true, reimbursementFor: "Jane Doe" });
+
+    await lineItemService.associateGtin(r.id, lines[0].id, { gtin13: "0000000000017" });
+
+    expect(await db.receivedReceiptLineStatus.findUniqueOrThrow({ where: { id: lines[0].id } })).toMatchObject({ recognitionStatus: "recognized", assignedGtin13: "0000000000017" });
+    expect(await db.workflowAuditLog.findFirstOrThrow({ where: { eventType: "line_associated" } })).toMatchObject({ actorUserId: principal.id });
+  });
+
   it("writes one association when two identical associates race", async () => {
     const { r, lines } = await pendingWithLines(2);
     const body = { gtin13: "0000000000017", conversionFactor: 4 };

@@ -52,6 +52,16 @@ describe("withAppItems", () => {
     expect(items.filter((i) => i.variantId === "11")).toEqual([{ variantId: "11", title: "Store title", sku: "SKU-1" }]);
   });
 
+  it("lists an item made by hand in the store only once it has sold", async () => {
+    hold({ programs: [{ name: "Robotics", shopifyVariantId: "11", claimantShopifyVariantId: null }] });
+    expect(titles(await withAppItems([]))).toMatchObject({ "11": "Robotics" });
+    expect(titles(await withAppItems([]))).not.toHaveProperty("99");
+
+    const handMade = { variantId: "99", title: "Bake sale cookies", sku: null };
+    const items = await withAppItems([handMade]);
+    expect(items.filter((i) => i.variantId === "99")).toEqual([handMade]);
+  });
+
   it("names a sold item whose line has no title", async () => {
     hold({ programs: [{ name: "Robotics", shopifyVariantId: "11", claimantShopifyVariantId: null }] });
     const items = await withAppItems([{ variantId: "11", title: null, sku: null }]);
