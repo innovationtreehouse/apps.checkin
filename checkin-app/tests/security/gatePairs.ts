@@ -94,7 +94,7 @@ export function countsFor(user: AuthenticatedUser): TodoCounts {
         // The expense provider's approver signal, from the same stubbed directory as the server's.
         libraries: { expense: { approver: APPROVER_IDS.has(user.id) ? 1 : 0 } },
         lead: user.programsLed?.length
-            ? { programs: user.programsLed.map((id) => ({ id, name: `p${id}`, totalEnrolled: 0, pending: [], upcoming: [] })) }
+            ? { programs: user.programsLed.map((id) => ({ id, name: `p${id}`, totalEnrolled: 0, unpaid: 0, reserved: 0, pending: [], upcoming: [] })) }
             : undefined,
     };
 }

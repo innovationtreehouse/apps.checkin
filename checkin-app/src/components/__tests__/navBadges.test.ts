@@ -12,9 +12,9 @@ const base: TodoCounts = {
 
 const item = (id: number) => ({ key: `attendance-${id}`, label: `Confirm attendance for E${id}`, href: `/program-ops/sessions/${id}` });
 
-// These tests only exercise pending-attendance counts; totalEnrolled/upcoming are filled to satisfy the type.
+// These tests only exercise pending-attendance counts; enrollment and upcoming are filled to satisfy the type.
 const prog = (id: number, name: string, pending: ReturnType<typeof item>[] = []) =>
-  ({ id, name, pending, totalEnrolled: 0, upcoming: [] });
+  ({ id, name, pending, totalEnrolled: 0, unpaid: 0, reserved: 0, upcoming: [] });
 
 describe('Programs I Lead nav gate', () => {
   it('hidden when there is no lead bucket', () => {

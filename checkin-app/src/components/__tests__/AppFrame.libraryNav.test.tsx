@@ -50,7 +50,7 @@ describe("AppFrame library nav slots", () => {
 
   it("program lead: Programs I Lead and Inventory, no Ops sections", () => {
     setSession({ id: 3, programsLed: [9], ageBand: "adult", isActiveOrgMember: true });
-    mockedUseTodoCounts.mockReturnValue(counts({ lead: { programs: [{ id: 9, name: "P", totalEnrolled: 0, pending: [], upcoming: [] }] } }));
+    mockedUseTodoCounts.mockReturnValue(counts({ lead: { programs: [{ id: 9, name: "P", totalEnrolled: 0, unpaid: 0, reserved: 0, pending: [], upcoming: [] }] } }));
     renderFrame();
     expect(hrefOf("Programs I Lead")).toBe("/programs-i-lead");
     expect(hrefOf("Inventory")).toBe("/catalog/items");
