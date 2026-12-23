@@ -4,6 +4,8 @@
 # Persona-mint login (how flow tests authenticate) needs only CHECKIN_ENV=local,
 # set below; NODE_ENV does not gate it. The app container installs deps, applies
 # migrations, seeds the debug personas, then serves on :4000. Flow tests run inside this container (see flow-tests.yml).
+# The browser tests set FLOW_APP_SCRIPT=serve:built to serve the production build instead: they open every page, and
+# `next dev` compiling them all stalls requests while it writes its disk cache, and never frees memory without it.
 services:
   db:
     image: public.ecr.aws/docker/library/postgres:15
@@ -63,7 +65,6 @@ services:
       GOOGLE_CLIENT_ID: flow-test    # present-but-dummy; persona-mint doesn't use them
       GOOGLE_CLIENT_SECRET: flow-test
       CRON_SECRET: flow-test-cron    # throwaway; the e2e specs read it inside this container
-      NEXT_DEV_DISK_CACHE: "off"     # .next is discarded with the container, so nothing would read the cache
     volumes:
       - ..:/repo
       # An anonymous volume hides the host's checkin-app/.next from the container; `down -v` discards it.
@@ -75,9 +76,9 @@ services:
       - -lc
       # migrate deploy, never db push: the migrations carry constraints db push can't create.
       # Libraries: migrate + seed as each owner role. Checkin: generate + migrate + seed as the bootstrap user. Then serve as DML.
-      - npm ci && CATALOG_DATABASE_URL='postgresql://catalog_owner:catalog_owner_pw@db:5432/catalog?schema=public' LOCAL_INVENTORY_DATABASE_URL='postgresql://local_inventory_owner:local_inventory_owner_pw@db:5432/local_inventory?schema=public' BULK_DONATION_DATABASE_URL='postgresql://bulk_donation_owner:bulk_donation_owner_pw@db:5432/bulk_donation?schema=public' EXPENSE_DATABASE_URL='postgresql://expense_owner:expense_owner_pw@db:5432/expense?schema=public' WORKFLOW_MAPPING_DATABASE_URL='postgresql://workflow_mapping_owner:workflow_mapping_owner_pw@db:5432/workflow_mapping?schema=public' INCOME_DATABASE_URL='postgresql://income_owner:income_owner_pw@db:5432/income?schema=public' RECEIPT_DATABASE_URL='postgresql://receipt_owner:receipt_owner_pw@db:5432/receipt?schema=public' scripts/each-library.sh exec --no -- prisma migrate deploy && scripts/each-library.sh run db:seed && cd checkin-app && npx prisma generate && DATABASE_URL='postgresql://prisma:prismapassword@db:5432/checkmein?schema=public' sh -c 'npx prisma migrate deploy && npx prisma db seed' && npm run dev
+      - npm ci && CATALOG_DATABASE_URL='postgresql://catalog_owner:catalog_owner_pw@db:5432/catalog?schema=public' LOCAL_INVENTORY_DATABASE_URL='postgresql://local_inventory_owner:local_inventory_owner_pw@db:5432/local_inventory?schema=public' BULK_DONATION_DATABASE_URL='postgresql://bulk_donation_owner:bulk_donation_owner_pw@db:5432/bulk_donation?schema=public' EXPENSE_DATABASE_URL='postgresql://expense_owner:expense_owner_pw@db:5432/expense?schema=public' WORKFLOW_MAPPING_DATABASE_URL='postgresql://workflow_mapping_owner:workflow_mapping_owner_pw@db:5432/workflow_mapping?schema=public' INCOME_DATABASE_URL='postgresql://income_owner:income_owner_pw@db:5432/income?schema=public' RECEIPT_DATABASE_URL='postgresql://receipt_owner:receipt_owner_pw@db:5432/receipt?schema=public' scripts/each-library.sh exec --no -- prisma migrate deploy && scripts/each-library.sh run db:seed && cd checkin-app && npx prisma generate && DATABASE_URL='postgresql://prisma:prismapassword@db:5432/checkmein?schema=public' sh -c 'npx prisma migrate deploy && npx prisma db seed' && npm run ${FLOW_APP_SCRIPT:-dev}
     healthcheck:
-      # Up = the dev server answers an auth route. start_period covers npm ci + seed + first compile.
+      # Up = the server answers an auth route. start_period covers npm ci + seed + first compile.
       test: ["CMD-SHELL", "node -e \"fetch('http://localhost:4000/api/auth/csrf').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 5s
       timeout: 10s

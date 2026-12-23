@@ -25,8 +25,6 @@ const nextConfig: NextConfig = {
     // The middleware runs on /api, so Next buffers each request body for the route up to this
     // size and stops reading there. It must fit the largest upload.
     proxyClientMaxBodySize: MAX_UPLOAD_BODY_BYTES,
-    // Writing the dev server's disk cache stalls every request, so a server that never restarts turns it off.
-    turbopackFileSystemCacheForDev: process.env.NEXT_DEV_DISK_CACHE !== 'off',
   },
   // Only this origin may frame a page: the kiosk wrapper frames the board from the
   // same Pi proxy origin. API responses are left alone so a route's own CSP stands.
