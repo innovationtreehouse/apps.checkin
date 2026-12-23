@@ -11,12 +11,13 @@ import EnrollmentPicker from './EnrollmentPicker';
 import { ReservationPanel } from './ReservationPanel';
 import { fullPriceToShow } from '@/lib/programCheckout';
 import { NO_ADULT_LEAD_REFUSAL } from '@/lib/household/adultLead';
+import { ASK_LEAD_FOR_OWN_AGE } from '@/lib/person/adultDob';
 
 export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
   const {
-    session, status, program, memberPlaceFree, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown, picker,
+    session, status, program, memberPlaceFree, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown, checkingAgeSetter, leadMustAddAge, picker,
   } = useProgramEnrollment(id);
 
   if ((!program && (programLoad.loading || programLoad.retrying)) || status === "loading") {
@@ -69,7 +70,7 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
   const hasPrice = !!(program.orgMemberPriceCents || program.nonOrgMemberPriceCents);
   // Only a known adult is shown a payment obligation, action, or status — their
   // own or their household's. A youth is told a lead must act; an unknown age is
-  // sent to the intake panel to add a date of birth, which settles the view.
+  // asked for a date of birth, which only a lead may add once the household has one.
   const viewerIsYouth = user?.ageBand === 'youth';
   const seesPayment = user?.ageBand === 'adult';
 
@@ -149,8 +150,10 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
             <Group justify="center" wrap="wrap">
               {session && program.viewerHasAdultLead === false && !ageUnknown ? (
                 <Text c="dimmed" ta="center">{NO_ADULT_LEAD_REFUSAL}</Text>
+              ) : leadMustAddAge ? (
+                <Text c="dimmed" ta="center">{ASK_LEAD_FOR_OWN_AGE}.</Text>
               ) : session ? (
-                <Button size="md" onClick={startEnrollmentProcess} disabled={(isClosed && !canResume && !ageUnknown) || viewerIsYouth}>
+                <Button size="md" onClick={startEnrollmentProcess} loading={checkingAgeSetter} disabled={(isClosed && !canResume && !ageUnknown) || viewerIsYouth}>
                   {/* A payment-pending household reads "Continue enrollment" — the
                       button resumes their checkout (see the pending picker state),
                       it doesn't start a new one. An unknown age is asked for a
