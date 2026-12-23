@@ -189,6 +189,8 @@ async function createExpense(receipt: CompletedReceipt): Promise<void> {
       reimburseePersonId,
       submittedAt: new Date(receipt.submittedAt),
       backfill: receipt.backfill,
+      noteInLieuOfReceipt: receipt.noteInLieuReason !== undefined,
+      noteInLieuReason: receipt.noteInLieuReason ?? null,
       everydayWithinLimits: withinEverydayLimits(
         { receiptTotalCents: receipt.receiptTotalCents, unitPricesCents: receipt.lineItems.map((li) => li.unitPriceCents) },
         settings,
