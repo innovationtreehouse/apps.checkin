@@ -87,7 +87,8 @@ describe("membership-audit/emergency-contacts page", () => {
   });
 
   describe("editing a household from its card", () => {
-    const listed = (id: number, name: string) => ({ id, name, leads: [], contacts: [] });
+    const lead = { name: "Pat Lead", phone: "5551234567", email: "pat@example.com" };
+    const listed = (id: number, name: string) => ({ id, name, leads: [{ ...lead, id }], contacts: [] });
     let saved: boolean;
     let fetchMock: ReturnType<typeof mockFetchJson>;
 
