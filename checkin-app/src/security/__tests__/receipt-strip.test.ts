@@ -203,7 +203,7 @@ describe('ReceiptView tiering', () => {
         // Who confirmed a receipt and the Board's reason stay off the view; the reimbursee's confirmation view covers confirming.
         // The rejection acknowledgement reaches the view as the `rejectionUnacknowledged` flag.
         const detail = omit(receiptGenerated.classifications.ReceiptDetail, 'id', 'orgId', 'reviewedByUserId', 'reviewedOnBehalfReason', 'rejectionAcknowledgedAt', 'ocrQueuedAt', 'stage');
-        const view = omit(receiptSynthetic.classifications.ReceiptView, 'copyOfId', 'copyOfLabel', 'financialReviewReasons', 'complete', 'reimbursement', 'lastPushFailedAt', 'purchaseOutcome', 'rejectionUnacknowledged');
+        const view = omit(receiptSynthetic.classifications.ReceiptView, 'copyOfId', 'copyOfLabel', 'financialReviewReasons', 'complete', 'reimbursement', 'lastPushFailedAt', 'purchaseOutcome', 'rejectionUnacknowledged', 'usdTotalCents');
         // The view's `state` is the `stage` column.
         expect(view).toEqual({ ...receipt, ...detail, state: receiptGenerated.classifications.ReceiptDetail.stage });
     });
@@ -212,6 +212,17 @@ describe('ReceiptView tiering', () => {
         const row = { id: 'r-1', tipCents: 250, feeCents: 125 };
         expect(stripValue(model, row, INTERNAL_ONLY, ctx())).toEqual(row);
         expect(receiptSynthetic.marks[model]).toContain('feeCents');
+    });
+
+    it.each(['ReceiptView', 'ReceiptConfirmationView', 'ReceiptReimbursedView'] as const)('%s carries the dollar total and marks it as finance data', (model) => {
+        const row = { id: 'r-1', currency: 'EUR', receiptTotalCents: 10000, usdTotalCents: 10840 };
+        expect(stripValue(model, row, INTERNAL_ONLY, ctx())).toEqual(row);
+        expect(receiptSynthetic.marks[model]).toContain('usdTotalCents');
+    });
+
+    it('a duplicate queue row carries the currency of its total', () => {
+        const row = { currency: 'EUR', receiptTotalCents: 10000 };
+        expect(stripValue('ReceiptDuplicateQueueRow', row, INTERNAL_ONLY, ctx())).toEqual(row);
     });
 
     it('ReceiptLineView is ReceiptLineItem plus the owner stamps', () => {

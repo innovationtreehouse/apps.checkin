@@ -64,6 +64,7 @@ describe('expense tiering', () => {
             'Expense.submitterId',
             'ExpenseAuditLog.userId',
             'ExpenseAuditLog.username',
+            'ExpenseDollarEntry.enteredByName',
             'ExpenseFlag.checkedOffByUserId',
             'ExpenseFlag.checkedOffByUsername',
             'ExpenseLineItem.capitalBudgetOwnerId',
@@ -183,6 +184,24 @@ describe('expense stripper', () => {
 
         it('passes only its classified fields', () => {
             expect(strip('ExpenseExpectedQbEntry', { ...entry, reimbursementFor: 'Pat Doe' }, FINANCE_VIEW)).toEqual(entry);
+        });
+    });
+
+    describe('who entered the dollar total of a receipt in another currency, on the detail read', () => {
+        const route = getRoute('GET /api/expense/expenses/[id]');
+        const view = (role: string) => route?.orderedView.find(([r]) => r === role)?.[1] ?? [];
+        const entry = { enteredByName: 'Pat Doe' };
+
+        it('is returned by the detail route', () => {
+            expect(route?.returns).toContain('ExpenseDollarEntry');
+        });
+
+        it.each(['isFinance', 'isBoardMember'])('is named to the %s view', (role) => {
+            expect(strip('ExpenseDollarEntry', entry, view(role))).toEqual(entry);
+        });
+
+        it('is stripped from a bucket approver', () => {
+            expect(strip('ExpenseDollarEntry', entry, view('authenticated'))).toEqual({});
         });
     });
 
