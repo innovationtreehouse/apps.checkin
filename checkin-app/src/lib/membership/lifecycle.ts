@@ -473,6 +473,13 @@ export const SETTLE_BLOCKABLE_STATUSES = [
 ] as const satisfies readonly ProcessStatus[];
 
 /**
+ * The steps past the agreement that an unpaid application leaves for
+ * PENDING_EXTERNAL_ACTION when the Board cancels the signature it recorded. Any other
+ * step keeps its place, unsigned: a BLOCKED one resumes at the agreement step.
+ */
+export const SIGNATURE_CANCEL_RETURNS = ["PENDING_PAYMENT", "PENDING_BG_CLEARANCE"] as const satisfies readonly ProcessStatus[];
+
+/**
  * The machine edges, each carrying the enforcement site
  * it feeds. Not a runtime executor — powers isLegalTransition + reachability in
  * tests/doc-artifacts. Flag-only stamps (contractSignedAt/bgConsentAt) are not
@@ -502,6 +509,16 @@ export const TRANSITIONS: readonly Transition<TState, string, ProcessKind>[] = [
     { from: "PENDING_EXTERNAL_ACTION", to: "ARCHIVED", event: "markContractSigned closes the household's open re-sign", actor: "lead/board", guardSite: "external.ts closeOpenResigns: in the application's signature transaction, updateMany where contractSignedAt=null + fromWhere", kind: "MEMBERSHIP_RESIGN" },
     // A raised minimum archives a Key Volunteer agreement below it; every other agreement keeps its place and loses only its request.
     { from: "PENDING_EXTERNAL_ACTION", to: "ARCHIVED", event: "adoptAgreementVersion / changeAgreementMinimum", actor: "board", guardSite: "agreementAdoption.ts cancelRequests: under the advisory lock and the Person row lock, updateMany where contractSignedAt=null + request + version + fromWhere", kind: "KEY_VOLUNTEER_AGREEMENT" },
+    // The Board cancels a signature it recorded by hand: an unpaid application past the agreement step returns to it.
+    ...SIGNATURE_CANCEL_RETURNS.map(
+        (from): Transition<TState, string, ProcessKind> => ({
+            from,
+            to: "PENDING_EXTERNAL_ACTION",
+            event: "cancelBoardSignature",
+            actor: "board",
+            guardSite: "cancelSignature.ts: OrgMembership (not DENIED) + process FOR UPDATE, updateMany CAS (status read, paidAt null, BOARD_RECORDED) + COI",
+        }),
+    ),
     // Payment convergence
     { from: "PENDING_PAYMENT", to: "ACTIVE", event: "activate", actor: "shopify/board", guardSite: "payment.ts settle: process + OrgMembership FOR UPDATE, DENIED changes nothing (bgClearedAt set)" },
     { from: "PENDING_PAYMENT", to: "PENDING_BG_CLEARANCE", event: "activate", actor: "shopify/board", guardSite: "payment.ts settle: process + OrgMembership FOR UPDATE, DENIED changes nothing (not cleared)" },

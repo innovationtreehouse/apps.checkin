@@ -155,6 +155,31 @@ export const confirmRelease = (r: ProcessRow, releaseApplication: (reason: strin
   });
 };
 
+export const confirmCancelSignature = (r: ProcessRow, cancelSignature: (reason: string) => void) => {
+  const modalId = `cancel-signature-${r.id}`;
+  modals.open({
+    modalId,
+    title: "Cancel the recorded signature?",
+    children: (
+      <ReasonConfirm
+        confirmLabel="Cancel signature"
+        missingReason="A reason is required to cancel a recorded signature."
+        onCancel={() => modals.close(modalId)}
+        onConfirm={(reason) => {
+          modals.close(modalId);
+          cancelSignature(reason);
+        }}
+      >
+        <Text size="sm">
+          Only for a signature the Board recorded by hand by mistake; one made through the e-signature
+          service can&apos;t be cancelled. <strong>{processLabel(r)}</strong> must sign the agreement again
+          before paying, and any open payment-plan request is withdrawn.
+        </Text>
+      </ReasonConfirm>
+    ),
+  });
+};
+
 // Closing a long-idle, unpaid application removes it from the board list. Confirm
 // because it's a deliberate cleanup action (kept in the audit log, not deleted).
 export const confirmArchive = (r: ProcessRow, archive: () => void) => {
