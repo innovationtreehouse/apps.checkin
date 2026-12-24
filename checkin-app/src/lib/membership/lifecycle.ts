@@ -396,6 +396,15 @@ export const ARCHIVABLE_STATUSES = [
  */
 export const CLOSABLE_STATUSES = [...ARCHIVABLE_STATUSES, "RENEWAL_PENDING_BG"] as const satisfies readonly ProcessStatus[];
 
+/** Why "Close application" refuses an application, or null when it takes it. Close is for long-idle, unpaid applications. */
+export function closeRefusal(status: ProcessStatus, paid: boolean): string | null {
+    if (status === "ACTIVE") return "A completed membership cannot be closed.";
+    if (status === "BLOCKED") return "A blocked application cannot be closed. Reset it for re-review, or clear it with a board override.";
+    if (paid) return "This application has a payment recorded. Refund it in Shopify and record the refund first, then close it.";
+    if (!(CLOSABLE_STATUSES as readonly ProcessStatus[]).includes(status)) return "This application cannot be closed from its current step.";
+    return null;
+}
+
 /**
  * What a household archive closes, unpaid only: a BLOCKED application closes too (its
  * rejection stays in the audit row). A denial closes these and an unpaid clearance wait.
