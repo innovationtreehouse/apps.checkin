@@ -15,10 +15,7 @@
  * decision. The line notes are approvers' free text, so the field is `personal`,
  * like `validationNotes`. A rejected receipt says whether its uploader has yet
  * to acknowledge the rejection (`rejectionUnacknowledged`), which keeps it in
- * their My receipts pill until they do. On a signed note in lieu of a receipt,
- * `noteReason` is why there is no receipt, free text that may say something
- * personal, so it is `personal`; `notePaymentType` is how the purchase was paid
- * (cash, check, own card, other), `internal`. Tiers match the generated
+ * their My receipts pill until they do. Tiers match the generated
  * models field for field, for every column the view carries. No file column is listed, so the stripper drops one if
  * a projection ever passes it through: the file leaves only through the file
  * route (plan rule 7).
@@ -75,11 +72,8 @@
  * it to confirm: the receipt's date, vendor, money and lines, its state, the
  * reimbursee's id the row is scoped by, whether a Board member confirms it on
  * the reimbursee's behalf (`onBehalf`), and, once the expense exists, the names
- * of the fields a finance change touched (`changedFields`). On a signed note in
- * lieu of a receipt it carries `noteReason` and `notePaymentType`, so the person
- * reimbursed reads the whole note they sign; their tiers match ReceiptView's. No
- * uploader, file, donor or `validationNotes` field. All `internal` but
- * `noteReason`, which is `personal`. ReceiptConfirmationLineView — a line,
+ * of the fields a finance change touched (`changedFields`). No uploader, file,
+ * donor or note field. All `internal`. ReceiptConfirmationLineView — a line,
  * stamped with the receipt's `reimburseePersonId` as ReceiptLineView is with the
  * uploader; a line without the stamp fails closed.
  *
@@ -177,8 +171,6 @@ export const classifications = {
     copyOfId: "public",
     copyOfLabel: "pii",
     rotation: "internal",
-    noteReason: "personal",
-    notePaymentType: "internal",
   },
   ReceiptLineView: {
     id: "internal",
@@ -209,8 +201,6 @@ export const classifications = {
     receiptTotalCents: "internal",
     onBehalf: "internal",
     changedFields: "internal",
-    noteReason: "personal",
-    notePaymentType: "internal",
   },
   ReceiptReimbursedView: {
     id: "internal",
