@@ -218,7 +218,10 @@ export async function processVisitCheckout(
                     }
                 }));
             }
-            currentIterStart = eventVisitEnd;
+            // The next event can start before the arrival, so the position only moves forwards.
+            if (eventVisitEnd > currentIterStart) {
+                currentIterStart = eventVisitEnd;
+            }
         }
 
         // If there is still remaining time after the last event until checkOut time, create one last unassociated visit
