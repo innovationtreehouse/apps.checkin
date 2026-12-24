@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
 /**
- * Browser tests (e2e/*.e2e.ts) against a RUNNING seeded dev server, the one flow tests use;
+ * Browser tests (e2e/*.e2e.ts) against a RUNNING seeded server on the flow tests' stack;
  * nothing here starts a server. See AGENTS.md → Test classes.
  */
 export default defineConfig({
@@ -29,7 +29,7 @@ export default defineConfig({
   use: {
     ...devices["Desktop Chrome"],
     baseURL: process.env.FLOW_BASE_URL || "http://localhost:4000",
-    // A dev server compiles each page on its first visit.
+    // A hand-started `next dev` compiles each page on its first visit.
     navigationTimeout: 90_000,
     actionTimeout: 30_000,
     trace: "retain-on-failure",
