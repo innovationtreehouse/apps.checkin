@@ -6,7 +6,8 @@ import { db } from "../db";
 import type { ExpensePrincipal } from "../contract";
 import { getOrgId } from "../runtime";
 import { checkAndProcessExpense, retryQbPost } from "../lib/expense-qb-processor";
-import { POSTING, bookExpenseToQb, type PostOutcome } from "../lib/expense-qb-poster";
+import { bookExpenseToQb, type PostOutcome } from "../lib/expense-qb-poster";
+import { qbStatesWhere } from "../lib/qb-match-states";
 import { lockExpense } from "../lib/signoff-facts";
 import { bookableTypes, refuseWrongType } from "../lib/account-types";
 import { writeAudit } from "../lib/audit";
@@ -17,9 +18,9 @@ import { requireFinance } from "./approvalService";
 import { ServiceError } from "@checkin/component-kit";
 
 /** Once the entry is (or is being) booked, a line's account is corrected in QuickBooks, not here. */
-export const IN_QUICKBOOKS = new Set([POSTING, "CREATED", "MATCHED"]);
+export const IN_QUICKBOOKS = new Set(qbStatesWhere("inQuickBooks"));
 /** Past mapping and waiting on finance: a line's account may be fixed here without a hold. */
-export const WAITING_ON_FINANCE = new Set(["POST_FAILED", "NEEDS_FINANCE", "UNBOOKED", "AMBIGUOUS"]);
+export const WAITING_ON_FINANCE = new Set(qbStatesWhere("accountFixable"));
 
 export async function setHeldLineAccount(
   principal: ExpensePrincipal,
@@ -94,7 +95,7 @@ export async function resubmitHeldExpense(principal: ExpensePrincipal, expenseId
   if (!expense) throw new ServiceError(404, "Expense not found");
   // Processing runs as the system actor across its own transactions; the audit row records who asked.
   if (expense.qbMatchState === "UNBOOKED") return bookExpenseToQb(orgId, expenseId, actorOf(principal));
-  if (expense.qbMatchState === "POST_FAILED" || expense.qbMatchState === "NEEDS_FINANCE") {
+  if (qbStatesWhere("mayRetry").includes(expense.qbMatchState)) {
     const outcome = await retryQbPost(orgId, expenseId, actorOf(principal));
     if (outcome === false) throw new ServiceError(409, NO_SINGLE_ACCOUNT);
     const refusal = retryRefusal(outcome);

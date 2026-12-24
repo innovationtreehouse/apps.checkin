@@ -19,6 +19,7 @@ import type { Actor } from "./workflow-engine";
 import { matchedBaseline } from "./expense-qb-drift";
 import { composeWrite, type Built } from "../qb-write";
 import { logError, logWarn } from "./logger";
+import { qbStatesWhere } from "./qb-match-states";
 import { outboxHolds } from "./signoff-facts";
 import { SYSTEM_ACTOR } from "./system-actor";
 import type { ExpenseSettings } from "../contract";
@@ -33,7 +34,7 @@ import { reimburseeVendorLink } from "./livePeople";
  * may not create: dated in closed books, or submitted before posting switched on. Finance books it
  * or matches it.
  */
-export const POSTABLE_QB_STATES = ["UNMATCHED", "POST_FAILED", "NOT_TEST_DATA", "TEST_DATA_REFUSED"];
+export const POSTABLE_QB_STATES = qbStatesWhere("runPosts");
 
 /** Claimed by a post whose QuickBooks call is in flight; qbClaimedAt says since when. */
 export const POSTING = "POSTING";
@@ -486,7 +487,7 @@ export async function bookExpenseToQb(orgId: string, expenseId: string, actor: A
   const outcome = await postExpenseToQb(orgId, expenseId, { book: true, close });
   if (outcome === "unbound") throw new ServiceError(503, "QuickBooks is not connected");
   const saved = await db.expense.findFirstOrThrow({ where: { id: expenseId, orgId }, select: { qbMatchState: true } });
-  if (saved.qbMatchState === "CREATED" || saved.qbMatchState === "MATCHED") return;
+  if (qbStatesWhere("booked").includes(saved.qbMatchState)) return;
   const detail = saved.qbMatchState === "NEEDS_FINANCE" ? await lastPostError(expenseId) : null;
   throw bookRefusal(saved.qbMatchState, outcome, detail);
 }
@@ -594,7 +595,7 @@ export async function expenseWaitingToPost(orgId: string): Promise<WaitingToPost
   const onAt = await qbPostingOnAt(orgId);
   if (!onAt) return [];
   const waiting = await db.expense.findMany({
-    where: { orgId, backfill: false, qbTxnId: null, qbMatchState: { in: ["UNMATCHED", "POST_FAILED", POSTING] }, submittedAt: { gt: onAt } },
+    where: { orgId, backfill: false, qbTxnId: null, qbMatchState: { in: qbStatesWhere("waitingToPost") }, submittedAt: { gt: onAt } },
     select: { id: true },
   });
   const events = await db.expenseEvent.findMany({ where: { orgId, expenseId: { in: waiting.map((e) => e.id) } }, select: { expenseId: true, createdAt: true } });
