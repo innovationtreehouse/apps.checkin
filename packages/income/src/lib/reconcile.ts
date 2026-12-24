@@ -2,43 +2,25 @@ import { STALE_CLAIM_MS, findMatch, qbKey, type MatchCandidate } from "@checkin/
 import { db } from "../db";
 import type { PayoutReconciliation } from "../generated/prisma/client";
 import { PayoutReconciliationStatus } from "../generated/prisma/enums";
-import type { MirrorPayout, MirrorSource, PayoutMirror, QbDeposit } from "../contract";
+import type { MirrorPayout, PayoutMirror, QbDeposit } from "../contract";
 import { getIncomeConfig, isoDay, orgDay } from "../runtime";
 import { recordAudit, type TxClient } from "./audit";
+import { RECON_KIND, awaitsDeposit, judgePayout, type PayoutFact } from "./rules/reconciliation";
 import { depositsIn, type DayRange } from "./qb-deposits";
 import { readIncomeSettings } from "../services/settingsService";
 import { BANK_ROLE, BENEVITY_MATCH_WINDOW_DAYS, DEPOSIT_SOURCE, isBenevity, roleAccounts, rowKey } from "./sources";
 
-export const RECON_KIND = {
-  NO_DEPOSIT: "NO_DEPOSIT",
-  AMBIGUOUS_DEPOSIT: "AMBIGUOUS_DEPOSIT",
-  TXN_SUM_MISMATCH: "TXN_SUM_MISMATCH",
-  DRIFT: "DRIFT",
-  POST_FAILED: "POST_FAILED",
-  /** Larger than the org's per-run cents cap: never auto-created; finance retries it. */
-  OVER_CAP: "OVER_CAP",
-  /**
-   * Held: a sale's item is undecided, or its bucket is unusable. Never becomes NO_DEPOSIT;
-   * each drain retries it and books it once finance closes the gap.
-   */
-  NEEDS_MAPPING: "NEEDS_MAPPING",
-  /** A hand-loaded payout first seen after switch-on: the app never creates from one, so finance settles it. */
-  HAND_LOADED: "HAND_LOADED",
-  /**
-   * A waiting payout no longer paid in the mirror once its window ran out. A settled row keeps
-   * this kind, so the unpaid payout finance settled does not drift back to the queue.
-   */
-  PAYOUT_NOT_PAID: "PAYOUT_NOT_PAID",
-} as const;
-export type ReconKind = (typeof RECON_KIND)[keyof typeof RECON_KIND];
-
-/** Kinds that clear on their own: the row goes back to waiting once the mirror agrees, if never attempted. */
-const CLEARING_KINDS: (string | null)[] = [RECON_KIND.TXN_SUM_MISMATCH, RECON_KIND.HAND_LOADED, RECON_KIND.PAYOUT_NOT_PAID];
-
-export const RECON_RESOLUTION = { AUTO: "AUTO", MANUAL: "MANUAL", DISMISSED: "DISMISSED" } as const;
-
-/** Where the deposit a row holds came from: found in QuickBooks, or created by income. */
-export const RECON_ORIGIN = { MATCHED: "matched", CREATED: "created" } as const;
+export {
+  ATTEMPTED_MATCH_NOTE,
+  ATTEMPTED_NET_NOTE,
+  RECON_KIND,
+  RECON_ORIGIN,
+  RECON_RESOLUTION,
+  nextNote,
+  strayEntryOf,
+  type PayoutFact,
+  type ReconKind,
+} from "./rules/reconciliation";
 
 /** Statuses whose row holds a decision a later change to the payout or deposit must reopen. */
 export const SETTLED_STATUSES: PayoutReconciliationStatus[] = [PayoutReconciliationStatus.MATCHED, PayoutReconciliationStatus.POSTED, PayoutReconciliationStatus.RESOLVED];
@@ -49,11 +31,6 @@ export function isClaimed(row: Pick<PayoutReconciliation, "postClaimedAt">, now:
   return row.postClaimedAt !== null && now - row.postClaimedAt.getTime() <= STALE_CLAIM_MS;
 }
 
-/** The app entry a stray-entry warning names ("may need voiding", "is not linked"), or null for any other note. */
-export function strayEntryOf(note: string | null): string | null {
-  return /^app entry (\S+) (?:may need voiding|is not linked)/.exec(note ?? "")?.[1] ?? null;
-}
-
 /** Every app entry a note's stray-entry warnings name. */
 function strayEntriesOf(note: string | null): string[] {
   return [...(note ?? "").matchAll(/app entry (\S+) (?:may need voiding|is not linked)/g)].map((m) => m[1]);
@@ -61,22 +38,6 @@ function strayEntriesOf(note: string | null): string[] {
 
 /** How a finance action's audit names a stray app entry it answered, under `answeredEntries`. */
 export const answeredEntryRef = (entryId: string) => `Deposit:${entryId}`;
-
-/**
- * The app note a payout carries once it holds `depositId` and adds `next`: a warning about a
- * different stray app entry stays until finance answers it; every other note is replaced.
- */
-export function nextNote(current: string | null, depositId: string | null, next: string | null): string | null {
-  const stray = strayEntryOf(current);
-  const kept = stray && stray !== depositId ? current : null;
-  return [...new Set([kept, next].filter((n): n is string => !!n))].join("; ") || null;
-}
-
-/** The queue note on an attempted payout a deposit fits by amount: its own deposit may sit outside the window. */
-export const ATTEMPTED_MATCH_NOTE = "a deposit fits by amount, but the app may already have booked this payout; matching checks for the app's own deposit first";
-
-/** The queue note on an attempted payout whose net changed: a deposit the app booked would carry the old net. */
-export const ATTEMPTED_NET_NOTE = "the payout's net changed after the app tried to book it, so the app may have booked the old amount; matching checks for the app's own deposit first";
 
 /** When each source's posting switched on for the org; null while that source is off. */
 export type SwitchOn = { shopify: Date | null; benevity: Date | null };
@@ -89,17 +50,6 @@ export async function postingOnAt(orgId: string): Promise<SwitchOn> {
 /** One source's switch-on stamp. */
 export const stampOf = (on: SwitchOn, source: string): Date | null => (source === DEPOSIT_SOURCE.BENEVITY ? on.benevity : on.shopify);
 export const DEFAULT_DATE_GRACE_DAYS = 2;
-
-/** A deposit income expects, normalised for matching: a paid mirror payout, or another lane's expected deposit. */
-export interface PayoutFact {
-  depositSource: string;
-  payoutGid: string;
-  payoutDate: string;
-  netCents: number;
-  sumMismatch: boolean;
-  /** Where the mirror row came from; null for another lane's expected deposit. */
-  source: MirrorSource | null;
-}
 
 export type ReconcileResult =
   | { status: "unbound" }
@@ -313,8 +263,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
       for (const fact of facts) {
         const key = rowKey({ source: fact.depositSource, payoutGid: fact.payoutGid });
         const row = byKey.get(key);
-        const open = row?.status === PayoutReconciliationStatus.OPEN && row.kind !== RECON_KIND.DRIFT;
-        if (row && row.status !== PayoutReconciliationStatus.WAITING && !open) continue;
+        if (row && !awaitsDeposit(row)) continue;
         // A post holds this payout; its settle decides it.
         if (row && isClaimed(row, now.getTime())) continue;
 
@@ -335,129 +284,15 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
         const seenAfterOn = onAt !== null && (row ? row.createdAt > onAt : now > onAt);
         const windowElapsed = !seenAfterOn && today > addDays(fact.payoutDate, windowDays(fact.depositSource, benevityDays));
 
-        // An attempted payout's own deposit may sit outside the window, so it never matches by amount
-        // here: the drain's post or finance's match looks up its own deposit first.
-        if (match?.kind === "found" && match.via === "amount" && row?.qbCreateAttemptedAt) {
-          if (row.status === PayoutReconciliationStatus.WAITING && !windowElapsed) continue;
-          if (row.status === PayoutReconciliationStatus.OPEN && row.kind === RECON_KIND.AMBIGUOUS_DEPOSIT) continue;
-          const saved = await tx.payoutReconciliation.update({
-            where: { id: row.id },
-            data: {
-              status: PayoutReconciliationStatus.OPEN,
-              kind: RECON_KIND.AMBIGUOUS_DEPOSIT,
-              qbFaultText: null,
-              qbFirstFailedAt: null,
-              payoutNetCents: fact.netCents,
-              qbNote: nextNote(row.qbNote, null, ATTEMPTED_MATCH_NOTE),
-            },
-          });
-          await audit(tx, orgId, "reconciliation.opened", row, saved, { userId: null, reason: ATTEMPTED_MATCH_NOTE });
-          if (!open) result.opened++;
-          continue;
-        }
-
-        if (match?.kind === "found") {
-          const d = depositsById.get(match.id);
-          if (!d) throw new Error(`matched deposit ${match.id} is not in the read`);
-          const created = match.via === "key";
-          const data = {
-            status: created ? PayoutReconciliationStatus.POSTED : PayoutReconciliationStatus.MATCHED,
-            kind: null,
-            resolution: RECON_RESOLUTION.AUTO,
-            origin: created ? RECON_ORIGIN.CREATED : RECON_ORIGIN.MATCHED,
-            depositId: d.id,
-            depositTxnDate: d.txnDate,
-            depositTotalCents: d.totalCents,
-            payoutNetCents: fact.netCents,
-            postClaimedAt: null,
-            reason: null,
-            qbFaultText: null,
-            qbFirstFailedAt: null,
-            qbTransientFailures: 0,
-            qbNote: nextNote(row?.qbNote ?? null, d.id, null),
-          };
-          const saved = row
-            ? await tx.payoutReconciliation.update({ where: { id: row.id }, data })
-            : await tx.payoutReconciliation.create({ data: { ...base(orgId, fact, now), ...data } });
-          claimed.add(d.id);
-          await audit(tx, orgId, created ? "reconciliation.posted" : "reconciliation.matched", row ?? null, saved);
-          result.matched++;
-          continue;
-        }
-
-        // A failed or over-cap create stays parked until a deposit turns up or finance retries.
-        if (row?.kind === RECON_KIND.POST_FAILED || row?.kind === RECON_KIND.OVER_CAP) continue;
-        // An attempted payout sent to finance as ambiguous stays there: the app may have booked it.
-        if (row?.qbCreateAttemptedAt && open && row.kind === RECON_KIND.AMBIGUOUS_DEPOSIT) continue;
-        // A held payout is outside the window's clock; it tracks the payout's net while it waits.
-        if (row?.kind === RECON_KIND.NEEDS_MAPPING) {
-          if (row.payoutNetCents === fact.netCents) continue;
-          const saved = await tx.payoutReconciliation.update({ where: { id: row.id }, data: { payoutNetCents: fact.netCents } });
-          await audit(tx, orgId, "reconciliation.needs_mapping", row, saved, { userId: null, reason: "payout_amount" });
-          continue;
-        }
-        // Inside the window an unfound payout waits in the outbox for drainIncomeOutbox. An
-        // ambiguous one never waits there: it goes straight to finance and is never created.
-        // A hand-loaded payout seen after switch-on can never be created, so it has nothing to wait for.
-        const handLoaded = seenAfterOn && fact.source === "hand_loaded";
-        if (!fact.sumMismatch && !windowElapsed && !handLoaded && match?.kind !== "ambiguous") {
-          if (!row) {
-            const saved = await tx.payoutReconciliation.create({
-              data: { ...base(orgId, fact, now), status: PayoutReconciliationStatus.WAITING },
-            });
-            await audit(tx, orgId, "reconciliation.waiting", null, saved);
-            continue;
-          }
-          if (row.status === PayoutReconciliationStatus.WAITING) {
-            if (row.payoutNetCents === fact.netCents) continue;
-            if (row.qbCreateAttemptedAt) {
-              const saved = await tx.payoutReconciliation.update({
-                where: { id: row.id },
-                data: {
-                  status: PayoutReconciliationStatus.OPEN,
-                  kind: RECON_KIND.AMBIGUOUS_DEPOSIT,
-                  qbFaultText: null,
-                  payoutNetCents: fact.netCents,
-                  qbNote: nextNote(row.qbNote, null, ATTEMPTED_NET_NOTE),
-                },
-              });
-              await audit(tx, orgId, "reconciliation.opened", row, saved, { userId: null, reason: ATTEMPTED_NET_NOTE });
-              result.opened++;
-              continue;
-            }
-            const saved = await tx.payoutReconciliation.update({ where: { id: row.id }, data: { payoutNetCents: fact.netCents } });
-            await audit(tx, orgId, "reconciliation.waiting", row, saved, { userId: null, reason: "payout_amount" });
-            continue;
-          }
-          // Never attempted, so no deposit of the app's can have landed.
-          if (row.qbCreateAttemptedAt || !CLEARING_KINDS.includes(row.kind)) continue;
-          const saved = await tx.payoutReconciliation.update({
-            where: { id: row.id },
-            data: { status: PayoutReconciliationStatus.WAITING, kind: null, qbFaultText: null, payoutNetCents: fact.netCents },
-          });
-          await audit(tx, orgId, "reconciliation.waiting", row, saved, { userId: null, reason: `${row.kind} cleared` });
-          continue;
-        }
-
-        const kind = fact.sumMismatch
-          ? RECON_KIND.TXN_SUM_MISMATCH
-          : match?.kind === "ambiguous"
-            ? RECON_KIND.AMBIGUOUS_DEPOSIT
-            : handLoaded
-              ? RECON_KIND.HAND_LOADED
-              : RECON_KIND.NO_DEPOSIT;
-        if (open && row.kind === kind && row.payoutNetCents === fact.netCents) continue;
-
+        const matched = match?.kind === "found" ? depositsById.get(match.id) : undefined;
+        const change = judgePayout({ fact, row, match, matched, windowElapsed, seenAfterOn });
+        if (!change) continue;
         const saved = row
-          ? await tx.payoutReconciliation.update({
-              where: { id: row.id },
-              data: { status: PayoutReconciliationStatus.OPEN, kind, payoutNetCents: fact.netCents, postClaimedAt: null },
-            })
-          : await tx.payoutReconciliation.create({
-              data: { ...base(orgId, fact, now), status: PayoutReconciliationStatus.OPEN, kind },
-            });
-        await audit(tx, orgId, "reconciliation.opened", row ?? null, saved);
-        if (!open) result.opened++;
+          ? await tx.payoutReconciliation.update({ where: { id: row.id }, data: change.data })
+          : await tx.payoutReconciliation.create({ data: { ...base(orgId, fact, now), ...change.data } });
+        if (change.data.depositId != null) claimed.add(change.data.depositId);
+        await audit(tx, orgId, change.action, row ?? null, saved, { userId: null, reason: change.reason });
+        if (change.counts) result[change.counts]++;
       }
 
       return result;
@@ -466,6 +301,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
   );
 }
 
+/** A payout's new row, waiting for its deposit until the run's change says otherwise. */
 function base(orgId: string, fact: PayoutFact, now: Date) {
   return {
     orgId,
@@ -473,6 +309,7 @@ function base(orgId: string, fact: PayoutFact, now: Date) {
     payoutGid: fact.payoutGid,
     payoutDate: fact.payoutDate,
     payoutNetCents: fact.netCents,
+    status: PayoutReconciliationStatus.WAITING,
     createdAt: now,
   };
 }
