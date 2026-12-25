@@ -3,8 +3,8 @@ import Link from "next/link";
 import { Anchor, Badge, Table, Text } from "@mantine/core";
 import { useOrgTimeFormat, useViewer } from "@checkin/component-ui";
 import { latestOutcome, receiptStateLabel, type ReceiptListRow } from "./api";
-import { formatCents } from "@checkin/money";
 import { REJECTED_AS_COPY } from "../lib/describeReceipt";
+import { totalText } from "../lib/usDollars";
 import { SUBMITTER_ACTION_STATES } from "../nav";
 import { confirmedByReimbursee } from "./ConfirmationList";
 
@@ -52,7 +52,7 @@ export default function ReceiptTable({
                 <Anchor component={Link} href={detailHref(r.id)}>{formatDate(r.uploadedAt)}</Anchor>
               </Table.Td>
               <Table.Td>{r.retailer ?? "—"}{r.isInKind && <Badge ml="xs" size="xs">Donation</Badge>}</Table.Td>
-              <Table.Td>{formatCents(r.receiptTotalCents)}</Table.Td>
+              <Table.Td>{totalText(r)}</Table.Td>
               <Table.Td>
                 {r.copyOfId && r.copyOfLabel ? (
                   <>{REJECTED_AS_COPY}<Anchor component={Link} href={detailHref(r.copyOfId)}>{r.copyOfLabel}</Anchor></>

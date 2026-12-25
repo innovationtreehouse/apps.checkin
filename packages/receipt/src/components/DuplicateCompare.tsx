@@ -73,10 +73,10 @@ const ROWS: Row[] = [
   { label: "Date", value: (r) => r.receiptDate },
   { label: "Receipt #", value: (r) => r.receiptNumber },
   { label: "Order #", value: (r) => r.orderNumber },
-  { label: "Shipping", value: (r) => formatCents(r.shippingCents) },
-  { label: "Tax", value: (r) => formatCents(r.taxCents) },
-  { label: "Discount", value: (r) => formatCents(r.discountCents) },
-  { label: "Total", value: (r) => `${formatCents(r.receiptTotalCents)}${r.currency && r.currency !== "USD" ? ` ${r.currency}` : ""}` },
+  { label: "Shipping", value: (r) => formatCents(r.shippingCents, r.currency) },
+  { label: "Tax", value: (r) => formatCents(r.taxCents, r.currency) },
+  { label: "Discount", value: (r) => formatCents(r.discountCents, r.currency) },
+  { label: "Total", value: (r) => formatCents(r.receiptTotalCents, r.currency) },
   { label: "File type", value: (r) => r.mimeType },
   { label: "Uploaded", value: (r, formatDateTime) => formatDateTime(r.uploadedAt) },
 ];
@@ -104,7 +104,7 @@ function matchedOn(viewed: CompareReceipt, other: CompareReceipt): string[] {
   return tiers;
 }
 
-function Lines({ title, lines }: { title: string; lines: CompareLine[] }) {
+function Lines({ title, lines, currency }: { title: string; lines: CompareLine[]; currency?: string }) {
   return (
     <Stack gap={4}>
       <Text fw={500} size="sm">{title}</Text>
@@ -122,8 +122,8 @@ function Lines({ title, lines }: { title: string; lines: CompareLine[] }) {
                 <Table.Td>{l.description}</Table.Td>
                 <Table.Td>{l.partNumber ?? "—"}</Table.Td>
                 <Table.Td>{l.quantity}</Table.Td>
-                <Table.Td>{formatCents(l.unitPriceCents)}</Table.Td>
-                <Table.Td>{formatCents(l.totalPriceCents)}</Table.Td>
+                <Table.Td>{formatCents(l.unitPriceCents, currency)}</Table.Td>
+                <Table.Td>{formatCents(l.totalPriceCents, currency)}</Table.Td>
               </Table.Tr>
             ))}
           </Table.Tbody>
@@ -350,10 +350,10 @@ export default function DuplicateCompare({ receipt, group, loaded, loadErrors, o
         </SimpleGrid>
 
         <SimpleGrid cols={{ base: 1, md: columns }}>
-          <Lines title="This receipt's lines" lines={receipt.lineItems} />
+          <Lines title="This receipt's lines" lines={receipt.lineItems} currency={receipt.currency} />
           {others.map((m) => {
             const o = loaded.get(m.id);
-            return o ? <Lines key={m.id} title={`Lines of ${titleOf(m)}`} lines={o.lineItems} /> : <Text key={m.id} size="sm" c="dimmed">The lines of {titleOf(m)} are not loaded.</Text>;
+            return o ? <Lines key={m.id} title={`Lines of ${titleOf(m)}`} lines={o.lineItems} currency={o.currency} /> : <Text key={m.id} size="sm" c="dimmed">The lines of {titleOf(m)} are not loaded.</Text>;
           })}
         </SimpleGrid>
 

@@ -20,6 +20,11 @@ const CHANGED_FIELD_LABELS: Record<string, string> = {
   reimbursee: "reimbursee",
 };
 
+/** The dollar total of a receipt in another currency: what it is approved, reimbursed and posted as. */
+export function DollarTotal({ cents }: { cents: number }) {
+  return <Text>In US dollars: <Text span fw={600}>{formatCents(cents)}</Text>, entered by finance from the card or bank statement</Text>;
+}
+
 /** A reimbursement for someone other than its uploader: the person reimbursed confirms it. */
 export function confirmedByReimbursee(r: Pick<ReceiptListRow, "needsReimbursement" | "reimburseePersonId" | "uploadedByUserId">): boolean {
   return r.needsReimbursement && r.reimburseePersonId != null && r.reimburseePersonId !== r.uploadedByUserId;
@@ -46,12 +51,13 @@ export default function ConfirmationList({ empty = null }: { empty?: React.React
         <Paper key={c.id} withBorder p="sm">
           <Stack gap="xs">
             <Text fw={500}>
-              {c.retailer ?? "—"}, {c.receiptDate ?? "—"}: {formatCents(c.receiptTotalCents)} (tax {formatCents(c.taxCents)}, shipping {formatCents(c.shippingCents)}
-              {c.tipCents ? `, tip ${formatCents(c.tipCents)}` : ""}
-              {c.feeCents ? `, fee ${formatCents(c.feeCents)}` : ""}
-              {c.discountCents ? `, discount ${formatCents(c.discountCents)}` : ""})
+              {c.retailer ?? "—"}, {c.receiptDate ?? "—"}: {formatCents(c.receiptTotalCents, c.currency)} (tax {formatCents(c.taxCents, c.currency)}, shipping {formatCents(c.shippingCents, c.currency)}
+              {c.tipCents ? `, tip ${formatCents(c.tipCents, c.currency)}` : ""}
+              {c.feeCents ? `, fee ${formatCents(c.feeCents, c.currency)}` : ""}
+              {c.discountCents ? `, discount ${formatCents(c.discountCents, c.currency)}` : ""})
               {c.onBehalf && <Badge ml="xs" size="sm">For a person with no account</Badge>}
             </Text>
+            {c.usdTotalCents != null && <DollarTotal cents={c.usdTotalCents} />}
             {c.changedFields.length > 0 && (
               <Alert color="orange">
                 Finance changed this receipt; confirm it again. Changed: {c.changedFields.map((f) => CHANGED_FIELD_LABELS[f] ?? f).join(", ")}.
@@ -66,7 +72,7 @@ export default function ConfirmationList({ empty = null }: { empty?: React.React
                   <Table.Tr key={l.id}>
                     <Table.Td>{l.description}</Table.Td>
                     <Table.Td>{l.quantity}</Table.Td>
-                    <Table.Td>{formatCents(l.totalPriceCents)}</Table.Td>
+                    <Table.Td>{formatCents(l.totalPriceCents, c.currency)}</Table.Td>
                   </Table.Tr>
                 ))}
               </Table.Tbody>

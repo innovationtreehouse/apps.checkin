@@ -9,6 +9,7 @@ import { describeDb } from "../helpers/db";
 import { bindPorts, directory, principal, seedExpense, ORG } from "../helpers/seed";
 import { db } from "../../db";
 import { receiveCompletedReceipt, replayReceivedPayloads, retryFailedPayload } from "../../services/intakeService";
+import { detail } from "../../routes/expenses";
 import { updateExpenseSettings } from "../../services/settingsService";
 import { storedTaxNeedsFinance } from "../../services/flagService";
 import { financeQueueRows } from "../../services/financeQueueService";
@@ -41,6 +42,24 @@ describe("S2 intake — contract guard", () => {
 
   it("rejects a malformed payload", async () => {
     await expect(receiveCompletedReceipt({ receiptId: "x" })).rejects.toThrow();
+  });
+});
+
+describeDb("S2 intake — a receipt in another currency", () => {
+  const read = async (p: ReturnType<typeof principal>) => detail({ req: new Request("http://test"), params: { id: allRecognized.receiptId }, principal: p });
+
+  it("keeps the printed amount beside the dollars, and tells finance who entered them", async () => {
+    bindPorts({ people: { nameOf: async (id) => (id === 3 ? "Pat Example" : null) }, signoff: directory({ finance: [3] }) });
+    const financeReview = { outcome: "approved", reasons: ["foreign_currency"], decidedByPersonId: 3, note: null, decidedAt: "2026-12-01T00:00:00.000Z" };
+    await receiveCompletedReceipt({ ...allRecognized, originalCurrency: "EUR", originalTotalCents: 2770, financeReview });
+    expect(await db.expense.findUnique({ where: { id: allRecognized.receiptId } })).toMatchObject({ currency: "USD", originalCurrency: "EUR", originalTotalCents: 2770 });
+    expect((await read(principal(3, { isFinance: true }))).ExpenseDollarEntry).toEqual({ enteredByName: "Pat Example" });
+  });
+
+  it("stores and tells nothing of the kind for a receipt in US dollars", async () => {
+    await receiveCompletedReceipt(allRecognized);
+    expect(await db.expense.findUnique({ where: { id: allRecognized.receiptId } })).toMatchObject({ originalCurrency: null, originalTotalCents: null });
+    expect(await read(principal(3, { isFinance: true }))).not.toHaveProperty("ExpenseDollarEntry");
   });
 });
 

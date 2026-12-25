@@ -10,10 +10,14 @@ describe("day", () => {
 
 describe("describeReceipt", () => {
   it("groups thousands in the total", () => {
-    expect(describeReceipt({ retailer: "Home Depot", receiptDate: "2026-10-03", receiptTotalCents: 123456 })).toBe("Home Depot, 3 Oct, $1,234.56");
+    expect(describeReceipt({ retailer: "Home Depot", receiptDate: "2026-10-03", receiptTotalCents: 123456, currency: "USD" })).toBe("Home Depot, 3 Oct, $1,234.56");
+  });
+
+  it("shows the total in the receipt's own currency", () => {
+    expect(describeReceipt({ retailer: "Home Depot", receiptDate: "2026-10-03", receiptTotalCents: 123456, currency: "EUR" })).toBe("Home Depot, 3 Oct, €1,234.56");
   });
 
   it("leaves out a missing total", () => {
-    expect(describeReceipt({ retailer: null, receiptDate: null, receiptTotalCents: null })).toBe("Receipt");
+    expect(describeReceipt({ retailer: null, receiptDate: null, receiptTotalCents: null, currency: "USD" })).toBe("Receipt");
   });
 });
