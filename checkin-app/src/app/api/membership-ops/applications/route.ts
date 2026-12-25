@@ -25,7 +25,8 @@ const householdSelect = {
  * wrongly-archived application can be found and restored (unarchive route).
  *
  * Each row carries `notRenewing`: true for a renewal opened for the year its
- * household has said it won't renew into.
+ * household has said it won't renew into. And `boardRecordedSignature`: true
+ * when the Board recorded its signature by hand.
  */
 export const GET = handler("GET /api/membership-ops/applications", async ({ req }) => {
     const archived = new URL(req.url).searchParams.get("archived") === "1";
@@ -39,6 +40,7 @@ export const GET = handler("GET /api/membership-ops/applications", async ({ req 
             createdAt: true,
             zohoEnvelopeId: true,
             contractSignedAt: true,
+            signatureSource: true,
             bgConsentAt: true,
             bgClearedAt: true,
             paidAt: true,
@@ -63,8 +65,9 @@ export const GET = handler("GET /api/membership-ops/applications", async ({ req 
     });
     const notedYearOf = new Map(noted.map((m) => [m.householdId, m.notRenewingYear]));
 
-    const rows = processes.map((p) => ({
+    const rows = processes.map(({ signatureSource, ...p }) => ({
         ...p,
+        boardRecordedSignature: signatureSource === "BOARD_RECORDED",
         notRenewing: !!p.orgMembership
             && isNotRenewingRenewal(p, notedYearOf.get(p.orgMembership.householdId) ?? null),
     }));
