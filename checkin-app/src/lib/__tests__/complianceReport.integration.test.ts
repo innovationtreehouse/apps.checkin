@@ -8,7 +8,7 @@
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { peopleAwaitingAgreement, peopleFreeTimeWithoutAgreement } from '@/lib/membership/compliance/agreements';
-import { complianceHouseholds, householdReasons, revokedOrDeniedHouseholds, staleCheckHouseholds, stuckAtClearanceHouseholds } from '@/lib/membership/compliance/households';
+import { complianceHouseholds, householdReasons, staleCheckHouseholds, stuckAtClearanceHouseholds } from '@/lib/membership/compliance/households';
 import { peopleOwingCheck, peopleWithDisputedCheck } from '@/lib/membership/compliance/people';
 import { loadCompliancePolicy, type CompliancePolicy } from '@/lib/membership/compliance/policy';
 import { blanketStampedChecks, mergeInheritedChecks } from '@/lib/membership/compliance/unnamedChecks';
@@ -29,7 +29,7 @@ const FRESH_CHECK = new Date('2026-11-01T00:00:00.000Z');
 const CLEARED_AT = new Date('2026-07-15T12:00:00.000Z');
 
 /** A household with no membership gets a lead of its own; the people of one with a membership name theirs. */
-async function makeHousehold(slug: string, status?: 'ACTIVE' | 'REVOKED' | 'NONE') {
+async function makeHousehold(slug: string, status?: 'ACTIVE' | 'REVOKED' | 'DENIED' | 'NONE') {
     if (!status) return { householdId: await householdWithLead(fixtureClient, { name: `${TAG} ${slug}` }), membershipId: null };
     const household = await prisma.household.create({ data: { name: `${TAG} ${slug}` } });
     const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status } });
@@ -85,7 +85,8 @@ describe('compliance report library', () => {
         });
         policy = await loadCompliancePolicy(prisma, TODAY);
 
-        // Households: a stale and a fresh ACTIVE one, a revoked one, one stuck at clearance.
+        // Households: a stale and a fresh ACTIVE one, a revoked and a denied one, one stuck at
+        // clearance, and a revoked one that applied again, paid and waits for its check.
         const stale = await makeHousehold('stale', 'ACTIVE');
         id.staleHh = stale.householdId;
         id.staleLead = await makePerson('stale-lead', stale.householdId, { lead: true, lastBackgroundCheck: STALE_CHECK });
@@ -93,9 +94,13 @@ describe('compliance report library', () => {
         id.freshHh = fresh.householdId;
         await makePerson('fresh-lead', fresh.householdId, { lead: true, lastBackgroundCheck: FRESH_CHECK });
         id.revokedHh = (await makeHousehold('revoked', 'REVOKED')).householdId;
+        id.deniedHh = (await makeHousehold('denied', 'DENIED')).householdId;
         const stuck = await makeHousehold('stuck', 'NONE');
         id.stuckHh = stuck.householdId;
         await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: stuck.membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_BG_CLEARANCE') } });
+        const reapplied = await makeHousehold('reapplied', 'REVOKED');
+        id.reappliedHh = reapplied.householdId;
+        await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: reapplied.membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_BG_CLEARANCE') } });
 
         // Program people in a non-member household: unchecked, no DOB, and fresh.
         const programHh = await makeHousehold('program');
@@ -156,8 +161,15 @@ describe('compliance report library', () => {
         expect(await staleCheckHouseholds(prisma, { ...policy, checkPolicySet: false })).toEqual([]);
     });
 
-    it('lists a revoked household with its status', async () => {
-        expect(await revokedOrDeniedHouseholds(prisma)).toContainEqual({ householdId: id.revokedHh, status: 'REVOKED' });
+    it('does not list a household for being revoked or denied', async () => {
+        const reasons = await householdReasons(prisma, policy);
+        expect(reasons.has(id.revokedHh)).toBe(false);
+        expect(reasons.has(id.deniedHh)).toBe(false);
+    });
+
+    it('lists a revoked household that applied again, paid and waits for its check', async () => {
+        const reasons = await householdReasons(prisma, policy);
+        expect([...(reasons.get(id.reappliedHh) ?? [])]).toEqual(['STUCK_BG_CLEARANCE']);
     });
 
     it('lists a household stuck at clearance', async () => {
@@ -174,7 +186,6 @@ describe('compliance report library', () => {
             lastBackgroundCheck: STALE_CHECK.toISOString(),
             leads: [{ id: id.staleLead, name: 'stale-lead person', phone: '5551234567', email: `stale-lead-${TAG}@example.com` }],
         });
-        expect(rows.find((h) => h.id === id.revokedHh)?.reasons).toEqual(['REVOKED']);
         expect(rows.find((h) => h.id === id.stuckHh)?.reasons).toEqual(['STUCK_BG_CLEARANCE']);
         expect(rows.some((h) => h.id === id.freshHh)).toBe(false);
     });

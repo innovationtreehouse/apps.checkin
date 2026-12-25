@@ -61,6 +61,7 @@ describe('membership compliance report', () => {
     let staleId: number;
     let freshId: number;
     let revokedId: number;
+    let deniedId: number;
     let stuckId: number;
     let disputedHhId: number;
     let disputedPersonId: number;
@@ -121,9 +122,11 @@ describe('membership compliance report', () => {
         const second = await fixtureClient.person.create({ data: { email: `second-${TAG}@example.com`, name: 'Second lead', isHouseholdLead: true, householdId: paidId, dateOfBirth: new Date('1980-01-01') } });
         secondLeadId = second.id;
 
-        // REVOKED membership.
+        // REVOKED or DENIED with nothing else → must NOT appear.
         revokedId = await makeHousehold('revoked', new Date());
         await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: revokedId, status: 'REVOKED' } });
+        deniedId = await makeHousehold('denied', new Date());
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: deniedId, status: 'DENIED' } });
 
         // Process parked at PENDING_BG_CLEARANCE.
         stuckId = await makeHousehold('stuck', new Date());
@@ -138,7 +141,7 @@ describe('membership compliance report', () => {
         await restoreBoardSettings();
     });
 
-    it('lists each out-of-compliance household with correct reason tags and excludes a fresh one', async () => {
+    it('lists each out-of-compliance household with correct reason tags and excludes fresh, revoked and denied ones', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
 
         const res = await get();
@@ -150,9 +153,10 @@ describe('membership compliance report', () => {
 
         expect(byId.get(staleId)?.reasons).toContain('STALE_BG');
         expect(byId.get(staleId)?.lastBackgroundCheck).not.toBeNull();
-        expect(byId.get(revokedId)?.reasons).toContain('REVOKED');
         expect(byId.get(stuckId)?.reasons).toContain('STUCK_BG_CLEARANCE');
         expect(byId.has(freshId)).toBe(false);
+        expect(byId.has(revokedId)).toBe(false);
+        expect(byId.has(deniedId)).toBe(false);
         expect(byId.get(disputedHhId)?.reasons).toContain('STALE_BG');
     });
 

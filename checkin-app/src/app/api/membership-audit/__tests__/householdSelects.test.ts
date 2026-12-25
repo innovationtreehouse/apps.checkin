@@ -18,15 +18,15 @@ jest.mock("@/lib/membership/householdsMissingContact", () => ({
 }));
 
 const householdFindMany = jest.fn();
-const revokedFindMany = jest.fn();
+const processFindMany = jest.fn();
 const personFindMany = jest.fn();
 // Every other query answers empty: the compliance route reaches its household read
-// with one REVOKED household and nothing else.
+// with one household waiting for its background check and nothing else.
 jest.mock("@/lib/prisma", () => {
     const emptyModel = new Proxy({}, { get: (_t, method) => async () => (String(method) === "findMany" ? [] : null) });
     const models: Record<string, unknown> = {
         household: { findMany: (...a: unknown[]) => householdFindMany(...a) },
-        orgMembership: { findMany: (...a: unknown[]) => revokedFindMany(...a) },
+        orgMembershipProcess: { findMany: (...a: unknown[]) => processFindMany(...a) },
         person: { findMany: (...a: unknown[]) => personFindMany(...a) },
     };
     return { __esModule: true, default: new Proxy(models, { get: (t, model: string) => t[model] ?? emptyModel }) };
@@ -40,8 +40,8 @@ const sortedKeys = (o: object) => Object.keys(o).sort();
 beforeEach(() => {
     jest.clearAllMocks();
     jest.mocked(getServerSession).mockResolvedValue({ user: { id: 99, isBoardMember: true } });
-    revokedFindMany.mockImplementation(async (args: { where: { status: unknown } }) =>
-        typeof args.where.status === "object" ? [{ householdId: 10, status: "REVOKED" }] : []);
+    processFindMany.mockImplementation(async (args: { where: { status?: unknown } }) =>
+        args.where.status === "PENDING_BG_CLEARANCE" ? [{ orgMembership: { householdId: 10 } }] : []);
     personFindMany.mockResolvedValue([]);
     householdFindMany.mockResolvedValue([{ id: 10, name: "Smith", householdMembers: [LEAD], emergencyContacts: [] }]);
 });
@@ -60,7 +60,7 @@ describe("GET /api/membership-audit/compliance", () => {
         const body = await (await complianceGET(req("/api/membership-audit/compliance"))).json();
 
         expect(sortedKeys(body.households[0])).toEqual(["id", "lastBackgroundCheck", "leads", "name", "reasons"]);
-        expect(body.households[0].reasons).toEqual(["REVOKED"]);
+        expect(body.households[0].reasons).toEqual(["STUCK_BG_CLEARANCE"]);
     });
 });
 

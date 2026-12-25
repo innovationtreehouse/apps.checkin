@@ -9,8 +9,6 @@ import { householdLabel } from "@/lib/household/label";
 // Reason tag -> human label + badge color. Keys mirror the endpoint's tags.
 const REASON: Record<string, { label: string; color: string }> = {
   STALE_BG: { label: "Background check expired", color: "orange" },
-  REVOKED: { label: "Revoked", color: "red" },
-  DENIED: { label: "Denied", color: "red" },
   STUCK_BG_CLEARANCE: { label: "Stuck at BG clearance", color: "yellow" },
 };
 
