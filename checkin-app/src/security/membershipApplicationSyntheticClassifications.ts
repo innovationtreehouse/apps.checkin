@@ -6,7 +6,10 @@
  * the OrgMembershipProcess fields the tab reads, at OrgMembershipProcess's
  * tiers, plus `notRenewing`, true when the row is a renewal for the year its
  * household has said it won't renew into. `notRenewing` is `internal`, the
- * tier of OrgMembership.notRenewingYear it is computed from. `membershipYear`,
+ * tier of OrgMembership.notRenewingYear it is computed from.
+ * `boardRecordedSignature`, true when the Board recorded the row's signature by
+ * hand, is `internal`, the tier of OrgMembershipProcess.signatureSource it is
+ * computed from; the source itself is not a row field. `membershipYear`,
  * the year the application was opened for, is `public`, the tier of
  * OrgMembershipProcess.membershipYear. No other process
  * field exists here, so a hardship or Shopify field cannot leave whatever the
@@ -44,6 +47,7 @@ export const classifications = {
     requestedForHouseholdId: "public",
     membershipYear: "public",
     notRenewing: "internal",
+    boardRecordedSignature: "internal",
   },
   MembershipProductProblem: {
     year: "public",
