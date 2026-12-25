@@ -912,6 +912,25 @@ async function buildAgreementPdf(document: SigningDocument, signingMock: boolean
 }
 
 /**
+ * Recalls a Zoho request so nobody can sign it, unless it is already signed. A request
+ * already declined, expired or recalled counts as recalled; so does every request while
+ * Zoho isn't configured. Any other Zoho failure throws.
+ */
+export async function recallOrFindSigned(requestId: string): Promise<"recalled" | "signed"> {
+    if (!config.zohoAvailable()) return "recalled";
+    const token = await zohoSign.getAccessToken();
+    try {
+        await zohoSign.recallRequest(token, requestId);
+    } catch (e) {
+        // Zoho refuses to recall a request that is already dead or signed.
+        const state = await zohoSign.getRequestStatus(token, requestId);
+        if (state === "completed") return "signed";
+        if (state !== "terminal") throw e;
+    }
+    return "recalled";
+}
+
+/**
  * Board "reset signing": recall the open Zoho request and forget it, so the next
  * lead to click gets a fresh request addressed to them. Each reset costs one more
  * Zoho request, which is why it takes a board member and a stated reason. The
@@ -926,19 +945,9 @@ export async function resetSigning(processId: number, actorId: number, reason: s
         throw new ExternalError("wrong_phase", "There is no open, unsigned signing request to reset.");
     }
 
-    if (requestId && config.zohoAvailable()) {
-        const token = await zohoSign.getAccessToken();
-        try {
-            await zohoSign.recallRequest(token, requestId);
-        } catch (e) {
-            // Zoho refuses to recall a request that is already dead or signed.
-            const state = await zohoSign.getRequestStatus(token, requestId);
-            if (state === "completed") {
-                await markContractSigned(processId);
-                throw new ExternalError("wrong_phase", "This agreement has already been signed. Refresh to see it.");
-            }
-            if (state !== "terminal") throw e;
-        }
+    if (requestId && (await recallOrFindSigned(requestId)) === "signed") {
+        await markContractSigned(processId);
+        throw new ExternalError("wrong_phase", "This agreement has already been signed. Refresh to see it.");
     }
 
     const cleared = await prisma.$transaction(async (tx) => {
