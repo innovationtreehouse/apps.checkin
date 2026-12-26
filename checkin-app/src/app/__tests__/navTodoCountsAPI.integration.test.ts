@@ -13,6 +13,7 @@
  */
 
 import { GET } from '@/app/api/nav/todo-counts/route';
+import { GET as PROGRAM_GET } from '@/app/api/programs/[id]/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
@@ -318,6 +319,62 @@ describe('Nav todo-counts API', () => {
         );
     });
 
+    it('gives the lead the total the program page shows, with unpaid and reserved places in it', async () => {
+        const statuses = ['ACTIVE', 'ACTIVE', 'PENDING', 'RESERVED', 'WITHDRAWN'] as const;
+        const people: number[] = [];
+        for (const [i, status] of statuses.entries()) {
+            const person = await fixtureClient.person.create({ data: { name: `Place ${i} ${TAG}`, dateOfBirth: new Date('2012-01-01'), householdId: householdAId } });
+            people.push(person.id);
+            await fixtureClient.programParticipant.create({
+                data: {
+                    programId: ledProgramId, personId: person.id, status,
+                    pendingSince: status === 'PENDING' ? new Date() : null,
+                    ...(status === 'RESERVED' && { reservedAt: new Date() }),
+                    ...(status === 'WITHDRAWN' && { endedAt: new Date() }),
+                },
+            });
+        }
+        try {
+            const data = await (await callAs({ id: leadId, householdId: householdAId })).json();
+            const led = data.lead.programs.find((p: { id: number }) => p.id === ledProgramId);
+            expect(led).toMatchObject({ totalEnrolled: 4, unpaid: 1, reserved: 1 });
+
+            const page = await PROGRAM_GET(
+                new Request(`http://localhost:4000/api/programs/${ledProgramId}`) as unknown as import('next/server').NextRequest,
+                { params: Promise.resolve({ id: String(ledProgramId) }) },
+            );
+            expect((await page.json())._count.participants).toBe(led.totalEnrolled);
+        } finally {
+            await fixtureClient.programParticipant.deleteMany({ where: { programId: ledProgramId } });
+            await prisma.person.deleteMany({ where: { id: { in: people } } });
+        }
+    });
+
+    it('counts a running members-only program only for a viewer who can see it', async () => {
+        const outsiderHouseholdId = await householdWithLead(fixtureClient, { name: 'Test HH' });
+        const outsider = await fixtureClient.person.create({ data: { name: `Outsider ${TAG}`, dateOfBirth: new Date('1985-01-01'), householdId: outsiderHouseholdId } });
+        const activeFor = async (user: object): Promise<number> => (await (await callAs(user)).json()).activePrograms;
+        const viewers = [
+            { id: outsider.id, householdId: outsiderHouseholdId },
+            { id: leadId, householdId: householdAId },
+            { id: boardId, householdId: householdBId, isBoardMember: true },
+        ];
+        const counts = async () => [await activeFor(viewers[0]), await activeFor(viewers[1]), await activeFor(viewers[2])];
+        const before = await counts();
+        const program = await prisma.program.create({
+            data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), phase: 'RUNNING', orgMemberOnly: true, ...fixtureProgramName(`Members ${TAG}`) },
+        });
+        try {
+            expect(await counts()).toEqual([before[0], before[1] + 1, before[2] + 1]);
+            await prisma.program.update({ where: { id: program.id }, data: { publiclyVisible: true } });
+            expect(await counts()).toEqual(before.map((n) => n + 1));
+        } finally {
+            await prisma.program.delete({ where: { id: program.id } });
+            await prisma.person.deleteMany({ where: { householdId: outsiderHouseholdId } });
+            await prisma.household.delete({ where: { id: outsiderHouseholdId } });
+        }
+    });
+
     it('omits the lead bucket for a caller who leads no program', async () => {
         const res = await callAs({ id: secondMemberId, householdId: householdAId });
         const data = await res.json();
@@ -395,7 +452,7 @@ describe('Nav todo-counts API', () => {
         };
         const before = await boardMembershipCount();
 
-        // Reviewer (RBAC) work — surfaced by the reviewer notifications badge, not the
+        // Reviewer (RBAC) work — surfaced by the reviewer queue count, not the
         // board badge. Adding these must NOT move the board count. Anchored to a fresh
         // membership (householdB's first) rather than the shared
         // `orgMembershipId` — that one already holds an in-flight INITIAL and an in-flight

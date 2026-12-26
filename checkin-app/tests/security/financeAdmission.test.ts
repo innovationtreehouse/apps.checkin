@@ -1,6 +1,6 @@
 /**
  * Registry-wide admission invariants for the role-flag gates (catalog-viewer,
- * receipt-submitter, finance, finance-or-board, expense-approver, anyRole). Pure: no DB, no HTTP.
+ * receipt-submitter, receipt-viewer, finance, finance-or-board, expense-approver, anyRole). Pure: no DB, no HTTP.
  *
  * 1. An id-less session — a JWT whose re-sync missed after a person merge or
  *    delete — is denied on every such route, even holding every flag. Prisma
@@ -19,7 +19,7 @@ import '@/security/registry';
 jest.mock('@/lib/finance/bucketApprovers', () => ({ bucketsApprovedBy: jest.fn() }));
 
 const isRoleFlagGate = (a: Authorize) =>
-    a === 'catalog-viewer' || a === 'receipt-submitter' || a === 'finance' || a === 'finance-or-board' || a === 'expense-approver' ||
+    a === 'catalog-viewer' || a === 'receipt-submitter' || a === 'receipt-viewer' || a === 'finance' || a === 'finance-or-board' || a === 'expense-approver' ||
     (typeof a === 'object' && 'anyRole' in a);
 
 const isFinanceGate = (a: Authorize) =>
@@ -79,7 +79,7 @@ describe('id-less session on role-flag gates', () => {
     });
 
     test.each<Authorize>([
-        'catalog-viewer', 'receipt-submitter', 'finance', 'finance-or-board', 'expense-approver',
+        'catalog-viewer', 'receipt-submitter', 'receipt-viewer', 'finance', 'finance-or-board', 'expense-approver',
         { anyRole: ['isFinance'] }, { anyRole: ['isSysadmin', 'isBoardMember'] },
     ])('%j denies an id-less session holding every flag', async (authorize) => {
         expect((await resolveAccess(authorize, ctx(idless))).allowed).toBe(false);
@@ -100,7 +100,7 @@ describe('id-less session on role-flag gates', () => {
     });
 
     test.each<Authorize>([
-        'catalog-viewer', 'receipt-submitter', 'finance', 'finance-or-board', { anyRole: ['isFinance'] },
+        'catalog-viewer', 'receipt-submitter', 'receipt-viewer', 'finance', 'finance-or-board', { anyRole: ['isFinance'] },
     ])('%j still admits the same flags with an integer id', async (authorize) => {
         expect((await resolveAccess(authorize, ctx({ type: 'session', user: everyFlagUser }))).allowed).toBe(true);
     });

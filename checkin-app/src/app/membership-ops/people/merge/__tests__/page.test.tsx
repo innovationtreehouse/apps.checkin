@@ -116,6 +116,25 @@ describe("membership-ops/people/merge page", () => {
     expect(screen.queryByRole("button", { name: "Retry search" })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["a block", { membershipBlock: { aAsKeeper: "Application #7 is still open.", bAsKeeper: null } }, "Application #7 is still open."],
+    ["a collision", { collisions: [{ type: "openVisit", message: "Both have an open building visit." }] }, "Both have an open building visit."],
+  ])("says why on %s, and offers no field choices or preview", async (_label, analysis, reason) => {
+    setSession({ id: 1, isSysadmin: true });
+    mockFetchJson({
+      "/api/membership-ops/people/merge/analyze": { participants: [participantA, participantB], ...analysis },
+      "/api/people/search?q=Alice": { people: [participantA] },
+      "/api/people/search?q=Bob": { people: [participantB] },
+    });
+    renderWithProviders(<MergeParticipants />);
+
+    await selectBoth();
+
+    expect(await screen.findByText(reason, { exact: false })).toBeInTheDocument();
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Proceed to Preview" })).toBeDisabled();
+  });
+
   it("names the colliding attestation ids from the analysis", async () => {
     setSession({ id: 1, isSysadmin: true });
     mockFetchJson({

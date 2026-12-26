@@ -29,26 +29,6 @@ describe("api()", () => {
   });
 });
 
-describe("api() and the nav pills", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  async function pillRefetches(status: number, method?: string) {
-    const page = new EventTarget();
-    const refetch = vi.fn();
-    page.addEventListener("nav-counts-mutated", refetch);
-    vi.stubGlobal("window", page);
-    stubFetch(status, "{}");
-    await api("/items", { method }).catch(() => undefined);
-    return refetch.mock.calls.length;
-  }
-
-  it("refetches them after a successful write only", async () => {
-    expect(await pillRefetches(200, "POST")).toBe(1);
-    expect(await pillRefetches(200)).toBe(0);
-    expect(await pillRefetches(409, "POST")).toBe(0);
-  });
-});
-
 describe("lastPage()", () => {
   it("is at least 1 and rounds partial pages up", () => {
     expect(lastPage(0, 50)).toBe(1);

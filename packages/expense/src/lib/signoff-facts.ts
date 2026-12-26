@@ -9,6 +9,7 @@ import { writeAudit } from "./audit";
 import { advanceWorkflowInTx, type Actor } from "./workflow-engine";
 import { ServiceError } from "@checkin/component-kit";
 import { liveIds } from "./livePeople";
+import { qbStatesWhere } from "./qb-match-states";
 import { taxWaitsOnFinance } from "./reasons";
 
 type SignoffExpense = Pick<
@@ -420,7 +421,7 @@ const PAST_OWNER_APPROVAL = new Set(["capital_review", "set_depreciation_cycle",
 const CAPITAL_STEPS = new Set(["capital_review", "set_depreciation_cycle"]);
 
 /** QuickBooks match states once the entry is (or is being) booked; nothing before it reopens then. */
-const IN_QUICKBOOKS = new Set(["POSTING", "CREATED", "MATCHED"]);
+const IN_QUICKBOOKS = new Set(qbStatesWhere("inQuickBooks"));
 
 /**
  * Clears what every step after owner approval decided, so each is done again in order: the

@@ -6,7 +6,7 @@ import { tryAutoProceedApply } from "../lib/auto-proceed";
 import { parseStoredReceipt } from "../lib/parse-receipt";
 import { vendorKeyOf } from "../lib/vendor-key";
 import { getOrgId, requireActor, type Actor } from "../runtime";
-import { assertEditable, loadReceipt } from "./receiptLookup";
+import { assertEditable, auditStockCount, loadReceipt, lockLine } from "./receiptLookup";
 
 export interface NonInventoryVendorRow {
   id: number;
@@ -30,20 +30,15 @@ async function markReceiptLines(receipt: Pick<ReceivedReceipt, "id" | "orgId" | 
   });
   for (const { id } of lines) {
     await db.$transaction(async (tx) => {
+      const before = await lockLine(tx, id);
       const { count } = await tx.receivedReceiptLineStatus.updateMany({
         where: { id, receivedReceipt: EDITABLE_RECEIPT_WHERE },
-        data: { recognitionStatus: "non_inventory", assignedGtin13: null, provisionalItemGtin13: null, proposedName: null },
+        data: { recognitionStatus: "non_inventory", assignedGtin13: null, provisionalItemGtin13: null, proposedName: null, stockCount: null },
       });
       if (count === 0) return;
-      await insertAuditEvent(tx, {
-        orgId: receipt.orgId,
-        actorUserId: actor.id,
-        actorUsername: actor.name,
-        eventType: "line_marked_non_inventory",
-        receivedReceiptId: receipt.id,
-        lineStatusId: id,
-        details: JSON.stringify({ byVendor: true }),
-      });
+      const by = { orgId: receipt.orgId, actorUserId: actor.id, actorUsername: actor.name, receivedReceiptId: receipt.id, lineStatusId: id };
+      await insertAuditEvent(tx, { ...by, eventType: "line_marked_non_inventory", details: JSON.stringify({ byVendor: true }) });
+      await auditStockCount(tx, by, before?.stockCount ?? null, null);
     });
   }
   await tryAutoProceedApply(receipt.id, receipt, actor);

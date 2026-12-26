@@ -229,11 +229,12 @@ async function pushAndSettle(
       return {
         lineItemId: li.receiptLineItemId,
         gtin13: isProvisional ? ls.provisionalItemGtin13! : ls.assignedGtin13!,
-        // RAW receipt quantity — the receiving library multiplies by conversionFactor.
+        // RAW receipt quantity — the receiving library multiplies by conversionFactor, or adds stockCount instead.
         quantityDelta: li.quantity,
         isDelayed: li.isDelayed,
         conversionFactor: ls.conversionFactor,
         conversionVersion: ls.conversionVersion,
+        ...(ls.stockCount === null ? {} : { stockCount: ls.stockCount }),
         ...(isProvisional ? { isProvisional: true, provisionalName: provisionalName(ls.proposedName, li) } : {}),
       };
     });

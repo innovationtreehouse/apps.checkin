@@ -1,12 +1,13 @@
 "use client";
 import { Button, Table, Text, Title } from "@mantine/core";
-import { act, api, ownerName, paged, useCanWrite, useLoad, useOwners, when } from "../components/api";
+import { act, api, ownerName, paged, useCanWrite, useLoad, useOwners, useWhen } from "../components/api";
 import { LoadError, Pager, useUrlPage } from "@checkin/component-ui";
 
 interface RuleRow { id: number; comment: string; budgetOwnerId: number; createdAt: string }
 
 /** /donations/comment-rules — donor comments that assign an owner automatically. */
 export default function CommentRulesPage() {
+  const when = useWhen();
   const canWrite = useCanWrite();
   const [page, setPage] = useUrlPage();
   const rules = useLoad<RuleRow[]>(paged("/comment-rules", page), { keepPrevious: true });

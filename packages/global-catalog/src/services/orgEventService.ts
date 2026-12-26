@@ -1,12 +1,9 @@
-import { Prisma } from "../generated/prisma/client";
-import { db } from "../db";
+import { db, type Tx } from "../db";
 import { createOrgEventRepository } from "../repositories/orgEvent";
 import type { WorkflowType } from "../db/schema";
 import type { OrgEventRecord } from "../contract";
 import { getOrgEventConsumers } from "../runtime";
 import { orgEventPayloadSchema, type OrgEventPayload } from "../types/orgEvents";
-
-type Tx = Prisma.TransactionClient;
 
 const orgEventRepo = createOrgEventRepository(db);
 

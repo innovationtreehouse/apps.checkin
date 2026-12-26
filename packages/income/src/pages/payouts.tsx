@@ -3,7 +3,7 @@ import { Fragment, useState } from "react";
 import { Anchor, Badge, Code, Table, Text, Title } from "@mantine/core";
 import { useLoad } from "../components/api";
 import { formatCents } from "@checkin/money";
-import { LoadError } from "@checkin/component-ui";
+import { LoadError, useOrgTimeFormat } from "@checkin/component-ui";
 
 interface PayoutRow {
   payoutGid: string;
@@ -83,6 +83,7 @@ function Detail({ gid }: { gid: string }) {
 
 /** /income/payouts — paid Shopify payouts from the mirror, with each one's transactions. */
 export default function PayoutsPage() {
+  const { formatDate } = useOrgTimeFormat();
   const payouts = useLoad<PayoutRow[]>("/payouts");
   const [open, setOpen] = useState<string | null>(null);
 
@@ -107,7 +108,7 @@ export default function PayoutsPage() {
               {payouts.data.map((p) => (
                 <Fragment key={p.payoutGid}>
                   <Table.Tr>
-                    <Table.Td>{new Date(p.issuedAt).toLocaleDateString()}</Table.Td>
+                    <Table.Td>{formatDate(p.issuedAt)}</Table.Td>
                     <Table.Td>{formatCents(p.netCents)}</Table.Td>
                     <Table.Td>{p.status} <SourceBadge source={p.source} /></Table.Td>
                     <Table.Td><Code>{p.payoutGid}</Code></Table.Td>

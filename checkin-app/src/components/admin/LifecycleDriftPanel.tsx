@@ -10,13 +10,12 @@ import { applicationHref } from "@/app/membership-ops/applications/ApplicationCa
 
 // Mirrors withApplications over withAcknowledgements in lib/lifecycleDrift.ts (dates arrive JSON-serialized).
 type LifecycleViolation = {
-  model: "ProgramParticipant" | "OrgMembershipProcess" | "MembershipPayment" | "PaymentPlanRequest";
+  model: "OrgMembershipProcess" | "MembershipPayment" | "PaymentPlanRequest";
   key: string;
   status: string;
   invariant: string;
   tier: DriftTier;
   title: string;
-  programId: number | null;
   applications: { id: number; household: string | null }[];
   acknowledgement: { by: string; at: string; note: string | null } | null;
 };
@@ -42,18 +41,13 @@ function ViolationCard({ v }: { v: LifecycleViolation }) {
       </Group>
       {v.title !== v.invariant && <Text size="sm" mt={4}>{v.title}</Text>}
       {action && <Text size="sm" c="dimmed" mt={4}>{action}</Text>}
-      {(v.applications.length > 0 || v.programId !== null) && (
+      {v.applications.length > 0 && (
         <Group gap="md" mt={4} wrap="wrap">
           {v.applications.map((a) => (
             <Anchor key={a.id} component={Link} href={applicationHref(a.id)} size="sm">
               {a.household ?? "Household not found"}: application #{a.id}
             </Anchor>
           ))}
-          {v.programId !== null && (
-            <Anchor component={Link} href={`/program-ops/programs/${v.programId}`} size="sm">
-              Program #{v.programId} (Roster tab)
-            </Anchor>
-          )}
         </Group>
       )}
       {v.acknowledgement && (
@@ -70,7 +64,7 @@ const cardKey = (v: LifecycleViolation) => `${v.model}:${v.key}:${v.invariant}`;
 
 /**
  * System Status "Lifecycle" panel: read-only view of the current findings across
- * both lifecycle machines and the application tracks, from the same scan the
+ * the membership machine and the application tracks, from the same scan the
  * reconciler cron uses. Findings that need a human come first, with how many the
  * next status release waits on; accepted, known and information-only findings
  * follow under their own headings. A row dismissed on the Problems list stays
@@ -98,19 +92,18 @@ export function LifecycleDriftPanel() {
         <Card withBorder radius="md" padding="lg">
           <Text c="green">
             {listedCount === 0
-              ? "● No off-diagram rows — every lifecycle row validates clean."
+              ? "● No off-diagram rows — every application validates clean."
               : `● Nothing needs a human. The ${listedCount} finding(s) below are listed for reading and are not counted.`}
           </Text>
           <Text size="sm" c="dimmed" mt="xs">
-            Scanned {scanned} enrollment / membership rows against the state-machine invariants and the application tracks.
-            The nightly reconciler auto-heals stranded holds and reports the rest here.
+            Scanned {scanned} applications against the state-machine invariants and the application tracks.
+            The nightly reconciler heals what a missed write left out of step and reports the rest here.
           </Text>
         </Card>
       ) : (
         <>
           <Text size="sm" c="dimmed">
             {needHuman.length} off-diagram of {scanned} scanned, {gateItems} of them holding back the next status release.
-            Enrollment I1 (stranded hold) auto-heals on the next reconciler run; the rest need a human.
           </Text>
           {needHuman.map((v) => <ViolationCard key={cardKey(v)} v={v} />)}
         </>

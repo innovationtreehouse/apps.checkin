@@ -10,7 +10,7 @@ import type { NextRequest as NextRequestType } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { ServiceError } from '@checkin/component-kit';
 import { dismissProblem } from '@/lib/problems';
-import { DISMISS_NOTE_MAX } from '@/lib/problemsLines';
+import { DISMISS_NOTE_MAX, SETTLE_ON_PAGE } from '@/lib/problemsLines';
 import { POST } from '../route';
 
 jest.mock('@/lib/problems', () => ({ dismissProblem: jest.fn() }));
@@ -128,6 +128,16 @@ describe('POST /api/system-status/problems/dismiss', () => {
 
         expect(res.status).toBe(400);
         expect(await res.text()).not.toMatch(/Pat/);
+    });
+
+    it('answers 409, saying where to settle it, for an item settled on its own page', async () => {
+        signIn({ isBoardMember: true });
+        dismiss.mockRejectedValue(new ServiceError(409, 'Settled elsewhere'));
+
+        const res = await press({ library: 'expense', step: 'QuickBooks posting', id: 'e1', note: 'Posted by hand' });
+
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({ error: SETTLE_ON_PAGE });
     });
 
     it('passes a note, trimmed, with the dismissal', async () => {

@@ -1,38 +1,26 @@
-import { setup } from "xstate";
-import type { ConversionChallengeStatus } from "../db/schema";
-import type { ConversionChallengeEvent, ConversionChallengeEventType } from "./conversion-challenge.events";
-import { makeWorkflowInvariants } from '@checkin/workflows';
+/**
+ * The conversion-challenge machine on `@checkin/lifecycle`'s engine: an org's challenge to a
+ * reference's conversion factor, from submission to a catalog manager's decision.
+ */
+import type * as lifecycle from "@checkin/lifecycle";
+import type { Equal, Expect } from "@checkin/lifecycle";
+import type { $Enums } from "../generated/prisma/client";
+import { logAs, type CatalogEngine } from "./engine";
 
-// States mirror the ConversionChallengeStatus enum.
-// If the enum gains a new value and this machine is not updated, tsc will surface
-// unreachable states and missing coverage in machines.unit.test.ts.
-
-export const conversionChallengeMachine = setup({
-  types: {
-    events: {} as ConversionChallengeEvent,
+const declaration = {
+  model: "ConversionChallenge",
+  key: ["id"],
+  states: ["pending", "accepted", "rejected"],
+  create: { to: "pending", actor: "submitter" },
+  events: {
+    accept: { from: ["pending"], to: "accepted", actor: "catalog manager" },
+    reject: { from: ["pending"], to: "rejected", actor: "catalog manager" },
   },
-}).createMachine({
-  id: "conversionChallenge",
-  initial: "pending",
-  states: {
-    pending: {
-      on: {
-        ACCEPT: "accepted",
-        REJECT: "rejected",
-      },
-    },
-    accepted: { type: "final" as const },
-    rejected: { type: "final" as const },
-  },
-});
+} as const;
 
-const { assertLegalTransition, resolveNextState } = makeWorkflowInvariants<object, ConversionChallengeEvent>(conversionChallengeMachine);
+export const conversionChallengeMachine: lifecycle.Machine<CatalogEngine, "ConversionChallenge", $Enums.ConversionChallengeStatus, keyof typeof declaration.events> = {
+  ...declaration,
+  audit: logAs("conversion_challenge"),
+};
 
-export function assertConversionChallengeTransition(
-  currentStatus: ConversionChallengeStatus,
-  event: ConversionChallengeEventType,
-): ConversionChallengeStatus {
-  const evt = { type: event } as ConversionChallengeEvent;
-  assertLegalTransition(currentStatus, evt, {});
-  return resolveNextState(currentStatus, evt, {}) as ConversionChallengeStatus;
-}
+export type _StatesAreTheEnum = Expect<Equal<(typeof declaration.states)[number], $Enums.ConversionChallengeStatus>>;

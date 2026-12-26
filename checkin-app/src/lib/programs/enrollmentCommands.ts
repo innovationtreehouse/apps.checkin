@@ -6,7 +6,7 @@
  */
 import type { Prisma, ProgramParticipant } from "@/generated/prisma/client";
 import type { DbClient, TxClient } from "@/lib/db-client";
-import { personActor, recordAudit, systemActor, type AuditActor } from "@/lib/auditActor";
+import { personActor, recordAudit, type AuditActor } from "@/lib/auditActor";
 import { applySteps, createAs, remove, type AuditShape } from "@/lib/lifecycle/machine";
 import { ENROLLMENT } from "@/lib/programs/enrollmentState";
 
@@ -278,24 +278,4 @@ export async function confirmReservedPlace(tx: TxClient, key: EnrollmentKey, isF
         record: (row) => ({ action: "EDIT", newData: row }),
     });
     return applied ? tx.programParticipant.findUniqueOrThrow({ where: keyOf(key) }) : null;
-}
-
-/**
- * Clear a hold left on an ACTIVE place, which no other event admits. Only the caller
- * whose write matches owns the seat's return; false when it was cleared meanwhile.
- */
-export async function releaseStrandedHold(tx: TxClient, key: EnrollmentKey, heldAt: Date | null, saleEnded: boolean): Promise<boolean> {
-    const { applied } = await applySteps(tx, ENROLLMENT, key, "healStrandedHold", {
-        actor: systemActor("cron:lifecycle-reconcile"),
-        record: () => ({
-            action: "EDIT",
-            oldData: {
-                status: "ACTIVE",
-                inventoryHeldAt: heldAt?.toISOString() ?? null,
-                reason: "lifecycle-reconcile: enrollment I1 (stranded hold on ACTIVE)",
-            },
-            newData: { inventoryHeldAt: null, releaseSkippedSaleEnded: saleEnded },
-        }),
-    });
-    return applied;
 }

@@ -87,6 +87,17 @@ describeDb("after merging A into B", () => {
     expect((await db.receipt.findUniqueOrThrow({ where: { id } })).uploadedByUserId).toBe(ALICE.id);
   });
 
+  it("B opens, fetches and turns a receipt someone else uploaded that names A as reimbursee", async () => {
+    const id = await aliceUploads({ needsReimbursement: true });
+    await db.receipt.update({ where: { id }, data: { uploadedByUserId: BOB.id } });
+    afterMerge();
+    actAs(SURVIVOR);
+    expect(await receiptService.get(id, "submitter")).toMatchObject({ uploadedByUserId: BOB.id, reimburseePersonId: SURVIVOR.id });
+    expect((await receiptService.getFile(id, "submitter")).reimburseePersonId).toBe(SURVIVOR.id);
+    expect(await receiptService.setRotation(id, { rotation: 90 }, "submitter")).toEqual({ id, rotation: 90 });
+    expect((await db.receipt.findUniqueOrThrow({ where: { id } })).reimburseePersonId).toBe(ALICE.id);
+  });
+
   it("B's copy of A's receipt names A's copy, stamped with B as its uploader", async () => {
     const original = await aliceUploads();
     afterMerge();

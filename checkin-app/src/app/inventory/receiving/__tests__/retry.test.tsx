@@ -2,6 +2,12 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/test-helpers/rtl";
 import ReceivingPage from "@checkin/workflow-mapping/pages/receiving";
 
+jest.mock("@checkin/component-ui", () => ({
+  ...jest.requireActual("@checkin/component-ui"),
+  useViewer: () => mockUser,
+  invalidateLoads: jest.fn(),
+}));
+import { invalidateLoads } from "@checkin/component-ui";
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn() } }));
 import { notifications } from "@mantine/notifications";
 
@@ -12,12 +18,10 @@ jest.mock("next/navigation", () => ({
 }));
 
 let mockUser: Record<string, unknown> = { id: 1, isInventoryManager: true };
-jest.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: mockUser } }) }));
 
 const row = (id: number, state: string, vendorName: string) => ({
   id, state, vendorName, receiptTotalCents: 1000, currency: "USD", lineItemCount: 1, validationNotes: "Inventory: down", createdAt: "2026-10-01T00:00:00Z",
 });
-const mockReload = jest.fn();
 const mockLoads: Record<string, unknown> = {
   "/receipts/counts": { pending_review: 0, apply_failed: 1, applying: 0 },
   "/receipts?state=apply_failed": [row(7, "apply_failed", "Failed Hardware")],
@@ -25,7 +29,7 @@ const mockLoads: Record<string, unknown> = {
 };
 jest.mock("@checkin/workflow-mapping/components/api", () => ({
   ...jest.requireActual("@checkin/workflow-mapping/components/api"),
-  useLoad: (path: string) => ({ data: mockLoads[path] ?? [], error: null, reload: mockReload }),
+  useLoad: (path: string) => ({ data: mockLoads[path] ?? [], error: null, reload: jest.fn() }),
 }));
 
 const fetchMock = jest.fn();
@@ -35,7 +39,7 @@ const reply = (status: number, body: unknown) =>
 beforeEach(() => {
   mockSearch = new URLSearchParams("queue=failed");
   mockUser = { id: 1, isInventoryManager: true };
-  mockReload.mockClear();
+  jest.mocked(invalidateLoads).mockClear();
   (notifications.show as jest.Mock).mockClear();
   fetchMock.mockReset();
   global.fetch = fetchMock as unknown as typeof fetch;
@@ -70,7 +74,7 @@ describe("Receiving › Apply failed Retry", () => {
       ["/api/workflow-mapping/receipts/7/retry-apply", "POST"],
       ["/api/workflow-mapping/receipts/7/apply", "POST"],
     ]);
-    expect(mockReload).toHaveBeenCalled();
+    expect(invalidateLoads).toHaveBeenCalledTimes(1);
   });
 
   it("shows a refusal as a red chip that stays open, with the server's reason, and doesn't apply", async () => {

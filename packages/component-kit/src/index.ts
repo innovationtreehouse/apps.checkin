@@ -260,6 +260,8 @@ export interface StuckItem {
   failedAt: Date;
   /** The item can no longer be retried, so the Problems list offers Dismiss only. */
   expired?: true;
+  /** A person can settle the item on its own page, so the Problems list offers no Dismiss. */
+  settledOnPage?: true;
 }
 
 /**

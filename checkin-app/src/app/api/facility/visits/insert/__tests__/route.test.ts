@@ -14,7 +14,6 @@ jest.mock('@/lib/supervisionHistory', () => ({ correctionSpan: () => null, twoDe
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/attendanceTransitions', () => ({ findAssociatedEventAt: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/visit/scope', () => ({ assertStaffMayChangeVisitsOf: jest.fn().mockResolvedValue(undefined) }));
-jest.mock('@/lib/getFullAttendance', () => ({ invalidateAttendanceCache: jest.fn() }));
 
 const tx = {
     $executeRaw: jest.fn(),

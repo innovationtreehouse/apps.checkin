@@ -4,7 +4,6 @@ import { Prisma, type FacilityCloseVia, type Person } from "@/generated/prisma/c
 import type { DbClient, TxClient } from "@/lib/db-client";
 import { lockFacility } from "@/lib/facilityLock";
 import { LATE_CLOSE_SKEW_MS, MAX_VISIT_MS } from "@/lib/visitTimes";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { logBackendError } from "@/lib/logger";
 import { type AuditActor, personActor, systemActor } from "@/lib/auditActor";
 import { specTrace, traceOnCommit } from "@/lib/specTrace";
@@ -417,9 +416,5 @@ export async function executePendingCloses(): Promise<void> {
     } catch (err) {
         await logBackendError(err, "facility-close");
     }
-    if (!ran) return;
-    // After the sweep commits, so a concurrent kiosk GET cannot refill the
-    // cache from still-open rows (READ COMMITTED).
-    invalidateAttendanceCache();
-    kickPostEventEmails();
+    if (ran) kickPostEventEmails();
 }

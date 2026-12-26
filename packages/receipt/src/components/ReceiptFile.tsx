@@ -25,7 +25,10 @@ export default function ReceiptFile({
   const [text, setText] = useState<string | null>(null);
   useEffect(() => {
     if (mimeType !== "text/plain") return;
-    void fetch(src).then((r) => (r.ok ? r.text() : `Couldn't load the file (HTTP ${r.status})`)).then(setText);
+    void fetch(src)
+      .then((r) => (r.ok ? r.text() : `Couldn't load the file (HTTP ${r.status})`))
+      .catch(() => "Couldn't load the file. Check your connection and reload the page.")
+      .then(setText);
   }, [src, mimeType]);
   if (mimeType === "application/pdf") return <iframe src={src} title={title} style={{ width: "100%", height: BOX, border: 0 }} />;
   if (mimeType === "text/plain") return <pre style={{ whiteSpace: "pre-wrap", maxHeight: BOX, overflow: "auto" }}>{text ?? "Loading…"}</pre>;

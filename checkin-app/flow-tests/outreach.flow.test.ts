@@ -150,6 +150,11 @@ describe("flow: renewal outreach (CUJS A2)", () => {
         await activate(operator, reviewer2);
         await activate(leaving, reviewer2);
 
+        // A role needs a linked sign-in, and persona-mint sign-in links none.
+        await pool.query(
+            `INSERT INTO "Account" (id, participant_id, type, provider, "providerAccountId") VALUES ($1, $2, 'oauth', 'flow-test', $1)`,
+            [`flow-operator-${operator.personaId}`, operator.personaId],
+        );
         const grant = await api(board, "/api/roles", { method: "PATCH", body: JSON.stringify({ targetUserId: operator.personaId, isOperations: true, acknowledgeCheck: true }) });
         expect(grant.status).toBe(200);
 

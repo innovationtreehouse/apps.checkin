@@ -9,7 +9,6 @@
 import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { POST } from '../route';
-import { invalidateAttendanceCache } from '@/lib/getFullAttendance';
 import { ARCHIVED_HOUSEHOLD_REFUSAL } from '@/lib/household/archiveGuard';
 
 jest.mock('@/lib/supervisionHistory', () => ({ correctionSpan: () => null, twoDeepProbe: async () => ({ after: async () => ({}) }) }));
@@ -30,7 +29,6 @@ jest.mock('@/lib/prisma', () => ({
         $transaction: (fn: (t: typeof tx) => unknown) => fn(tx),
     },
 }));
-jest.mock('@/lib/getFullAttendance', () => ({ invalidateAttendanceCache: jest.fn() }));
 
 const req = (body: unknown) =>
     new Request('http://localhost/api/facility/visits/restore', {
@@ -81,7 +79,6 @@ it.each([
             newData: expect.objectContaining({ type: 'staff_restore', deletedAt: null }),
         }),
     });
-    expect(invalidateAttendanceCache).toHaveBeenCalledTimes(1);
 });
 
 it.each([
@@ -106,7 +103,6 @@ it('answers 404 for a visit that is not removed, and writes nothing', async () =
     expect((await POST(req({ visitId: 11 }))).status).toBe(404);
     expect(tx.visit.update).not.toHaveBeenCalled();
     expect(tx.auditLog.create).not.toHaveBeenCalled();
-    expect(invalidateAttendanceCache).not.toHaveBeenCalled();
 });
 
 it('refuses while the person is in an archived household', async () => {
@@ -117,7 +113,6 @@ it('refuses while the person is in an archived household', async () => {
     expect(res.status).toBe(409);
     expect((await res.json()).error).toBe(ARCHIVED_HOUSEHOLD_REFUSAL);
     expect(tx.visit.update).not.toHaveBeenCalled();
-    expect(invalidateAttendanceCache).not.toHaveBeenCalled();
 });
 
 it('answers 404 for an unknown visit', async () => {

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { DEFAULT_THEME, MantineProvider, createTheme } from "@mantine/core";
 import FinanceReview from "@/components/finance/FinanceReview";
 import { jsonBody } from "@/test-helpers/jsonBody";
@@ -218,14 +218,6 @@ describe("the receipt tabs", () => {
     expect(selected).toContain("color: var(--mantine-color-treehouseGreen-9)");
     expect(unselected).toContain("--badge-bg: var(--mantine-color-treehouseGreen-filled)");
     expect(unselected).toContain("color: var(--mantine-color-black)");
-  });
-
-  it("reloads the counts when a write tells the nav to refetch", () => {
-    wrap();
-    act(() => {
-      window.dispatchEvent(new Event("nav-counts-mutated"));
-    });
-    expect(mockReloadCounts).toHaveBeenCalled();
   });
 
   it("points Not delivered at Part mapping › Apply failed when receipts failed to apply", async () => {

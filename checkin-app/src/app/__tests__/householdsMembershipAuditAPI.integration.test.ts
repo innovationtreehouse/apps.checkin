@@ -857,6 +857,30 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         expect(audit!.newData).toMatchObject({ status: 'REVOKED', reason: 'payment lapsed' });
     });
 
+    it('two Board members revoking at once: one revoke applies, the other changes nothing, one audit row', async () => {
+        const second = await fixtureClient.person.create({
+            data: { email: `board2-${TAG}@example.com`, name: 'Second Board Actor', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `board2 ${TAG}` } } },
+        });
+        const householdId = await makeHousehold('revokerace');
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date('2026-01-01'), householdId, status: 'ACTIVE' } });
+        const revoke = (actorId: number) => {
+            (getServerSession as jest.Mock).mockResolvedValueOnce({ user: { id: actorId, isBoardMember: true } });
+            return post({ householdId, active: false, reason: `revoked by ${actorId}` });
+        };
+
+        const results = await Promise.all([revoke(boardId), revoke(second.id)]);
+
+        expect(results.map((r) => r.status)).toEqual([200, 200]);
+        const messages = await Promise.all(results.map(async (r) => (await r.json()).message));
+        expect([...messages].sort()).toEqual(['Membership deactivated', 'No change needed']);
+        expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: m.id } })).status).toBe('REVOKED');
+
+        const winner = messages[0] === 'Membership deactivated' ? boardId : second.id;
+        const audits = await prisma.auditLog.findMany({ where: { tableName: 'OrgMembership', affectedEntityId: m.id } });
+        expect(audits).toHaveLength(1);
+        expect(audits[0]).toMatchObject({ actorId: winner, oldData: { status: 'ACTIVE' }, newData: { status: 'REVOKED', reason: `revoked by ${winner}` } });
+    });
+
     it('revoke never overwrites a deny that landed first', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const householdId = await makeHousehold('revokeafterdeny');

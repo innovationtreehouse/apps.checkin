@@ -13,7 +13,6 @@ import { isEmailLocked } from "@/lib/person/emailLock";
 import { EMAIL_IN_USE_REFUSAL } from "@/lib/household/emailInUse";
 import { InvalidDobError, normalizeAdultDob } from "@/lib/person/adultDob";
 import { createPersonInHouseholdSelecting } from "@/lib/person/householdCommands";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { getEmailSenderIdentity } from "@/lib/emailIdentity";
 import { membershipValidThrough } from "@/lib/orgMembership";
 import { isDesignatedEmail, designatedEmailRefusalForBoard } from "@/lib/membership/volunteerDesignation";
@@ -170,7 +169,6 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
 
             return { member, warning };
         });
-        invalidateAttendanceCache();
 
         return { HouseholdMemberAdded: { member, warning } };
     } catch (error: unknown) {

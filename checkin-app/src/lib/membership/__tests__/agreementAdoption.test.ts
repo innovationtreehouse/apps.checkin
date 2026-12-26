@@ -10,6 +10,7 @@ import { adoptAgreementVersion, changeAgreementMinimum } from '@/lib/membership/
 import { peopleOwingResign, type PersonOwing } from '@/lib/membership/agreementResign';
 import { agreementMinimum, currentAgreementVersion } from '@/lib/membership/agreementVersions';
 import { readAgreementFile } from '@/lib/membership/contract/agreementVersionFile';
+import { recallSigningRequests } from '@/lib/membership/keyVolunteer';
 import { openPersonAgreement } from '@/lib/membership/personAgreementTriggers';
 
 const mockTx = {
@@ -79,6 +80,23 @@ describe('adoptAgreementVersion', () => {
     it('tells the second of two people adopting the same version that it is already adopted', async () => {
         mockTx.agreementDocumentVersion.create.mockRejectedValue(Object.assign(new Error('unique'), { code: 'P2002' }));
         await expect(adopt()).rejects.toMatchObject({ code: 'already_adopted', status: 409 });
+    });
+
+    it.each(['MEMBERSHIP', 'KEY_VOLUNTEER'] as const)('a %s wording fix that leaves the minimum alone asks nobody to sign again', async (document) => {
+        jest.mocked(openPersonAgreement).mockClear();
+        jest.mocked(recallSigningRequests).mockClear();
+        mockTx.orgMembershipProcess.findMany.mockClear();
+
+        await expect(adopt({ document })).resolves.toMatchObject({
+            adopted: true, previousMinimumVersion: 6, requestsCancelled: 0, agreementsOpened: 0,
+        });
+
+        expect(mockTx.agreementDocumentVersion.create).toHaveBeenCalledTimes(1);
+        expect(mockTx.agreementDocumentVersion.create.mock.calls[0][0].data).toMatchObject({ document, version: 8, minimumVersion: 6, resignTiming: null });
+        // Reading the open requests is the first step of cancelling them.
+        expect(mockTx.orgMembershipProcess.findMany).not.toHaveBeenCalled();
+        expect(openPersonAgreement).not.toHaveBeenCalled();
+        expect(jest.mocked(recallSigningRequests).mock.calls.flatMap(([ids]) => ids)).toEqual([]);
     });
 });
 

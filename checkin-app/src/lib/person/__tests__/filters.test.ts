@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
-import { peopleWithoutAccount, positionHeldWhere, programAttachedWhere, recentProgramWhere } from "../filters";
+import { positionHeldWhere, programAttachedWhere, recentProgramWhere } from "../filters";
+import { peopleWithoutAccount } from "../withoutAccount";
 import { calendarDayIn } from "@/lib/time";
 
 describe("recentProgramWhere", () => {

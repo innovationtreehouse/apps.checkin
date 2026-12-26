@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lineFormBody, lineFormStart, lineFormUnchanged, type LineFormFields } from "../../lib/line-form";
+import { lineFormBody, lineFormStart, lineFormUnchanged, suggestedStockCount, type LineFormFields } from "../../lib/line-form";
 import { AssociateBodySchema, ProposeBodySchema } from "../../services/lineItemService";
 
 const complete: LineFormFields = {
@@ -9,6 +9,7 @@ const complete: LineFormFields = {
   subcategoryId: "12",
   usage: "Durable",
   conversionFactor: 6,
+  stockCount: null,
 };
 
 describe("lineFormBody", () => {
@@ -28,6 +29,10 @@ describe("lineFormBody", () => {
       proposedName: "Towels", proposedCategoryId: 3, proposedSubcategoryId: 12, proposedUsageBehavior: "Durable", conversionFactor: 6,
     });
     expect(ProposeBodySchema.safeParse(body).success).toBe(true);
+  });
+
+  it.each(["associate", "propose"] as const)("carries a chosen stock count in the %s body", (form) => {
+    expect(lineFormBody(form, { ...complete, stockCount: 8 })).toMatchObject({ stockCount: 8 });
   });
 
   it.each<[string, Partial<LineFormFields>]>([
@@ -54,6 +59,11 @@ describe("lineFormStart", () => {
     expect(lineFormBody("associate", start)).toEqual({ gtin13: "0022222222220", conversionFactor: 12 });
   });
 
+  it("saving a line on a provisional part unchanged keeps its part and stock count", () => {
+    const start = lineFormStart({ assignedGtin13: null, provisionalItemGtin13: "0200002700001", proposedName: "Jig", conversionFactor: 3, stockCount: 8 });
+    expect(lineFormBody("associate", start)).toEqual({ gtin13: "0200002700001", conversionFactor: 3, stockCount: 8 });
+  });
+
   it("keeps the name and factor when a proposed line is re-proposed", () => {
     const start = lineFormStart({ assignedGtin13: null, proposedName: "Towels", conversionFactor: 4 });
     expect(lineFormBody("propose", { ...start, categoryId: "3", subcategoryId: "12", usage: "Durable" }))
@@ -75,11 +85,18 @@ describe("lineFormUnchanged", () => {
   it.each<[string, Partial<LineFormFields>]>([
     ["another part", { gtin13: "0033333333330" }],
     ["another factor", { conversionFactor: 6 }],
+    ["a stock count", { stockCount: 8 }],
   ])("is changed with %s", (_, edit) => {
     expect(lineFormUnchanged("associate", start, { ...start, ...edit })).toBe(false);
   });
 
   it("is changed once a proposal is complete", () => {
     expect(lineFormUnchanged("propose", start, { ...complete })).toBe(false);
+  });
+});
+
+describe("suggestedStockCount", () => {
+  it.each([[7.5, 8], [7.4, 7], [6.002, 6], [0.2, 1]])("suggests a whole number for %d: %d", (converted, suggested) => {
+    expect(suggestedStockCount(converted)).toBe(suggested);
   });
 });

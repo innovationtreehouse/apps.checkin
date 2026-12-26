@@ -23,7 +23,7 @@ const ctx = (body: object = {}, id?: number): InventoryRouteCtx => ({
 const read = (search = ""): InventoryRouteCtx => ({ req: new Request(`http://test/api/inventory/receive-queue?${search}`), params: {} });
 
 let lineItemId = 0;
-const addLine = (gtin13: string, extra: { orgId?: string; fulfilledAt?: Date; queuedAt?: Date } = {}) =>
+const addLine = (gtin13: string, extra: { orgId?: string; fulfilledAt?: Date; queuedAt?: Date; quantity?: number; conversionFactor?: number; receiptQuantity?: number; receiptFactor?: number; stockCount?: number } = {}) =>
   db.receiveQueue.create({
     data: { orgId: TEST_ORG_ID, gtin13, quantity: 2, conversionFactor: 12, receiptId: RECEIPT, lineItemId: ++lineItemId, ...extra },
   });
@@ -73,6 +73,22 @@ describeDb("receive-queue routes", () => {
     });
     await expect(fulfill(ctx({}, id))).rejects.toMatchObject({ status: 409, message: "Receive queue item was cancelled" });
     expect(await stock(GTIN)).toBeNull();
+  });
+
+  it.each([
+    ["a part-unit line", { quantity: 90, receiptFactor: 36 }, { conversionFactor: 36, stockCount: null }],
+    ["a counted line", { quantity: 8, receiptFactor: 3, stockCount: 8 }, { conversionFactor: 3, stockCount: 8 }],
+  ])("receiving or cancelling %s logs the receipt's figures, and receiving adds its units", async (_what, queued, logged) => {
+    const line = { ...queued, conversionFactor: 1, receiptQuantity: 2.5 };
+    await fulfill(ctx({}, (await addLine(GTIN, line)).id));
+    expect(await stock(GTIN)).toBe(queued.quantity);
+    await remove(ctx({ reason: "Discontinued" }, (await addLine(GTIN, line)).id));
+    expect(await stock(GTIN)).toBe(queued.quantity);
+    const figures = { ...logged, rawQuantity: null, receiptQuantity: 2.5 };
+    expect(await db.inventoryLog.findMany({ where: { gtin13: GTIN }, orderBy: { id: "asc" } })).toMatchObject([
+      { changeType: "received", valueAfter: String(queued.quantity), ...figures },
+      { fieldChanged: "receiveQueue", valueBefore: "2.5", ...figures },
+    ]);
   });
 
   it("refuses cancelling without a reason and keeps the line open", async () => {

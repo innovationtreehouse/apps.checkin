@@ -172,6 +172,32 @@ describe('PUT /api/settings/membership programStore', () => {
     });
 });
 
+describe('PUT /api/settings/membership orgMembershipYearBoundary', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        tx.boardSettings.findUniqueOrThrow.mockResolvedValue({ id: 1 });
+        tx.membershipYearVariant.createMany.mockReset();
+        asUser({ isSysadmin: false, isBoardMember: true });
+    });
+
+    it.each(['not-a-date', '2026-02-31', '2026-02-31T00:00:00.000Z'])('refuses %s and changes nothing', async (orgMembershipYearBoundary) => {
+        const res = await put({ orgMembershipYearBoundary });
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toMatch(/orgMembershipYearBoundary/);
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['a day', '2026-09-01', new Date('2026-09-01T00:00:00.000Z')],
+        ['the ISO value the GET returns', '2026-09-01T00:00:00.000Z', new Date('2026-09-01T00:00:00.000Z')],
+        ['null', null, null],
+        ['an empty value', '', null],
+    ])('stores %s', async (_name, orgMembershipYearBoundary, stored) => {
+        expect((await put({ orgMembershipYearBoundary })).status).toBe(200);
+        expect(tx.boardSettings.upsert).toHaveBeenCalledWith(expect.objectContaining({ update: { orgMembershipYearBoundary: stored } }));
+    });
+});
+
 describe('PUT /api/settings/membership check yardstick', () => {
     const boundary = new Date('2000-09-01T00:00:00.000Z');
 

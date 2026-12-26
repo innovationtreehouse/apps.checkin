@@ -46,7 +46,7 @@ const counts: TodoCounts = {
   buildingReachable: true,
   activePrograms: 0,
   releasedLibraries: [...LIBRARY_KEYS],
-  lead: { programs: [{ id: 9, name: "P", totalEnrolled: 0, pending: [], upcoming: [] }] },
+  lead: { programs: [{ id: 9, name: "P", totalEnrolled: 0, unpaid: 0, reserved: 0, pending: [], upcoming: [] }] },
 };
 
 describe.each(SECTIONS.map((s) => [s.id, s] as const))("section %s", (_id, section) => {
@@ -144,7 +144,6 @@ const TABS: Record<string, string[][]> = {
     ["/expense/account-mapping"],
     ["/expense/qb-accounts"],
     ["/expense/ownership-map"],
-    ["/expense/capital-seed"],
     ["/budgets"],
     ["/books-map"],
     ["/receipts/mail"],

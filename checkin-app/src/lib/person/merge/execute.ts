@@ -13,7 +13,6 @@ import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { LEAD_WITH_EMAIL_REQUIRED, leavesNoLeadWithEmail } from "@/lib/household/leads";
 import { KIND_TO_FLAG, setRoleFlag, lockBoardRoles, trustStatus } from "@/lib/roles";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { deliverOutbox, readdressUnsentEmails } from "@/lib/emailOutbox";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
@@ -24,6 +23,8 @@ import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { applyKeeperUpdate, type KeeperUpdate } from "@/lib/person/backgroundCheckCommands";
 import { deletePerson } from "@/lib/person/householdCommands";
 import { bgSubjectKey, bringsOthersIntoKeeperHousehold, disputedCheckBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL, type CheckSide } from "./guard";
+import { applicationMergeBlock } from "./applicationBlock";
+import { positionMergeBlock } from "./positionBlock";
 import {
     KEEP_INCLUDE,
     MERGE_INCLUDE,
@@ -133,7 +134,7 @@ export async function prepareMerge(
         return { refused: OWN_HOUSEHOLD };
     }
 
-    const subjectBlock = subjectRefusal(keep, merge, actor) ?? await treehouseMergeRefusal(prisma, keep, merge);
+    const subjectBlock = subjectRefusal(keep, merge, actor) ?? await openApplicationRefusal(prisma, keep, merge) ?? await treehouseMergeRefusal(prisma, keep, merge);
     if (subjectBlock) return { refused: subjectBlock };
 
     const collisionBlock = await collisionRefusal(prisma, keep, merge);
@@ -158,6 +159,9 @@ export async function prepareMerge(
     const leaderBlock = await leaderEmailMergeRefusal(prisma, keep, merge, keeperUpdate.data);
     if (leaderBlock) return { refused: leaderBlock };
 
+    const positionBlock = await positionMergeBlock(prisma, keepId, mergeId);
+    if (positionBlock) return { refused: { status: 409, error: positionBlock } };
+
     return { plan: { keep, merge, choices: parsed.choices, emailChangeReason: reason } };
 }
 
@@ -180,6 +184,12 @@ async function leaderEmailMergeRefusal(db: DbClient, keep: KeepSubject, merge: M
     if (await leadsUnfinishedProgram(db, [merge.id])) return { status: 409, error: LEADER_NEEDS_EMAIL };
     if (keep.isHouseholdLead && await leavesNoLeadWithEmail(db, keep.householdId, keep.id, { email: null })) return { status: 409, error: LEAD_WITH_EMAIL_REQUIRED };
     return null;
+}
+
+/** A merge that empties a household whose application is still open, as a refusal, or null. */
+async function openApplicationRefusal(db: DbClient, keep: KeepSubject, merge: MergeSubject): Promise<MergeRefusal | null> {
+    const error = await applicationMergeBlock(db, keep.householdId, merge);
+    return error ? { status: 409, error } : null;
 }
 
 /** A merge that brings someone into a Treehouse account's household, as a refusal, or null. */
@@ -328,7 +338,6 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser): P
     await deliverOutbox(emails);
     await recallSigningRequests(recallRequestIds);
 
-    invalidateAttendanceCache();
 }
 
 /**
@@ -384,7 +393,7 @@ async function recheckSubjects(tx: TxClient, plan: MergePlan, actor: Authenticat
     // The actor's household is re-read under the Household locks, so an actor who joined either household since the plan is refused.
     const selfGrant = await ownHouseholdRefusal(tx, actor, keep, merge);
     if (selfGrant) throw new SelfGrantMergeRefusedError(selfGrant);
-    const refusal = subjectRefusal(keep, merge, actor) ?? await treehouseMergeRefusal(tx, keep, merge) ?? await collisionRefusal(tx, keep, merge);
+    const refusal = subjectRefusal(keep, merge, actor) ?? await openApplicationRefusal(tx, keep, merge) ?? await treehouseMergeRefusal(tx, keep, merge) ?? await collisionRefusal(tx, keep, merge);
     if (refusal) throw new MergeRefusedError(refusal);
     const parsed = parseFieldChoices(keep, merge, plan.choices);
     const keeperUpdate = 'error' in parsed ? parsed : planKeeperUpdate(keep, merge, parsed.choices);
@@ -397,6 +406,8 @@ async function recheckSubjects(tx: TxClient, plan: MergePlan, actor: Authenticat
     if (trustBlock) throw new MergeRefusedError(trustBlock);
     const leaderBlock = await leaderEmailMergeRefusal(tx, keep, merge, keeperUpdate.data);
     if (leaderBlock) throw new MergeRefusedError(leaderBlock);
+    const positionBlock = await positionMergeBlock(tx, keep.id, merge.id);
+    if (positionBlock) throw new MergeRefusedError({ status: 409, error: positionBlock });
     return { keep, merge, keeperUpdate: keeperUpdate.data };
 }
 

@@ -11,6 +11,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
+import { signedIn } from '@/test-helpers/signedIn';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { householdWithLead } from '@/test-helpers/householdLead';
@@ -63,7 +64,7 @@ describe('program lead assignment refuses self and own household', () => {
         housemateId = housemate.id;
 
         const outsider = await fixtureClient.person.create({
-            data: { email: `outsider-${TAG}@example.com`, name: 'Outsider', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: TAG } } },
+            data: { ...signedIn(), email: `outsider-${TAG}@example.com`, name: 'Outsider', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: TAG } } },
         });
         outsiderId = outsider.id;
         householdIds.push(outsider.householdId);

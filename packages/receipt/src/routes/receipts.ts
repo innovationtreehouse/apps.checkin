@@ -116,7 +116,11 @@ export const edit: ReceiptRouteHandler = async ({ req, params, access }) => ({
   ReceiptView: await receiptService.edit(params.id, access, await readJson(req)),
 });
 
-export const approve: ReceiptRouteHandler = async ({ params }) => ({ ReceiptView: await receiptService.approveFinancial(params.id) });
+/** An optional body `{ usdTotal }`: the dollar total of a receipt in another currency. */
+export const approve: ReceiptRouteHandler = async ({ req, params }) => {
+  const body: unknown = await req.json().catch(() => ({}));
+  return { ReceiptView: await receiptService.approveFinancial(params.id, body) };
+};
 
 const RejectBody = z.object({ reason: z.string().trim().min(1).max(2000) }).strict();
 

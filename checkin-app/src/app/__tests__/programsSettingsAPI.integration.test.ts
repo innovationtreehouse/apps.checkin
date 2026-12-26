@@ -10,6 +10,7 @@
 import { PATCH } from '@/app/api/programs/[id]/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { signedIn } from '@/test-helpers/signedIn';
 import { getServerSession } from 'next-auth/next';
 import { notifyNewProgramAnnounced } from '@/lib/notifications';
 import { logger } from '@/lib/logger';
@@ -83,7 +84,7 @@ describe('Program Settings API Integration Tests', () => {
 
         // Create New Lead Candidate
         const newLead = await fixtureClient.person.create({
-            data: { email: 'newlead-settings-api-test@example.com', name: 'New Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
+            data: { ...signedIn(), email: 'newlead-settings-api-test@example.com', name: 'New Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         newLeadId = newLead.id;
 

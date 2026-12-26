@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, expect, it } from "vitest";
 import { describeDb, resetDb } from "../helpers/db";
-import { initDb, prisma } from "../../db";
+import { db, initDb, prisma } from "../../db";
 import { configureCatalog } from "../../runtime";
 import { archive, unarchive, update } from "../../routes/itemReferences";
 import { assertNoReferenceConflict, checkReferences, lookupMany } from "../../services/referenceMatchingService";
@@ -57,7 +57,7 @@ describeDb("archiving a reference", () => {
     const [line] = await lookupMany(key.retailer ?? "Elsewhere", [{ index: 0, ...key }]);
     const { mfr_part, retailer_part, mfr_desc } = await checkReferences(key);
     const fields = { partNumber: null, manufacturer: null, retailer: null, description: null, ...key };
-    const conflict = await prisma.$transaction((tx) => assertNoReferenceConflict(tx, other, fields)).then(
+    const conflict = await db.$transaction((tx) => assertNoReferenceConflict(tx, other, fields)).then(
       () => null,
       (err: { status?: number }) => err.status,
     );

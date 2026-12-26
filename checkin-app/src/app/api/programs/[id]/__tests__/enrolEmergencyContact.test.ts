@@ -331,6 +331,29 @@ describe("a program that goes off sale while the claim is in flight", () => {
         expect(lockProgramForClaim).toHaveBeenCalledWith(expect.anything(), program.id, 1, true, expect.any(Date));
     });
 
+    it("asks the Board about it, and seats past it once acknowledged", async () => {
+        mockSession.user = BOARD;
+        db.program.findUniqueOrThrow.mockResolvedValue({ ...program, enrollmentStatus: "CLOSED" });
+        const res = await enrol(post({ personId: CHILD }), params);
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({
+            error: ENROLLMENT_CLOSED, requiresOverride: true,
+            limits: [{ code: "ENROLLMENT_CLOSED", message: ENROLLMENT_CLOSED }],
+        });
+        expect(db.programParticipant.create).not.toHaveBeenCalled();
+
+        const confirmed = await enrol(post({ personId: CHILD, override: true, acknowledgedLimits: ["ENROLLMENT_CLOSED"] }), params);
+        expect(confirmed.status).toBe(200);
+        expect(db.programParticipant.create).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([["FULL"], [[1]], [null]])("refuses malformed acknowledged limits: %p", async (acknowledgedLimits) => {
+        mockSession.user = BOARD;
+        const res = await enrol(post({ personId: CHILD, override: true, acknowledgedLimits }), params);
+        expect(res.status).toBe(400);
+        expect(db.programParticipant.create).not.toHaveBeenCalled();
+    });
+
     it("lets a Board override seat past it", async () => {
         mockSession.user = BOARD;
         const res = await enrol(post({ personId: CHILD, override: true }), params);

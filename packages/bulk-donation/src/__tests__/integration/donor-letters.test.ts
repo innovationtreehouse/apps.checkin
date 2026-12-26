@@ -141,6 +141,14 @@ describeDb("owing the letter", () => {
     expect(posts).toHaveLength(1);
   });
 
+  it("a gift still waiting for a decision owes no letter, and the sweep sends none", async () => {
+    await receiptGift();
+    await manualGift();
+    expect(await sweepDonorLetters()).toEqual({ handedOver: 0, held: 0, failed: 0 });
+    expect(await letters()).toEqual([]);
+    expect(posts).toEqual([]);
+  });
+
   it.each(["refuse", "return"] as const)("%s owes no letter", async (outcome) => {
     const id = await receiptGift();
     await inKindAcceptService.decide("receipt", id, { outcome, confirmOutsideDonorHousehold: true }, BY);

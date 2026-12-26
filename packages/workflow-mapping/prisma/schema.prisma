@@ -129,6 +129,10 @@ model ReceivedReceiptLineStatus {
   conversionFactor  Int      @default(1) @map("conversion_factor")
   /// @sensitivity:public
   conversionVersion Int      @default(1) @map("conversion_version")
+  // The count a manager chose for this line, added to stock in place of quantity × factor. Null
+  // when nobody chose one; cleared when the line's catalog item or factor changes.
+  /// @sensitivity:public
+  stockCount        Int?     @map("stock_count")
   /// @sensitivity:public
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at")
 

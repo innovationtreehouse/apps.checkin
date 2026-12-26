@@ -6,7 +6,6 @@ jest.mock('@/lib/auth', () => ({
         (...args: unknown[]) => handler(...args),
 }));
 jest.mock('@/lib/auditActor', () => ({ personActor: jest.fn(), recordAudit: jest.fn() }));
-jest.mock('@/lib/getKioskCertifications', () => ({ invalidateKioskCertificationsCache: jest.fn() }));
 const mockTx = { tool: { create: jest.fn(), update: jest.fn(), findUniqueOrThrow: jest.fn() } };
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,

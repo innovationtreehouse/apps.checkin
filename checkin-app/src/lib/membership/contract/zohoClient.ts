@@ -39,6 +39,31 @@ async function zohoFetch(input: string | URL, init: RequestInit, label: string):
     }
 }
 
+/**
+ * The error for a reply the app can't use: the call, the HTTP status and Zoho's
+ * numeric error code. The reply's text stays out, because it can hold a signer's
+ * name or email address, or a token, and error messages are stored in the error log.
+ */
+function zohoReplyError(problem: string, status: number, reply: unknown): ZohoError {
+    const code = String((reply as { code?: unknown } | null)?.code);
+    return new ZohoError(`${problem} (HTTP ${status}${/^\d{1,6}$/.test(code) ? `, Zoho code ${code}` : ""})`);
+}
+
+/** Send a Zoho call and return its parsed reply, throwing a ZohoError when Zoho refuses it or the reply isn't JSON. */
+async function zohoCall<T>(input: string | URL, init: RequestInit, label: string): Promise<{ status: number; reply: T }> {
+    const resp = await zohoFetch(input, init, label);
+    const text = await resp.text();
+    let reply: T | null = null;
+    try {
+        reply = JSON.parse(text) as T | null;
+    } catch {
+        // JSON.parse's own error quotes the text it was given.
+    }
+    if (!resp.ok) throw zohoReplyError(`${label} failed`, resp.status, reply);
+    if (reply === null) throw zohoReplyError(`${label} returned an unreadable reply`, resp.status, reply);
+    return { status: resp.status, reply };
+}
+
 function requireSecrets(): { clientId: string; clientSecret: string; refreshToken: string } {
     const clientId = config.zohoClientId();
     const clientSecret = config.zohoClientSecret();
@@ -69,18 +94,16 @@ export async function getAccessToken(): Promise<string> {
         refresh_token: refreshToken,
     });
 
-    const resp = await zohoFetch(`${config.zohoAccountsUrl()}/oauth/v2/token`, {
+    const { status, reply } = await zohoCall<{ access_token?: string; expires_in?: number }>(`${config.zohoAccountsUrl()}/oauth/v2/token`, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body,
     }, "Zoho token exchange");
-    if (!resp.ok) throw new ZohoError(`Token exchange failed (${resp.status}): ${await resp.text()}`);
-    const data = (await resp.json()) as { access_token?: string; expires_in?: number };
-    if (!data.access_token) throw new ZohoError(`Token exchange returned no access_token: ${JSON.stringify(data)}`);
+    if (!reply.access_token) throw zohoReplyError("Zoho token exchange returned no access_token", status, reply);
 
-    const ttlMs = (data.expires_in ?? 3600) * 1000;
-    cachedToken = { token: data.access_token, expiresAt: Date.now() + ttlMs - 60_000 };
-    return data.access_token;
+    const ttlMs = (reply.expires_in ?? 3600) * 1000;
+    cachedToken = { token: reply.access_token, expiresAt: Date.now() + ttlMs - 60_000 };
+    return reply.access_token;
 }
 
 /** Reset the cached token (used by tests). */
@@ -150,29 +173,26 @@ export async function createRequest(params: {
     form.append("file", new Blob([new Uint8Array(params.pdf)], { type: "application/pdf" }), params.filename);
     form.append("data", JSON.stringify(payload));
 
-    const resp = await zohoFetch(`${config.zohoSignApi()}/requests`, {
-        method: "POST",
-        headers: authHeader(params.token),
-        body: form,
-    }, "Zoho createRequest");
-    if (!resp.ok) throw new ZohoError(`Failed to create request (${resp.status}): ${await resp.text()}`);
-    const result = (await resp.json()) as {
+    const { status, reply } = await zohoCall<{
         status?: string;
         requests?: {
             request_id?: string;
             actions?: { action_id?: string }[];
             document_ids?: { document_id?: string }[];
         };
-    };
-    if (result.status !== "success" || !result.requests) {
-        throw new ZohoError(`Failed to create request: ${JSON.stringify(result)}`);
-    }
-    const req = result.requests;
+    }>(`${config.zohoSignApi()}/requests`, {
+        method: "POST",
+        headers: authHeader(params.token),
+        body: form,
+    }, "Zoho createRequest");
+    if (reply.status !== "success" || !reply.requests) throw zohoReplyError("Zoho createRequest failed", status, reply);
+    const req = reply.requests;
     const requestId = req.request_id;
     const actionId = req.actions?.[0]?.action_id;
     const documentId = req.document_ids?.[0]?.document_id;
     if (!requestId || !actionId || !documentId) {
-        throw new ZohoError(`Create request missing ids: ${JSON.stringify(result)}`);
+        const missing = [!requestId && "request id", !actionId && "action id", !documentId && "document id"].filter(Boolean).join(", ");
+        throw zohoReplyError(`Zoho createRequest reply is missing ${missing}`, status, reply);
     }
     return { requestId, actionId, documentId };
 }
@@ -215,14 +235,12 @@ export async function submitRequest(params: {
     const form = new FormData();
     form.append("data", JSON.stringify(payload));
 
-    const resp = await zohoFetch(`${config.zohoSignApi()}/requests/${params.requestId}/submit`, {
+    const { status, reply } = await zohoCall<{ status?: string }>(`${config.zohoSignApi()}/requests/${params.requestId}/submit`, {
         method: "POST",
         headers: authHeader(params.token),
         body: form,
     }, "Zoho submitRequest");
-    if (!resp.ok) throw new ZohoError(`Failed to submit request (${resp.status}): ${await resp.text()}`);
-    const result = (await resp.json()) as { status?: string };
-    if (result.status !== "success") throw new ZohoError(`Failed to submit request: ${JSON.stringify(result)}`);
+    if (reply.status !== "success") throw zohoReplyError("Zoho submitRequest failed", status, reply);
 }
 
 /**
@@ -241,11 +259,13 @@ export async function getEmbeddedSignUrl(params: {
     const url = new URL(`${config.zohoSignApi()}/requests/${params.requestId}/actions/${params.actionId}/embedtoken`);
     url.searchParams.set("host", params.host);
 
-    const resp = await zohoFetch(url, { method: "POST", headers: authHeader(params.token) }, "Zoho embedtoken");
-    if (!resp.ok) throw new ZohoError(`Failed to get embed token (${resp.status}): ${await resp.text()}`);
-    const result = (await resp.json()) as { status?: string; sign_url?: string; requests?: { sign_url?: string } };
-    const signUrl = result.sign_url ?? result.requests?.sign_url;
-    if (!signUrl) throw new ZohoError(`Embed token response missing sign_url: ${JSON.stringify(result)}`);
+    const { status, reply } = await zohoCall<{ sign_url?: string; requests?: { sign_url?: string } }>(
+        url,
+        { method: "POST", headers: authHeader(params.token) },
+        "Zoho embedtoken",
+    );
+    const signUrl = reply.sign_url ?? reply.requests?.sign_url;
+    if (!signUrl) throw zohoReplyError("Zoho embedtoken reply is missing sign_url", status, reply);
     return signUrl;
 }
 
@@ -264,24 +284,20 @@ export type ZohoRequestState = "completed" | "in_progress" | "terminal";
  * on the resume path.
  */
 export async function getRequestStatus(token: string, requestId: string): Promise<ZohoRequestState> {
-    const resp = await zohoFetch(`${config.zohoSignApi()}/requests/${requestId}`, {
+    const { reply } = await zohoCall<{ requests?: { request_status?: string } }>(`${config.zohoSignApi()}/requests/${requestId}`, {
         method: "GET",
         headers: authHeader(token),
     }, "Zoho getRequestStatus");
-    if (!resp.ok) throw new ZohoError(`Failed to get request status (${resp.status}): ${await resp.text()}`);
-    const result = (await resp.json()) as { requests?: { request_status?: string } };
-    const status = result.requests?.request_status?.toLowerCase() ?? "";
+    const status = reply.requests?.request_status?.toLowerCase() ?? "";
     if (status === "completed") return "completed";
     return TERMINAL_REQUEST_STATUSES.has(status) ? "terminal" : "in_progress";
 }
 
 /** Recall (cancel) a sent signing request so it can no longer be signed. */
 export async function recallRequest(token: string, requestId: string): Promise<void> {
-    const resp = await zohoFetch(`${config.zohoSignApi()}/requests/${requestId}/recall`, {
+    const { status, reply } = await zohoCall<{ status?: string }>(`${config.zohoSignApi()}/requests/${requestId}/recall`, {
         method: "POST",
         headers: authHeader(token),
     }, "Zoho recallRequest");
-    if (!resp.ok) throw new ZohoError(`Failed to recall request (${resp.status}): ${await resp.text()}`);
-    const result = (await resp.json()) as { status?: string };
-    if (result.status !== "success") throw new ZohoError(`Failed to recall request: ${JSON.stringify(result)}`);
+    if (reply.status !== "success") throw zohoReplyError("Zoho recallRequest failed", status, reply);
 }

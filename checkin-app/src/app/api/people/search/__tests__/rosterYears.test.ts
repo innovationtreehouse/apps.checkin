@@ -6,6 +6,7 @@
 import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { orgToday } from "@/lib/appSettings";
+import { calendarDay } from "@/lib/time";
 import { GET } from "../route";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
@@ -33,7 +34,7 @@ const settled = (appliesToYear: number): Application => ({ status: "ACTIVE", app
 
 beforeEach(() => {
     mockApplications = [];
-    jest.mocked(orgToday).mockResolvedValue(new Date("2026-11-15"));
+    jest.mocked(orgToday).mockResolvedValue(calendarDay(2026, 10, 15));
     (getServerSession as jest.Mock).mockResolvedValue({ user: { id: 9, isBoardMember: true } });
 });
 
@@ -49,7 +50,7 @@ describe("GET /api/people/search?roster=years", () => {
     });
 
     it("counts the coming year as current once its renewal window opens", async () => {
-        jest.mocked(orgToday).mockResolvedValue(new Date("2026-07-15"));
+        jest.mocked(orgToday).mockResolvedValue(calendarDay(2026, 6, 15));
         mockApplications = [settled(2025)];
         expect(await rosterYears()).toEqual({ years: ["2026-2027", "2025-2026"], current: "2026-2027" });
     });

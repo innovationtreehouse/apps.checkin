@@ -103,7 +103,8 @@ function planAuthorize(authorize: Authorize): { gate: Gate; requiredRoles: Sessi
     // authenticated user is rejected); 'inventory-manager' admits the role only.
     if (authorize === 'catalog-viewer') return { gate: 'catalog-viewer', requiredRoles: null };
     // Receipt submission: an adult with an ACTIVE membership; a non-member adult, youth or unknown age is rejected.
-    if (authorize === 'receipt-submitter') return { gate: 'receipt-submitter', requiredRoles: null };
+    // 'receipt-viewer' also admits the receipt's reimbursee, whom no plain caller here is.
+    if (authorize === 'receipt-submitter' || authorize === 'receipt-viewer') return { gate: 'receipt-submitter', requiredRoles: null };
     if (authorize === 'inventory-manager') return { gate: 'inventory-manager', requiredRoles: null };
     // Finance: neither admits a plain authenticated user or a sysadmin.
     if (authorize === 'finance') return { gate: 'finance', requiredRoles: null };

@@ -240,6 +240,15 @@ describe("POST /api/system-status/unsynced-scans/[id] (record — ruled branches
         expect(db.rawBadgeLog.updateMany).not.toHaveBeenCalled();
     });
 
+    it("400s a departure on a day the calendar lacks, and stamps nothing", async () => {
+        db.rawBadgeLog.findFirst.mockResolvedValue({ ...parkedRow, timestamp: new Date("2026-03-03T10:00:00.000Z") });
+        const res = await POST(recordReq({ action: "record", departedAt: "2026-02-31T12:00:00.000Z" }), dismissCtx());
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error: "A departure time is required, as an ISO date string." });
+        expect(db.visit.create).not.toHaveBeenCalled();
+        expect(db.rawBadgeLog.updateMany).not.toHaveBeenCalled();
+    });
+
     it("409s when a visit already covers the scan time, and stamps nothing", async () => {
         db.visit.findFirst.mockResolvedValue({ id: 7 });
         const res = await POST(

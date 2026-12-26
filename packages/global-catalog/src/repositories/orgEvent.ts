@@ -1,10 +1,8 @@
-import type { PrismaClient, Prisma } from "../generated/prisma/client";
+import type { Client, Tx } from "../db";
 import type { WorkflowType } from "../db/schema";
 import type { OrgEventPayload } from "../types/orgEvents";
 
-type Tx = Prisma.TransactionClient;
-
-export function createOrgEventRepository(db: PrismaClient) {
+export function createOrgEventRepository(db: Client) {
   return {
     // ── Workflow Transition Log ───────────────────────────────────────────────
 

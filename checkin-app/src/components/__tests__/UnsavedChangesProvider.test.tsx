@@ -1,6 +1,6 @@
 jest.mock("next/navigation", () => jest.requireActual("@/test-helpers/rtl").navMock());
 jest.mock("next-auth/react", () => jest.requireActual("@/test-helpers/rtl").authMock());
-jest.mock("@/hooks/useTodoCounts", () => ({ useTodoCounts: () => null }));
+jest.mock("@/hooks/useTodoCounts", () => ({ useTodoCounts: () => null, useTodoCountsRefresh: () => {} }));
 // next/link calls onNavigate only under the app router, which jsdom has none of.
 jest.mock("next/link", () => ({
   __esModule: true,

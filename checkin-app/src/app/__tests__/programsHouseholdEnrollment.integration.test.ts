@@ -220,8 +220,8 @@ describe('Multi-select household enrollment (integration)', () => {
             );
             expect(res.status).toBe(403);
             expect((await res.json()).error).toMatch(/Add your date of birth/);
-            const row = await prisma.programParticipant.findUnique({ where: { programId_personId: { programId: pricedProgramId, personId: depBId } }, select: { isPaymentPlanRequested: true } });
-            expect(row?.isPaymentPlanRequested).toBe(false);
+            const row = await prisma.programParticipant.findUnique({ where: { programId_personId: { programId: pricedProgramId, personId: depBId } }, select: { feeHelpRequest: true } });
+            expect(row?.feeHelpRequest).toBe('NONE');
             expect((await prisma.person.findUnique({ where: { id: leadId }, select: { isHouseholdLead: true } }))?.isHouseholdLead).toBe(true);
         });
     });

@@ -14,6 +14,7 @@ import { GET as getCerts, POST as postCerts } from '@/app/api/shop/certification
 import { ToolLevel } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { signedIn } from '@/test-helpers/signedIn';
 import { toolNameFields } from '@/lib/shop/toolName';
 import { getServerSession } from 'next-auth/next';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
@@ -80,6 +81,7 @@ describe('Shop API Integration Tests', () => {
         // Create Common User
         const commonUser = await fixtureClient.person.create({
             data: {
+                ...signedIn(),
                 email: 'common-shop-api-test@example.com',
                 name: 'Common',
                 // Volunteer member: the household holds an ACTIVE, isVolunteerFamily membership.
@@ -96,6 +98,7 @@ describe('Shop API Integration Tests', () => {
         // Create Certifier (A user who has MAY_CERTIFY_OTHERS on a tool)
         const certifier = await fixtureClient.person.create({
             data: {
+                ...signedIn(),
                 email: 'certifier-shop-api-test@example.com',
                 name: 'Certifier',
                 householdId: await householdWithLead(fixtureClient, { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } }),

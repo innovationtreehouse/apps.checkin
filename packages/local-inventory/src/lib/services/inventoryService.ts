@@ -3,6 +3,7 @@ import { isRecordNotFoundError, isUniqueConstraintError, type Db } from "../db/i
 import type { InventoryChangeType } from "../db/schema";
 import type { InventoryRepository } from "../repositories/inventoryRepository";
 import { ServiceError } from "@checkin/component-kit";
+import { NEEDS_STOCK_COUNT, stockUnits } from "@checkin/receipt-types";
 
 export type QtyChangeMeta = {
   userId: number | null;
@@ -14,7 +15,14 @@ export type QtyChangeMeta = {
   // in the audit log only. Defaults to 1 ("each") for plain deltas.
   conversionFactor?: number;
   conversionVersion?: number;
+  // The count a person chose, added in place of rawQuantity * conversionFactor.
+  stockCount?: number | null;
 };
+
+/** A receipt quantity as the log stores it: whole in rawQuantity, a part unit in receiptQuantity. */
+export function loggedQuantity(quantity: number): { rawQuantity: number | null; receiptQuantity: number | null } {
+  return Number.isInteger(quantity) ? { rawQuantity: quantity, receiptQuantity: null } : { rawQuantity: null, receiptQuantity: quantity };
+}
 
 const ALREADY_ADDED = "Organization entry already exists for this GTIN-13. Use PUT to update.";
 
@@ -41,7 +49,9 @@ export async function applyQtyChangeIn(
 ): Promise<number> {
   const conversionFactor = meta.conversionFactor ?? 1;
   const conversionVersion = meta.conversionVersion ?? 1;
-  const derived = rawQuantity * conversionFactor;
+  const stockCount = meta.stockCount ?? null;
+  const derived = stockUnits({ quantity: rawQuantity, conversionFactor, stockCount });
+  if (derived === null) throw new ServiceError(400, NEEDS_STOCK_COUNT);
   // One atomic upsert-increment, so concurrent writers to one GTIN never lose an add.
   const { existingQuantity: newQty } = await tx.orgItem.upsert({
     where: { orgGtin: { orgId, gtin13 } },
@@ -61,9 +71,10 @@ export async function applyQtyChangeIn(
       valueBefore: String(newQty - derived),
       valueAfter: String(newQty),
       receiptId: meta.receiptId,
-      rawQuantity,
+      ...loggedQuantity(rawQuantity),
       conversionFactor,
       conversionVersion,
+      stockCount,
     },
   });
 

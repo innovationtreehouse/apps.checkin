@@ -214,6 +214,17 @@ describe('ReceiptView tiering', () => {
         expect(receiptSynthetic.marks[model]).toContain('feeCents');
     });
 
+    it.each(['ReceiptView', 'ReceiptConfirmationView', 'ReceiptReimbursedView'] as const)('%s carries the dollar total and marks it as finance data', (model) => {
+        const row = { id: 'r-1', currency: 'EUR', receiptTotalCents: 10000, usdTotalCents: 10840 };
+        expect(stripValue(model, row, INTERNAL_ONLY, ctx())).toEqual(row);
+        expect(receiptSynthetic.marks[model]).toContain('usdTotalCents');
+    });
+
+    it('a duplicate queue row carries the currency of its total', () => {
+        const row = { currency: 'EUR', receiptTotalCents: 10000 };
+        expect(stripValue('ReceiptDuplicateQueueRow', row, INTERNAL_ONLY, ctx())).toEqual(row);
+    });
+
     it('ReceiptLineView is ReceiptLineItem plus the owner stamps', () => {
         const { uploadedByUserId, reimburseePersonId, ...line } = receiptSynthetic.classifications.ReceiptLineView;
         expect(uploadedByUserId).toBe('internal');

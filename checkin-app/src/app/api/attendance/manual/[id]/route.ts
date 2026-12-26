@@ -4,7 +4,6 @@ import prisma from "@/lib/prisma";
 import type { Visit } from "@/generated/prisma/client";
 import type { TxClient } from "@/lib/db-client";
 import { OPEN_VISIT_REFUSAL, parseVisitTime, departureAfterArrival, withinMaxDuration, isUnchangedTime } from "@/lib/visitTimes";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { correctCloseTime } from "@/lib/attendance/close";
 import { lockFacility } from "@/lib/facilityLock";
 import { editSignificance, deleteSignificance } from "@/lib/visit/significance";
@@ -167,7 +166,6 @@ export const PATCH = handler<{ id: string }>('PATCH /api/attendance/manual/[id]'
     }, { maxWait: 5000, timeout: 15000 });
     if (!updated) throw notFound("Visit not found.");
     if ('openSince' in updated) throw new ApiResponseError(409, await openOverlapRefusal(updated.openSince));
-    invalidateAttendanceCache();
     const { edited: surviving, flag } = updated;
     // The flag is oversight, never a gate on the member's response: a failed send is the outbox's stuck item.
     if (flag !== null) await deliverOutbox([flag]);
@@ -226,7 +224,6 @@ export const DELETE = handler<{ id: string }>('DELETE /api/attendance/manual/[id
             `Visit ${formatDateTime(live.arrivedAt, { timeZone })} – ${formatDateTime(live.departedAt, { timeZone })} tombstoned.`);
     });
     if (flag === null) throw notFound("Visit not found.");
-    invalidateAttendanceCache();
     await deliverOutbox([flag]);
 
     // Empty bag — a tombstone ships no model data, so the registry declares

@@ -4,7 +4,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import ManualInKindPage from "@checkin/bulk-donation/pages/manualInKind";
+import { TimezoneProvider } from "@/components/TimezoneProvider";
 import { resetRtl } from "@/test-helpers/rtl";
+import { pinTimezone } from "@/test-helpers/tz";
 
 beforeEach(() => resetRtl());
 
@@ -27,7 +29,7 @@ const unloaded = {
   id: 4,
   donationDate: "2026-10-02",
   recordedByUsername: "ops-pat",
-  recordedAt: "2026-10-02T12:00:00.000Z",
+  recordedAt: "2026-10-02T20:00:00.000Z",
   inventoryLoadedAt: null,
   lines: [{ id: 1, gtin13: "0011111111116", description: "Drill", quantity: 2, valueCents: null, suggestedValueCents: null }],
 };
@@ -82,5 +84,22 @@ describe("in-kind gifts without a receipt: retrying a failed load", () => {
     );
     expect(screen.queryByRole("button", { name: "Can't be loaded: adjust stock by hand" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry load" })).toBeEnabled();
+  });
+});
+
+describe("in-kind gifts in a browser west of the organization", () => {
+  pinTimezone("America/Chicago");
+  afterEach(() => { jest.useRealTimers(); });
+
+  it("shows when a gift was recorded, and starts Date given, on the organization's day", () => {
+    jest.useFakeTimers({ now: new Date("2026-10-02T20:00:00.000Z") });
+    render(
+      <MantineProvider>
+        <TimezoneProvider value="Asia/Tokyo"><ManualInKindPage /></TimezoneProvider>
+      </MantineProvider>,
+    );
+
+    expect(screen.getByText(/by ops-pat/)).toHaveTextContent("10/3/2026, 5:00:00 AM by ops-pat");
+    expect(screen.getByLabelText(/Date given/)).toHaveValue("2026-10-03");
   });
 });

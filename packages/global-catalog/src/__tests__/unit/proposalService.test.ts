@@ -1,5 +1,6 @@
 import { beforeAll, expect, it } from "vitest";
-import { describeDb } from "../helpers/db";
+import { apply } from "@checkin/lifecycle";
+import { describeDb, racing } from "../helpers/db";
 import { initDb, prisma } from "../../db";
 import { resetDb } from "../helpers/db";
 import {
@@ -7,6 +8,7 @@ import {
   approveItemReferenceProposal,
   rejectItemReferenceProposal,
 } from "../../services/proposalService";
+import { itemReferenceProposalMachine } from "../../workflows/item-reference-proposal.machine";
 import { randomUUID } from "crypto";
 
 beforeAll(async () => { await initDb(); });
@@ -144,6 +146,26 @@ describeDb("approveItemReferenceProposal", () => {
     const subsetUpdated = await prisma.itemReferenceProposal.findFirst({ where: { id: subset.id } });
     expect(subsetUpdated?.status).toBe("superseded");
     expect(subsetUpdated?.supersededByProposalId).toBe(full.id);
+  });
+
+  it("logs and announces only the proposals it superseded, not one rejected meanwhile", async () => {
+    await resetDb();
+    const gtin13 = await seedCatalogItem();
+    const approved = await seedPendingProposal(gtin13, "PN-RACE");
+    const rejected = await seedPendingProposal(gtin13, "PN-RACE");
+    const superseded = await seedPendingProposal(gtin13, "PN-RACE");
+
+    const result = await racing(
+      (tx) => apply(tx, itemReferenceProposalMachine, { id: rejected.id }, "reject", { record: "none" }),
+      () => approveItemReferenceProposal(approved.id, 1),
+    );
+
+    expect(result.status).toBe("fulfilled");
+    expect((await prisma.itemReferenceProposal.findUniqueOrThrow({ where: { id: rejected.id } })).status).toBe("rejected");
+    const log = await prisma.workflowTransitionLog.findMany({ where: { toStatus: "superseded" } });
+    expect(log.map((t) => t.recordId)).toEqual([superseded.id]);
+    const events = await prisma.orgEvent.findMany({ where: { eventType: "item_reference_proposal_superseded" } });
+    expect(events.map((e) => JSON.parse(e.payload).proposalId)).toEqual([superseded.id]);
   });
 });
 

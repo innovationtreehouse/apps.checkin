@@ -8,9 +8,9 @@ import { formatCents, lineRoundingAgrees, type MathLine, type StoredLine } from 
 export { receiptMath, type MathLine, type ReceiptCharges, type ReceiptMath, type StoredLine } from "@checkin/money";
 
 /** Why a line's total does not add up, e.g. "Line 2: total $10.00 is not 3 × $3.30 ($9.90)". */
-export function disagreementText(line: StoredLine, position: number): string {
-  const cost = formatCents(Math.round(line.quantity * line.unitPriceCents));
-  return `Line ${position + 1}: total ${formatCents(line.totalPriceCents)} is not ${line.quantity} × ${formatCents(line.unitPriceCents)} (${cost})`;
+export function disagreementText(line: StoredLine, position: number, currency?: string): string {
+  const cost = formatCents(Math.round(line.quantity * line.unitPriceCents), currency);
+  return `Line ${position + 1}: total ${formatCents(line.totalPriceCents, currency)} is not ${line.quantity} × ${formatCents(line.unitPriceCents, currency)} (${cost})`;
 }
 
 /**

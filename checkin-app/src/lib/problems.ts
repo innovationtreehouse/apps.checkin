@@ -9,7 +9,7 @@ import { clearUndeliverableAddress, retryUndeliverableAddress, undeliverableAddr
 import { UNDELIVERABLE_LIBRARY } from "@/lib/emailUndeliverableLabel";
 import { EMAIL_FAILURE_SOURCES, logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
-import { shopifyReadErrorText, unreadLine } from "@/lib/problemsLines";
+import { SETTLE_ON_PAGE, settledOnPage, shopifyReadErrorText, unreadLine } from "@/lib/problemsLines";
 import { RetryDismissed } from "@/lib/problemRetryDismissed";
 import { currentPostingWarnings } from "@/lib/finance/postingRuns";
 import { checkEmailStuckItems, retryCheckEmail } from "@/lib/membership/positionCheck";
@@ -334,7 +334,8 @@ type ProblemDismisser = { userId: number };
  * Takes one listed item off the Problems list, kept against the item's current `failedAt`, with its PROBLEM_DISMISS
  * audit row in the same transaction. A failed step stays off when a later retry fails, is listed again only if it
  * succeeds and later fails, and needs a note saying how it was handled (400 without one); an alert is acknowledged
- * until the next daily check, its note optional. An item not listed now, already dismissed included, answers 404.
+ * until the next daily check, its note optional. An item not listed now, already dismissed included, answers 404,
+ * and one a person settles on its own page answers 409.
  */
 export async function dismissProblem({ library, step, id }: { library: string; step: string; id: string }, by: ProblemDismisser, note?: string): Promise<void> {
     const source = SOURCES.find((s) => s.library === library && isWired(s));
@@ -342,6 +343,7 @@ export async function dismissProblem({ library, step, id }: { library: string; s
     const since = await acknowledgedSince(new Date());
     const [item] = await withoutDismissed((await source.read()).filter((i) => i.step === step && i.id === id).map((i) => ({ ...i, library })), since);
     if (!item) throw new ServiceError(404, "No such item on the Problems list");
+    if (settledOnPage(item)) throw new ServiceError(409, SETTLE_ON_PAGE);
     if (!item.alert && !note?.trim()) throw new ServiceError(400, "Dismissing a failed step needs a note saying how it was handled");
     await prisma.$transaction(async (tx) => {
         const key = { library, step, itemId: id, failedAt: item.failedAt };
@@ -365,7 +367,7 @@ export async function dismissProblem({ library, step, id }: { library: string; s
 }
 
 /** What a dismissal is keyed by: the item's library, step and id, and the `failedAt` it was listed with. */
-export type DismissalKey = Pick<Problem, "library" | "step" | "id" | "failedAt" | "alert">;
+export type DismissalKey = Pick<Problem, "library" | "step" | "id" | "failedAt" | "alert" | "settledOnPage">;
 
 /**
  * Since when an alert's acknowledgement still hides it: the start of the latest daily check (the nightly run), or
@@ -378,7 +380,8 @@ export async function acknowledgedSince(now: Date): Promise<Date> {
 
 /**
  * The items no person has dismissed at their current `failedAt`, in order. An alert's dismissal hides it only when
- * made after `since` (read by `acknowledgedSince` when not given), so a condition still true is listed again.
+ * made after `since` (read by `acknowledgedSince` when not given), so a condition still true is listed again. No
+ * dismissal hides an item a person settles on its own page.
  */
 export async function withoutDismissed<T extends DismissalKey>(items: T[], since?: Date): Promise<T[]> {
     if (items.length === 0) return items;
@@ -392,7 +395,7 @@ export async function withoutDismissed<T extends DismissalKey>(items: T[], since
     const dismissedAt = new Map(dismissed.map((d) => [key(d.library, d.step, d.itemId, d.failedAt), d.dismissedAt.getTime()]));
     return items.filter((i) => {
         const at = dismissedAt.get(key(i.library, i.step, i.id, i.failedAt));
-        return at === undefined || (i.alert === true && at <= acknowledgedAfter);
+        return at === undefined || settledOnPage(i) || (i.alert === true && at <= acknowledgedAfter);
     });
 }
 

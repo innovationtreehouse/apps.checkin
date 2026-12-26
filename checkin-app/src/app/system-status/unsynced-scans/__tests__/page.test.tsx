@@ -103,7 +103,7 @@ describe("SystemStatusUnsyncedScansPage", () => {
                 method: "POST",
                 body: JSON.stringify({
                     action: "record",
-                    departedAt: new Date("2026-08-20T21:00").toISOString(),
+                    departedAt: "2026-08-21T02:00:00.000Z",
                 }),
             }),
         );

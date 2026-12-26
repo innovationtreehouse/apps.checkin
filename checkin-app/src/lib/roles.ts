@@ -4,6 +4,7 @@ import { personActor, systemActor, type SystemActorName } from "@/lib/auditActor
 import { resolveActorHouseholdId, sharesHousehold } from "@/lib/conflictOfInterest";
 import { archiveOpenKvas, hasSignedCurrentKva, openKvaIfNeeded } from "@/lib/membership/keyVolunteerProcess";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
+import { assertMayTakePosition } from "@/lib/person/positionEligibility";
 
 /**
  * The ONE hand-written map: session/JWT authority flag -> PersonRole table kind.
@@ -194,7 +195,8 @@ export type RoleActor =
 /**
  * `move: true` is a person merge carrying a role from the merged-away record to
  * the keeper. It is the same person's existing grant, not a new one, so the Key
- * Volunteer grant check does not apply to it.
+ * Volunteer grant check does not apply to it, and the merge judges the sign-in
+ * itself (`positionMergeBlock`).
  */
 export type RoleWriteOptions = { move?: boolean };
 
@@ -233,6 +235,8 @@ export async function mayManageKeyVolunteers(db: DbClient, actor: { isBoardMembe
  *    Granting it opens the agreement; removing it archives an open, unsigned one
  *    and returns that agreement's Zoho request ids for the caller to recall
  *    (`recallSigningRequests`) once its transaction commits.
+ *  - the sign-in rule (`assertMayTakePosition`): a role is granted only to someone
+ *    who has signed in and has no open household question, for every actor.
  *  - the audit row: every change writes one AuditLog row (actor, target, flag,
  *    before/after) in the same transaction as the write.
  *
@@ -319,6 +323,7 @@ export async function setRoleFlag(
         if (flag === "isKeyVolunteer" && !on && KEY_VOLUNTEER_GATED_FLAGS.some((f) => held[f])) {
             throw new KeyVolunteerRemovalOrderError();
         }
+        if (on && !move) await assertMayTakePosition(tx, personId);
 
         const auditActor = "system" in actor ? systemActor(actor.system) : personActor(actor.id);
         await applyRoleFlag(tx, personId, flag, on, "system" in actor ? undefined : actor.id);

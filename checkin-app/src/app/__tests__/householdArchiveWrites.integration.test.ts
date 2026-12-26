@@ -17,6 +17,7 @@ import type * as Roles from '@/lib/roles';
 import type * as Guard from '@/lib/household/archiveGuard';
 import { PrismaPg } from '@prisma/adapter-pg';
 import type * as FixtureClientModule from '@/lib/dev/fixtureClient';
+import { signedIn } from '@/test-helpers/signedIn';
 import { PrismaClient } from '@/generated/prisma/client';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
@@ -60,6 +61,7 @@ async function household() {
     seq += 1;
     const person = await fixtureClient.person.create({
         data: {
+            ...signedIn(),
             email: `p${seq}-${TAG}@example.com`, name: `Member ${seq}`, isDeclaredAdult: true, isHouseholdLead: true,
             household: { create: { name: `HH ${seq} ${TAG}` } },
         },

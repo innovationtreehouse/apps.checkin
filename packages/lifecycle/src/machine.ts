@@ -4,7 +4,9 @@
  * derived from them. `apply` is the one runtime writer of a machine's state
  * column: a compare-and-set from the event's source states and the audit row, in
  * one transaction. A step machine, whose state spans several columns, moves by
- * `applySteps`, is created by `createAs` and deleted by `remove`. The caller keeps
+ * `applySteps`, is created by `createAs` and deleted by `remove`. A track
+ * machine, whose status the database derives from its columns, moves by
+ * `applyTrack`: an event writes columns and reads the status back. The caller keeps
  * every reason a move is allowed now (roles, conflict-of-interest checks, locks
  * taken before the read).
  *
@@ -443,7 +445,7 @@ export type Removal<T extends TypeMapShape, N extends ModelName<T>, S extends st
  */
 export type StepMachine<
     X extends EngineTypes,
-    N extends MachineModel<TM<X>>,
+    N extends ModelName<TM<X>>,
     S extends string,
     Col extends keyof Scalars<TM<X>, N> & string,
     KC extends IntColumn<TM<X>, N>,
@@ -453,13 +455,15 @@ export type StepMachine<
     R extends string,
 > = {
     readonly model: N;
+    /** The model's table, when it has an `@@map`. */
+    readonly table?: string;
     /** The columns of the model's primary key. */
     readonly key: readonly KC[];
     /** The key column recorded as the audit row's entity, and the one recorded as its secondary entity. */
     readonly entity: KC;
     readonly secondary?: KC;
     readonly columns: readonly Col[];
-    /** Every value of the model's status enum. */
+    /** Every value of the model's status enum; empty when the model has no status column. */
     readonly statuses: readonly StatusOf<TM<X>, N>[];
     readonly states: readonly S[];
     /** The named state of a row, or null for a row no state describes. */
@@ -498,7 +502,7 @@ export function stepTransitionsOf<S extends string, Cr extends string, E extends
     return edges;
 }
 
-export type StepApplyOptions<X extends EngineTypes, N extends MachineModel<TM<X>>, Col extends keyof Scalars<TM<X>, N> & string> = {
+export type StepApplyOptions<X extends EngineTypes, N extends ModelName<TM<X>>, Col extends keyof Scalars<TM<X>, N> & string> = {
     /** Further conditions on the admitting step, e.g. `{ status: "ACTIVE" }`. */
     where?: WhereOf<TM<X>, N>;
     /** Columns the machine does not own, written in the admitting step's statement. */
@@ -531,12 +535,12 @@ function auditIds<KC extends string>(machine: { entity: KC; secondary?: KC }, va
 type RawQuery = { $queryRawUnsafe(query: string, ...values: unknown[]): Promise<unknown> };
 
 /**
- * Locks the row at `key` until the transaction ends. The model and its key
- * columns go into the SQL by their Prisma names, so they carry no `@@map` or `@map`.
+ * Locks the row of `table` at `key` until the transaction ends. The key columns
+ * go into the SQL by their Prisma names, so they carry no `@map`.
  */
-async function lockRow(tx: object, model: string, key: readonly string[], value: Record<string, unknown>): Promise<void> {
+async function lockRow(tx: object, table: string, key: readonly string[], value: Record<string, unknown>): Promise<void> {
     const match = key.map((column, i) => `"${column}" = $${i + 1}`).join(" AND ");
-    await (tx as RawQuery).$queryRawUnsafe(`SELECT 1 FROM "${model}" WHERE ${match} FOR UPDATE`, ...key.map((column) => value[column]));
+    await (tx as RawQuery).$queryRawUnsafe(`SELECT 1 FROM "${table}" WHERE ${match} FOR UPDATE`, ...key.map((column) => value[column]));
 }
 
 /**
@@ -550,7 +554,7 @@ async function lockRow(tx: object, model: string, key: readonly string[], value:
  */
 export async function applySteps<
     X extends EngineTypes,
-    N extends MachineModel<TM<X>>,
+    N extends ModelName<TM<X>>,
     S extends string,
     Col extends keyof Scalars<TM<X>, N> & string,
     KC extends IntColumn<TM<X>, N>,
@@ -570,7 +574,7 @@ export async function applySteps<
     const admittedBy = spec.admittedBy ?? spec.steps[spec.steps.length - 1];
     const one = keyWhere(machine.key, key);
     return withTable<X, N, StepsApplied<S, St>>(db, machine.model, async (tx, table) => {
-        await lockRow(tx, machine.model, machine.key, one);
+        await lockRow(tx, machine.table ?? machine.model, machine.key, one);
         const before = await table.findFirst({ where: one });
         const from = before ? machine.classify(before) : null;
         const now = opts.at ?? new Date();
@@ -604,7 +608,7 @@ export async function applySteps<
  */
 export function createAs<
     X extends EngineTypes,
-    N extends MachineModel<TM<X>>,
+    N extends ModelName<TM<X>>,
     S extends string,
     Col extends keyof Scalars<TM<X>, N> & string,
     KC extends IntColumn<TM<X>, N>,
@@ -623,7 +627,152 @@ export function createAs<
     return withTable<X, N, Scalars<TM<X>, N>>(db, machine.model, (_tx, table) => table.create({ data: Object.assign({}, data, spec.data(new Date())) }));
 }
 
-export type RemoveOptions<X extends EngineTypes, N extends MachineModel<TM<X>>> = {
+/** Date columns of `N`, one of which a track machine stamps when the status changes. */
+export type DateColumn<T extends TypeMapShape, N extends ModelName<T>> = {
+    [P in keyof Scalars<T, N>]: Scalars<T, N>[P] extends Date | null ? P : never;
+}[keyof Scalars<T, N>] &
+    string;
+
+/** An event of a track machine: the derived statuses it may happen in, and the track columns it writes. */
+export type TrackEvent<S extends string, Col extends string> = {
+    readonly from: readonly S[];
+    readonly actor: string;
+    readonly writes: readonly Col[];
+};
+
+/**
+ * A machine whose status the database derives from its track columns. An event
+ * writes track columns; the status is read back from the generated column
+ * `derived`. When it changes, the engine stamps `stamp`, writes `legacy` (the
+ * stored status older code still reads), and runs the on-enter hook. A derived
+ * status in `legacy.keeps` leaves `legacy` at the step it already holds.
+ */
+export type TrackMachine<
+    X extends EngineTypes,
+    N extends MachineModel<TM<X>, D> & MachineModel<TM<X>, L>,
+    S extends StatusOf<TM<X>, N, D>,
+    Col extends keyof Scalars<TM<X>, N> & string,
+    E extends string,
+    D extends string,
+    L extends string,
+    St extends DateColumn<TM<X>, N>,
+    K extends IntColumn<TM<X>, N> = never,
+> = {
+    readonly model: N;
+    /** The model's table, when it has an `@@map`. */
+    readonly table?: string;
+    readonly states: readonly S[];
+    /** The generated status column. */
+    readonly derived: D;
+    readonly legacy: { readonly column: L; readonly keeps: readonly S[] };
+    readonly stamp: St;
+    /** The track columns the events write. */
+    readonly columns: readonly Col[];
+    readonly events: { readonly [Name in E]: TrackEvent<S, Col> };
+    /** A column of the row recorded as the audit row's secondary entity. */
+    readonly secondary?: K;
+    /** Runs in the event's transaction after the audit row, when the status changes into the state. */
+    readonly onEnter?: { readonly [State in S]?: TrackOnEnter<X> };
+    readonly audit: AuditWriter<X>;
+};
+
+/** An on-enter hook of a track machine, handed the row's key. */
+export type TrackOnEnter<X extends EngineTypes> = (tx: X["tx"], row: KeyOf<"id">, actor: X["actor"]) => Promise<void>;
+
+/** The track columns an event writes, as Prisma's bulk update takes them. */
+export type TrackData<T extends TypeMapShape, N extends ModelName<T>, Col extends string> = Partial<Pick<FullData<T, N, "updateMany">, Col & keyof FullData<T, N, "updateMany">>>;
+
+export type TrackApplyOptions<X extends EngineTypes, N extends ModelName<TM<X>>, Col extends string, Engine extends string> = {
+    /** The event's track columns; each must be one the event writes. */
+    data: TrackData<TM<X>, N, Col>;
+    /** Further conditions on the update, e.g. `{ paidAt: null }`. */
+    where?: WhereOf<TM<X>, N>;
+    /** Columns the machine does not own, written in the same statement as the track columns. */
+    with?: WithoutColumns<FullData<TM<X>, N, "updateMany">, Col | Engine>;
+    /** The time stamped when the status changes; the engine's clock unless given. */
+    at?: Date;
+} & AuditChoice<X, Scalars<TM<X>, N>>;
+
+/** The operations the engine runs on a track machine's table. */
+type TrackTable<Row> = MachineTable<Row> & {
+    updateManyAndReturn(args: { where: Record<string, unknown>; data: object; select: Record<string, true> }): Promise<Record<string, unknown>[]>;
+};
+
+/** The status in `value`, when it is one of `states`. */
+function namedState<S extends string>(states: readonly S[], value: unknown): S | null {
+    return states.find((state) => state === value) ?? null;
+}
+
+/**
+ * Runs track event `event` on the row at `key`, inside one transaction (a
+ * savepoint when `db` is already one). The row is locked before the engine reads
+ * its derived status. The event is refused, with the status found, when the row is
+ * not in one of the event's source statuses or `opts.where` does not match.
+ * Otherwise the track columns are written and the derived status read back in the
+ * same statement, and the audit row is written. A changed status also stamps the
+ * machine's stamp column, writes its legacy column, and runs the on-enter hook,
+ * all after the read-back; an unchanged one (`moved: false`) does none of these.
+ */
+export async function applyTrack<
+    X extends EngineTypes,
+    N extends MachineModel<TM<X>, D> & MachineModel<TM<X>, L>,
+    S extends StatusOf<TM<X>, N, D>,
+    Col extends keyof Scalars<TM<X>, N> & string,
+    E extends string,
+    D extends string,
+    L extends string,
+    St extends DateColumn<TM<X>, N>,
+    K extends IntColumn<TM<X>, N>,
+>(
+    db: object,
+    machine: TrackMachine<X, N, S, Col, E, D, L, St, K>,
+    key: KeyOf<"id">,
+    event: NoInfer<E>,
+    opts: TrackApplyOptions<X, N, Col, D | L | St>,
+): Promise<Applied<S>> {
+    const spec: TrackEvent<S, Col> | undefined = machine.events[event];
+    if (!spec) throw new Error(`${machine.model} has no event "${event}"`);
+    const stray = Object.keys(opts.data).filter((column) => !spec.writes.some((written) => written === column));
+    if (stray.length > 0) throw new Error(`${machine.model} event "${event}" does not write ${stray.join(", ")}.`);
+    const { derived, secondary } = machine;
+    const one = keyWhere(["id"], key);
+    return withTable<X, N, Applied<S>>(db, machine.model, async (tx) => {
+        const table = delegateOf<TrackTable<Scalars<TM<X>, N>>>(tx, machine.model);
+        await lockRow(tx, machine.table ?? machine.model, ["id"], one);
+        const select: Record<string, true> = secondary ? { [derived]: true, [secondary]: true } : { [derived]: true };
+        const found = await table.findUnique({ where: one, select });
+        const at = namedState(machine.states, found?.[derived]);
+        if (at === null || !spec.from.includes(at)) return { applied: false, at };
+
+        const written = await table.updateManyAndReturn({
+            where: { ...one, [derived]: at, AND: [opts.where ?? {}] },
+            data: { ...opts.with, ...opts.data },
+            select: { [derived]: true },
+        });
+        if (written.length !== 1) return { applied: false, at };
+        const to = namedState(machine.states, written[0][derived]);
+        if (to === null) throw new Error(`${machine.model} derived a status its machine does not name: ${String(written[0][derived])}.`);
+
+        const moved = to !== at;
+        if (moved) {
+            const legacy = machine.legacy.keeps.includes(to) ? {} : { [machine.legacy.column]: to };
+            await table.updateMany({ where: one, data: { [machine.stamp]: opts.at ?? new Date(), ...legacy } });
+        }
+
+        const secondaryId = secondary && found ? Number(found[secondary]) : null;
+        const facts = { model: machine.model, entity: key.id, secondary: secondaryId, from: at, to, event };
+        const move = await auditedMove(opts, facts, () => table.findFirst({ where: one }));
+        if (move) await machine.audit(tx, move);
+        const hook = moved ? machine.onEnter?.[to] : undefined;
+        if (hook) {
+            if (!opts.actor) throw new Error(`${machine.model} runs a hook on entering ${to}, so the event needs an actor.`);
+            await hook(tx, { id: key.id }, opts.actor);
+        }
+        return { applied: true, moved, from: at, to };
+    });
+}
+
+export type RemoveOptions<X extends EngineTypes, N extends ModelName<TM<X>>> = {
     /** Further conditions on the row, in the same statement as the delete. */
     where?: WhereOf<TM<X>, N>;
 } & AuditChoice<X, Scalars<TM<X>, N>>;
@@ -637,7 +786,7 @@ export type RemoveOptions<X extends EngineTypes, N extends MachineModel<TM<X>>> 
  */
 export async function remove<
     X extends EngineTypes,
-    N extends MachineModel<TM<X>>,
+    N extends ModelName<TM<X>>,
     S extends string,
     Col extends keyof Scalars<TM<X>, N> & string,
     KC extends IntColumn<TM<X>, N>,

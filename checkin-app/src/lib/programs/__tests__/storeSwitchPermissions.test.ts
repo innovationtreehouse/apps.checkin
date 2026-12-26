@@ -10,6 +10,7 @@ jest.mock("@/lib/prisma", () => ({
     __esModule: true,
     default: {
         program: { findMany: jest.fn(async () => []), updateMany: jest.fn(async () => ({ count: 0 })) },
+        paymentException: { findMany: jest.fn(async () => []) },
         $transaction: jest.fn(async (work: (tx: unknown) => Promise<unknown>) => work({ boardSettings: { updateMany: switchWrite } })),
     },
 }));

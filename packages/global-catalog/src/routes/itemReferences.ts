@@ -2,6 +2,7 @@
 import { httpError, mapServiceErrors, pageParams, parseBody, parseId, query } from "@checkin/component-kit";
 import { z } from "zod";
 import type { ItemReference, Prisma } from "../generated/prisma/client";
+import type { Tx } from "../db";
 import { createItemReferenceRepository, type ItemReferenceRepository } from "../repositories/itemReference";
 import { createCatalogRepository } from "../repositories/catalog";
 import { assertItemNotArchived, assertNoReferenceConflict, type RefFields } from "../services/referenceMatchingService";
@@ -15,7 +16,7 @@ const catalogRepo = () => createCatalogRepository(getDb());
 /** Runs a write on one reference with its row locked, so `existing` stays current through the conflict check. */
 const withLockedReference = <T>(
   id: number,
-  fn: (tx: Prisma.TransactionClient, repo: ItemReferenceRepository, existing: ItemReference) => Promise<T>,
+  fn: (tx: Tx, repo: ItemReferenceRepository, existing: ItemReference) => Promise<T>,
 ) =>
   mapServiceErrors(() =>
     getDb().$transaction(async (tx) => {

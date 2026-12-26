@@ -54,6 +54,23 @@ export async function readMatchedOrder(shopifyOrderId: string): Promise<MatchedO
 }
 
 /**
+ * Refuse a matched order that cannot pay for this person's place: made for another
+ * program or person, reversed, or with no seat left. Takes the order's lock.
+ */
+export async function refuseUnusableOrder(tx: TxClient, program: HandProgram, personId: number, order: MatchedOrder): Promise<void> {
+    // An order the app's checkout made pays only for the program and people it names, so a
+    // hand match places each of them in turn, never anyone else.
+    if ((order.cartProgramId !== null && order.cartProgramId !== program.id)
+        || (order.cartPersonIds !== null && !order.cartPersonIds.includes(personId))) {
+        throw new ServiceError(409, "That order's checkout was for another program, or did not name this person.");
+    }
+    if (await isOrderReversed(tx, order.shopifyOrderId)) throw new ServiceError(409, "That order was refunded or cancelled.");
+    const cap = await unspentSeats(tx, program, program.id, order.shopifyOrderId, order.lines);
+    if (cap?.spentOn.has(personId)) throw new ServiceError(409, "That order already paid for this person's earlier place.");
+    if (!cap?.unspent) throw new ServiceError(409, "That order has no seat in this program left to give.");
+}
+
+/**
  * Activate an unpaid place in place, recording what it stands for. Runs inside the
  * caller's changeProgramStockWith transaction and returns the stock delta it causes.
  *
@@ -74,18 +91,7 @@ export async function enrollByHandIn(
 ): Promise<{ row: ProgramParticipant; delta: number }> {
     const matched = basis === "MATCHED_ORDER";
     if (matched !== !!order) throw new ServiceError(400, "A store order is matched only with its id.");
-    if (order) {
-        // An order the app's checkout made pays only for the program and people it names, so a
-        // hand match places each of them in turn, never anyone else.
-        if ((order.cartProgramId !== null && order.cartProgramId !== program.id)
-            || (order.cartPersonIds !== null && !order.cartPersonIds.includes(personId))) {
-            throw new ServiceError(409, "That order's checkout was for another program, or did not name this person.");
-        }
-        if (await isOrderReversed(tx, order.shopifyOrderId)) throw new ServiceError(409, "That order was refunded or cancelled.");
-        const cap = await unspentSeats(tx, program, program.id, order.shopifyOrderId, order.lines);
-        if (cap?.spentOn.has(personId)) throw new ServiceError(409, "That order already paid for this person's earlier place.");
-        if (!cap?.unspent) throw new ServiceError(409, "That order has no seat in this program left to give.");
-    }
+    if (order) await refuseUnusableOrder(tx, program, personId, order);
 
     const now = new Date();
     const capped = program.maxParticipants !== null;

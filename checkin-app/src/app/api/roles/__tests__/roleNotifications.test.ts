@@ -26,7 +26,6 @@ jest.mock('@/lib/membership/positionCheck', () => ({
     emailAfterAssignment: jest.fn().mockResolvedValue(undefined),
 }));
 jest.mock('@/lib/membership/keyVolunteer', () => ({ recallSigningRequests: jest.fn().mockResolvedValue(undefined) }));
-jest.mock('@/lib/getFullAttendance', () => ({ invalidateAttendanceCache: jest.fn() }));
 jest.mock('@/lib/appSettings', () => ({ ...jest.requireActual('@/lib/appSettings'), orgToday: jest.fn().mockResolvedValue(new Date('2026-12-19')) }));
 
 const { NextRequest } = jest.requireActual<{ NextRequest: typeof NextRequestType }>('next/server');

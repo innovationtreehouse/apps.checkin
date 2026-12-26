@@ -25,6 +25,9 @@
  *      membership is ACTIVE, and any role holder or staff account whatever
  *      their age or membership; they refuse an adult with no ACTIVE
  *      membership, and a youth or unknown age without a role.
+ *   7. The person a receipt names as reimbursee reads that receipt and its file
+ *      and turns its image with no membership or role; no other receipt and no
+ *      other submitter route opens to them.
  */
 import type { NextRequest as NextRequestType } from 'next/server';
 import { getServerSession } from 'next-auth/next';
@@ -44,6 +47,18 @@ jest.mock('@/lib/finance/financeViewLog', () => ({
     ...jest.requireActual('@/lib/finance/financeViewLog'),
     recordFinanceViewCall: jest.fn().mockResolvedValue(undefined),
 }));
+/** The receipt database, holding only what the `receipt-viewer` gate reads. */
+const mockReceipts: { id: string; reimburseePersonId: number | null }[] = [];
+jest.mock('@checkin/receipt', () => ({
+    db: {
+        receipt: {
+            count: async ({ where }: { where: { id: string; reimburseePersonId: { in: number[] } } }) =>
+                mockReceipts.filter(r => r.id === where.id && r.reimburseePersonId !== null && where.reimburseePersonId.in.includes(r.reimburseePersonId)).length,
+        },
+    },
+}));
+/** Person 90 was merged into person 9. */
+jest.mock('@/lib/person/mergeChain', () => ({ storedIdsOf: async (id: number) => (id === 9 ? [9, 90] : [id]) }));
 const mockSession = getServerSession as jest.MockedFunction<typeof getServerSession>;
 
 interface Flags {
@@ -99,7 +114,16 @@ const noAgeOnFile = ageBand({ dateOfBirth: null, ageToCome: null }, today);
 const youthByBirthDate = ageBand({ dateOfBirth: new Date(Date.now() - 10 * 365 * 86_400_000), ageToCome: null }, today);
 const params = { params: Promise.resolve({ id: '1', lineItemId: '1', otherId: '1' }) };
 
-beforeEach(() => mockSession.mockReset());
+const realReceiptUrl = process.env.RECEIPT_DATABASE_URL;
+beforeEach(() => {
+    mockSession.mockReset();
+    mockReceipts.length = 0;
+    process.env.RECEIPT_DATABASE_URL = 'postgresql://unused.example.com/receipt';
+});
+afterAll(() => {
+    if (realReceiptUrl === undefined) delete process.env.RECEIPT_DATABASE_URL;
+    else process.env.RECEIPT_DATABASE_URL = realReceiptUrl;
+});
 
 describe('receipt routes are registered', () => {
     it('registers the JSON routes and both file routes', () => {
@@ -110,7 +134,7 @@ describe('receipt routes are registered', () => {
     it('never admits public, kiosk or plain authenticated callers, except to the reimbursee\'s own routes', () => {
         for (const e of [...jsonRoutes, ...fileRoutes].filter((e) => !REIMBURSEE_ROUTES.includes(e) && e !== OCR_SWITCH)) {
             const spec = getRoute(e) ?? getFileRoute(e);
-            expect(['receipt-submitter', 'finance', 'finance-or-board']).toContain(spec?.authorize);
+            expect(['receipt-submitter', 'receipt-viewer', 'finance', 'finance-or-board']).toContain(spec?.authorize);
         }
     });
 
@@ -273,6 +297,7 @@ describe('receipt submitter admission', () => {
         'POST /api/receipts/[id]/resubmit',
         'GET /api/receipts/settings/ocr',
     ];
+    const VIEWER_ROUTES = ['GET /api/receipts/[id]', 'PUT /api/receipts/[id]/rotation'];
     const RECEIPT_FILE = 'GET /api/receipts/[id]/file';
     const status = async (endpoint: string, flags: Flags) => {
         signIn(9, flags);
@@ -284,9 +309,75 @@ describe('receipt submitter admission', () => {
         return (await fileHandler(RECEIPT_FILE, async () => result)(request(RECEIPT_FILE), params)).status;
     };
 
-    it('gates the submitter, shared and file routes on receipt-submitter', () => {
-        expect(jsonRoutes.filter(e => getRoute(e)?.authorize === 'receipt-submitter').sort()).toEqual([...SUBMITTER_ROUTES].sort());
-        expect(getFileRoute(RECEIPT_FILE)?.authorize).toBe('receipt-submitter');
+    it('gates reading and turning one receipt on receipt-viewer, and every other submitter route on receipt-submitter', () => {
+        const gatedOn = (gate: string) => jsonRoutes.filter(e => getRoute(e)?.authorize === gate).sort();
+        expect(gatedOn('receipt-viewer')).toEqual([...VIEWER_ROUTES].sort());
+        expect(gatedOn('receipt-submitter')).toEqual(SUBMITTER_ROUTES.filter(e => !VIEWER_ROUTES.includes(e)).sort());
+        expect(getFileRoute(RECEIPT_FILE)?.authorize).toBe('receipt-viewer');
+    });
+
+    describe('a reimbursee with no membership and no role', () => {
+        const OUTSIDER: Flags = { ageBand: 'adult', isActiveOrgMember: false };
+        /** Receipt 1, uploaded by person 7. */
+        const receipt = (reimburseePersonId: number | null) => ({
+            id: '1', uploadedByUserId: 7, reimburseePersonId, receiptTotalCents: 6989, reimbursementFor: 'Sam Lee',
+            donorFirstName: 'Pat', donorLastName: 'Doe', donorCompanyName: 'Doe Hardware', copyOfLabel: 'receipt r-2',
+        });
+        const file = async (reimburseePersonId: number | null) => {
+            signIn(9, OUTSIDER);
+            const result: FileResult = { row: { ...receipt(reimburseePersonId), fileBlob: new Uint8Array([1]) }, contentType: 'application/pdf' };
+            return (await fileHandler(RECEIPT_FILE, async () => result)(request(RECEIPT_FILE), params)).status;
+        };
+
+        it.each([
+            ['them', 9],
+            ['a person merged into them', 90],
+        ])('opens and turns a receipt naming %s, and opens its file', async (_who, reimburseePersonId) => {
+            mockReceipts.push({ id: '1', reimburseePersonId });
+            for (const endpoint of VIEWER_ROUTES) expect({ endpoint, status: await status(endpoint, OUTSIDER) }).toEqual({ endpoint, status: 200 });
+            expect(await file(9)).toBe(200);
+        });
+
+        it('reads it in the submitter view, with no names', async () => {
+            mockReceipts.push({ id: '1', reimburseePersonId: 9 });
+            signIn(9, OUTSIDER);
+            const res = await handler(VIEWER_ROUTES[0], async () => ({ ReceiptView: receipt(9) }))(request(VIEWER_ROUTES[0]), params);
+            expect(await res.json()).toEqual({ id: '1', uploadedByUserId: 7, reimburseePersonId: 9, receiptTotalCents: 6989 });
+        });
+
+        it.each([
+            ["another person's receipt", [{ id: '1', reimburseePersonId: 8 }, { id: '2', reimburseePersonId: 9 }]],
+            ['a receipt that names no reimbursee', [{ id: '1', reimburseePersonId: null }]],
+            ['a receipt that does not exist', []],
+        ])('is refused %s, with the same answer', async (_which, rows) => {
+            mockReceipts.push(...rows);
+            for (const endpoint of VIEWER_ROUTES) expect({ endpoint, status: await status(endpoint, OUTSIDER) }).toEqual({ endpoint, status: 403 });
+            expect(await file(null)).toBe(403);
+        });
+
+        it('is refused every other receipt route on their own receipt, the reimbursee routes aside', async () => {
+            mockReceipts.push({ id: '1', reimburseePersonId: 9 });
+            const others = jsonRoutes.filter(e => !VIEWER_ROUTES.includes(e) && !REIMBURSEE_ROUTES.includes(e));
+            expect(others).toEqual(expect.arrayContaining([
+                'PATCH /api/receipts/[id]',
+                'POST /api/receipts/[id]/submitter-confirm',
+                'POST /api/receipts/[id]/discard',
+                'POST /api/receipts/[id]/approve',
+                'POST /api/receipts/[id]/restart-flow',
+            ]));
+            for (const endpoint of others) expect({ endpoint, status: await status(endpoint, OUTSIDER) }).toEqual({ endpoint, status: 403 });
+        });
+
+        it('is refused when the route carries no receipt id or the library has no database', async () => {
+            mockReceipts.push({ id: '1', reimburseePersonId: 9 });
+            const auth = { type: 'session', user: user(9, OUTSIDER) } as AuthResult;
+            const callerContext = await buildCallerContext(auth, getRoute(VIEWER_ROUTES[0])!.ctxNeeds);
+            const admitted = async (p: Record<string, string>) => (await resolveAccess('receipt-viewer', { auth, params: p, callerContext })).allowed;
+            expect(await admitted({ id: '1' })).toBe(true);
+            expect(await admitted({})).toBe(false);
+            delete process.env.RECEIPT_DATABASE_URL;
+            expect(await admitted({ id: '1' })).toBe(false);
+        });
     });
 
     it("serves an adult member their own receipt file and 404s someone else's", async () => {
@@ -479,10 +570,10 @@ describe('the submitter view', () => {
         }
     });
 
-    it('returns the reimbursee the receipt and its lines, without donor or reimbursee names', () => {
+    it('returns the reimbursee the receipt, its lines and purchase outcome, without donor or reimbursee names', () => {
         const named = { ...row, reimburseePersonId: 9, lineItems: row.lineItems.map(l => ({ ...l, reimburseePersonId: 9 })) };
         const out = stripValue('ReceiptView', named, own, { selfId: 9 } as CallerContext) as Record<string, unknown>;
-        expect(out).toMatchObject({ id: 'r-1', receiptTotalCents: 6989, reimburseePersonId: 9 });
+        expect(out).toMatchObject({ id: 'r-1', receiptTotalCents: 6989, reimburseePersonId: 9, purchaseOutcome: row.purchaseOutcome });
         expect(out.lineItems).toEqual(named.lineItems);
         for (const f of ['reimbursementFor', 'donorFirstName', 'donorLastName', 'donorCompanyName']) {
             expect(out).not.toHaveProperty(f);

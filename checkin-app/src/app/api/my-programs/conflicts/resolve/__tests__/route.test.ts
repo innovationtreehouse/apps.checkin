@@ -15,7 +15,6 @@ jest.mock("@/lib/auth", () => ({
   withAuth: (_opts: unknown, handler: (req: NextRequest, auth: unknown) => unknown) =>
     (req: NextRequest) => handler(req, { type: "session", user: mockUser }),
 }));
-jest.mock("@/lib/getFullAttendance", () => ({ invalidateAttendanceCache: jest.fn() }));
 
 const tx = {
   $executeRaw: jest.fn(),

@@ -43,6 +43,7 @@ export const classifications = {
         proposedName: 'public',
         conversionFactor: 'public',
         conversionVersion: 'public',
+        stockCount: 'public',
         updatedAt: 'public',
     },
     WorkflowAuditLog: {

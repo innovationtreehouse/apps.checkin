@@ -69,14 +69,14 @@ export function uid(): string {
   return `test-${Date.now()}-${++seq}`;
 }
 
-function buildLineItem(receiptLineItemId: number) {
+function buildLineItem(receiptLineItemId: number, quantity: number) {
   return {
     receiptLineItemId,
     lineNumber: receiptLineItemId,
     description: `Widget ${receiptLineItemId}`,
     partNumber: `PN-${receiptLineItemId}`,
     manufacturer: "Acme",
-    quantity: 1,
+    quantity,
     unitPriceCents: 10,
     totalPriceCents: 10,
     isDelayed: false,
@@ -84,7 +84,7 @@ function buildLineItem(receiptLineItemId: number) {
 }
 
 export function buildReceiptPayload(
-  opts: { orgId?: string; receiptId?: string; lineCount?: number; isInKind?: boolean; vendorName?: string | null } = {},
+  opts: { orgId?: string; receiptId?: string; lineCount?: number; isInKind?: boolean; vendorName?: string | null; quantity?: number } = {},
 ): CompletedReceipt {
   const lineCount = opts.lineCount ?? 1;
   return {
@@ -106,12 +106,12 @@ export function buildReceiptPayload(
     submittedAt: new Date().toISOString(),
     backfill: false,
     isInKind: opts.isInKind ?? false,
-    lineItems: Array.from({ length: lineCount }, (_, i) => buildLineItem(i + 1)),
+    lineItems: Array.from({ length: lineCount }, (_, i) => buildLineItem(i + 1, opts.quantity ?? 1)),
   };
 }
 
 export async function makeReceipt(
-  opts: { orgId?: string; state?: ReceivedReceiptState; lineCount?: number; isInKind?: boolean; vendorName?: string | null } = {},
+  opts: { orgId?: string; state?: ReceivedReceiptState; lineCount?: number; isInKind?: boolean; vendorName?: string | null; quantity?: number } = {},
 ) {
   const orgId = opts.orgId ?? TEST_ORG_ID;
   return unsealed().receivedReceipt.create({
@@ -119,7 +119,7 @@ export async function makeReceipt(
       orgId,
       receiptId: uid(),
       state: opts.state ?? "pending_review",
-      receiptJson: JSON.stringify(buildReceiptPayload({ orgId, lineCount: opts.lineCount, isInKind: opts.isInKind, vendorName: opts.vendorName })),
+      receiptJson: JSON.stringify(buildReceiptPayload({ orgId, lineCount: opts.lineCount, isInKind: opts.isInKind, vendorName: opts.vendorName, quantity: opts.quantity })),
     },
   });
 }
@@ -132,6 +132,8 @@ export async function makeLineStatus(
     assignedGtin13?: string | null;
     provisionalItemGtin13?: string | null;
     proposedName?: string | null;
+    conversionFactor?: number;
+    stockCount?: number | null;
   } = {},
 ) {
   return db.receivedReceiptLineStatus.create({
@@ -142,6 +144,8 @@ export async function makeLineStatus(
       assignedGtin13: opts.assignedGtin13 ?? null,
       provisionalItemGtin13: opts.provisionalItemGtin13 ?? null,
       proposedName: opts.proposedName ?? null,
+      conversionFactor: opts.conversionFactor,
+      stockCount: opts.stockCount,
     },
   });
 }

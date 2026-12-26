@@ -3,7 +3,6 @@ import prisma from "@/lib/prisma";
 import { Prisma, type Event, type Visit } from "@/generated/prisma/client";
 import { parseVisitTime, visitSpanError } from "@/lib/visitTimes";
 import { LIVE_VISIT } from "@/lib/visit/filters";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { editSignificance, deleteSignificance, createSignificance } from "@/lib/visit/significance";
 import { intervalsOverlap } from "@/lib/attendanceConflicts";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
@@ -144,7 +143,6 @@ export async function editEventTime(
         if (action === 'cancel') {
             const attended = await prisma.$transaction(tx => cancelEvents(tx, ctx, futureEvents));
             if (attended) return refuse("forbidden", await attendedSeriesRefusal(attended));
-            invalidateAttendanceCache();
             return { ok: true, value: { count: futureEvents.length } };
         }
 
@@ -171,7 +169,6 @@ export async function editEventTime(
         if (await prisma.$transaction(tx => cancelEvents(tx, ctx, [event]))) {
             return refuse("forbidden", ATTENDED_CANCEL_REFUSAL);
         }
-        invalidateAttendanceCache();
         return { ok: true, value: {} };
     }
 
@@ -517,7 +514,6 @@ export async function manualEditAttendance(
         throw e;
     });
     if (failure instanceof ServiceError) return refuse("conflict", failure.message);
-    invalidateAttendanceCache();
 
     if (failure) return refuse("invalid", typeof failure === "string" ? failure : await openOverlapRefusal(failure.openSince));
     return { ok: true, value: {} };

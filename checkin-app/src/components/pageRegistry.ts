@@ -206,7 +206,6 @@ export const PAGES: PageEntry[] = [
   { href: '/expense/account-mapping', label: 'Account Mapping', section: 'Finance', keywords: 'quickbooks rule category', visible: EXPENSES },
   { href: '/expense/qb-accounts', label: 'QuickBooks Accounts', section: 'Finance', keywords: 'qb account list chart of accounts category', visible: EXPENSES },
   { href: '/expense/ownership-map', label: 'Part Buckets', section: 'Finance', keywords: 'budget owner bucket part ownership map gtin', visible: EXPENSES },
-  { href: '/expense/capital-seed', label: 'Capital Seed', section: 'Finance', keywords: 'itfa capital register asset', visible: EXPENSES },
 
   // Donations — FINANCE or BOARD
   { href: '/donations', label: 'Donations', section: 'Donations', visible: DONATIONS },
@@ -239,7 +238,7 @@ export const PAGES: PageEntry[] = [
   { href: '/settings/templates', label: 'Email Templates', section: 'Settings', keywords: 'email wording subject body copy message template preview', visible: SETTING('/settings/templates') },
   { href: '/settings/outreach', label: 'Outreach', section: 'Settings', keywords: 'renewal join campaign email template bulk send reminder opening', visible: SETTING('/settings/outreach') },
   { href: '/settings/shopify-webhook', label: 'Shopify Webhook', section: 'Settings', keywords: 'orders paid delivery test notification signature secret payment', visible: SETTING('/settings/shopify-webhook') },
-  { href: '/settings/finance', label: 'Expenses', section: 'Settings', keywords: 'expense threshold capital board review note in lieu', visible: SETTING('/settings/finance') },
+  { href: '/settings/finance', label: 'Expenses', section: 'Settings', keywords: 'expense threshold capital board review', visible: SETTING('/settings/finance') },
   { href: '/settings/receipt-reading', label: 'Receipt reading', section: 'Settings', keywords: 'ocr automatic reading receipt scan turn off', visible: SETTING('/settings/receipt-reading') },
 ];
 

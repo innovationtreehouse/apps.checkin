@@ -15,7 +15,9 @@
  * decision. The line notes are approvers' free text, so the field is `personal`,
  * like `validationNotes`. A rejected receipt says whether its uploader has yet
  * to acknowledge the rejection (`rejectionUnacknowledged`), which keeps it in
- * their My receipts pill until they do. Tiers match the generated
+ * their My receipts pill until they do. On a receipt in another currency,
+ * `usdTotalCents` is the dollar total finance entered from the card or bank
+ * statement, `internal` like the printed total. Tiers match the generated
  * models field for field, for every column the view carries. No file column is listed, so the stripper drops one if
  * a projection ever passes it through: the file leaves only through the file
  * route (plan rule 7).
@@ -72,14 +74,17 @@
  * it to confirm: the receipt's date, vendor, money and lines, its state, the
  * reimbursee's id the row is scoped by, whether a Board member confirms it on
  * the reimbursee's behalf (`onBehalf`), and, once the expense exists, the names
- * of the fields a finance change touched (`changedFields`). No uploader, file,
+ * of the fields a finance change touched (`changedFields`). A receipt in another
+ * currency also carries the dollar total finance entered (`usdTotalCents`), the
+ * amount they are paid. No uploader, file,
  * donor or note field. All `internal`. ReceiptConfirmationLineView — a line,
  * stamped with the receipt's `reimburseePersonId` as ReceiptLineView is with the
  * uploader; a line without the stamp fails closed.
  *
  * ReceiptReimbursedView — a reimbursement naming the caller that someone else
  * uploaded, once finance has settled its receipt, as the person reimbursed reads
- * what became of it: the receipt's date, vendor and total, its state, the
+ * what became of it: the receipt's date, vendor, total and dollar total
+ * (`usdTotalCents`, as on ReceiptView), its state, the
  * reimbursee's id the row is scoped by, finance's reason when it was rejected
  * (`rejectionReason`, `personal` like `validationNotes`), whether QuickBooks shows
  * it paid (`reimbursement`), and its `purchaseOutcome` as on ReceiptView. No
@@ -106,7 +111,7 @@
  * and the Board only.
  *
  * ReceiptDuplicateQueueRow — one group in Finance review's Duplicates tab: its
- * oldest held member's id, vendor, date and total, how many live members it has,
+ * oldest held member's id, vendor, date, total and currency, how many live members it has,
  * whether one is rejected, and when the oldest was held. The id is `public`, as
  * Receipt.id is; the rejected marker describes other submitters' receipts, so it
  * is `pii`.
@@ -152,6 +157,7 @@ export const classifications = {
     feeCents: "internal",
     discountCents: "internal",
     receiptTotalCents: "internal",
+    usdTotalCents: "internal",
     state: "internal",
     ocrStartedAt: "internal",
     duplicateFlaggedAt: "internal",
@@ -199,6 +205,7 @@ export const classifications = {
     feeCents: "internal",
     discountCents: "internal",
     receiptTotalCents: "internal",
+    usdTotalCents: "internal",
     onBehalf: "internal",
     changedFields: "internal",
   },
@@ -210,6 +217,7 @@ export const classifications = {
     receiptDate: "internal",
     currency: "internal",
     receiptTotalCents: "internal",
+    usdTotalCents: "internal",
     rejectionReason: "personal",
     reimbursement: "internal",
     purchaseOutcome: "personal",
@@ -275,6 +283,7 @@ export const classifications = {
     id: "public",
     retailer: "internal",
     receiptDate: "internal",
+    currency: "internal",
     receiptTotalCents: "internal",
     memberCount: "internal",
     includesRejected: "pii",
@@ -309,11 +318,11 @@ export const relations = {
 
 // Finance marks: the fields whose presence in a response makes it a logged finance view.
 export const marks = {
-  ReceiptView: ["retailer", "uploadedByUserId", "reimbursementFor", "reimburseePersonId", "donorFirstName", "donorLastName", "donorCompanyName", "shippingCents", "taxCents", "tipCents", "feeCents", "discountCents", "receiptTotalCents"],
+  ReceiptView: ["retailer", "uploadedByUserId", "reimbursementFor", "reimburseePersonId", "donorFirstName", "donorLastName", "donorCompanyName", "shippingCents", "taxCents", "tipCents", "feeCents", "discountCents", "receiptTotalCents", "usdTotalCents"],
   ReceiptLineView: ["uploadedByUserId", "reimburseePersonId", "unitPriceCents", "totalPriceCents"],
-  ReceiptConfirmationView: ["retailer", "reimburseePersonId", "shippingCents", "taxCents", "tipCents", "feeCents", "discountCents", "receiptTotalCents"],
+  ReceiptConfirmationView: ["retailer", "reimburseePersonId", "shippingCents", "taxCents", "tipCents", "feeCents", "discountCents", "receiptTotalCents", "usdTotalCents"],
   ReceiptConfirmationLineView: ["reimburseePersonId", "unitPriceCents", "totalPriceCents"],
-  ReceiptReimbursedView: ["retailer", "reimburseePersonId", "receiptTotalCents"],
+  ReceiptReimbursedView: ["retailer", "reimburseePersonId", "receiptTotalCents", "usdTotalCents"],
   ReceiptDuplicateQueueRow: ["retailer", "receiptTotalCents"],
   ReceiptDuplicateMember: ["uploaderName"],
 } as const;

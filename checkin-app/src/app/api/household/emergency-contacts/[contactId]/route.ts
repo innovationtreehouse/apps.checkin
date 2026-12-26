@@ -7,7 +7,6 @@ import { leadHousehold } from "@/lib/household/leads";
 import { apiError } from "@/lib/api-response";
 import { ArchivedHouseholdError } from "@/lib/household/archiveGuard";
 import { personActor, recordAudit } from "@/lib/auditActor";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 
 export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promise<{ contactId: string }> }) => {
     const hh = await leadHousehold(auth.user.id);
@@ -28,7 +27,6 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
             });
             return contact;
         });
-        invalidateAttendanceCache();
         // present(): same wire shape as GET/POST — never the raw row (internal
         // createdAt/updatedAt + conflict bookkeeping don't belong on the wire).
         return NextResponse.json({ contact: present(contact) });
@@ -58,7 +56,6 @@ export const DELETE = withAuth({}, async (_req, auth, { params }: { params: Prom
                 secondaryAffectedEntity: hh,
             });
         });
-        invalidateAttendanceCache();
         return NextResponse.json({ success: true });
     } catch (error) {
         if (error instanceof ArchivedHouseholdError) return apiError(error.message, error.status);

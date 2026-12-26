@@ -24,6 +24,7 @@ import { ENROLLED_PARTICIPANT } from '@/lib/person/filters';
 import { LIVE_VISIT } from '@/lib/visit/filters';
 import { canSeeCatalog, isTreehouseVolunteer } from '@/lib/volunteer';
 import { bucketsApprovedBy } from '@/lib/finance/bucketApprovers';
+import { storedIdsOf } from '@/lib/person/mergeChain';
 
 export interface CallerContext {
     selfId?: number;
@@ -336,6 +337,27 @@ async function ledHouseholdId(personId: number): Promise<number | null> {
     return person?.isHouseholdLead && person.householdId ? person.householdId : null;
 }
 
+/**
+ * An adult in an ACTIVE-membership household, or a Treehouse Volunteer (role
+ * holder or staff account) whatever their age or membership.
+ */
+function submitsReceipts(auth: AuthResult): boolean {
+    return (
+        auth.type === 'session' &&
+        ((auth.user.isActiveOrgMember === true && auth.user.ageBand === 'adult') || isTreehouseVolunteer(auth.user))
+    );
+}
+
+/** Whether receipt `receiptId` names this person, or anyone merged into them, as its reimbursee. */
+async function isReimburseeOf(personId: number, receiptId: string | undefined): Promise<boolean> {
+    // Prisma drops an undefined `where` value, which would match any receipt naming them.
+    if (!receiptId || !process.env.RECEIPT_DATABASE_URL) return false;
+    // Lazy, so only this gate loads the receipt library.
+    const { db } = await import('@checkin/receipt');
+    const named = await db.receipt.count({ where: { id: receiptId, reimburseePersonId: { in: await storedIdsOf(personId) } } });
+    return named > 0;
+}
+
 /** Whether the caller leads the household of membership application `processId`. */
 async function leadsApplicationHousehold(personId: number, processId: number): Promise<boolean> {
     const [led, process] = await Promise.all([
@@ -459,13 +481,10 @@ export async function resolveAccess(
                 // The catalog audience (lib/volunteer.ts), read from session claims.
                 return { allowed: auth.type === 'session' && canSeeCatalog(auth.user) };
             case 'receipt-submitter':
-                // An adult in an ACTIVE-membership household, or a Treehouse Volunteer
-                // (role holder or staff account) whatever their age or membership.
-                return {
-                    allowed: auth.type === 'session' &&
-                        ((auth.user.isActiveOrgMember === true && auth.user.ageBand === 'adult') ||
-                            isTreehouseVolunteer(auth.user)),
-                };
+                return { allowed: submitsReceipts(auth) };
+            case 'receipt-viewer':
+                if (auth.type !== 'session') return { allowed: false };
+                return { allowed: submitsReceipts(auth) || (await isReimburseeOf(auth.user.id, params.id)) };
             case 'inventory-manager':
                 // Catalog WRITE admission — INVENTORY_MANAGER only (a
                 // sysadmin grants themselves the role; no sysadmin-or-Board auto-admit here).

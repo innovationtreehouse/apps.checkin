@@ -1,38 +1,28 @@
-import { setup } from "xstate";
-import type { ItemReferenceProposalStatus } from "../db/schema";
-import type { ItemReferenceProposalEvent, ItemReferenceProposalEventType } from "./item-reference-proposal.events";
-import { makeWorkflowInvariants } from '@checkin/workflows';
+/**
+ * The item-reference proposal machine on `@checkin/lifecycle`'s engine: an org's proposed part
+ * reference, from submission to a catalog manager's decision. Approving one supersedes the pending
+ * proposals for the same part.
+ */
+import type * as lifecycle from "@checkin/lifecycle";
+import type { Equal, Expect } from "@checkin/lifecycle";
+import type { $Enums } from "../generated/prisma/client";
+import { logAs, type CatalogEngine } from "./engine";
 
-// States mirror the ItemReferenceProposalStatus enum.
-
-export const itemReferenceProposalMachine = setup({
-  types: {
-    events: {} as ItemReferenceProposalEvent,
+const declaration = {
+  model: "ItemReferenceProposal",
+  key: ["id"],
+  states: ["pending", "approved", "rejected", "superseded"],
+  create: { to: "pending", actor: "submitter" },
+  events: {
+    approve:   { from: ["pending"], to: "approved", actor: "catalog manager" },
+    reject:    { from: ["pending"], to: "rejected", actor: "catalog manager" },
+    supersede: { from: ["pending"], to: "superseded", actor: "system" },
   },
-}).createMachine({
-  id: "itemReferenceProposal",
-  initial: "pending",
-  states: {
-    pending: {
-      on: {
-        APPROVE: "approved",
-        REJECT: "rejected",
-        SUPERSEDE: "superseded",
-      },
-    },
-    approved: { type: "final" as const },
-    rejected: { type: "final" as const },
-    superseded: { type: "final" as const },
-  },
-});
+} as const;
 
-const { assertLegalTransition, resolveNextState } = makeWorkflowInvariants<object, ItemReferenceProposalEvent>(itemReferenceProposalMachine);
+export const itemReferenceProposalMachine: lifecycle.Machine<CatalogEngine, "ItemReferenceProposal", $Enums.ItemReferenceProposalStatus, keyof typeof declaration.events> = {
+  ...declaration,
+  audit: logAs("item_reference_proposal"),
+};
 
-export function assertItemReferenceProposalTransition(
-  currentStatus: ItemReferenceProposalStatus,
-  event: ItemReferenceProposalEventType,
-): ItemReferenceProposalStatus {
-  const evt = { type: event } as ItemReferenceProposalEvent;
-  assertLegalTransition(currentStatus, evt, {});
-  return resolveNextState(currentStatus, evt, {}) as ItemReferenceProposalStatus;
-}
+export type _StatesAreTheEnum = Expect<Equal<(typeof declaration.states)[number], $Enums.ItemReferenceProposalStatus>>;

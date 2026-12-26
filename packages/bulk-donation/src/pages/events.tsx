@@ -1,6 +1,6 @@
 "use client";
 import { Table, Text, Title } from "@mantine/core";
-import { paged, useLoad, when } from "../components/api";
+import { paged, useLoad, useWhen } from "../components/api";
 import { LoadError, Pager, useUrlPage } from "@checkin/component-ui";
 
 interface EventRow { id: number; disbursementId: string; payload: string; createdAt: string }
@@ -16,6 +16,7 @@ function summary(payload: string): string {
 
 /** /donations/events — completed disbursements (booking batches); income books each deposit. */
 export default function EventsPage() {
+  const when = useWhen();
   const [page, setPage] = useUrlPage();
   const events = useLoad<EventRow[]>(paged("/disbursement-events", page), { keepPrevious: true });
 

@@ -36,7 +36,7 @@ jest.mock('@/lib/prisma', () => ({
 
 import { POST } from '../route';
 import { PATCH } from '../[id]/route';
-import { getKioskCertifications, invalidateKioskCertificationsCache } from '@/lib/getKioskCertifications';
+import { getKioskCertifications } from '@/lib/getKioskCertifications';
 
 type Handler = (req: Request, auth: unknown, ctx?: unknown) => Promise<Response>;
 const AUTH = { type: 'session', user: { id: 9, isSysadmin: true, isBoardMember: true } };
@@ -53,7 +53,6 @@ describe.each([true, false])('the certification grid (limitToPresent: %p)', (lim
 
     beforeEach(async () => {
         mockTools = [{ id: 1, name: 'Saw' }];
-        invalidateKioskCertificationsCache();
         expect(await gridTools()).toEqual(['Saw']);
     });
 

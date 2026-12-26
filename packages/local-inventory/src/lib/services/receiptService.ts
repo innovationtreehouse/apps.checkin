@@ -7,6 +7,7 @@ import { formatGtinDisplay, isProvisionalGtin13 } from "../gtin";
 import { applyQtyChangeIn } from "./inventoryService";
 import { receivingGtin13, reconcileRecorded, type ProvisionalItemService } from "./provisionalItemService";
 import { ServiceError } from "@checkin/component-kit";
+import { NEEDS_STOCK_COUNT, stockCountSchema, stockUnits } from "@checkin/receipt-types";
 import { FAILED_AGAIN } from "../retry";
 
 export type ApplyLineItem = {
@@ -18,6 +19,8 @@ export type ApplyLineItem = {
   provisionalName?: string;
   conversionFactor?: number;
   conversionVersion?: number;
+  /** The count a person chose, added in place of quantityDelta × conversionFactor. */
+  stockCount?: number;
 };
 
 /** In-kind goods are in hand, so a donation line is never delayed into the receive queue. */
@@ -47,6 +50,23 @@ function assertProvisionalGtin(gtin13: string): void {
   if (!isProvisionalGtin13(gtin13)) throw new ServiceError(400, `Not a provisional Part ID: ${formatGtinDisplay(gtin13)}`);
 }
 
+/** The stock a line adds, or null when it isn't whole and carries no count. */
+function lineUnits(li: Pick<ApplyLineItem, "quantityDelta" | "conversionFactor" | "stockCount">): number | null {
+  return stockUnits({ quantity: li.quantityDelta, conversionFactor: li.conversionFactor ?? 1, stockCount: li.stockCount });
+}
+
+/**
+ * A backordered line's queue columns. A part-unit quantity or a chosen count is queued as its stock
+ * units at factor 1, so quantity × factor is always the stock to add.
+ */
+function queuedQuantity(li: ApplyLineItem) {
+  const conversionFactor = li.conversionFactor ?? 1;
+  if (li.stockCount === undefined && Number.isInteger(li.quantityDelta)) return { quantity: li.quantityDelta, conversionFactor };
+  const units = lineUnits(li);
+  if (units === null) throw new ServiceError(400, NEEDS_STOCK_COUNT);
+  return { quantity: units, conversionFactor: 1, receiptQuantity: li.quantityDelta, receiptFactor: conversionFactor, stockCount: li.stockCount ?? null };
+}
+
 const positiveInt = z.number().int().positive();
 const nonEmpty = z.string().trim().min(1);
 
@@ -59,14 +79,15 @@ const applyInputSchema = z.object({
   lineItems: z.array(
     z.object({
       gtin13: z.string(),
-      quantityDelta: positiveInt,
+      quantityDelta: z.number().positive(),
       isDelayed: z.boolean().optional(),
       lineItemId: z.number().int().optional(),
       isProvisional: z.boolean().optional(),
       provisionalName: z.string().optional(),
       conversionFactor: positiveInt.optional(),
       conversionVersion: positiveInt.optional(),
-    }),
+      stockCount: stockCountSchema.optional(),
+    }).refine((li) => lineUnits(li) !== null, { path: ["quantityDelta"], error: NEEDS_STOCK_COUNT }),
   ),
 });
 
@@ -87,6 +108,7 @@ const storedDeltaSchema = z.object({
       provisionalName: nullable(z.string()),
       conversionFactor: z.number(),
       conversionVersion: z.number(),
+      stockCount: z.number().optional(),
     }),
   ),
 });
@@ -103,7 +125,11 @@ function sourceKey(source: ApplySource): string {
   return source.kind === "receipt" ? `receipt:${source.receiptId}` : `donation:${source.donationId}`;
 }
 
-/** Canonical delta JSON: defaults filled in and keys in a fixed order, so equal payloads compare equal. */
+/**
+ * Canonical delta JSON: defaults filled in and keys in a fixed order, so equal payloads compare
+ * equal. A stockCount appears only when set, so a line without one matches a stored delta that
+ * has no such key.
+ */
 function normalisedDeltaJson(source: ApplySource, lineItems: ApplyLineItem[]): string {
   const src =
     source.kind === "receipt"
@@ -118,6 +144,7 @@ function normalisedDeltaJson(source: ApplySource, lineItems: ApplyLineItem[]): s
     provisionalName: li.provisionalName ?? null,
     conversionFactor: li.conversionFactor ?? 1,
     conversionVersion: li.conversionVersion ?? 1,
+    ...(li.stockCount === undefined ? {} : { stockCount: li.stockCount }),
   }));
   return JSON.stringify({ source: src, lineItems: lines });
 }
@@ -242,8 +269,7 @@ export function createReceiptService({
               data: {
                 orgId,
                 gtin13: li.gtin13,
-                quantity: li.quantityDelta,
-                conversionFactor: li.conversionFactor ?? 1,
+                ...queuedQuantity(li),
                 conversionVersion: li.conversionVersion ?? 1,
                 retailer: source.retailer ?? "",
                 receiptId: source.receiptId,
@@ -261,6 +287,7 @@ export function createReceiptService({
             receiptId,
             conversionFactor: li.conversionFactor ?? 1,
             conversionVersion: li.conversionVersion ?? 1,
+            stockCount: li.stockCount,
           });
           updatedItems.push({ gtin13, newQuantity });
         }

@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { useParams } from "next/navigation";
 import { Alert, Anchor, Badge, Button, Checkbox, Group, NumberInput, Paper, Select, Stack, Switch, Table, Text, TextInput, Title } from "@mantine/core";
-import { act, api, errorMessage, isRefusal, loadError, ownerName, useCanWrite, useLoad, useOwners, when, type OwnerOption } from "../components/api";
+import { act, api, errorMessage, isRefusal, loadError, ownerName, useCanWrite, useLoad, useOwners, useWhen, type OwnerOption } from "../components/api";
 import { formatGtinDisplay } from "@checkin/gtin";
 import { formatCents } from "@checkin/money";
 import { DONOR_EMAIL_MAX, DonorEmailSchema, NO_DONOR_EMAIL_LABEL } from "@checkin/receipt-types";
@@ -192,6 +192,7 @@ function LetterPanel({ gift, onReload }: { gift: Gift; onReload: () => void }) {
 
 /** Where the goods went: loaded under the gift's own source key, or received through its receipt. */
 function InventoryPanel({ gift, onReload }: { gift: Gift; onReload: () => void }) {
+  const when = useWhen();
   const canWrite = useCanWrite();
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -307,6 +308,7 @@ function CapitalPanel({ gift, onDone }: { gift: Gift; onDone: () => void }) {
 
 /** One in-kind gift: its donor, date and value, lines, file, state, where it went and its history. */
 function InKindGiftPage({ source }: { source: InKindSource }) {
+  const when = useWhen();
   const { id } = useParams<{ id: string }>();
   const gift = useLoad<Gift>(`/in-kind/${source}/${id}`);
   const owners = useOwners();

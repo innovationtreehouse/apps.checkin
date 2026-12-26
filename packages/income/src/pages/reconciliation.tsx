@@ -1,7 +1,7 @@
 "use client";
 import { Fragment, useState } from "react";
 import { Anchor, Badge, Button, Checkbox, Code, Group, Radio, Table, Text, TextInput, Title } from "@mantine/core";
-import { api, errorMessage, notifyNavCounts, useIsFinance, useLoad } from "../components/api";
+import { api, errorMessage, useIsFinance, useLoad } from "../components/api";
 import { formatCents } from "@checkin/money";
 import { HttpError, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
@@ -172,7 +172,6 @@ export default function ReconciliationPage() {
     setOpen(null);
     rows.reload();
     count.reload();
-    notifyNavCounts();
   };
 
   async function runNow() {

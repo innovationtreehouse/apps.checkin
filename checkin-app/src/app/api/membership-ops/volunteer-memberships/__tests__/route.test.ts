@@ -15,6 +15,7 @@ import { handler } from '@/security/handler';
 import { classifications } from '@/security/volunteerRosterSyntheticClassifications';
 import { SIGN_IN_VERIFIED_PERSON } from '@/lib/person/filters';
 import { orgToday } from '@/lib/appSettings';
+import { calendarDay } from '@/lib/time';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/appSettings', () => ({
@@ -81,7 +82,7 @@ const rowsFor = async () => (await (await GET(req())).json()).rows;
 beforeEach(() => {
     jest.clearAllMocks();
     mockSession.mockResolvedValue({ user: { id: 5, isBoardMember: true } });
-    jest.mocked(orgToday).mockResolvedValue(new Date('2026-12-19T00:00:00.000Z'));
+    jest.mocked(orgToday).mockResolvedValue(calendarDay(2026, 11, 19));
 });
 
 describe('a lapsed ACTIVE household', () => {

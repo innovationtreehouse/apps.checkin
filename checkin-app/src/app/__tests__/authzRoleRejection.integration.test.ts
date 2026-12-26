@@ -35,7 +35,6 @@ import { GET as EVENT_GET, PATCH as EVENT_PATCH } from '@/app/api/events/[id]/ro
 import { GET as EVENTS_LIST_GET } from '@/app/api/events/route';
 import { POST as PROGRAMS_POST } from '@/app/api/programs/route';
 import { POST as PROGRAM_SYNC_SHOPIFY_POST } from '@/app/api/programs/[id]/sync-shopify/route';
-import { GET as NOTIFICATIONS_GET } from '@/app/api/notifications/route';
 import { POST as CONTRACT_SYNC_POST } from '@/app/api/membership/contract/sync/route';
 import { POST as ONBOARDING_POST } from '@/app/api/profile/onboarding/route';
 // ---- routes filled in by the authz drift-guard sweep ----------------------
@@ -393,7 +392,6 @@ describe('Protected-route role rejection', () => {
     // admitted by design. We assert 401 for the anon caller and that the plain
     // user is NOT rejected with 403.
     const authOnly: { name: string; invoke: () => Promise<Response> }[] = [
-        { name: 'GET /api/notifications', invoke: () => NOTIFICATIONS_GET(nreq('http://localhost/api/notifications')) },
         { name: 'POST /api/membership/contract/sync', invoke: () => CONTRACT_SYNC_POST(nreq('http://localhost/api/membership/contract/sync', 'POST')) },
         { name: 'POST /api/profile/onboarding', invoke: () => ONBOARDING_POST(nreq('http://localhost/api/profile/onboarding', 'POST', { completed: true })) },
     ];

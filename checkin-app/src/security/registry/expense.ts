@@ -36,7 +36,7 @@ const DETAIL_VIEW: readonly OrderedViewEntry[] = [
     ...APPROVER_VIEW.slice(1),
 ];
 
-const EXPENSE_DETAIL = ['Expense', 'ExpenseLineItem', 'LineItemOwnerApproval', 'ExpenseLineSignoff', 'ExpenseHold', 'ExpenseAuditLog', 'ExpenseFlag', 'ExpenseQueueReason', 'ExpenseWaitingOn', 'ExpenseOutcomeNoticeView', 'ExpenseExpectedQbEntry'] as const;
+const EXPENSE_DETAIL = ['Expense', 'ExpenseLineItem', 'LineItemOwnerApproval', 'ExpenseLineSignoff', 'ExpenseHold', 'ExpenseAuditLog', 'ExpenseFlag', 'ExpenseQueueReason', 'ExpenseWaitingOn', 'ExpenseOutcomeNoticeView', 'ExpenseExpectedQbEntry', 'ExpenseDollarEntry'] as const;
 
 // Approver surface: queue, counts, detail and per-line approval. Rows are
 // handler-filtered to the caller's buckets. Sign-off admits every seat holder.
@@ -110,7 +110,6 @@ defineRoute({ endpoint: 'POST /api/expense/qb-accounts', authorize: 'finance', e
 defineRoute({ endpoint: 'PUT /api/expense/qb-accounts/[id]', authorize: 'finance', envelope: null, returns: ['ExpenseQbAccount'], orderedView: FINANCE_VIEW });
 defineRoute({ endpoint: 'DELETE /api/expense/qb-accounts/[id]', authorize: 'finance', envelope: null, orderedView: FINANCE_VIEW });
 defineRoute({ endpoint: 'PUT /api/expense/ownership-map', authorize: 'finance', envelope: null, returns: ['PartOwnerMap'], orderedView: FINANCE_VIEW });
-defineRoute({ endpoint: 'POST /api/expense/capital-assets/seed', authorize: 'finance', envelope: null, returns: ['ExpenseCapitalSeedResult'], orderedView: FINANCE_VIEW });
 // QuickBooks matching per expense: the expense's candidates, and pick one.
 defineRoute({ endpoint: 'GET /api/expense/expenses/[id]/qb-candidates', authorize: 'finance', envelope: null, returns: ['ExpenseQbCandidateView'], orderedView: FINANCE_VIEW, financeView: { records: [{ key: 'ExpenseQbCandidateView', id: 'id', model: 'QuickBooks.Transaction' }, { key: 'ExpenseQbCandidateView', id: { param: 'id' }, model: 'Expense' }] } });
 defineRoute({ endpoint: 'POST /api/expense/expenses/[id]/qb-match', authorize: 'finance', envelope: null, returns: ['Expense'], orderedView: FINANCE_VIEW });

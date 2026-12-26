@@ -553,9 +553,110 @@ describe("ProgramDetailsPage", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/programs/1/participants",
-        expect.objectContaining({ method: "POST", body: JSON.stringify({ personId: 777, basis: "COMP", override: true }) }),
+        expect.objectContaining({ method: "POST", body: JSON.stringify({ personId: 777, basis: "COMP" }) }),
       ),
     );
+  });
+
+  describe("limits the Board is asked about", () => {
+    const FULL = { code: "FULL", message: "Program has reached maximum capacity." };
+    const TOO_YOUNG = { code: "TOO_YOUNG", message: "Participant must be at least 16 years old." };
+    const ask = (...limits: { code: string; message: string }[]): RouteResult =>
+      ({ ok: false, status: 400, body: { error: limits[0].message, requiresOverride: true, limits } });
+    const question = () => screen.findByRole("dialog", { name: "Add Gerry Grownup anyway?" });
+    const sent = (fetchMock: jest.Mock) => fetchMock.mock.calls
+      .filter(([, i]) => (i as RequestInit | undefined)?.method === "POST")
+      .map(([, i]) => JSON.parse((i as RequestInit).body as string));
+
+    // Picks Gerry on the roster and presses Enroll; the enroll route answers `answers` in turn.
+    async function pickAndEnroll(program: object, answers: RouteResult[]) {
+      jest.mocked(notifications.show).mockClear();
+      const queue = [...answers];
+      const fetchMock = routedFetch([
+        { url: "/api/programs/1/eligible-participants", method: "GET", result: { ok: true, body: { members: [{ id: 777, name: "Gerry Grownup", ageWarning: null }] } } },
+        { url: "/api/programs/1/participants", method: "POST", result: () => queue.shift() ?? { ok: true, body: {} } },
+        { url: "/api/programs/1", method: "GET", result: { ok: true, body: program } },
+      ]);
+      renderPage();
+      await screen.findByRole("heading", { name: "Robotics Club", level: 1 });
+      fireEvent.click(screen.getByRole("tab", { name: "Roster" }));
+      fireEvent.change((await screen.findAllByPlaceholderText("Start typing to search..."))[1], { target: { value: "G" } });
+      fireEvent.click(await screen.findByText("Gerry Grownup"));
+      fireEvent.click(screen.getByRole("button", { name: "Enroll" }));
+      return fetchMock;
+    }
+
+    it("names every limit on a free program, and adds the person on a yes", async () => {
+      setSession({ id: 1, isSysadmin: true });
+      const fetchMock = await pickAndEnroll(programData, [ask(TOO_YOUNG, FULL)]);
+      const dialog = await question();
+      expect(within(dialog).getByText(TOO_YOUNG.message)).toBeInTheDocument();
+      expect(within(dialog).getByText(FULL.message)).toBeInTheDocument();
+      expect(notifications.show).not.toHaveBeenCalled();
+
+      await waitFor(() => expect(within(dialog).getByRole("button", { name: "Add anyway" })).toBeEnabled());
+      fireEvent.click(within(dialog).getByRole("button", { name: "Add anyway" }));
+      await waitFor(() => expect(sent(fetchMock)).toEqual([
+        { personId: 777 },
+        { personId: 777, override: true, acknowledgedLimits: ["TOO_YOUNG", "FULL"] },
+      ]));
+      await waitFor(() => expect(screen.queryByDisplayValue("Gerry Grownup")).not.toBeInTheDocument());
+    });
+
+    it("adds nobody on a cancel, and keeps the pick", async () => {
+      setSession({ id: 1, isBoardMember: true });
+      const fetchMock = await pickAndEnroll(programData, [ask(FULL)]);
+      const dialog = await question();
+      await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeEnabled());
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: /anyway/ })).not.toBeInTheDocument());
+      expect(sent(fetchMock)).toEqual([{ personId: 777 }]);
+      expect(screen.getByDisplayValue("Gerry Grownup")).toBeInTheDocument();
+    });
+
+    it("asks again about a limit that appears after the first yes", async () => {
+      setSession({ id: 1, isBoardMember: true });
+      const fetchMock = await pickAndEnroll(programData, [ask(TOO_YOUNG), ask(TOO_YOUNG, FULL)]);
+      await question();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Add anyway" })).toBeEnabled());
+      fireEvent.click(screen.getByRole("button", { name: "Add anyway" }));
+      await screen.findByText(FULL.message);
+      await waitFor(() => expect(screen.getByRole("button", { name: "Add anyway" })).toBeEnabled());
+      fireEvent.click(screen.getByRole("button", { name: "Add anyway" }));
+      await waitFor(() => expect(sent(fetchMock).map((b) => b.acknowledgedLimits)).toEqual([undefined, ["TOO_YOUNG"], ["TOO_YOUNG", "FULL"]]));
+    });
+
+    it("keeps a priced program's payment basis, order number and note through a cancel and a yes", async () => {
+      setSession({ id: 1, isBoardMember: true });
+      const fetchMock = await pickAndEnroll(pricedProgram, [ask(FULL), ask(FULL)]);
+      const form = await screen.findByRole("dialog", { name: "Enroll Gerry Grownup" });
+      fireEvent.click(within(form).getByLabelText("Store order matched by hand"));
+      fireEvent.change(within(form).getByLabelText(/Store order id/), { target: { value: "1234" } });
+      fireEvent.change(within(form).getByLabelText(/Note/), { target: { value: "matched by phone" } });
+      fireEvent.click(within(form).getByRole("button", { name: "Enroll" }));
+      const asked = await question();
+      await waitFor(() => expect(within(asked).getByRole("button", { name: "Cancel" })).toBeEnabled());
+      fireEvent.click(within(asked).getByRole("button", { name: "Cancel" }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: /anyway/ })).not.toBeInTheDocument());
+      const back = await screen.findByRole("dialog", { name: "Enroll Gerry Grownup" });
+      expect(within(back).getByLabelText(/Store order id/)).toHaveValue("1234");
+      expect(within(back).getByLabelText(/Note/)).toHaveValue("matched by phone");
+      fireEvent.click(within(back).getByRole("button", { name: "Enroll" }));
+      const again = await question();
+      await waitFor(() => expect(within(again).getByRole("button", { name: "Add anyway" })).toBeEnabled());
+      fireEvent.click(within(again).getByRole("button", { name: "Add anyway" }));
+
+      const typed = { personId: 777, basis: "MATCHED_ORDER", shopifyOrderId: "1234", note: "matched by phone" };
+      await waitFor(() => expect(sent(fetchMock)).toEqual([typed, typed, { ...typed, override: true, acknowledgedLimits: ["FULL"] }]));
+    });
+
+    it("shows a refusal that names no limits to confirm, and asks nothing", async () => {
+      setSession({ id: 1, isBoardMember: true });
+      await pickAndEnroll(programData, [{ ok: false, status: 400, body: { error: FULL.message, requiresOverride: true } }]);
+      await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: FULL.message })));
+      expect(screen.queryByRole("dialog", { name: /anyway/ })).not.toBeInTheDocument();
+    });
   });
 
   it("says so when an enrolment never reaches the server, and keeps the pick", async () => {
@@ -645,7 +746,7 @@ describe("ProgramDetailsPage", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/programs/1/participants",
-        expect.objectContaining({ method: "POST", body: JSON.stringify({ personId: 777, override: true }) }),
+        expect.objectContaining({ method: "POST", body: JSON.stringify({ personId: 777 }) }),
       ),
     );
     expect(screen.queryByRole("dialog", { name: "Enroll Gerry Grownup" })).not.toBeInTheDocument();

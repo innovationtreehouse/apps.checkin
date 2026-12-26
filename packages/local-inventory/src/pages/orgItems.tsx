@@ -7,7 +7,7 @@ import { useDebouncedValue } from "@mantine/hooks";
 import { IconChevronDown, IconChevronUp, IconEdit, IconPlus, IconSelector, IconTrash } from "@tabler/icons-react";
 import { formatGtinDisplay } from "../lib/gtin";
 import {
-  api, CatalogNamesUnavailable, errorMessage, lastPage, notifyNavCounts, PAGE_SIZE, useCanManage, useCatalogNames, useLoad, withProvisionalNames, type ProvisionalName,
+  api, CatalogNamesUnavailable, errorMessage, lastPage, PAGE_SIZE, useCanManage, useCatalogNames, useLoad, withProvisionalNames, type ProvisionalName,
 } from "../components/api";
 import { CatalogPicker, LoadError, showError, showSuccess, useSetUrlFilters, useUrlChoice, useUrlPage } from "@checkin/component-ui";
 
@@ -127,7 +127,6 @@ function ItemsTable({ unlocated }: { unlocated: boolean }) {
           }),
         })
         : api(`/org-items/${form.gtin13}`, { method: "PUT", body: JSON.stringify(changes) }));
-      notifyNavCounts();
       showSuccess(isNew ? "Item added" : "Item updated");
       setForm(null);
       reload();
@@ -164,7 +163,6 @@ function ItemsTable({ unlocated }: { unlocated: boolean }) {
     setSaving(true);
     try {
       await api(`/org-items/${removeTarget.gtin13}`, { method: "DELETE" });
-      notifyNavCounts();
       showSuccess("Item removed from organization inventory");
       setRemoveTarget(null);
       reload();

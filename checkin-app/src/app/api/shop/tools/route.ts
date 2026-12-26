@@ -4,7 +4,6 @@ import prisma from "@/lib/prisma";
 import { logBackendError } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
 import { personActor, recordAudit } from "@/lib/auditActor";
-import { invalidateKioskCertificationsCache } from "@/lib/getKioskCertifications";
 import { isSafetyGuideUrl, SAFETY_GUIDE_URL_ERROR } from "@/lib/safetyGuide";
 import { isToolName, isToolNameTaken, TOOL_NAME_REQUIRED, TOOL_SELECT, toolNameFields, toolNameTakenResponse } from "@/lib/shop/toolName";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
@@ -70,7 +69,6 @@ export const POST = withAuth({}, async (req, auth) => {
             return tool;
         });
 
-        invalidateKioskCertificationsCache();
         return NextResponse.json({ success: true, tool: newTool });
     } catch (error: unknown) {
         if (isToolNameTaken(error)) return toolNameTakenResponse(prisma, name);

@@ -55,6 +55,29 @@ describe("usePolling", () => {
         expect(fn).toHaveBeenCalledTimes(atStop + 3);
     });
 
+    it("resumes and fires once when the tab is shown again after an idle stop", () => {
+        const fn = jest.fn();
+        renderHook(() => usePolling(fn, 1000, { idleStopMs: 10_000 }));
+        act(() => { setVisibility("hidden"); });
+        act(() => { jest.advanceTimersByTime(20_000); });
+        expect(fn).toHaveBeenCalledTimes(1);
+
+        act(() => { setVisibility("visible"); });
+        expect(fn).toHaveBeenCalledTimes(2);
+        act(() => { jest.advanceTimersByTime(20_000); });
+        const atStop = fn.mock.calls.length;
+        act(() => { jest.advanceTimersByTime(5000); });
+        expect(fn).toHaveBeenCalledTimes(atStop); // idle again, so stopped again
+    });
+
+    it("waits for the first interval when fireOnMount is false", () => {
+        const fn = jest.fn();
+        renderHook(() => usePolling(fn, 1000, { fireOnMount: false }));
+        expect(fn).not.toHaveBeenCalled();
+        act(() => { jest.advanceTimersByTime(1000); });
+        expect(fn).toHaveBeenCalledTimes(1);
+    });
+
     it("without idleStopMs it never idle-stops", () => {
         const fn = jest.fn();
         renderHook(() => usePolling(fn, 1000));

@@ -13,6 +13,7 @@ import { advanceWorkflowInTx, type Actor } from "../lib/workflow-engine";
 import { writeAudit, writeOrgAudit } from "../lib/audit";
 import { matchedBaseline } from "../lib/expense-qb-drift";
 import { actorOf, callerId } from "../lib/caller";
+import { qbStatesWhere } from "../lib/qb-match-states";
 import { isConflicted, lockExpense, storedTaxWaits, unsignedLines } from "../lib/signoff-facts";
 import { reimburseeUnknown } from "../lib/signoff";
 import { requireFinance } from "./approvalService";
@@ -136,7 +137,7 @@ async function loadExpense(expenseId: string) {
 }
 
 /** Expense states that may still be linked to an existing QuickBooks entry. */
-const MATCHABLE_STATES = ["UNMATCHED", "AMBIGUOUS", "UNBOOKED", "POST_FAILED", "NEEDS_FINANCE"];
+const MATCHABLE_STATES = qbStatesWhere("mayMatch");
 
 /**
  * The total the poster would book: every line plus the expense's tax, shipping, tip and fee, less its discount.
@@ -324,7 +325,7 @@ export async function matchExpenseToQb(principal: ExpensePrincipal, expenseId: s
 }
 
 /** States waiting on finance's decision. POST_FAILED is not one: it is a post on its way. */
-const SKIPPABLE_STATES = ["UNBOOKED", "AMBIGUOUS", "NEEDS_FINANCE"];
+const SKIPPABLE_STATES = qbStatesWhere("maySkip");
 
 /** Why finance skips an expense: it is in QuickBooks by hand, or it should not be there at all. */
 export const SKIP_BASES = ["booked_by_hand", "not_to_book"] as const;

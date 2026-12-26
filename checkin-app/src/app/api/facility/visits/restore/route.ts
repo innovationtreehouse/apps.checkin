@@ -3,7 +3,6 @@ import { correctionSpan, twoDeepProbe } from "@/lib/supervisionHistory";
 import type { TxClient } from "@/lib/db-client";
 import { handler, ApiResponseError, badRequest, notFound, unauthorized } from "@/security/handler";
 import { OPEN_VISIT_REFUSAL } from "@/lib/visitTimes";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
 import { createSignificance } from "@/lib/visit/significance";
 import { assertStaffMayChangeVisitsOf } from "@/lib/visit/scope";
@@ -60,7 +59,6 @@ export const POST = handler('POST /api/facility/visits/restore', async ({ req, a
     if (result === "missing") throw notFound("Removed visit not found.");
     if (result === "open") throw new ApiResponseError(409, OPEN_VISIT_REFUSAL);
     if (typeof result === "object") throw new ApiResponseError(409, await openOverlapRefusal(result.openSince));
-    invalidateAttendanceCache();
 
     return {};
 });

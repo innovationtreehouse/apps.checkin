@@ -20,7 +20,7 @@ import type { PersonRoleKind, Prisma } from "@/generated/prisma/client";
 import { catalogEventsSince, getOrg } from "@/lib/components/host";
 import { budgetOwners, householdIds, householdOf, householdsOf, orgDay, orgDayStart, quickBooksAccounts } from "@/lib/components/ports";
 import { catalogReader } from "@/lib/catalog/reader";
-import { peopleWithoutAccount } from "@/lib/person/filters";
+import { peopleWithoutAccount } from "@/lib/person/withoutAccount";
 import { BOOKS_MAP_ROLE_LABELS } from "@/lib/finance/booksMapLabels";
 import { getQuickBooks } from "@/lib/quickbooks/client";
 import { outboundCall } from "@/security/outbound";

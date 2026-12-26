@@ -10,6 +10,7 @@ import { GET } from '@/app/api/household/visits/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { APP_TIMEZONE, calendarDayIn, isoDay } from '@/lib/time';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 // Mock NextAuth
@@ -179,7 +180,7 @@ describe('Household Visits API Integration Tests', () => {
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: testUserId } });
 
             // Look at 10 days ago: the window is that day and seven whole days each side (day -17 to day -3)
-            const searchWindow = new Date(Date.now() - (10 * 86400000)).toISOString();
+            const searchWindow = isoDay(calendarDayIn(Date.now() - 10 * 86400000, APP_TIMEZONE));
             
             const req = new Request(`http://localhost:4000/api/household/visits?date=${encodeURIComponent(searchWindow)}`, { method: 'GET' });
             const res = await GET(req as unknown as import("next/server").NextRequest);

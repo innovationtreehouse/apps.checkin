@@ -14,7 +14,7 @@ import { SIGN_FIELDS, type SignFieldSpec } from "@/lib/membership/contract/signF
 import { loadCurrentAgreementVersion, stampWatermark, AGREEMENT_FILENAME, AgreementUnavailableError, type LoadedAgreement } from "@/lib/membership/contract/agreementDocument";
 import { latestPendingExternal } from "@/lib/membership/phases";
 import { findOpenPersonAgreement } from "@/lib/membership/personAgreementTriggers";
-import { agreementBaselineVersion, agreementMinimum, currentAgreementVersion } from "@/lib/membership/agreementVersions";
+import { agreementBaselineVersion, agreementMinimum, currentAgreementVersion, lockAgreementMinimum } from "@/lib/membership/agreementVersions";
 import { asHouseholdProcess, fromWhere, openProcess, SETTLES_ON_SIGNATURE, zohoWebhookMatchable } from "@/lib/membership/lifecycle";
 import { systemActor, personActor, personOrSystemActor, recordAudit, type AuditActor } from "@/lib/auditActor";
 import { membershipYearLabel } from "@/lib/programYear";
@@ -760,8 +760,10 @@ async function claimAndCreateRequest(
     let stored: number;
     try {
         stored = await prisma.$transaction(async (tx) => {
+            await assertVersionStillCounts(tx, document.agreement, created.sent.agreementVersion);
+            // A raised Key Volunteer minimum archives the agreement and leaves its claim in place.
             const { count } = await tx.orgMembershipProcess.updateMany({
-                where: ownClaim,
+                where: { ...ownClaim, ...openProcess.where },
                 data: {
                     zohoEnvelopeId: requestId,
                     zohoActionId: actionId,
@@ -793,6 +795,19 @@ async function claimAndCreateRequest(
     }
     logger.info(`Created Zoho signing request ${requestId} for membership process ${process.id}.`);
     return { requestId, actionId };
+}
+
+/**
+ * Refuses to store a request sent at a version the Board's minimum has since passed:
+ * the raise that would have cancelled it could not see it yet.
+ */
+async function assertVersionStillCounts(tx: TxClient, agreement: AgreementDocument, version: number | undefined) {
+    if (version === undefined) return;
+    await lockAgreementMinimum(tx, agreement);
+    const minimum = await agreementMinimum(tx, agreement);
+    if (minimum !== null && version < minimum) {
+        throw new ExternalError("wrong_phase", "The agreement was updated while your request was being prepared. Please try again.");
+    }
 }
 
 /** Creates and submits the Zoho request for `document`, addressed to `recipient`. */
@@ -897,6 +912,25 @@ async function buildAgreementPdf(document: SigningDocument, signingMock: boolean
 }
 
 /**
+ * Recalls a Zoho request so nobody can sign it, unless it is already signed. A request
+ * already declined, expired or recalled counts as recalled; so does every request while
+ * Zoho isn't configured. Any other Zoho failure throws.
+ */
+export async function recallOrFindSigned(requestId: string): Promise<"recalled" | "signed"> {
+    if (!config.zohoAvailable()) return "recalled";
+    const token = await zohoSign.getAccessToken();
+    try {
+        await zohoSign.recallRequest(token, requestId);
+    } catch (e) {
+        // Zoho refuses to recall a request that is already dead or signed.
+        const state = await zohoSign.getRequestStatus(token, requestId);
+        if (state === "completed") return "signed";
+        if (state !== "terminal") throw e;
+    }
+    return "recalled";
+}
+
+/**
  * Board "reset signing": recall the open Zoho request and forget it, so the next
  * lead to click gets a fresh request addressed to them. Each reset costs one more
  * Zoho request, which is why it takes a board member and a stated reason. The
@@ -911,19 +945,9 @@ export async function resetSigning(processId: number, actorId: number, reason: s
         throw new ExternalError("wrong_phase", "There is no open, unsigned signing request to reset.");
     }
 
-    if (requestId && config.zohoAvailable()) {
-        const token = await zohoSign.getAccessToken();
-        try {
-            await zohoSign.recallRequest(token, requestId);
-        } catch (e) {
-            // Zoho refuses to recall a request that is already dead or signed.
-            const state = await zohoSign.getRequestStatus(token, requestId);
-            if (state === "completed") {
-                await markContractSigned(processId);
-                throw new ExternalError("wrong_phase", "This agreement has already been signed. Refresh to see it.");
-            }
-            if (state !== "terminal") throw e;
-        }
+    if (requestId && (await recallOrFindSigned(requestId)) === "signed") {
+        await markContractSigned(processId);
+        throw new ExternalError("wrong_phase", "This agreement has already been signed. Refresh to see it.");
     }
 
     const cleared = await prisma.$transaction(async (tx) => {

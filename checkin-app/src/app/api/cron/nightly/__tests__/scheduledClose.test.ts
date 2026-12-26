@@ -31,7 +31,6 @@ jest.mock('@/lib/attendance/boardMonthlyReport', () => ({ sendBoardMonthlyReport
 jest.mock('@/lib/membership/agreementFileCheck', () => ({ checkAgreementFiles: jest.fn().mockResolvedValue({ checked: 0, failures: 0 }) }));
 jest.mock('@/lib/membership/signingExpiry', () => ({ unsignedRequestLines: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/facilityLock', () => ({ lockFacility: jest.fn() }));
-jest.mock('@/lib/getFullAttendance', () => ({ invalidateAttendanceCache: jest.fn() }));
 
 const CHICAGO_2250 = { hour: 22, minute: 50, timeZone: 'America/Chicago' };
 // 2026-12-13 22:50 CST, the night's scheduled close.

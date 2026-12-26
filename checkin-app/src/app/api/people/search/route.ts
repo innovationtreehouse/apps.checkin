@@ -7,6 +7,7 @@ import { searchId } from "@/lib/searchId";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { leaderAgeCutoff, NO_AGE_ON_FILE } from "@/lib/programAge";
 import { leaderIneligibilities } from "@/lib/programs/leaderEligibility";
+import { POSITION_ELIGIBILITY_SELECT, positionRefusal } from "@/lib/person/positionEligibility";
 import { liveMembershipYear, membershipYearCycle, membershipYearCycleForLabel } from "@/lib/membership/renewal";
 import { handler, ApiResponseError } from "@/security/handler";
 
@@ -170,6 +171,7 @@ export const GET = handler(
                     dateOfBirth: true,
                     isDeclaredAdult: true,
                     lastBackgroundCheck: true,
+                    ...POSITION_ELIGIBILITY_SELECT,
                     household: {
                         select: {
                             id: true,
@@ -223,7 +225,9 @@ export const GET = handler(
                     ? statedYear
                     : liveMembershipYear((await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } }))?.orgMembershipYearBoundary, today);
                 const reasons = await leaderIneligibilities(prisma, formatted.map((p) => ({ id: p.id, isMember: p.isMember, lastBackgroundCheck: p.lastBackgroundCheck })), year);
-                return { PeopleSearchPage: { people: formatted.map((p) => ({ ...p, leaderIneligibility: reasons.get(p.id) ?? null })) } };
+                // A program administrator holds no position of trust, so only the Program Leader pickers ask for this.
+                const forLeader = url.searchParams.get('position') === 'leader';
+                return { PeopleSearchPage: { people: formatted.map((p, i) => ({ ...p, leaderIneligibility: reasons.get(p.id) ?? (forLeader ? positionRefusal(people[i]) : null) })) } };
             }
             return { PeopleSearchPage: { people: formatted } };
         } catch (error) {

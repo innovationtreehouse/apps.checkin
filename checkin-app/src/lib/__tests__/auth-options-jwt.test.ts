@@ -41,7 +41,7 @@ jest.mock('@/lib/config', () => {
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
-        person: { findUnique: jest.fn(), update: jest.fn(), create: jest.fn() },
+        person: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), update: jest.fn(), create: jest.fn() },
         household: { create: jest.fn() },
         personRole: { count: jest.fn().mockResolvedValue(0) },
         auditLog: { count: jest.fn().mockResolvedValue(0) },
@@ -365,7 +365,7 @@ describe('jwt() callback — initial sign-in branch (user present)', () => {
 
     // Signs boss@example.com in with BOOTSTRAP_SYSADMINS set, against a system holding
     // `sysadmins` SYSADMIN rows and `revocations` past isSysadmin revocations for this person.
-    async function bootstrapSignIn(sysadmins: number, revocations: number) {
+    async function bootstrapSignIn(sysadmins: number, revocations: number, householdJoinPending = false) {
         const prevEnv = process.env.BOOTSTRAP_SYSADMINS;
         process.env.BOOTSTRAP_SYSADMINS = 'Boss@Example.com';
         let freshJwt!: JwtCallback;
@@ -377,12 +377,14 @@ describe('jwt() callback — initial sign-in branch (user present)', () => {
                 // Fresh module registry so BOOTSTRAP_SYSADMINS is re-read from the env just set above.
                 const freshPrisma = (jest.requireMock('@/lib/prisma') as {
                     default: {
-                        person: { findUnique: jest.Mock };
+                        person: { findUnique: jest.Mock; findUniqueOrThrow: jest.Mock };
                         personRole: { count: jest.Mock };
                         auditLog: { count: jest.Mock };
                     };
                 }).default;
-                freshPrisma.person.findUnique.mockResolvedValue(dbParticipant({ isSysadmin: false, email: 'boss@example.com' }));
+                freshPrisma.person.findUnique.mockResolvedValue(dbParticipant({ isSysadmin: false, email: 'boss@example.com', householdJoinPending }));
+                // The adapter links the account before this callback runs.
+                freshPrisma.person.findUniqueOrThrow.mockResolvedValue({ householdJoinPending, _count: { accounts: 1 } });
                 freshPrisma.personRole.count.mockResolvedValue(sysadmins);
                 freshPrisma.auditLog.count.mockResolvedValue(revocations);
                 freshSetRoleFlag = (jest.requireMock('@/lib/roles') as { setRoleFlag: jest.Mock }).setRoleFlag;
@@ -428,6 +430,13 @@ describe('jwt() callback — initial sign-in branch (user present)', () => {
 
         expect(setRoleFlag).not.toHaveBeenCalled();
         expect(enqueueRoleChanges).not.toHaveBeenCalled();
+        expect(result.isSysadmin).toBe(false);
+    });
+
+    it('signs in a BOOTSTRAP_SYSADMINS email with an open household question, without the role', async () => {
+        const { result, setRoleFlag } = await bootstrapSignIn(0, 0, true);
+
+        expect(setRoleFlag).not.toHaveBeenCalled();
         expect(result.isSysadmin).toBe(false);
     });
 

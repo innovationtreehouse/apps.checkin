@@ -1,5 +1,6 @@
 import { parseGtinInput } from "@checkin/gtin";
-import type { PrismaClient, Prisma } from "../generated/prisma/client";
+import type { Client, WriteData } from "../db";
+import type { Prisma } from "../generated/prisma/client";
 
 const ITEM_INCLUDE = {
   category: { select: { name: true, letter: true } },
@@ -20,7 +21,7 @@ export function itemSearch(q: string): Prisma.ItemWhereInput[] {
   ];
 }
 
-export function createCatalogRepository(db: PrismaClient) {
+export function createCatalogRepository(db: Client) {
   return {
     // ── Categories ────────────────────────────────────────────────────────────
 
@@ -57,7 +58,7 @@ export function createCatalogRepository(db: PrismaClient) {
     createCategory: (data: { name: string; letter: string }) =>
       db.category.create({ data }),
 
-    updateCategory: (id: number, data: Prisma.CategoryUpdateInput) =>
+    updateCategory: (id: number, data: WriteData<"Category", "update">) =>
       db.category.update({ where: { id }, data }),
 
     // ── Subcategories ─────────────────────────────────────────────────────────
@@ -94,7 +95,7 @@ export function createCatalogRepository(db: PrismaClient) {
     createSubcategory: (data: { name: string; number: number; categoryId: number }) =>
       db.subcategory.create({ data }),
 
-    updateSubcategory: (id: number, data: Prisma.SubcategoryUpdateInput) =>
+    updateSubcategory: (id: number, data: WriteData<"Subcategory", "update">) =>
       db.subcategory.update({ where: { id }, data }),
 
     // ── Items ─────────────────────────────────────────────────────────────────
@@ -173,10 +174,10 @@ export function createCatalogRepository(db: PrismaClient) {
         where: { categoryId, subcategoryId },
       }),
 
-    createItem: (data: Prisma.ItemUncheckedCreateInput) =>
+    createItem: (data: WriteData<"Item", "create">) =>
       db.item.create({ data }),
 
-    updateItem: (gtin13: string, data: Prisma.ItemUncheckedUpdateInput) =>
+    updateItem: (gtin13: string, data: WriteData<"Item", "update">) =>
       db.item.update({ where: { gtin13 }, data }),
 
     listItemsForAudit: () =>

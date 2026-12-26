@@ -5,10 +5,9 @@ import { signOut, useSession } from 'next-auth/react';
 import { usePathname } from 'next/navigation';
 import { errorMessage, HttpError, showError } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
-import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { isValidEmail } from '@/lib/emergencyContacts/identity';
 import { isValidPhone, PHONE_ERROR } from '@/lib/phone';
-import type { OwedAge } from '@/lib/authClaims';
+import type { OwedAge } from '@/lib/programAge';
 import EmergencyContactNotice from '@/components/ui/EmergencyContactNotice';
 import {
   Alert,
@@ -234,7 +233,6 @@ export default function OnboardingGate({ children }: { children: React.ReactNode
       await api('/api/profile/onboarding', { method: 'POST', body: JSON.stringify(payload) });
       // Check status again to dismiss the modal
       await checkStatus();
-      notifyNavRefresh();
     } catch (err) {
       const refused: FieldErrors = {};
       if (err instanceof HttpError) {

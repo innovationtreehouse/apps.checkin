@@ -1,6 +1,6 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
-import { dayStartIn, parseDateOnly } from "@/lib/time";
+import { addDays, dayStartIn, parseDay } from "@/lib/time";
 import { LIVE_VISIT } from "@/lib/visit/filters";
 import { badRequest } from "@/security/handler";
 
@@ -36,9 +36,9 @@ function choice<T extends string>(sp: URLSearchParams, name: string, choices: re
 function dayStart(sp: URLSearchParams, name: string, timeZone: string, daysLater = 0): Date | undefined {
     const value = sp.get(name);
     if (!value) return undefined;
-    const day = /^\d{4}-\d{2}-\d{2}$/.test(value) ? parseDateOnly(value) : null;
-    if (!day || Number.isNaN(day.getTime())) throw badRequest(`Invalid ${name} date.`);
-    day.setUTCDate(day.getUTCDate() + daysLater);
+    const named = parseDay(value);
+    if (!named) throw badRequest(`Invalid ${name} date.`);
+    const day = addDays(named, daysLater);
     const start = day.getUTCFullYear() > 9999 ? null : dayStartIn(day, timeZone);
     if (!start || Number.isNaN(start.getTime())) throw badRequest(`Invalid ${name} date.`);
     return start;

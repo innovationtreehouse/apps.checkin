@@ -64,7 +64,7 @@ export function UnsyncedScansPanel() {
   const [recording, setRecording] = useState<UnsyncedScan | null>(null);
   const [departedAt, setDepartedAt] = useState("");
   const [recordBusy, setRecordBusy] = useState(false);
-  const { formatTime } = useOrgTime();
+  const { formatTime, formatDateTime, fromDatetimeLocal } = useOrgTime();
   const timeZone = useDisplayTimezone();
   // Keyholders read this queue but cannot open Visit History.
   const opensVisitHistory = hasAnyRole(useSession().data?.user, FACILITY_RECORD_ROLES);
@@ -84,7 +84,7 @@ export function UnsyncedScansPanel() {
         method: "POST",
         body: JSON.stringify({
           action: "record",
-          departedAt: new Date(departedAt).toISOString(),
+          departedAt: fromDatetimeLocal(departedAt),
         }),
       });
       setRecording(null);
@@ -208,15 +208,13 @@ export function UnsyncedScansPanel() {
         {recording && (
           <Stack gap="sm">
             <Text size="sm">
-              {/* Browser-local on purpose: the datetime input below is parsed in
-                  the reviewer's zone, so the arrival is shown in the same zone —
-                  mixing org time here invited off-by-a-timezone departures. */}
+              {/* Names the zone, which the departure input below also uses. */}
               Writes a visit for {who(recording)} arriving{" "}
-              {new Date(recording.timestamp).toLocaleString()} (your local time) — the scan&apos;s own
+              {formatDateTime(recording.timestamp, { timeZoneName: "short" })} — the scan&apos;s own
               time, not now.
             </Text>
             <label>
-              <Text size="sm" span>They left at (your local time): </Text>
+              <Text size="sm" span>They left at (same time zone): </Text>
               <input
                 type="datetime-local"
                 aria-label="Departure time"

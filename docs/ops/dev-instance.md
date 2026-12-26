@@ -83,24 +83,30 @@ passed, so it carries every merge before that commit too.
 
 | What happens | When it deploys |
 |---|---|
-| A merge, and the last rollout started 30 minutes ago or more | At once |
-| A merge sooner than that | On the next scheduled run, at :07 and :37 |
+| A merge | When the 30-minute timer ends, with everything else merged by then |
 | A PR with the `deploy-now` label merges | At once |
 | Someone runs **Deploy dev** by hand (Actions → Deploy dev → Run workflow) | At once |
 
+A merge starts the timer once its CI passes, or joins one already running. If a
+deploy is running, that happens when the deploy ends. With no merges, nothing runs.
+
 "At once" still waits for a deploy that is already running. Nothing deploys while
-the dev database rebuild runs, or when dev already runs the newest passing commit.
+the dev database rebuild runs (Deploy dev checks again every 30 minutes), or when
+dev already runs the newest passing commit.
 
 - **Put `deploy-now` on before the merge.** Adding it afterwards starts nothing;
   run Deploy dev by hand instead.
 - **A manual run can show as cancelled.** One run waits behind a running deploy,
-  and a newer run replaces it. Run it again, or leave it to the next scheduled run.
-- **A failed deploy is tried again** on the next scheduled runs, until the same
-  commit has failed three times. After that a new merge or a manual run tries
-  again; `deploy-now` does not. Each PR is told of a failure once, and again when
-  it ships.
-- **Rolling dev back by hand lasts until the next scheduled run**, which ships
-  `main` again. Disable the workflow to hold dev on an older commit.
+  and a newer run replaces it. Run it again, or leave it to the timer.
+- **A failed deploy is tried again** 30 minutes later, until the same commit has
+  failed three times. After that a new merge or a manual run tries again;
+  `deploy-now` does not. Each PR is told of a failure once, and again when it ships.
+- **Rolling dev back by hand lasts until the next merge ships**, or a timer already
+  running ends. Disable the workflow to hold dev on an older commit.
+- **The timer is a repo setting:** the wait timer on the `dev-deploy-timer`
+  environment (Settings → Environments), which `deploy-dev-timer.yml` waits on. A
+  repo admin can skip a running wait from its run page. Without the setting, that
+  workflow fails and merges reach dev only at once, by the last two rows above.
 
 A deploy that finishes puts a `dev-deploy` status on its commit. The gate
 (`scripts/dev-deploy-gate.sh`) reads what dev is running from ECS and trusts it

@@ -184,10 +184,18 @@ or a late job has waited over 14 days. The email carries ids, steps and dates
 only. An unset address gets nothing, and no one else is emailed instead.
 
 **Retry is manual.** Nothing on the list retries by itself: a stuck item stays
-until a person retries or dismisses it.
+until a person retries it, dismisses it or settles it on its own page.
 
-**Dismiss.** Whoever may retry an item may dismiss it instead, taking it off the
-list and out of the daily email. A dismissed item stays off the list when a later
+**Settle on its own page.** A failed QuickBooks step (income, expenses, gifts)
+and a receipt whose apply failed have no Dismiss. If someone did the work by hand,
+settle the record on the page the list links to: finance skips or matches a
+QuickBooks item, and an inventory manager or the Board closes out a receipt. It
+then leaves the list. A dismissal recorded earlier no longer hides such an item.
+
+**Dismiss.** Whoever may retry any other item may dismiss it instead, taking it
+off the list and out of the daily email. A failed step needs a note saying how it
+was handled. A receipt still applying after a failure can't be closed out yet, so
+it keeps Dismiss. A dismissed item stays off the list when a later
 retry fails; it is listed again only if it succeeds and later fails. A captured
 email whose stored copy expired before it was processed stays listed as "expired,
 can't be replayed", with Dismiss only.

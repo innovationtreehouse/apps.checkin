@@ -421,15 +421,15 @@ ever added:
   `capital_asset_registered` org audit row.
 - The next number comes from `CapitalAssetSequence`, one row per org holding the
   highest number ever issued, locked for the transaction, so concurrent mints
-  serialise and a number is never issued twice.
+  serialise and a number is never issued twice. A mint starts from the higher of
+  that number and the register's own highest, imported assets included.
 - A number is `ITFA` and at least three digits (`ITFA007`, `ITFA100`, `ITFA1000`).
-  `formatItfa` writes it, and a trigger on `capital_assets` pads a shorter one, so
-  one number can't be stored at two widths.
+  Every mint writes it through `formatItfa`, so one number can't be stored
+  at two widths.
 - An expense registers inside its period step's transaction. A gift's period step
   commits on the gift's side; the in-kind drain then calls
   `registerGiftLineAssets` and stamps the gift line, and the gift does not book
   until every capital line is stamped.
-- Historical numbers load through the finance seed route with `seeded: true` and
-  raise the high-water mark. Seeding a number the app already issued, or one
-  seeded with different details, is refused. A backfilled expense's capital line
-  is only linked to seeded rows (`linkAssets`), never given a new number.
+- A row with `seeded: true` is a historical asset, imported with the number
+  QuickBooks gave it. Nothing in the app adds one. A backfilled expense's capital
+  line is only linked to these rows (`linkAssets`), never given a new number.

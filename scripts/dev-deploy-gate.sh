@@ -2,14 +2,14 @@
 # Decides whether a Deploy dev run deploys, and which commit it ships. The rules
 # are in docs/ops/dev-instance.md, "Deploys".
 #
-# Needs a full clone with a current origin/main, gh, aws, jq and python3, and:
-#   EVENT           workflow_run | schedule | workflow_dispatch
+# Needs a full clone with a current origin/main, gh, aws, and:
+#   EVENT           workflow_run | timer | workflow_dispatch
 #   CI_SHA          on workflow_run, the commit whose CI run just passed
-#   WINDOW_MINUTES  the least time between deploys that nobody asked for
 #   MAX_FAILURES    how many failed deploys of one commit end its retries
 #   ECS_CLUSTER, ECS_SERVICE, GITHUB_REPOSITORY, GITHUB_OUTPUT
 #
-# Writes deploy=true|false. With true, also: target (the commit to ship), prs
+# Writes deploy=true|false. With false, wait=true asks for a timer, after which
+# this decides again. With true, also: target (the commit to ship), prs
 # (PR numbers it ships) and commits (short SHAs it ships that have no PR).
 set -euo pipefail
 
@@ -19,6 +19,12 @@ stop() {
   echo "Not deploying: $1"
   echo "deploy=false" >> "$GITHUB_OUTPUT"
   exit 0
+}
+
+# Something may be left to ship, so come back after the timer.
+wait_for_timer() {
+  echo "wait=true" >> "$GITHUB_OUTPUT"
+  stop "$1"
 }
 
 # ECS shows a new image as live even when its rollout failed, so only a commit
@@ -32,7 +38,7 @@ deployed_ok() {
 
 rebuilds=$(gh api "$API/actions/workflows/db-rebuild-dev.yml/runs?per_page=20" \
   --jq '[.workflow_runs[] | select(.status != "completed")] | length')
-[ "$rebuilds" = 0 ] || stop "a dev database rebuild is running."
+[ "$rebuilds" = 0 ] || wait_for_timer "a dev database rebuild is running."
 
 # Target: the newest commit on main whose push CI run passed. The run list can
 # lag behind the event that started this run, so CI_SHA is added to it.
@@ -45,16 +51,14 @@ while read -r sha; do
 done < <(git rev-list --first-parent -n 200 origin/main)
 [ -n "$target" ] || stop "no recent commit on main has passed CI."
 
-# Live: the commit in the service's image tag, and when that rollout started.
-service=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
-  --query 'services[0]' --output json)
-image=$(aws ecs describe-task-definition --task-definition "$(jq -r .taskDefinition <<<"$service")" \
+# Live: the commit in the service's image tag.
+taskdef=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
+  --query 'services[0].taskDefinition' --output text)
+image=$(aws ecs describe-task-definition --task-definition "$taskdef" \
   --query 'taskDefinition.containerDefinitions[0].image' --output text)
 live=${image##*:}
 git merge-base --is-ancestor "$live" origin/main 2>/dev/null || live=""
-age=$(jq -r '[.deployments[] | select(.status == "PRIMARY") | .createdAt][0] // "1970-01-01T00:00:00+00:00"' <<<"$service" \
-  | python3 -c 'import sys, time, datetime as d; print(int(time.time() - d.datetime.fromisoformat(sys.stdin.read().strip()).timestamp()) // 60)')
-echo "Target ${target:0:7}; live ${live:0:7} (image $image), rolled out $age minutes ago."
+echo "Target ${target:0:7}; live ${live:0:7} (image $image)."
 
 if [ -n "$live" ] && git merge-base --is-ancestor "$target" "$live"; then
   [ "$target" = "$live" ] || stop "dev already runs a newer commit."
@@ -91,9 +95,8 @@ fi
 
 if [ "$EVENT" = workflow_dispatch ]; then why="started by hand"
 elif [ -n "$forced" ]; then why="deploy-now on$forced"
-elif [ "$EVENT" = schedule ]; then why="scheduled run"
-elif [ "$age" -ge "$WINDOW_MINUTES" ]; then why="no deploy in the last $WINDOW_MINUTES minutes"
-else stop "the last deploy was $age minutes ago; the next scheduled run ships ${target:0:7}."
+elif [ "$EVENT" = timer ]; then why="the timer ended"
+else wait_for_timer "${target:0:7} ships when the timer ends."
 fi
 
 echo "Deploying ${target:0:7}: $why. PRs:${prs:- none}. Commits with no PR:${commits:- none}."

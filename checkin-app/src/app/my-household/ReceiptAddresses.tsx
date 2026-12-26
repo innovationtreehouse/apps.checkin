@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from 'react';
+import { useSession } from 'next-auth/react';
 import { errorMessage, showError, showSuccess } from '@checkin/component-ui';
 import { Badge, Button, Group, Stack, Text, TextInput } from '@mantine/core';
 import { api, useLoad } from '@/lib/api';
+import { canSubmitReceipts } from '@/lib/volunteer';
 
 interface OwnAddress {
   id: number;
@@ -14,10 +16,11 @@ interface OwnAddress {
 /**
  * The signed-in person's extra addresses for emailing receipts, on their own edit form. One they
  * add waits until finance approves it from the first receipt mailed from it. Shown to receipt
- * submitters only: anyone else's read is refused, and the block stays hidden.
+ * submitters only: the server refuses anyone else's read, so the block does not ask for it.
  */
 export default function ReceiptAddresses() {
-  const own = useLoad<OwnAddress[]>('/household/mail-aliases');
+  const submitter = canSubmitReceipts(useSession().data?.user);
+  const own = useLoad<OwnAddress[]>(submitter ? '/household/mail-aliases' : null);
   const [address, setAddress] = useState('');
   if (own.status === 403 || (own.data === null && !own.error)) return null;
 

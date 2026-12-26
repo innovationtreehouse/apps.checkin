@@ -2,10 +2,13 @@
 
 import { centsToDecimalString, dollarsToCentsOrNull } from "@checkin/money";
 import { config } from "@/lib/config";
+import { normalizeDonorLetterOrgName } from "@/lib/donorLetterOrgName";
 import { logIntegrationError } from "@/lib/logger";
+import { organizationName } from "@/lib/organizationName";
 import { getAccessToken, reportShopifyFailure, shopifyFetch, SHOPIFY_API_VERSION } from "@/lib/shopify/client";
+import { placeNoticeHtml, withPlaceNotice } from "@/lib/shopify/placeNotice";
 import { programProductSlug } from "@/lib/shopify/productSlug";
-import { outboundCall } from "@/security/outbound";
+import { outboundCall, type OutboundPayload } from "@/security/outbound";
 
 /** Thrown by lookupProductVariantsByUrl; status maps straight onto the API response. */
 export class ProductUrlError extends Error {
@@ -149,6 +152,104 @@ export function programProductHandle(program: { id: number; name: string }, kind
     return `checkin-program-${program.id}-${programProductSlug(program.name)}${kind === "claimant" ? "-reserved-seat" : ""}`;
 }
 
+/** The organization's name for the place notice; null when none can be read. Never throws. */
+async function noticeOrgName(): Promise<string | null> {
+    try {
+        return normalizeDonorLetterOrgName(await organizationName());
+    } catch (error) {
+        console.error("[Shopify] No organization name for the place notice:", error);
+        return null;
+    }
+}
+
+/** The outbound bag's part that carries the organization's name. */
+const nameBag = (orgName: string | null) => ({ BoardSettings: { donorLetterOrgName: orgName } });
+const nameIn = (stripped: OutboundPayload) => (stripped.BoardSettings as { donorLetterOrgName: string | null }).donorLetterOrgName;
+
+/** Products read per request; Shopify's `nodes` takes at most 250 ids. */
+const NOTICE_READ_BATCH = 100;
+
+const READ_DESCRIPTIONS = "query ProgramItemDescriptions($ids: [ID!]!) { nodes(ids: $ids) { ... on Product { id descriptionHtml } } }";
+const SET_DESCRIPTION = "mutation SetProgramItemDescription($product: ProductUpdateInput!) { productUpdate(product: $product) { product { id } userErrors { field message } } }";
+
+/**
+ * Makes each product's description carry the place notice under the organization's current
+ * name, keeping any other text ({@link withPlaceNotice}). Sends the description alone, so
+ * status, price and stock stay as they are.
+ * A product Shopify no longer has is skipped.
+ *
+ * Never throws: every failure of one call goes into one reportShopifyFailure, and the
+ * daily sale sweep (lib/programs/saleSweep.ts) tries again. Returns how many it wrote.
+ */
+export async function ensurePlaceNotice(productIds: string[]): Promise<number> {
+    if (config.shopifyMockActive()) return 0;
+    // One malformed id fails the whole batch read, and a made-up local id is not a number.
+    const ids = [...new Set(productIds)].filter((id) => /^\d+$/.test(id));
+    if (ids.length === 0) return 0;
+
+    const failures: string[] = [];
+    let written = 0;
+    try {
+        const storeDomain = config.shopifyStoreDomain();
+        const accessToken = await getAccessToken();
+        if (!storeDomain || !accessToken) throw new Error("Shopify credentials missing or access token unavailable");
+        const graphql = async <T>(query: string, variables: Record<string, unknown>, label: string): Promise<T> => {
+            const res = await shopifyFetch(`https://${storeDomain}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": accessToken },
+                body: JSON.stringify({ query, variables }),
+            }, label);
+            if (!res.ok) throw new Error(`${label} failed: ${res.status} ${await res.text()}`);
+            const body: { data?: T; errors?: unknown } = await res.json();
+            if (body.errors || !body.data) throw new Error(`${label} GraphQL errors: ${JSON.stringify(body.errors ?? "no data")}`);
+            return body.data;
+        };
+
+        const orgName = await noticeOrgName();
+        for (let i = 0; i < ids.length; i += NOTICE_READ_BATCH) {
+            const { nodes } = await graphql<{ nodes: ({ id?: string; descriptionHtml?: string } | null)[] }>(
+                READ_DESCRIPTIONS,
+                { ids: ids.slice(i, i + NOTICE_READ_BATCH).map((id) => `gid://shopify/Product/${id}`) },
+                "Shopify read product descriptions",
+            );
+            for (const node of nodes) {
+                const current = node?.descriptionHtml ?? "";
+                if (!node?.id || withPlaceNotice(current, orgName) === current) continue;
+                const productId = node.id.slice(node.id.lastIndexOf("/") + 1);
+                try {
+                    const { productUpdate } = await outboundCall("shopify.product.update", { Program: { shopifyProductId: productId }, ...nameBag(orgName) }, (stripped) => {
+                        const sentId = (stripped.Program as { shopifyProductId: string }).shopifyProductId;
+                        return graphql<{ productUpdate?: { product?: { id: string } | null; userErrors?: unknown[] } | null }>(
+                            SET_DESCRIPTION,
+                            { product: { id: `gid://shopify/Product/${sentId}`, descriptionHtml: withPlaceNotice(current, nameIn(stripped)) } },
+                            "Shopify set product description",
+                        );
+                    });
+                    if (productUpdate?.userErrors?.length || !productUpdate?.product) {
+                        throw new Error(`productUpdate userErrors: ${JSON.stringify(productUpdate?.userErrors ?? "no product")}`);
+                    }
+                    written++;
+                } catch (error) {
+                    failures.push(`product ${productId}: ${error instanceof Error ? error.message : String(error)}`);
+                }
+            }
+        }
+    } catch (error) {
+        failures.push(error instanceof Error ? error.message : String(error));
+    }
+
+    if (failures.length > 0) {
+        console.error("[Shopify Error] Failed to write the place notice:", failures);
+        await reportShopifyFailure(
+            "ensurePlaceNotice",
+            new Error(failures.join("; ")),
+            { productIds: ids },
+            "Some program items in the Shopify store may not say that buying them does not guarantee a place, or may say it under an old organization name. It will be retried on the next daily run.",
+        );
+    }
+    return written;
+}
+
 /** The Program fields a product create sends, as outboundCall hands them back after stripping. */
 type ProductCreateFields = { name: string; nonOrgMemberPriceCents: number; maxParticipants?: number | null };
 
@@ -226,11 +327,14 @@ export async function createShopifySingleVariantProgram(
         // requires_shipping true) that a follow-up POST /variants.json collides
         // with (422 "The variant 'Default Title' already exists").
         const existing = handle ? await findProductByHandle(storeDomain, accessToken, handle) : null;
-        if (existing) return { shopifyProductId: existing.productId, shopifyVariantId: existing.variantId };
+        if (existing) {
+            await ensurePlaceNotice([existing.productId]);
+            return { shopifyProductId: existing.productId, shopifyVariantId: existing.variantId };
+        }
 
         const productRes = await outboundCall(
             'shopify.product.create',
-            { Program: { name, nonOrgMemberPriceCents: basePriceCents, maxParticipants } },
+            { Program: { name, nonOrgMemberPriceCents: basePriceCents, maxParticipants }, ...nameBag(await noticeOrgName()) },
             (stripped) => {
                 const program = stripped.Program as ProductCreateFields;
                 return shopifyFetch(`https://${storeDomain}/admin/api/${SHOPIFY_API_VERSION}/products.json`, {
@@ -242,6 +346,7 @@ export async function createShopifySingleVariantProgram(
                     body: JSON.stringify({
                         product: {
                             title: `${program.name} Program Enrollment`,
+                            body_html: placeNoticeHtml(nameIn(stripped)),
                             ...(handle && { handle }),
                             status: listed ? 'active' : 'draft',
                             product_type: "Educational Services",
@@ -342,7 +447,7 @@ export async function createClaimantProduct(
         if (!existing) {
             const productRes = await outboundCall(
                 'shopify.product.create',
-                { Program: { name, nonOrgMemberPriceCents: basePriceCents } },
+                { Program: { name, nonOrgMemberPriceCents: basePriceCents }, ...nameBag(await noticeOrgName()) },
                 (stripped) => {
                     const program = stripped.Program as ProductCreateFields;
                     return shopifyFetch(`https://${storeDomain}/admin/api/${SHOPIFY_API_VERSION}/products.json`, {
@@ -351,6 +456,7 @@ export async function createClaimantProduct(
                         body: JSON.stringify({
                             product: {
                                 title: `${program.name} Program Enrollment (reserved seat)`,
+                                body_html: placeNoticeHtml(nameIn(stripped)),
                                 ...(handle && { handle }),
                                 status: 'draft',
                                 published: true,
@@ -406,6 +512,7 @@ export async function createClaimantProduct(
             throw new Error(`Shopify productUpdate left status ${result?.product?.status ?? "missing"}, expected UNLISTED`);
         }
 
+        if (existing) await ensurePlaceNotice([productId]);
         return { claimantShopifyProductId: productId, claimantShopifyVariantId: variantId };
     } catch (error) {
         console.error("[Shopify Error] Failed to create claimant product:", error);

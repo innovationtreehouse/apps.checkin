@@ -371,6 +371,7 @@ describe("EmailSettingsPage", () => {
 
       const field = await screen.findByLabelText("Organization name");
       await waitFor(() => expect(field).toHaveAccessibleDescription(/Blank = "Example Makerspace"/));
+      expect(field).toHaveAccessibleDescription(/program items in the store/);
       expect(field).toHaveValue("");
 
       fireEvent.change(field, { target: { value: " Example Makerspace Inc. " } });

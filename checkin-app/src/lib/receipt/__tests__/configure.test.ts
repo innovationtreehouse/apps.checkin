@@ -350,6 +350,15 @@ describe('receipt runtime: purchase outcome binding', () => {
             ]),
         );
     });
+
+    it("passes on finance's decision on a gift of goods", async () => {
+        jest.mocked(receivingOutcomes).mockResolvedValue(new Map([['r-1', { receiving: 'received', openBackorders: 0 }]]));
+        jest.mocked(expenseOutcomes.forReceipts).mockResolvedValue(new Map());
+        jest.mocked(giftOutcomes).mockResolvedValue(new Map([['r-1', 'accepted']]));
+        expect(await boundConfig().purchaseOutcomes?.forReceipts(['r-1'])).toEqual(
+            new Map([['r-1', { receiving: 'received', openBackorders: 0, money: null, gift: 'accepted' }]]),
+        );
+    });
 });
 
 describe('receipt runtime: principal', () => {

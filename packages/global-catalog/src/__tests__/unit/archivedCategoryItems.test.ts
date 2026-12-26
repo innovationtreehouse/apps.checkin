@@ -1,8 +1,7 @@
 /** An archived category or subcategory takes no new items, and the items it has stay editable. Real Postgres; describeDb skips without one. */
 import { beforeEach, expect, it } from "vitest";
 import { describeDb, racing, resetDb } from "../helpers/db";
-import { prisma } from "../../db";
-import type { Prisma } from "../../generated/prisma/client";
+import { db, prisma, type Tx } from "../../db";
 import { configureCatalog } from "../../runtime";
 import type { CatalogRouteCtx } from "../../contract";
 import { create, update } from "../../routes/items";
@@ -18,7 +17,7 @@ for (const level of ["category", "subcategory"] as const) describeDb(`an archive
   let subcategoryId: number;
   const refused = { status: 409, message: `This ${level} is archived, so new items can't be added to it` };
   const widget = () => ({ name: "Widget", categoryId, subcategoryId, usageBehavior: "Durable" });
-  const archiveIn = (tx: Prisma.TransactionClient) =>
+  const archiveIn = (tx: Tx) =>
     level === "category"
       ? tx.category.update({ where: { id: categoryId }, data: { archivedAt: new Date() } })
       : tx.subcategory.update({ where: { id: subcategoryId }, data: { archivedAt: new Date() } });
@@ -41,7 +40,7 @@ for (const level of ["category", "subcategory"] as const) describeDb(`an archive
   });
 
   it("refuses a new item", async () => {
-    await archiveIn(prisma);
+    await archiveIn(db);
     await expect(create(write(widget()))).rejects.toMatchObject(refused);
     expect(await prisma.item.count()).toBe(0);
   });
@@ -54,7 +53,7 @@ for (const level of ["category", "subcategory"] as const) describeDb(`an archive
 
   it("refuses approving a provisional item into it, and leaves the proposal pending", async () => {
     const { id } = await propose();
-    await archiveIn(prisma);
+    await archiveIn(db);
     await expect(approve(write({}, { id: String(id) }))).rejects.toMatchObject(refused);
     expect(await prisma.provisionalItem.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "pending", resultGtin13: null });
     expect(await prisma.item.count()).toBe(0);
@@ -63,7 +62,7 @@ for (const level of ["category", "subcategory"] as const) describeDb(`an archive
 
   it("lets the reviewer approve the provisional item into an active one instead", async () => {
     const { id } = await propose();
-    await archiveIn(prisma);
+    await archiveIn(db);
     const other = await prisma.category.create({ data: { name: "Hardware", letter: "H" } });
     const otherSub = await prisma.subcategory.create({ data: { name: "Bolts", number: 2, categoryId: other.id } });
     await approve(write({ categoryId: other.id, subcategoryId: otherSub.id }, { id: String(id) }));
@@ -72,7 +71,7 @@ for (const level of ["category", "subcategory"] as const) describeDb(`an archive
 
   it("keeps the items it already has editable", async () => {
     await create(write(widget()));
-    await archiveIn(prisma);
+    await archiveIn(db);
     const { gtin13 } = await prisma.item.findFirstOrThrow();
     await update(write({ name: "Better widget", usageBehavior: "Single Use" }, { gtin13 }));
     expect(await prisma.item.findMany()).toMatchObject([{ gtin13, name: "Better widget", usageBehavior: "Single Use", categoryId, subcategoryId }]);

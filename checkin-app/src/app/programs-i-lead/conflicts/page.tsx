@@ -9,7 +9,6 @@ import { errorMessage, LoadError, showError, showSuccess } from "@checkin/compon
 import { api } from "@/lib/api";
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { useConflicts } from "@/hooks/useConflicts";
-import { notifyNavRefresh } from "@/lib/nav-refresh";
 import type { AttendanceConflict, ConflictVisit } from "@/lib/attendanceConflicts";
 
 /**
@@ -28,7 +27,6 @@ export default function ConflictsPage() {
     try {
       await api("/api/my-programs/conflicts/resolve", { method: "POST", body: JSON.stringify({ visitId }) });
       showSuccess("Duplicate visit deleted.");
-      notifyNavRefresh();
     } catch (e) {
       showError(errorMessage(e));
     } finally {

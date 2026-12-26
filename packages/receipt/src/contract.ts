@@ -85,7 +85,7 @@ export const purchaseOutcomeSchema = z.object({
   openBackorders: z.number().int().nonnegative().optional(),
   money: z
     .object({
-      status: z.enum(["awaiting_confirmation", "awaiting_approval", "exception", "with_finance", "line_rejected", "complete", "backfill"]),
+      status: z.enum(["awaiting_confirmation", "awaiting_approval", "exception", "with_finance", "line_rejected", "complete", "not_posted", "backfill"]),
       /** The approver's reason on each rejected line; empty otherwise. */
       notes: z.array(z.string()),
     })

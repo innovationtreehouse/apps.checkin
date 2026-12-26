@@ -1,6 +1,7 @@
 import type { DbClient } from "@/lib/db-client";
 import { positionHolders, type PositionHolderRow } from "@/lib/membership/positionHolders";
 import { upcomingCheckLapses, type UpcomingLapses } from "@/lib/membership/upcomingCheckLapses";
+import type { Instant } from "@/lib/time";
 import { peopleAwaitingAgreement, peopleFreeTimeWithoutAgreement } from "./agreements";
 import { complianceHouseholds, householdReasons, type ComplianceHouseholdRow } from "./households";
 import { peopleOwingCheck, peopleWithDisputedCheck, type ComplianceObligatedRow, type CompliancePersonRow } from "./people";
@@ -26,9 +27,9 @@ export type ComplianceReport = {
  * reason that applies to them; people are listed separately, since program people may
  * sit outside a member household. The check lists and position holders are empty when
  * the check policy is unset; `upcomingLapses` says so instead. `bgClearedSince` narrows
- * the blanket-stamp list, a one-time cleanup, to clearances on or after that day.
+ * the blanket-stamp list, a one-time cleanup, to clearances at or after that moment.
  */
-export async function complianceReport(db: DbClient, input: { today: Date; bgClearedSince: Date | null }): Promise<ComplianceReport> {
+export async function complianceReport(db: DbClient, input: { today: Date; bgClearedSince: Instant | null }): Promise<ComplianceReport> {
     const policy = await loadCompliancePolicy(db, input.today);
     const reasons = await householdReasons(db, policy);
     const { needingCheck, missingDob } = await peopleOwingCheck(db, policy);

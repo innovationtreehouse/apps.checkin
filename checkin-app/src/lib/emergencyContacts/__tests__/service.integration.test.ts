@@ -16,10 +16,9 @@ import {
     reconcileAndWarn,
     householdHasValidContact,
     listValidContacts,
-    countHouseholdsMissingValidContact,
-    findHouseholdsMissingValidContact,
     EmergencyContactError,
 } from "@/lib/emergencyContacts/service";
+import { countHouseholdsMissingValidContact, findHouseholdsMissingValidContact } from "@/lib/membership/householdsMissingContact";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';

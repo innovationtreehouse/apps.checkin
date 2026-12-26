@@ -40,6 +40,7 @@ stateDiagram-v2
     PENDING_BG_CLEARANCE --> ARCHIVED: closeHouseholdApplications
     PENDING_BG_CLEARANCE --> ARCHIVED: recordRefund
     PENDING_BG_CLEARANCE --> BLOCKED: settleHouseholdBg
+    PENDING_BG_CLEARANCE --> PENDING_EXTERNAL_ACTION: cancelBoardSignature
     PENDING_BG_CLEARANCE --> PENDING_EXTERNAL_ACTION: settleHouseholdBg
     PENDING_BG_CLEARANCE --> PENDING_PAYMENT: recordRefund
     PENDING_BG_REVIEW --> ACTIVE: clearBackgroundCheck · PERSON_BG
@@ -76,6 +77,7 @@ stateDiagram-v2
     PENDING_PAYMENT --> BLOCKED: settleHouseholdBg
     PENDING_PAYMENT --> PENDING_BG_CLEARANCE: activate
     PENDING_PAYMENT --> PENDING_EXTERNAL_ACTION: activate
+    PENDING_PAYMENT --> PENDING_EXTERNAL_ACTION: cancelBoardSignature
     PENDING_REFUND --> ARCHIVED: recordRefund
     PENDING_RENEWAL --> ARCHIVED: archiveApplication
     PENDING_RENEWAL --> ARCHIVED: closeHouseholdApplications
@@ -100,20 +102,20 @@ stateDiagram-v2
 
 A blank (`—`) cell is a **deliberate** absent edge — a decision to ratify, not an oversight.
 
-| state ╲ event | activate | adoptAgreementVersion / changeAgreementMinimum | advanceExternalIfComplete | archiveApplication | attest REJECT | attest change to APPROVE | attest names a person with an empty review | beginRenewal | boardResetReview | clearBackgroundCheck | closeEndedPersonAgreement | closeHouseholdApplications | closePersonAgreementOnLead | createRenewalProcess | dismissCheckStarted | grantMembership | markCheckStarted | markContractSigned | markContractSigned closes the household's open re-sign | openKvaIfNeeded | personAgreementTriggers | personBgTriggers | recordRefund | settleHouseholdBg | settleHouseholdBg closes an unneeded unnamed review | startIntake | submitIntake | unarchiveApplication |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| ∅ | — | PENDING_EXTERNAL_ACTION | — | — | — | — | — | — | — | — | — | — | — | PENDING_RENEWAL | — | — | PENDING_BG_REVIEW | — | — | PENDING_EXTERNAL_ACTION | PENDING_EXTERNAL_ACTION | PENDING_BG_REVIEW | — | — | — | INTAKE | — | — |
-| INTAKE | — | — | — | ARCHIVED | — | — | — | — | — | — | — | ARCHIVED | — | — | — | — | — | — | — | — | — | — | ARCHIVED | BLOCKED | — | — | PENDING_EXTERNAL_ACTION | — |
-| PENDING_EXTERNAL_ACTION | — | ARCHIVED | PENDING_BG_CLEARANCE, PENDING_PAYMENT | ARCHIVED | — | — | — | — | — | — | ARCHIVED | ARCHIVED | ARCHIVED | — | — | — | — | ACTIVE | ARCHIVED | — | — | — | ARCHIVED | BLOCKED | — | — | — | — |
-| PENDING_BG_REVIEW | — | — | — | ARCHIVED | BLOCKED | — | ARCHIVED | — | — | ACTIVE | — | ARCHIVED | — | — | ARCHIVED | — | — | — | — | — | — | — | ARCHIVED | ACTIVE, BLOCKED, PENDING_BG_CLEARANCE, PENDING_EXTERNAL_ACTION, PENDING_PAYMENT | ARCHIVED | — | — | — |
-| PENDING_PAYMENT | ACTIVE, PENDING_BG_CLEARANCE, PENDING_EXTERNAL_ACTION | — | — | ARCHIVED | — | — | — | — | — | — | — | ARCHIVED | — | — | — | ACTIVE | — | — | — | — | — | — | ARCHIVED | BLOCKED | — | — | — | — |
-| PENDING_BG_CLEARANCE | — | — | — | — | — | — | — | — | — | — | — | ARCHIVED | — | — | — | — | — | — | — | — | — | — | ARCHIVED, PENDING_PAYMENT | ACTIVE, BLOCKED, PENDING_EXTERNAL_ACTION | — | — | — | — |
-| ACTIVE | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
-| BLOCKED | — | — | — | — | — | PENDING_BG_REVIEW | — | — | PENDING_BG_CLEARANCE, PENDING_BG_REVIEW, PENDING_EXTERNAL_ACTION, PENDING_PAYMENT | — | — | ARCHIVED | — | — | — | — | — | — | — | — | — | — | ARCHIVED | INTAKE, PENDING_BG_CLEARANCE, PENDING_BG_REVIEW, PENDING_EXTERNAL_ACTION, PENDING_PAYMENT, PENDING_RENEWAL | — | — | — | — |
-| PENDING_RENEWAL | — | — | — | ARCHIVED | — | — | — | PENDING_EXTERNAL_ACTION | — | — | — | ARCHIVED | — | — | — | — | — | — | — | — | — | — | ARCHIVED | BLOCKED | — | — | — | — |
-| RENEWAL_PENDING_BG | — | — | — | ARCHIVED | — | — | — | — | — | — | — | ARCHIVED | — | — | — | — | — | — | — | — | — | — | ARCHIVED | — | — | — | — | — |
-| ARCHIVED | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | BLOCKED, INTAKE, PENDING_BG_CLEARANCE, PENDING_BG_REVIEW, PENDING_EXTERNAL_ACTION, PENDING_PAYMENT, PENDING_RENEWAL |
-| PENDING_REFUND | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | ARCHIVED | — | — | — | — | — |
+| state ╲ event | activate | adoptAgreementVersion / changeAgreementMinimum | advanceExternalIfComplete | archiveApplication | attest REJECT | attest change to APPROVE | attest names a person with an empty review | beginRenewal | boardResetReview | cancelBoardSignature | clearBackgroundCheck | closeEndedPersonAgreement | closeHouseholdApplications | closePersonAgreementOnLead | createRenewalProcess | dismissCheckStarted | grantMembership | markCheckStarted | markContractSigned | markContractSigned closes the household's open re-sign | openKvaIfNeeded | personAgreementTriggers | personBgTriggers | recordRefund | settleHouseholdBg | settleHouseholdBg closes an unneeded unnamed review | startIntake | submitIntake | unarchiveApplication |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ∅ | — | PENDING_EXTERNAL_ACTION | — | — | — | — | — | — | — | — | — | — | — | — | PENDING_RENEWAL | — | — | PENDING_BG_REVIEW | — | — | PENDING_EXTERNAL_ACTION | PENDING_EXTERNAL_ACTION | PENDING_BG_REVIEW | — | — | — | INTAKE | — | — |
+| INTAKE | — | — | — | ARCHIVED | — | — | — | — | — | — | — | — | ARCHIVED | — | — | — | — | — | — | — | — | — | — | ARCHIVED | BLOCKED | — | — | PENDING_EXTERNAL_ACTION | — |
+| PENDING_EXTERNAL_ACTION | — | ARCHIVED | PENDING_BG_CLEARANCE, PENDING_PAYMENT | ARCHIVED | — | — | — | — | — | — | — | ARCHIVED | ARCHIVED | ARCHIVED | — | — | — | — | ACTIVE | ARCHIVED | — | — | — | ARCHIVED | BLOCKED | — | — | — | — |
+| PENDING_BG_REVIEW | — | — | — | ARCHIVED | BLOCKED | — | ARCHIVED | — | — | — | ACTIVE | — | ARCHIVED | — | — | ARCHIVED | — | — | — | — | — | — | — | ARCHIVED | ACTIVE, BLOCKED, PENDING_BG_CLEARANCE, PENDING_EXTERNAL_ACTION, PENDING_PAYMENT | ARCHIVED | — | — | — |
+| PENDING_PAYMENT | ACTIVE, PENDING_BG_CLEARANCE, PENDING_EXTERNAL_ACTION | — | — | ARCHIVED | — | — | — | — | — | PENDING_EXTERNAL_ACTION | — | — | ARCHIVED | — | — | — | ACTIVE | — | — | — | — | — | — | ARCHIVED | BLOCKED | — | — | — | — |
+| PENDING_BG_CLEARANCE | — | — | — | — | — | — | — | — | — | PENDING_EXTERNAL_ACTION | — | — | ARCHIVED | — | — | — | — | — | — | — | — | — | — | ARCHIVED, PENDING_PAYMENT | ACTIVE, BLOCKED, PENDING_EXTERNAL_ACTION | — | — | — | — |
+| ACTIVE | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
+| BLOCKED | — | — | — | — | — | PENDING_BG_REVIEW | — | — | PENDING_BG_CLEARANCE, PENDING_BG_REVIEW, PENDING_EXTERNAL_ACTION, PENDING_PAYMENT | — | — | — | ARCHIVED | — | — | — | — | — | — | — | — | — | — | ARCHIVED | INTAKE, PENDING_BG_CLEARANCE, PENDING_BG_REVIEW, PENDING_EXTERNAL_ACTION, PENDING_PAYMENT, PENDING_RENEWAL | — | — | — | — |
+| PENDING_RENEWAL | — | — | — | ARCHIVED | — | — | — | PENDING_EXTERNAL_ACTION | — | — | — | — | ARCHIVED | — | — | — | — | — | — | — | — | — | — | ARCHIVED | BLOCKED | — | — | — | — |
+| RENEWAL_PENDING_BG | — | — | — | ARCHIVED | — | — | — | — | — | — | — | — | ARCHIVED | — | — | — | — | — | — | — | — | — | — | ARCHIVED | — | — | — | — | — |
+| ARCHIVED | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | BLOCKED, INTAKE, PENDING_BG_CLEARANCE, PENDING_BG_REVIEW, PENDING_EXTERNAL_ACTION, PENDING_PAYMENT, PENDING_RENEWAL |
+| PENDING_REFUND | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | ARCHIVED | — | — | — | — | — |
 
 ## Reachability
 

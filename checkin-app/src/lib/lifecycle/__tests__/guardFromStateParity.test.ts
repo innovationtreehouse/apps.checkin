@@ -54,6 +54,8 @@ const GUARDS: GuardSite[] = [
     { file: 'lib/membership/archive.ts', from: 'PENDING_PAYMENT', edge: ['PENDING_PAYMENT', 'ARCHIVED'], mode: 'read' },
     // refund: CAS on the status it read; its one status edge (every other step stays put)
     { file: 'lib/membership/refund.ts', from: 'PENDING_BG_CLEARANCE', edge: ['PENDING_BG_CLEARANCE', 'PENDING_PAYMENT'], mode: 'read' },
+    // a cancelled Board-recorded signature: CAS on the status it read, back to the agreement step
+    { file: 'lib/membership/cancelSignature.ts', from: 'PENDING_PAYMENT', edge: ['PENDING_PAYMENT', 'PENDING_EXTERNAL_ACTION'], mode: 'read' },
     // a household denial or archive closes a BLOCKED application; a refund on a denied household closes a paid one
     { file: 'lib/membership/archive.ts', from: 'BLOCKED', edge: ['BLOCKED', 'ARCHIVED'], mode: 'read' },
     { file: 'lib/membership/refund.ts', from: 'PENDING_BG_CLEARANCE', edge: ['PENDING_BG_CLEARANCE', 'ARCHIVED'], mode: 'read' },

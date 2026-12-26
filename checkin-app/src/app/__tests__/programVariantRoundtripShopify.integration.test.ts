@@ -28,6 +28,7 @@ import { POST as programsPOST } from '@/app/api/programs/route';
 import { POST as webhookPOST } from '@/app/api/webhooks/shopify/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { signedIn } from '@/test-helpers/signedIn';
 import { getServerSession } from 'next-auth/next';
 import { DEV_MOCK_SHOPIFY_WEBHOOK_SECRET } from '@/lib/config';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
@@ -102,7 +103,7 @@ describe('Shopify variant round-trip: create -> persist -> webhook match', () =>
         });
         boardId = board.id;
         const lead = await fixtureClient.person.create({
-            data: { email: `lead-${TAG}@example.com`, name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: `Lead HH ${TAG}` } } },
+            data: { ...signedIn(), email: `lead-${TAG}@example.com`, name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: `Lead HH ${TAG}` } } },
         });
         leadId = lead.id;
         const participant = await fixtureClient.person.create({

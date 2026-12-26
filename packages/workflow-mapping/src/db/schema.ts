@@ -54,6 +54,7 @@ export const workflowAuditEventTypeEnum = [
   "vendor_unmarked_non_inventory",
   "line_proposed",
   "line_remapped",
+  "line_count_set",
   // Nothing writes it now; earlier rows still carry it.
   "line_edited_late",
   "provisional_rejected",
@@ -81,6 +82,7 @@ export const AUDIT_EVENT_LABEL: Record<WorkflowAuditEventType, string> = {
   vendor_unmarked_non_inventory: "Vendor removed from the non-inventory list",
   line_proposed: "New catalog item proposed for line",
   line_remapped: "Line moved to approved catalog item",
+  line_count_set: "Stock count changed for line",
   line_edited_late: "Line edited after apply",
   provisional_rejected: "Proposed catalog item rejected",
   org_event_rejected: "Catalog event from another org skipped",

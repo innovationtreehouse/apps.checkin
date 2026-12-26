@@ -28,7 +28,9 @@ export type RecognitionStatus =
 
 export { USAGE_BEHAVIORS, type UsageBehavior } from "./usage-behaviors";
 
-export { ResolvedInventoryDeltaSchema, ResolvedInventoryDeltaLineItemSchema } from "./resolved-inventory-delta";
+export { convertedQuantity, stockCountSchema, stockUnits } from "./stock-units";
+
+export { NEEDS_STOCK_COUNT, ResolvedInventoryDeltaSchema, ResolvedInventoryDeltaLineItemSchema } from "./resolved-inventory-delta";
 export type { ResolvedInventoryDelta, ResolvedInventoryDeltaLineItem } from "./resolved-inventory-delta";
 
 export {

@@ -2,6 +2,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Alert, Anchor, Badge, Button, Group, Paper, SimpleGrid, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { useOrgTimeFormat } from "@checkin/component-ui";
 import { BASE, receiptStateLabel } from "./api";
 import { formatCents } from "@checkin/money";
 import ReceiptFile from "./ReceiptFile";
@@ -62,7 +63,7 @@ function FileView({ title, receipt, turn }: { title: string; receipt: CompareRec
 
 const TERMINAL = new Set(["receipt_finalized", "discarded", "rejected"]);
 
-type Row = { label: string; value: (r: CompareReceipt) => string | null | undefined };
+type Row = { label: string; value: (r: CompareReceipt, formatDateTime: (at: string) => string) => string | null | undefined };
 
 const recordedAs = (r: CompareReceipt) => (r.isInKind ? "Gift of goods" : r.needsReimbursement ? "For reimbursement" : "Purchase");
 
@@ -72,12 +73,12 @@ const ROWS: Row[] = [
   { label: "Date", value: (r) => r.receiptDate },
   { label: "Receipt #", value: (r) => r.receiptNumber },
   { label: "Order #", value: (r) => r.orderNumber },
-  { label: "Shipping", value: (r) => formatCents(r.shippingCents) },
-  { label: "Tax", value: (r) => formatCents(r.taxCents) },
-  { label: "Discount", value: (r) => formatCents(r.discountCents) },
-  { label: "Total", value: (r) => `${formatCents(r.receiptTotalCents)}${r.currency && r.currency !== "USD" ? ` ${r.currency}` : ""}` },
+  { label: "Shipping", value: (r) => formatCents(r.shippingCents, r.currency) },
+  { label: "Tax", value: (r) => formatCents(r.taxCents, r.currency) },
+  { label: "Discount", value: (r) => formatCents(r.discountCents, r.currency) },
+  { label: "Total", value: (r) => formatCents(r.receiptTotalCents, r.currency) },
   { label: "File type", value: (r) => r.mimeType },
-  { label: "Uploaded", value: (r) => new Date(r.uploadedAt).toLocaleString() },
+  { label: "Uploaded", value: (r, formatDateTime) => formatDateTime(r.uploadedAt) },
 ];
 
 /** Rows that describe a receipt without being a reason it matched. */
@@ -103,7 +104,7 @@ function matchedOn(viewed: CompareReceipt, other: CompareReceipt): string[] {
   return tiers;
 }
 
-function Lines({ title, lines }: { title: string; lines: CompareLine[] }) {
+function Lines({ title, lines, currency }: { title: string; lines: CompareLine[]; currency?: string }) {
   return (
     <Stack gap={4}>
       <Text fw={500} size="sm">{title}</Text>
@@ -121,8 +122,8 @@ function Lines({ title, lines }: { title: string; lines: CompareLine[] }) {
                 <Table.Td>{l.description}</Table.Td>
                 <Table.Td>{l.partNumber ?? "—"}</Table.Td>
                 <Table.Td>{l.quantity}</Table.Td>
-                <Table.Td>{formatCents(l.unitPriceCents)}</Table.Td>
-                <Table.Td>{formatCents(l.totalPriceCents)}</Table.Td>
+                <Table.Td>{formatCents(l.unitPriceCents, currency)}</Table.Td>
+                <Table.Td>{formatCents(l.totalPriceCents, currency)}</Table.Td>
               </Table.Tr>
             ))}
           </Table.Tbody>
@@ -172,6 +173,8 @@ interface Props {
   isFinance: boolean;
   /** The caller uploaded this receipt, so someone else in finance decides it. */
   own: boolean;
+  /** This receipt pays the caller back, so someone else in finance decides it. */
+  paysViewer: boolean;
   onNotThisOne: (otherId: string) => void;
   onUndo: (otherId: string) => void;
   onDifferentPurchases: () => void;
@@ -187,13 +190,14 @@ interface Props {
  * decisions on each match and on the group. Rejecting this receipt, or its uploader discarding
  * it, sits with its other actions.
  */
-export default function DuplicateCompare({ receipt, group, loaded, loadErrors, onRetry, fresh, hrefOf, isFinance, own, onNotThisOne, onUndo, onDifferentPurchases, onKeepThisOne, onRejectMatch, onRejectAsCopy, turn }: Props) {
+export default function DuplicateCompare({ receipt, group, loaded, loadErrors, onRetry, fresh, hrefOf, isFinance, own, paysViewer, onNotThisOne, onUndo, onDifferentPurchases, onKeepThisOne, onRejectMatch, onRejectAsCopy, turn }: Props) {
+  const { formatDateTime } = useOrgTimeFormat();
   const others = group.members.filter((m) => m.id !== receipt.id);
   const viewed = group.members.find((m) => m.id === receipt.id);
   const titleOf = (m: DuplicateMember) => `match ${others.indexOf(m) + 1}`;
   const live = others.filter((m) => m.state !== "discarded");
   const allLoaded = live.every((m) => loaded.has(m.id));
-  const decides = isFinance && !own;
+  const decides = isFinance && !own && !paysViewer;
   const held = receipt.state === "duplicate_flagged";
   const giftAndReimbursement = live.some((m) => {
     const o = loaded.get(m.id);
@@ -272,14 +276,14 @@ export default function DuplicateCompare({ receipt, group, loaded, loadErrors, o
                 })}
               </Table.Tr>
               {ROWS.map((row) => {
-                const mine = row.value(receipt);
+                const mine = row.value(receipt, formatDateTime);
                 return (
                   <Table.Tr key={row.label}>
                     <Table.Td>{row.label}</Table.Td>
                     <Table.Td>{mine || "—"}</Table.Td>
                     {others.map((m) => {
                       const o = loaded.get(m.id);
-                      const theirs = o ? row.value(o) : null;
+                      const theirs = o ? row.value(o, formatDateTime) : null;
                       const matched = !NEVER_MATCHED.has(row.label) && same(mine, theirs);
                       return (
                         <Table.Td key={m.id} bg={matched ? "var(--mantine-color-blue-light)" : undefined}>
@@ -346,10 +350,10 @@ export default function DuplicateCompare({ receipt, group, loaded, loadErrors, o
         </SimpleGrid>
 
         <SimpleGrid cols={{ base: 1, md: columns }}>
-          <Lines title="This receipt's lines" lines={receipt.lineItems} />
+          <Lines title="This receipt's lines" lines={receipt.lineItems} currency={receipt.currency} />
           {others.map((m) => {
             const o = loaded.get(m.id);
-            return o ? <Lines key={m.id} title={`Lines of ${titleOf(m)}`} lines={o.lineItems} /> : <Text key={m.id} size="sm" c="dimmed">The lines of {titleOf(m)} are not loaded.</Text>;
+            return o ? <Lines key={m.id} title={`Lines of ${titleOf(m)}`} lines={o.lineItems} currency={o.currency} /> : <Text key={m.id} size="sm" c="dimmed">The lines of {titleOf(m)} are not loaded.</Text>;
           })}
         </SimpleGrid>
 
@@ -357,6 +361,8 @@ export default function DuplicateCompare({ receipt, group, loaded, loadErrors, o
           <Text size="sm" c="dimmed">Finance decides whether this is a duplicate.</Text>
         ) : own ? (
           <Text size="sm" c="dimmed">Someone else in finance decides whether your own receipt is a duplicate.</Text>
+        ) : paysViewer ? (
+          <Text size="sm" c="dimmed">Someone else in finance decides whether a receipt that pays you back is a duplicate.</Text>
         ) : (
           allLoaded && (
             <Group gap="xs">

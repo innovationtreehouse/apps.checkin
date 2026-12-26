@@ -6,7 +6,6 @@ import { errorMessage, HttpError, LoadError, showError, showSuccess } from "@che
 import { api, useLoad } from "@/lib/api";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { TRUSTED_ADULTS_ROLES } from "@/lib/nav/sections/safety";
-import { notifyNavRefresh } from "@/lib/nav-refresh";
 import { NotePromptModal } from "./NotePromptModal";
 import { TrustedAdultCard } from "./TrustedAdultCard";
 import { label, type NotePrompt, type TrustedAdult } from "./trustedAdults";
@@ -55,7 +54,6 @@ export default function AdminTrustedAdultsPage() {
             });
             showSuccess(`Recorded: ${label(body.status)}.`);
             await reloadQueue();
-            notifyNavRefresh();
         } catch (e) {
             await failed(reviewId, e);
         } finally {
@@ -72,7 +70,6 @@ export default function AdminTrustedAdultsPage() {
             });
             // The re-read card shows the new status, so an override shows no success message.
             await reloadQueue();
-            notifyNavRefresh();
         } catch (e) {
             await failed(reviewId, e);
         } finally {

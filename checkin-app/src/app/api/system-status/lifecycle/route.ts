@@ -6,7 +6,7 @@ import { scanLifecycleViolations, withAcknowledgements, withApplications } from 
 
 /**
  * System Status "Lifecycle" data source: the current
- * off-diagram row set across both lifecycle models and the application tracks,
+ * off-diagram applications and the application-track, signing and payment findings,
  * each with its tier, computed live from the same scan the reconciler cron uses —
  * so the board sees drift without waiting for the nightly run. Each row carries its acknowledgement from the Problems list
  * (who dismissed it, when, the note), or null, and the applications it is about, each with its household's name.

@@ -4,7 +4,7 @@ import {
   Alert, Anchor, Badge, Button, Checkbox, Group, Mark, Menu, Modal, NumberInput, Paper, Radio, Select, Stack, Switch, Table, Text, TextInput, Textarea, Title,
 } from "@mantine/core";
 import { formatGtinDisplay } from "@checkin/gtin";
-import { formatCents } from "@checkin/money";
+import { centsToDecimalString, formatCents } from "@checkin/money";
 import { QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
 import { NOT_SENT, QB_OFF, STATE_COLORS, STATE_LABELS } from "../lib/expense-constants";
 import type { ExpenseWaitingOn } from "../lib/waiting-on";
@@ -16,7 +16,7 @@ import { backToQueue, lineWaitsOnViewer } from "../lib/backToQueue";
 import { api, goTo, send, useLoad, useRoles } from "../components/api";
 import { bucketChoices, type Bucket as LocalOwner } from "../lib/buckets";
 import { SAME_NAME_CODE } from "@checkin/component-kit/sameName";
-import { LoadError, SameNameWarning } from "@checkin/component-ui";
+import { LoadError, SameNameWarning, useOrgTimeFormat } from "@checkin/component-ui";
 import NonInventoryBadge from "../components/NonInventoryBadge";
 import AccountHoldsPanel, { type Hold } from "../components/AccountHoldsPanel";
 import ApproveAllButton from "../components/ApproveAllButton";
@@ -68,6 +68,9 @@ interface Expense {
   feeCents: number;
   discountCents: number;
   currency: string;
+  /** The currency and total printed on a receipt that is not in US dollars. */
+  originalCurrency?: string | null;
+  originalTotalCents?: number | null;
   submittedAt: string;
   state: string;
   needsReimbursement: boolean;
@@ -111,7 +114,7 @@ interface Bucket {
 }
 
 /** The detail response: the bag, or the expense alone when the reasons were stripped. */
-type Detail = Expense | { Expense: Expense; ExpenseQueueReason?: QueueReason[]; ExpenseWaitingOn?: ExpenseWaitingOn[]; ExpenseOutcomeNoticeView?: { failureReason: string | null } | null; ExpenseExpectedQbEntry?: PostedEntry | null };
+type Detail = Expense | { Expense: Expense; ExpenseQueueReason?: QueueReason[]; ExpenseWaitingOn?: ExpenseWaitingOn[]; ExpenseOutcomeNoticeView?: { failureReason: string | null } | null; ExpenseExpectedQbEntry?: PostedEntry | null; ExpenseDollarEntry?: { enteredByName?: string | null } | null };
 const expenseOf = (d: Detail | null) => (d && "Expense" in d ? d.Expense : d);
 /** The state label the route derived; null when the response carried none. */
 const waitingOnOf = (d: Detail | null) => (d && "Expense" in d ? (d.ExpenseWaitingOn?.[0]?.label ?? null) : null);
@@ -121,6 +124,9 @@ const reasonsOf = (d: Detail | null) => (d && "Expense" in d ? d.ExpenseQueueRea
 const stuckNoticeOf = (d: Detail | null) => (d && "Expense" in d ? d.ExpenseOutcomeNoticeView ?? null : null);
 /** The QuickBooks entry the drift check expects; null when the viewer may not see it. */
 const expectedEntryOf = (d: Detail | null) => (d && "Expense" in d ? d.ExpenseExpectedQbEntry ?? null : null);
+
+/** Who entered the dollar total of a receipt in another currency; null when unknown, or the viewer may not see it. */
+const dollarsEnteredByOf = (d: Detail | null) => (d && "Expense" in d ? d.ExpenseDollarEntry?.enteredByName ?? null : null);
 
 const REVIEW_LABEL: Record<ReviewKind, { title: string; act: string }> = {
   QB_DUPLICATE_TO_VOID: { title: "Duplicate entry in QuickBooks needs voiding", act: "I voided it" },
@@ -489,6 +495,7 @@ function MatchPicker({ base, currency, entity, onDecided }: { base: string; curr
  * `testDataToggle` is the host's word that this is dev or local; the route 404s anywhere else.
  */
 export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", queueHref, testDataToggle = false }: { id: string; listHref?: string; queueHref?: string; testDataToggle?: boolean }) {
+  const { formatDateTime } = useOrgTimeFormat();
   const base = `/expenses/${encodeURIComponent(id)}`;
   const { isFinance, isBoard } = useRoles();
   const expense = useLoad<Detail>(base);
@@ -677,7 +684,13 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
         {e.tipCents !== 0 && <Amount label="Tip" value={formatCents(e.tipCents, e.currency)} />}
         {e.feeCents !== 0 && <Amount label="Fee" value={formatCents(e.feeCents, e.currency)} />}
         {e.discountCents !== 0 && <Amount label="Discount" value={`−${formatCents(e.discountCents, e.currency)}`} />}
-        <Amount label="Submitted" value={new Date(e.submittedAt).toLocaleString()} />
+        {e.originalCurrency && e.originalTotalCents != null && (
+          <>
+            <Amount label="On the receipt" value={`${centsToDecimalString(e.originalTotalCents)} ${e.originalCurrency}`} />
+            <Amount label="US dollars entered by" value={dollarsEnteredByOf(expense.data) ?? "Finance"} />
+          </>
+        )}
+        <Amount label="Submitted" value={formatDateTime(e.submittedAt)} />
       </Group>
       {isFinance && open("TAX_NOT_REVIEWED") && (
         <Paper withBorder p="sm">
@@ -848,7 +861,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
                 {e.state === "set_depreciation_cycle" && e.backfill && (
                   <TextInput
                     w={240} placeholder="ITFA005, ITFA006" aria-label={`Seeded asset numbers for ${line.description}`}
-                    description={`One per unit (${Math.max(1, Math.round(line.quantity))}), seeded first`}
+                    description={`One imported asset per unit (${Math.max(1, Math.round(line.quantity))})`}
                     value={value.seeded ?? ""} onChange={(ev) => setCapital({ ...capital, [line.id]: { ...value, seeded: ev.currentTarget.value } })}
                   />
                 )}

@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { errorMessage, showError, showSuccess } from '@checkin/component-ui';
 import { api } from '@/lib/api';
-import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { isValidPhone, PHONE_ERROR } from '@/lib/phone';
 import { EMAIL_ERROR, isValidEmail } from '@/lib/emergencyContacts/identity';
 import { type EmergencyContact } from './household';
@@ -39,7 +38,6 @@ export function useEmergencyContactForm() {
       showSuccess(editing ? "Emergency contact updated." : "Emergency contact added.");
       setValues(blankContactForm);
       setOpen(false);
-      notifyNavRefresh();
     } catch (e) {
       showError(errorMessage(e));
     } finally {
@@ -51,7 +49,6 @@ export function useEmergencyContactForm() {
     try {
       await api(`/api/household/emergency-contacts/${id}`, { method: 'DELETE' });
       showSuccess("Emergency contact removed.");
-      notifyNavRefresh();
     } catch (e) {
       showError(errorMessage(e));
     }

@@ -52,6 +52,7 @@ async function mkProgram(name: string, data: { maxParticipants?: number | null; 
 const closedAt = async () => (await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 } })).programStoreClosedAt;
 
 async function cleanup() {
+    await prisma.paymentException.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
     const programs = await prisma.program.findMany({ where: { name: { startsWith: TAG } }, select: { id: true } });
     await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programs.map((p) => p.id) } } });
     await prisma.program.deleteMany({ where: { name: { startsWith: TAG } } });
@@ -161,6 +162,26 @@ describe('reopening the store', () => {
 
         audit.mockResolvedValueOnce({ ...cleanAudit, configured: false });
         expect(await openProgramStore(actorId)).toEqual({ refused: 'auditUnavailable' });
+        expect(await closedAt()).not.toBeNull();
+    });
+
+    it('refuses while the unclaimed seats of a paid order are an open payment problem, and not for another tracked problem', async () => {
+        const [program] = await closedWith('tracked');
+        const row = { bucket: 'TRACKED_EXCEPTION' as const, customerEmail: null, totalCents: 1500, discountCodes: [], expected: [`program: ${program.name}`] };
+        const orders = [
+            { ...row, orderLegacyId: `${TAG}-1`, name: '#1001', financialStatus: 'PAID' },
+            { ...row, orderLegacyId: `${TAG}-2`, name: '#1002', financialStatus: 'PAID' },
+            { ...row, orderLegacyId: `${TAG}-3`, name: '#1003', financialStatus: 'REFUNDED' },
+        ];
+        await prisma.paymentException.createMany({
+            data: [
+                { kind: 'UNCLAIMED_SEATS', shopifyOrderId: `${TAG}-1`, programId: program.id },
+                { kind: 'DUPLICATE_PAYMENT', shopifyOrderId: `${TAG}-2`, programId: program.id },
+                { kind: 'UNCLAIMED_SEATS', shopifyOrderId: `${TAG}-3`, programId: program.id },
+            ],
+        });
+        audit.mockResolvedValueOnce({ ...cleanAudit, orders });
+        expect(await openProgramStore(actorId)).toEqual({ refused: 'unclaimedOrders', orders: ['#1001'] });
         expect(await closedAt()).not.toBeNull();
     });
 

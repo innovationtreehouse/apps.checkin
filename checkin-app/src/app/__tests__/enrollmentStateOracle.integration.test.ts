@@ -6,8 +6,7 @@
  *
  * Drives each real transition (T3, T3f, T3m, T4, T5, T6, T7/T9) against a real
  * DB through its OWNING code — the route handler / shared mutator that carries the
- * guard — then asserts the resulting row `classify`es to the expected state and
- * `validate`s clean. An activation that kept its hold must be refused by the database.
+ * guard — then asserts the resulting row `classify`es to the expected state. An activation that kept its hold must be refused by the database.
  *
  * The definition is non-behavioral: this proves the guards land rows exactly on
  * the named states, never off-diagram.
@@ -31,7 +30,7 @@ jest.mock('@/lib/shopify/stock', () => {
     const actual = jest.requireActual('@/lib/shopify/stock');
     return { ...actual, changeProgramStockWith: jest.fn(actual.changeProgramStockWith) };
 });
-import { classify, validate, toRow, type EnrollmentStateName } from '@/lib/programs/enrollmentState';
+import { classify, toRow, type EnrollmentStateName } from '@/lib/programs/enrollmentState';
 import type { FeeHelpRequest } from '@/generated/prisma/client';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import { fixtureProgramName } from '@/test-helpers/programName';
@@ -133,7 +132,6 @@ describe('enrollment state — validator oracle over real transitions', () => {
         });
         const r = toRow(dbRow);
         expect(classify(r)).toBe(expected);
-        expect(validate(r)).toBeNull();
     }
 
     async function assertGone() {
@@ -408,7 +406,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
         expect(res.status).toBe(200);
         await assertState('ACTIVE');
         const row = await prisma.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId: selfId } } });
-        expect(row).toMatchObject({ endedAt: null, shopifyOrderId: null, wasOrgMemberAtApproval: null, isPaymentPlanRequested: false, paymentPlanDeniedAt: null });
+        expect(row).toMatchObject({ endedAt: null, shopifyOrderId: null, wasOrgMemberAtApproval: null, feeHelpRequest: 'NONE' });
     });
 
     it('an activation that leaves its hold behind is refused by the database', async () => {

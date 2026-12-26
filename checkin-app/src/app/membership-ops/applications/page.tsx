@@ -6,7 +6,6 @@ import { useDisclosure } from "@mantine/hooks";
 import { errorMessage, HttpError, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { useSession } from "next-auth/react";
 import { api, useLoad } from "@/lib/api";
-import { notifyNavRefresh } from "@/lib/nav-refresh";
 import { sharesHousehold } from "@/lib/conflictOfInterest";
 import { PageLoader } from "@/components/ui/PageLoader";
 import { useStatusFilter } from "@/components/StatusFilter";
@@ -70,9 +69,8 @@ function ApplicationsBoard() {
   const post = async (processId: number, path: string, body: Record<string, unknown>, done: string) => {
     setBusyId(processId);
     try {
-      await api(path.startsWith("/") ? path : `/api/membership-ops/applications/${path}`, { method: "POST", body: JSON.stringify({ processId, ...body }), invalidate: false });
+      await api(path.startsWith("/") ? path : `/api/membership-ops/applications/${path}`, { method: "POST", body: JSON.stringify({ processId, ...body }) });
       showSuccess(done);
-      notifyNavRefresh();
       await reload();
     } catch (e) {
       // The title names the application, since the message sits away from its row.
@@ -85,6 +83,8 @@ function ApplicationsBoard() {
   };
 
   const act = (processId: number, action: string) => post(processId, "external", { action }, "Updated.");
+  const cancelSignature = (processId: number, reason: string) =>
+    post(processId, "external", { action: "cancel-signature", reason }, "Signature cancelled. The household can sign again.");
   const resetReview = (processId: number, reason: string, wrongPerson: boolean) =>
     post(processId, "review-override", { action: "reset", reason, wrongPerson }, "Sent back for re-review.");
   const releaseApplication = (processId: number, reason: string) =>
@@ -138,7 +138,7 @@ function ApplicationsBoard() {
   };
 
   const actions: ApplicationActions = {
-    act, resetReview, releaseApplication, closeWrongPerson, reopenWrongPerson, archive, unarchive,
+    act, cancelSignature, resetReview, releaseApplication, closeWrongPerson, reopenWrongPerson, archive, unarchive,
     markLeadCheckStarted, dismissReview, handleCertify, handleRefund,
   };
 

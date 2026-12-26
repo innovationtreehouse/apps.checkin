@@ -136,6 +136,19 @@ describe('a program price is locked once someone holds a place', () => {
         expect((await read()).nonOrgMemberPriceCents).toBe(5500);
     });
 
+    it('audits a price change with the old and new prices and who made it', async () => {
+        expect(await updateProgram(await read(), { orgMemberPrice: '45', nonOrgMemberPrice: '55' }, board)).toMatchObject({ ok: true });
+
+        const audits = await prisma.auditLog.findMany({ where: { tableName: 'Program', affectedEntityId: programId } });
+        expect(audits).toHaveLength(1);
+        expect(audits[0]).toMatchObject({
+            actorId: board.id,
+            action: 'EDIT',
+            oldData: { orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 5000 },
+            newData: { orgMemberPriceCents: 4500, nonOrgMemberPriceCents: 5500 },
+        });
+    });
+
     it('refuses a price change that waited on a claim', async () => {
         const before = await read();
         const result = await underHeldLock(

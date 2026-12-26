@@ -10,6 +10,7 @@ import { LEADER_NEEDS_EMAIL, programLeaderIneligibility } from '@/lib/programs/l
 import { isActiveOrgMember } from '@/lib/orgMembership';
 import { enqueueLeaderChange } from '@/lib/changeNotices';
 import { deliverOutbox } from '@/lib/emailOutbox';
+import { ANSWER_HOUSEHOLD_FIRST, SIGN_IN_FIRST } from '@/lib/person/positionEligibility';
 import { checkValidFor, loadCheckReviews } from '@/lib/membership/checkStanding';
 
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn() } }));
@@ -37,6 +38,7 @@ const program = {
 } as unknown as Program;
 
 const tx = {
+    person: { findUniqueOrThrow: jest.fn().mockResolvedValue({ householdJoinPending: false, _count: { accounts: 1 } }) },
     $queryRaw: jest.fn().mockResolvedValue([]),
     program: {
         findUnique: jest.fn().mockResolvedValue(program),
@@ -128,6 +130,15 @@ describe('assigning a leader on edit', () => {
     it('keeps a leader already in place who has no email, when the form resends them', async () => {
         mockPerson.mockResolvedValue({ ...fresh, email: null });
         expect((await updateProgram(program, { leadMentorId: 7, name: 'Robotics 2' }, board)).ok).toBe(true);
+    });
+
+    it.each([
+        [SIGN_IN_FIRST, { householdJoinPending: false, _count: { accounts: 0 } }],
+        [ANSWER_HOUSEHOLD_FIRST, { householdJoinPending: true, _count: { accounts: 1 } }],
+    ])('refuses a new leader with "%s", saving nothing', async (message, standing) => {
+        tx.person.findUniqueOrThrow.mockResolvedValueOnce(standing);
+        expect(await updateProgram(program, { leadMentorId: 9 }, board)).toMatchObject({ ok: false, refusal: 'conflict', message });
+        expect(tx.program.update).not.toHaveBeenCalled();
     });
 
     it('saves a new leader who meets every requirement', async () => {

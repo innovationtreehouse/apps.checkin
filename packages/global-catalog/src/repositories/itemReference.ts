@@ -1,8 +1,12 @@
+import type { Db, WriteData } from "../db";
 import type { Prisma } from "../generated/prisma/client";
 
 const REF_SELECT = { gtin13: true, id: true, conversionFactor: true, conversionVersion: true, item: { select: { archivedAt: true } } } as const;
 
-export function createItemReferenceRepository(db: Prisma.TransactionClient) {
+/** A reported conflict. It is created open, so the columns its machine owns are left unset. */
+type NewReferenceConflict = Omit<Prisma.ReferenceConflictUncheckedCreateInput, "resolvedAt" | "resolution">;
+
+export function createItemReferenceRepository(db: Db) {
   return {
     // ── Item References ───────────────────────────────────────────────────────
 
@@ -74,10 +78,10 @@ export function createItemReferenceRepository(db: Prisma.TransactionClient) {
       return { total, rows };
     },
 
-    createItemReference: (data: Prisma.ItemReferenceUncheckedCreateInput) =>
+    createItemReference: (data: WriteData<"ItemReference", "create">) =>
       db.itemReference.create({ data }),
 
-    updateItemReference: (id: number, data: Prisma.ItemReferenceUncheckedUpdateInput) =>
+    updateItemReference: (id: number, data: WriteData<"ItemReference", "update">) =>
       db.itemReference.update({ where: { id }, data }),
 
     listItemReferencesForAudit: () =>
@@ -95,13 +99,13 @@ export function createItemReferenceRepository(db: Prisma.TransactionClient) {
     findConflictById: (id: number) =>
       db.referenceConflict.findFirst({ where: { id } }),
 
-    createReferenceConflict: (data: Prisma.ReferenceConflictUncheckedCreateInput) =>
+    createReferenceConflict: (data: NewReferenceConflict) =>
       db.referenceConflict.upsert({
         where: {
           itemReferenceId_receiptId_lineItemId: {
-            itemReferenceId: data.itemReferenceId as number,
-            receiptId: data.receiptId as string,
-            lineItemId: data.lineItemId as number,
+            itemReferenceId: data.itemReferenceId,
+            receiptId: data.receiptId,
+            lineItemId: data.lineItemId,
           },
         },
         update: {},

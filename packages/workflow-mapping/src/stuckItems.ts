@@ -19,11 +19,18 @@ const STUCK_RECEIPT = { OR: [{ state: "apply_failed" }, { state: "applying", app
 export async function stuckItems(): Promise<StuckItem[]> {
   const orgId = await getOrgId();
   const [receipts, events] = await Promise.all([
-    db.receivedReceipt.findMany({ where: { orgId, ...STUCK_RECEIPT }, select: { receiptId: true, applyFirstFailedAt: true, updatedAt: true } }),
+    db.receivedReceipt.findMany({ where: { orgId, ...STUCK_RECEIPT }, select: { receiptId: true, state: true, applyFirstFailedAt: true, updatedAt: true } }),
     db.workflowFailedOrgEvent.findMany({ where: { orgId }, select: { id: true, failedAt: true } }),
   ]);
   return [
-    ...receipts.map((r) => ({ id: r.receiptId, step: APPLY, href: `/inventory/receiving/${r.receiptId}`, failedAt: r.applyFirstFailedAt ?? r.updatedAt })),
+    ...receipts.map((r) => ({
+      id: r.receiptId,
+      step: APPLY,
+      href: `/inventory/receiving/${r.receiptId}`,
+      failedAt: r.applyFirstFailedAt ?? r.updatedAt,
+      // Only an apply_failed receipt can be closed out by hand.
+      ...(r.state === "apply_failed" ? { settledOnPage: true as const } : {}),
+    })),
     ...events.map((e) => ({ id: String(e.id), step: CATALOG_EVENT, href: null, failedAt: e.failedAt })),
   ];
 }

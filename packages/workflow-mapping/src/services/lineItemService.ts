@@ -5,6 +5,7 @@ import {
   catalogItemReferenceProposalSchema,
   catalogProvisionalItemProposalSchema,
   catalogReferenceConflictSchema,
+  stockCountSchema,
   USAGE_BEHAVIORS,
 } from "@checkin/receipt-types";
 import { z } from "zod";
@@ -12,12 +13,14 @@ import { activeCatalogItemSchema, createdIdSchema, gtin13Schema, orgProvisionalI
 import { tryAutoProceedApply } from "../lib/auto-proceed";
 import { ports, requireActor } from "../runtime";
 import type { NewWorkflowAuditEvent, ReceivedReceiptLineStatusRow } from "../db/schema";
-import { loadEditableLine, updateEditableLine } from "./receiptLookup";
+import { loadEditableLine, setLineStockCount, updateEditableLine } from "./receiptLookup";
 
 export const AssociateBodySchema = z.object({
   gtin13: z.string().min(1),
   // Inventory units per receipt-line unit; integer, defaults to 1 ("each").
   conversionFactor: z.number().int().positive().optional(),
+  // The stock to add in place of quantity × factor; absent means none is chosen.
+  stockCount: stockCountSchema.optional(),
 });
 export type AssociateBody = z.infer<typeof AssociateBodySchema>;
 
@@ -28,6 +31,8 @@ export const ProposeBodySchema = z.object({
   proposedUsageBehavior: z.enum(USAGE_BEHAVIORS),
   // Human-entered: inventory units per receipt-line unit. Integer, default 1.
   conversionFactor: z.number().int().positive().optional(),
+  // The stock to add in place of quantity × factor; absent means none is chosen.
+  stockCount: stockCountSchema.optional(),
 });
 export type ProposeBody = z.infer<typeof ProposeBodySchema>;
 
@@ -87,8 +92,9 @@ export const lineItemService = {
    * The GTIN must name an approved, non-archived catalog item, or one of the org's provisional
    * parts that is pending or catalog-rejected (a local-only part): 400 if malformed, 404 if none,
    * 409 for a provisional part the catalog resolved to a real one. A provisional part takes no
-   * reference proposal or conflict report. A line already on the same GTIN and factor is left as
-   * it is: no write, event or proposal.
+   * reference proposal or conflict report. A line already on the same GTIN and factor only takes
+   * the body's stock count, with no catalog work; with the same count too, nothing is written or
+   * logged.
    */
   async associateGtin(receiptId: number, lineId: number, body: AssociateBody): Promise<void> {
     const actor = await requireActor();
@@ -97,25 +103,25 @@ export const lineItemService = {
       throw httpError(400, `"${gtin13}" is not a GTIN-13: it needs 13 digits ending in a valid check digit`);
     }
     const conversionFactor = body.conversionFactor ?? 1;
+    const stockCount = body.stockCount ?? null;
     const edit = await loadEditableLine(receiptId, lineId);
     const { received, lineItem, receipt } = edit;
     const provisional = isProvisionalGtin13(gtin13);
-    const alreadyAssociated = (line: ReceivedReceiptLineStatusRow) =>
+    const sameMapping = (line: ReceivedReceiptLineStatusRow) =>
       (provisional
         ? line.recognitionStatus === "provisional" && line.provisionalItemGtin13 === gtin13
         : line.recognitionStatus === "recognized" && line.assignedGtin13 === gtin13) &&
       line.conversionFactor === conversionFactor;
+    const alreadyAssociated = (line: ReceivedReceiptLineStatusRow) => sameMapping(line) && line.stockCount === stockCount;
     if (alreadyAssociated(edit.lineStatus)) return;
+    const by = { orgId: received.orgId, actorUserId: actor.id, actorUsername: actor.name, receivedReceiptId: receiptId, lineStatusId: lineId };
+    if (sameMapping(edit.lineStatus)) {
+      await setLineStockCount(edit, stockCount, by, sameMapping);
+      await tryAutoProceedApply(receiptId, received, actor);
+      return;
+    }
     const { catalogReader, catalogSubmissions } = ports();
-    const audit: NewWorkflowAuditEvent = {
-      orgId: received.orgId,
-      actorUserId: actor.id,
-      actorUsername: actor.name,
-      eventType: "line_associated",
-      receivedReceiptId: receiptId,
-      lineStatusId: lineId,
-      details: JSON.stringify({ gtin13 }),
-    };
+    const audit: NewWorkflowAuditEvent = { ...by, eventType: "line_associated", details: JSON.stringify({ gtin13 }) };
 
     if (provisional) {
       const part = await viaCatalog(async () => orgProvisionalItemSchema.parse(await catalogReader.getOrgProvisionalItem(gtin13)));
@@ -131,6 +137,7 @@ export const lineItemService = {
         proposedName: part.proposedName,
         conversionFactor,
         conversionVersion: 1,
+        stockCount,
       }, audit, alreadyAssociated);
       if (written) await tryAutoProceedApply(receiptId, received, actor);
       return;
@@ -214,6 +221,7 @@ export const lineItemService = {
       proposedName: null,
       conversionFactor,
       conversionVersion: 1,
+      stockCount,
     }, audit, alreadyAssociated);
 
     if (written) await tryAutoProceedApply(receiptId, received, actor);
@@ -254,6 +262,7 @@ export const lineItemService = {
       proposedName: body.proposedName,
       conversionFactor,
       conversionVersion: 1,
+      stockCount: body.stockCount ?? null,
     }, {
       orgId: received.orgId,
       actorUserId: actor.id,
@@ -274,7 +283,7 @@ export const lineItemService = {
     const edit = await loadEditableLine(receiptId, lineId);
     const { received } = edit;
 
-    await updateEditableLine(edit, { recognitionStatus: "non_inventory", assignedGtin13: null, provisionalItemGtin13: null, proposedName: null }, {
+    await updateEditableLine(edit, { recognitionStatus: "non_inventory", assignedGtin13: null, provisionalItemGtin13: null, proposedName: null, stockCount: null }, {
       orgId: received.orgId,
       actorUserId: actor.id,
       actorUsername: actor.name,

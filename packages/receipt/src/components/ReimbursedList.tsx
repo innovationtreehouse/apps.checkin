@@ -1,7 +1,8 @@
 "use client";
-import { Alert, Table, Text } from "@mantine/core";
+import Link from "next/link";
+import { Alert, Anchor, Table, Text } from "@mantine/core";
 import { latestOutcome, receiptStateLabel, useLoad, type PurchaseOutcomeView } from "./api";
-import { formatCents } from "@checkin/money";
+import { totalText } from "../lib/usDollars";
 
 /** A reimbursement naming the caller that someone else uploaded, at any stage. */
 export interface ReimbursedRow {
@@ -9,7 +10,9 @@ export interface ReimbursedRow {
   state: string;
   retailer: string | null;
   receiptDate: string | null;
+  currency?: string;
   receiptTotalCents: number | null;
+  usdTotalCents?: number | null;
   rejectionReason: string | null;
   reimbursement: { paidOn: string | null; statusUnavailable?: boolean };
   purchaseOutcome: PurchaseOutcomeView;
@@ -30,7 +33,7 @@ function paid(r: ReimbursedRow): string {
   return r.reimbursement.statusUnavailable ? "Payment status unavailable" : "Not yet paid";
 }
 
-/** Reimbursements someone else uploaded for the caller, read only: where each stands, and what finance and the approvers did with it. */
+/** Reimbursements someone else uploaded for the caller, read only: where each stands, and what finance and the approvers did with it. Each row opens its receipt. */
 export default function ReimbursedList() {
   const rows = useLoad<ReimbursedRow[]>("/reimbursements");
   if (rows.error) return <Alert color="red">{rows.error}</Alert>;
@@ -53,9 +56,11 @@ export default function ReimbursedList() {
             const s = status(r);
             return (
               <Table.Tr key={r.id}>
-                <Table.Td>{r.receiptDate ?? "—"}</Table.Td>
+                <Table.Td>
+                  <Anchor component={Link} href={`/receipts/${r.id}`}>{r.receiptDate ?? "No date"}</Anchor>
+                </Table.Td>
                 <Table.Td>{r.retailer ?? "—"}</Table.Td>
-                <Table.Td>{formatCents(r.receiptTotalCents)}</Table.Td>
+                <Table.Td>{totalText(r)}</Table.Td>
                 <Table.Td><Text size="sm" c={s.color}>{s.text}</Text></Table.Td>
                 <Table.Td>{paid(r)}</Table.Td>
               </Table.Tr>

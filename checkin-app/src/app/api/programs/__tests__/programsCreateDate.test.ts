@@ -67,6 +67,7 @@ jest.mock('@/lib/prisma', () => {
     const db = {
         person: {
             findUnique: jest.fn().mockResolvedValue({ dateOfBirth: null, isDeclaredAdult: true, email: 'lead@example.com' }),
+            findUniqueOrThrow: jest.fn().mockResolvedValue({ householdJoinPending: false, _count: { accounts: 1 } }),
         },
         household: {
             count: jest.fn().mockResolvedValue(1),
@@ -140,20 +141,6 @@ describe('POST /api/programs — name', () => {
         const res = await post('Woodshop');
         expect(res.status).toBe(400);
         expect((await res.json()).error).toBe(LEADER_NEEDS_EMAIL);
-        expect(mockProgramCreate).not.toHaveBeenCalled();
-    });
-
-    it.each([
-        ['memberPrice', { memberPrice: '40' }],
-        ['nonMemberPrice', { nonMemberPrice: '50' }],
-    ])('refuses a body that still sends %s, creating nothing', async (_label, prices) => {
-        const res = await POST(new Request('http://localhost/api/programs', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: 'Woodshop', leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, ...prices }),
-        }) as unknown as import('next/server').NextRequest);
-        expect(res.status).toBe(400);
-        expect((await res.json()).error).toMatch(/Reload it/);
         expect(mockProgramCreate).not.toHaveBeenCalled();
     });
 
@@ -270,7 +257,7 @@ describe('POST /api/programs — name', () => {
         ['open to everyone with only a full price', { free: false, nonOrgMemberPrice: '50' }, PROGRAM_PRICE_REQUIRED],
         ['members-only with no price', { free: false, orgMemberOnly: true }, PROGRAM_PRICE_REQUIRED],
         ['free with a price', { free: true, orgMemberPrice: '40' }, PROGRAM_FREE_WITH_PRICE],
-        ['unpriced with no Free choice, as an older page sends', { free: undefined }, 'This page is out of date. Reload it and enter the prices again.'],
+        ['unpriced with no Free choice', { free: undefined }, PROGRAM_PRICE_REQUIRED],
         ['half priced with no Free choice', { free: undefined, orgMemberPrice: '40' }, PROGRAM_PRICE_REQUIRED],
     ])('refuses a program that is %s, creating nothing', async (_label, body, message) => {
         const res = await post('Woodshop', body);

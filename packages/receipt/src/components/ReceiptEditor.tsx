@@ -1,10 +1,12 @@
 "use client";
 import { formatCents } from "@checkin/money";
 import { Button, Checkbox, Divider, Fieldset, Group, Paper, Stack, Table, Text, TextInput } from "@mantine/core";
+import { DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import { MAX_LINE_ITEMS } from "../lib/schemas";
 import {
   canAddLine,
   draftBalance,
+  draftCurrency,
   draftHeader,
   EMPTY_LINE,
   lineFromServer,
@@ -27,13 +29,11 @@ interface Props {
   disabled: boolean;
 }
 
-const shown = (cents: number | null) => (cents === null ? "—" : formatCents(cents));
-
-function balanceText({ math, differenceCents, disagreements }: Balance): string {
+function balanceText({ math, differenceCents, disagreements }: Balance, currency: string): string {
   if (!math || differenceCents === null) return "Difference: —";
   if (math.balanced) return "Matches the receipt total";
   if (disagreements.length > 0) return disagreements.join("; ");
-  return `Difference: ${formatCents(differenceCents)}`;
+  return `Difference: ${formatCents(differenceCents, currency)}`;
 }
 
 /** Every field of a receipt and its lines, editable, with the sum its total must equal. */
@@ -57,6 +57,8 @@ export default function ReceiptEditor({ receipt, draft, onChange, taxNote, disab
     onChange({ ...draft, added: [...draft.added, { ...EMPTY_LINE, key: Math.max(0, ...draft.added.map((a) => a.key)) + 1 }] });
 
   const balance = draftBalance(receipt, draft);
+  const currency = draftCurrency(receipt, draft);
+  const symbol = currency === DEFAULT_CURRENCY ? "$" : undefined;
 
   // A typed total shows as typed; otherwise the field shows the total the server would store.
   const row = (key: string, line: DraftLine, typed: boolean, total: number | null, set: (patch: Partial<DraftLine>) => void, remove: () => void, label: string) => (
@@ -74,13 +76,13 @@ export default function ReceiptEditor({ receipt, draft, onChange, taxNote, disab
         <TextInput size="xs" inputMode="decimal" aria-label={`${label} quantity`} value={line.quantity} onChange={(e) => set({ quantity: e.currentTarget.value })} />
       </Table.Td>
       <Table.Td>
-        <TextInput size="xs" inputMode="decimal" leftSection="$" aria-label={`${label} unit price`} value={line.unitPrice} onChange={(e) => set({ unitPrice: e.currentTarget.value })} />
+        <TextInput size="xs" inputMode="decimal" leftSection={symbol} aria-label={`${label} unit price`} value={line.unitPrice} onChange={(e) => set({ unitPrice: e.currentTarget.value })} />
       </Table.Td>
       <Table.Td>
         <TextInput
           size="xs"
           inputMode="decimal"
-          leftSection="$"
+          leftSection={symbol}
           aria-label={`${label} total`}
           value={typed ? line.total : total === null ? "" : toDollars(total)}
           onChange={(e) => set({ total: e.currentTarget.value })}
@@ -100,7 +102,7 @@ export default function ReceiptEditor({ receipt, draft, onChange, taxNote, disab
   const amount = (label: string, field: keyof Header) => (
     <Group gap="xs" justify="flex-end" wrap="nowrap">
       <Text size="sm">{label}</Text>
-      <TextInput size="xs" w={120} inputMode="decimal" leftSection="$" aria-label={label} value={header[field]} onChange={(e) => setHeader(field, e.currentTarget.value)} />
+      <TextInput size="xs" w={120} inputMode="decimal" leftSection={symbol} aria-label={label} value={header[field]} onChange={(e) => setHeader(field, e.currentTarget.value)} />
     </Group>
   );
 
@@ -112,6 +114,7 @@ export default function ReceiptEditor({ receipt, draft, onChange, taxNote, disab
           <Group grow wrap="wrap">
             <TextInput label="Retailer" miw={200} value={header.retailer} onChange={(e) => setHeader("retailer", e.currentTarget.value)} />
             <TextInput label="Date" type="date" miw={160} value={header.receiptDate} onChange={(e) => setHeader("receiptDate", e.currentTarget.value)} />
+            <TextInput label="Currency" miw={90} maxLength={3} value={header.currency} onChange={(e) => setHeader("currency", e.currentTarget.value.toUpperCase())} />
           </Group>
 
           <Table.ScrollContainer minWidth={820}>
@@ -144,16 +147,16 @@ export default function ReceiptEditor({ receipt, draft, onChange, taxNote, disab
 
           <Divider />
           <Stack gap={6} align="flex-end">
-            <Text size="sm">Lines subtotal: <Text span ff="monospace">{shown(balance.subtotalCents)}</Text></Text>
+            <Text size="sm">Lines subtotal: <Text span ff="monospace">{formatCents(balance.subtotalCents, currency)}</Text></Text>
             {amount("+ Shipping", "shipping")}
             {amount("+ Tax", "tax")}
             {amount("+ Tip", "tip")}
             {amount("+ Fee", "fee")}
             {amount("− Discount", "discount")}
-            <Text size="sm" fw={600}>Calculated: <Text span ff="monospace">{shown(balance.calculatedCents)}</Text></Text>
+            <Text size="sm" fw={600}>Calculated: <Text span ff="monospace">{formatCents(balance.calculatedCents, currency)}</Text></Text>
             {amount("Receipt total", "receiptTotal")}
             <Text size="sm" fw={600} c={balance.math?.balanced ? "green" : "red"}>
-              {balanceText(balance)}
+              {balanceText(balance, currency)}
             </Text>
             {taxNote && <Text size="xs" c="dimmed">Changing the tax or date sends this receipt to finance review.</Text>}
           </Stack>

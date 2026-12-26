@@ -1,5 +1,4 @@
-import type { OwedAge } from "@/lib/authClaims";
-import type { AgeBand } from "@/lib/programAge";
+import type { AgeBand, OwedAge } from "@/lib/programAge";
 import "next-auth";
 import "next-auth/jwt";
 

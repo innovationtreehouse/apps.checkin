@@ -7,12 +7,13 @@ import { useDisclosure } from "@mantine/hooks";
 import { IconCheck, IconX } from "@tabler/icons-react";
 import { formatGtinDisplay } from "../lib/gtin";
 import { api, useLoad } from "./api";
-import { errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
+import { errorMessage, LoadError, showError, showSuccess, useOrgTimeFormat } from "@checkin/component-ui";
 import { PART_NUMBER_HINT, type ItemReferenceProposalRow } from "./viewTypes";
 
 const PAGE_LIMIT = 200;
 
 export default function ItemReferenceProposalsClient() {
+  const { formatDate } = useOrgTimeFormat();
   const { data: proposals, error, reload } = useLoad<ItemReferenceProposalRow[]>(`/proposals/item-references?page=1&limit=${PAGE_LIMIT}`);
 
   const [rejectTarget, setRejectTarget] = useState<ItemReferenceProposalRow | null>(null);
@@ -79,7 +80,7 @@ export default function ItemReferenceProposalsClient() {
                   <Table.Td>{p.description ?? <Text c="dimmed" size="sm">—</Text>}</Table.Td>
                   <Table.Td>{p.retailer ?? <Text c="dimmed" size="sm">—</Text>}</Table.Td>
                   <Table.Td>{p.conversionFactor}x</Table.Td>
-                  <Table.Td>{new Date(p.proposedAt).toLocaleDateString()}</Table.Td>
+                  <Table.Td>{formatDate(p.proposedAt)}</Table.Td>
                   <Table.Td>
                     <Group gap={4}>
                       <Tooltip label="Approve"><ActionIcon aria-label="Approve" variant="subtle" color="green" size="sm" loading={approving === p.id} onClick={() => handleApprove(p.id)}><IconCheck size={14} /></ActionIcon></Tooltip>

@@ -60,6 +60,8 @@ jest.mock('@/lib/prisma', () => {
     person: {
       create: jest.fn(),
       findUnique: jest.fn(),
+      // The new leader has signed in.
+      findUniqueOrThrow: jest.fn().mockResolvedValue({ householdJoinPending: false, _count: { accounts: 1 } }),
       findFirst: jest.fn(),
       findMany: jest.fn(),
       update: jest.fn(),

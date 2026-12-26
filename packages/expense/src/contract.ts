@@ -353,6 +353,8 @@ export type ExpenseOutcomeStatus =
   | "with_finance"
   | "line_rejected"
   | "complete"
+  /** Finance closed it without saying it is in QuickBooks by hand. */
+  | "not_posted"
   | "backfill";
 
 /** Receipt callee: each named receipt's expense outcome; a receipt with no expense is left out. */

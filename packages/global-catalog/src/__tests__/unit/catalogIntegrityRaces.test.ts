@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, expect, it } from "vitest";
 import { describeDb, racing, resetDb } from "../helpers/db";
-import { initDb, prisma } from "../../db";
+import { initDb, prisma, type Tx } from "../../db";
 import type { Prisma } from "../../generated/prisma/client";
 import { configureCatalog } from "../../runtime";
 import { create, unarchive, update } from "../../routes/itemReferences";
@@ -42,7 +42,7 @@ const activeRefs = () => prisma.itemReference.findMany({ where: { ...PART_ROW, a
 const post = (body: object) => ({ req: new Request("http://test/refs", { method: "POST", body: JSON.stringify(body) }), params: {} });
 
 /** Another writer that took the key's lock and is about to commit a reference to G1. */
-const competingReferenceOnG1 = async (tx: Prisma.TransactionClient) => {
+const competingReferenceOnG1 = async (tx: Tx) => {
   await lockReferenceKeys(tx, PART);
   await tx.itemReference.create({ data: { gtin13: G1, ...PART_ROW } });
 };
@@ -138,6 +138,34 @@ describeDb("one lookup key points at one item", () => {
   });
 });
 
+describeDb("two proposals for one part approved at once", () => {
+  it.each([
+    { name: "the same manufacturer and part number", first: PART_ROW, second: PART_ROW, archivedAt: null },
+    { name: "the same description under two part numbers", first: { ...PART_ROW, description: "Widget" }, second: { ...PART_ROW, partNumber: "P-2", description: "Widget" }, archivedAt: null },
+    { name: "the same part on an archived item", first: PART_ROW, second: PART_ROW, archivedAt: new Date() },
+  ])("one is approved and the other is a 409: $name", async ({ first, second, archivedAt }) => {
+    const ids = [
+      (await createItemReferenceProposal({ gtin13: G1, ...ORG, ...first })).id,
+      (await createItemReferenceProposal({ gtin13: G1, ...ORG, ...second })).id,
+    ];
+
+    // Both approvals stop at the item's row, so each is past its first locks when the other goes on.
+    const result = await racing(
+      (tx) => tx.item.update({ where: { gtin13: G1 }, data: { archivedAt } }),
+      () => Promise.allSettled(ids.map((id) => approveItemReferenceProposal(id, 1))),
+      2,
+    );
+
+    if (result.status === "rejected") throw result.reason;
+    expect(result.value.filter((r) => r.status === "rejected")).toEqual([
+      { status: "rejected", reason: expect.objectContaining({ status: 409, message: "Proposal was already reviewed" }) },
+    ]);
+    const rows = await prisma.itemReferenceProposal.findMany({ where: { id: { in: ids } } });
+    expect(rows.map((r) => r.status).sort()).toEqual(["approved", "superseded"]);
+    expect(await prisma.itemReference.count({ where: { gtin13: G1 } })).toBe(1);
+  });
+});
+
 describeDb("a reference that changes while a write is on its way", () => {
   /** An active reference holding the key on G1, plus `own` on G1 and an open conflict moving `own` to G2. */
   async function seed(own: Prisma.ItemReferenceUncheckedCreateInput) {
@@ -148,7 +176,7 @@ describeDb("a reference that changes while a write is on its way", () => {
     });
     return { ref, conflict };
   }
-  const movedToG2 = (id: number) => (tx: Prisma.TransactionClient) =>
+  const movedToG2 = (id: number) => (tx: Tx) =>
     tx.itemReference.update({ where: { id }, data: { gtin13: G2 } });
 
   it("an unarchive checks the item the reference was just moved to", async () => {
@@ -210,7 +238,7 @@ describeDb("conversion challenges", () => {
       async (tx) => {
         await lockChallengeSubmission(tx, ref.id, ORG.orgId);
         await tx.conversionChallenge.create({
-          data: { ...ORG, itemReferenceId: ref.id, currentFactor: 1, proposedFactor: 2, reason: "pack size", status: "pending" },
+          data: { ...ORG, itemReferenceId: ref.id, currentFactor: 1, proposedFactor: 2, reason: "pack size" },
         });
       },
       () => challenge(ref.id, 3),

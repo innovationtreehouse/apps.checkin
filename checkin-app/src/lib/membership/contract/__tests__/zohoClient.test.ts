@@ -210,6 +210,84 @@ describe("zohoClient", () => {
         await expect(recallRequest("t", "req-1")).rejects.toBeInstanceOf(ZohoError);
     });
 
+    describe("the error for a reply the app can't use", () => {
+        const page = "https://app.example.com/membership";
+        const signer = { recipientEmail: "sam@example.com", recipientName: "Sam Signer" };
+        const calls: [string, () => Promise<unknown>][] = [
+            ["Zoho token exchange", () => getAccessToken()],
+            ["Zoho createRequest", () => createRequest({
+                token: "t", pdf: Buffer.from("x"), filename: "a.pdf", ...signer, requestName: "Agreement", expirationDays: 15,
+                redirectPages: { sign_completed: page, sign_success: page, sign_declined: page, sign_later: page },
+            })],
+            ["Zoho submitRequest", () => submitRequest({
+                token: "t", requestId: "req-1", actionId: "act-1", documentId: "doc-1", ...signer, lastPageNo: 1, pageWidth: 600, pageHeight: 800, fieldSpecs: [],
+            })],
+            ["Zoho embedtoken", () => getEmbeddedSignUrl({ token: "t", requestId: "req-1", actionId: "act-1", host: "https://app.example.com" })],
+            ["Zoho getRequestStatus", () => getRequestStatus("t", "req-1")],
+            ["Zoho recallRequest", () => recallRequest("t", "req-1")],
+        ];
+        const refusal = {
+            code: 4003,
+            status: "failure",
+            message: "Sam Signer <sam@example.com> cannot sign",
+            refresh_token: "secret-token",
+            requests: { actions: [{ recipient_name: "Sam Signer", recipient_email: "sam@example.com" }] },
+        };
+
+        function mockTextOnce(text: string, status: number) {
+            (global.fetch as jest.Mock).mockResolvedValueOnce(new Response(text, { status }));
+        }
+
+        async function errorFrom(call: () => Promise<unknown>): Promise<ZohoError> {
+            const error = await call().then(() => null, (e: unknown) => e);
+            if (!(error instanceof ZohoError)) throw new Error(`expected a ZohoError, got ${String(error)}`);
+            // The stack is stored beside the message, so it is held to the same rule.
+            expect(`${error.message} ${error.stack}`).not.toMatch(/Sam Signer|sam@example\.com|secret-token/);
+            return error;
+        }
+
+        it.each(calls)("%s: a refusal keeps the status and Zoho's code, and none of the reply's text", async (label, call) => {
+            mockTextOnce(JSON.stringify(refusal), 400);
+            expect((await errorFrom(call)).message).toBe(`${label} failed (HTTP 400, Zoho code 4003)`);
+        });
+
+        it.each(calls)("%s: a refusal that isn't JSON, is empty or has no code keeps the status alone", async (label, call) => {
+            for (const text of ["<html>Sam Signer sam@example.com</html>", "", "null", JSON.stringify({ message: "sam@example.com" })]) {
+                mockTextOnce(text, 502);
+                expect((await errorFrom(call)).message).toBe(`${label} failed (HTTP 502)`);
+            }
+        });
+
+        it.each(calls)("%s: a 200 that isn't JSON is refused without quoting it", async (label, call) => {
+            for (const text of ["Sam Signer sam@example.com", ""]) {
+                mockTextOnce(text, 200);
+                expect((await errorFrom(call)).message).toBe(`${label} returned an unreadable reply (HTTP 200)`);
+            }
+        });
+
+        it.each([
+            ["Zoho token exchange", "Zoho token exchange returned no access_token"],
+            ["Zoho createRequest", "Zoho createRequest failed"],
+            ["Zoho submitRequest", "Zoho submitRequest failed"],
+            ["Zoho embedtoken", "Zoho embedtoken reply is missing sign_url"],
+            ["Zoho recallRequest", "Zoho recallRequest failed"],
+        ])("%s: a 200 whose body is a refusal keeps Zoho's code and none of the reply's text", async (label, problem) => {
+            mockTextOnce(JSON.stringify(refusal), 200);
+            expect((await errorFrom(new Map(calls).get(label)!)).message).toBe(`${problem} (HTTP 200, Zoho code 4003)`);
+        });
+
+        it("names the ids a created request came back without", async () => {
+            mockTextOnce(JSON.stringify({ ...refusal, code: 0, status: "success" }), 200);
+            expect((await errorFrom(new Map(calls).get("Zoho createRequest")!)).message)
+                .toBe("Zoho createRequest reply is missing request id, action id, document id (HTTP 200, Zoho code 0)");
+        });
+
+        it("leaves out a code that isn't a number", async () => {
+            mockTextOnce(JSON.stringify({ code: "sam@example.com" }), 400);
+            expect((await errorFrom(() => recallRequest("t", "req-1"))).message).toBe("Zoho recallRequest failed (HTTP 400)");
+        });
+    });
+
     it("rejects with a ZohoError timeout when the connection hangs (never resolves)", async () => {
         // Drive the deadline manually: the per-request AbortSignal.timeout is replaced with a
         // controller we fire ourselves, standing in for the timeout elapsing. The fetch only

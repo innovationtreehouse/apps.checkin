@@ -6,6 +6,7 @@ import { orgToday } from "@/lib/appSettings";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
+import { assertMayTakePosition } from "@/lib/person/positionEligibility";
 import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { emailAfterAssignment } from "@/lib/membership/positionCheck";
 import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
@@ -107,6 +108,7 @@ export async function startNextRun(previousId: number, form: NextRunForm, actor:
         ({ created, ackIds, emails } = await prisma.$transaction(async (tx) => {
             const staff = [leader.id, ...administrators.map((a) => a.personId), ...source.volunteers.map((v) => v.personId)];
             await lockLiveHouseholdsOf(tx, staff);
+            await assertMayTakePosition(tx, leader.id);
             const run = await tx.program.create({
                 data: {
                     ...programNameFields(parsedName.name),

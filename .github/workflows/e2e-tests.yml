@@ -1,7 +1,7 @@
 name: Browser e2e tests
 
 # Drives real user journeys in a browser (Playwright, checkin-app/e2e/*.e2e.ts) against the
-# dockerized DEVELOPMENT server the flow tests use (deploy/docker-compose.flow.yml), and the
+# flow tests' stack serving a production build (deploy/docker-compose.flow.yml), and the
 # kiosk's own page served by the kiosk image (checkin-app/kiosk-flow/*.kiosk-e2e.ts).
 # Nightly on main and on demand; never part of PR CI. See AGENTS.md → Test classes.
 
@@ -56,12 +56,12 @@ jobs:
           fi
 
   e2e:
-    name: Browser e2e tests (docker dev server)
+    name: Browser e2e tests (docker production build)
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
-    # Seven persona sweeps and the journeys on a cold dev server. Playwright's globalTimeout
-    # (55 min) ends the tests first, leaving room for the stack's start-up and the upload.
+    # Playwright's globalTimeout (90 min) ends the tests first, leaving room for the stack's
+    # start-up and the upload.
     timeout-minutes: 110
     permissions:
       contents: read
@@ -75,8 +75,10 @@ jobs:
           role-to-assume: ${{ env.PULL_ROLE }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Start dockerized dev server + DB
-        run: docker compose -f deploy/docker-compose.flow.yml up -d --wait --wait-timeout 600
+      - name: Start dockerized production build + DB
+        env:
+          FLOW_APP_SCRIPT: serve:built
+        run: docker compose -f deploy/docker-compose.flow.yml up -d --wait --wait-timeout 900
 
       # The browser runs inside the app container, next to the server and the repo's node_modules.
       - name: Install Chromium (inside the app container)

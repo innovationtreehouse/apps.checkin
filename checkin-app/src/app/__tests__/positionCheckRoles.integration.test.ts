@@ -16,6 +16,7 @@ import { retryProblem } from '@/lib/problems';
 import { checkEmailStuckItems, positionCheckThreshold } from '@/lib/membership/positionCheck';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
+import { signedIn } from '@/test-helpers/signedIn';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 
@@ -38,7 +39,7 @@ function patch(body: Record<string, unknown>) {
 async function person(fields: { lastBackgroundCheck?: Date | null; dateOfBirth?: Date } = {}) {
     seq += 1;
     return fixtureClient.person.create({
-        data: { email: `p${seq}-${TAG}@example.com`, name: `Grantee ${seq}`, dateOfBirth: fields.dateOfBirth ?? new Date('1985-04-01'), lastBackgroundCheck: fields.lastBackgroundCheck ?? null, isHouseholdLead: true, household: { create: { name: `${TAG} HH ${seq}` } } },
+        data: { ...signedIn(), email: `p${seq}-${TAG}@example.com`, name: `Grantee ${seq}`, dateOfBirth: fields.dateOfBirth ?? new Date('1985-04-01'), lastBackgroundCheck: fields.lastBackgroundCheck ?? null, isHouseholdLead: true, household: { create: { name: `${TAG} HH ${seq}` } } },
     });
 }
 

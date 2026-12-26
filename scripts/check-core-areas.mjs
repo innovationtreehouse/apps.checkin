@@ -1,4 +1,4 @@
-// The core areas of checkin-app/src/lib, and which of them each may import.
+// The core areas of checkin-app/src/lib and src/types, and which of them each may import.
 // An area imports itself, the areas before it in CORE_AREAS, and packages. It
 // never imports a later area, or a file with no area (those belong to the app).
 // Type imports count. Test files are not checked.
@@ -20,12 +20,12 @@ const RULES = [
   [/^lib\/(person\/merge\/|household\/(archiveAction|joinQuestion)\.ts$|outreach\/)/, 'core-flows'],
   [/^lib\/shop\//, 'shop'],
 
-  [/^lib\/(shopify\/(client|products|accessScopes|accountIds|productSlug)\.ts$|shopifyRead\/|shopifyWebhookReceipt\.ts$)/, 'store'],
+  [/^lib\/(shopify\/(client|products|placeNotice|accessScopes|accountIds|productSlug)\.ts$|shopifyRead\/|shopifyWebhookReceipt\.ts$)/, 'store'],
   [/^lib\/finance\/reconcile\/(exceptions|liveOrder|orderStatus|reasons)\.ts$/, 'payment-ledger'],
-  [/^lib\/finance\/(reconcile\/|matchAudit\.ts$|paymentPlanHistory)/, 'payments'],
+  [/^lib\/finance\/(reconcile\/|(rules\/)?matchAudit\.ts$|paymentPlanHistory)/, 'payments'],
   [/^lib\/(programs?\/|shopify\/(stock|discounts)\.ts$|programAnnounce\.ts$|programCheckout\.ts$|scholarship)/, 'programs'],
 
-  [/^lib\/(membership\/|trusted-adult\/|emergencyContacts\/notifications\.ts$|(purchaseOutcomeMail|orgMembership|volunteer|changeNotices)\.ts$)/, 'membership'],
+  [/^lib\/(membership\/|trusted-adult\/|(purchaseOutcomeMail|orgMembership|volunteer|changeNotices)\.ts$)/, 'membership'],
 
   [/^lib\/(attendance|presence\/|visit\/(overlap|significance|scope)|getFull|getKiosk|kiosk-names|kioskSeen|kioskProtocolSeen|supervision|visitTimes|facilityLock|scanProtocol|postEventEmails|notifications\.ts$)/, 'attendance'],
 
@@ -33,7 +33,9 @@ const RULES = [
   [/^lib\/(person\/|household\/|emergencyContacts\/|intake\/|(conflictOfInterest|peopleSearch|address|roles|roleChecks|orgAccount)\.ts$)/, 'people'],
 
   [/^generated\/prisma\//, 'core'],
-  [/^lib\/(lifecycle\/|visit\/filters\.ts$|prisma|db-client|auroraResume|auditActor|auditPayload|lockOrder|appSettings|logger|config\.ts$|time\.ts$|timePeriods|programYear|programAge|phone|lifecycleDriftClasses|invalidatableCache|staleCache|specTrace|signatureCompare|searchId|corrections|healthCheck|api-response)/, 'core'],
+  [/^lib\/(lifecycle\/|visit\/filters\.ts$|prisma|db-client|auroraResume|auditActor|auditPayload|lockOrder|appSettings|logger|config\.ts$|time\.ts$|timePeriods|programYear|programAge|phone|lifecycleDriftClasses|staleCache|specTrace|signatureCompare|searchId|corrections|healthCheck|api-response|organizationName|donorLetterOrgName)/, 'core'],
+  // auth.ts takes its shape from the augmentation in next-auth.d.ts without importing it, so both are listed.
+  [/^types\/(auth|next-auth\.d)\.ts$/, 'core'],
 ];
 
 const SRC = 'checkin-app/src/';
@@ -57,9 +59,9 @@ export function checkCoreAreas(root) {
   };
 
   const found = {};
-  const lib = join(src, 'lib');
-  for (const name of existsSync(lib) ? readdirSync(lib, { recursive: true }) : []) {
-    const file = join(lib, name);
+  const files = ['lib', 'types'].map((dir) => join(src, dir)).filter((dir) => existsSync(dir))
+    .flatMap((dir) => readdirSync(dir, { recursive: true }).map((name) => join(dir, name)));
+  for (const file of files) {
     const rel = toRel(file);
     const area = /\.tsx?$/.test(rel) && !TEST.test(rel) ? areaOf(rel) : null;
     if (!area) continue;

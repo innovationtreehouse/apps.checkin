@@ -33,7 +33,6 @@ jest.mock("@/lib/supervision", () => ({
 import {
     NO_KEYHOLDER_GRACE_MS,
     getFullAttendance,
-    invalidateAttendanceCache,
     visitHadNoKeyholder,
 } from "@/lib/getFullAttendance";
 
@@ -68,7 +67,6 @@ const rows = [
 ];
 
 beforeEach(() => {
-    invalidateAttendanceCache();
     findMany.mockReset();
     findMany.mockResolvedValue(rows);
     coverFindMany.mockReset();
@@ -233,7 +231,6 @@ describe("no-keyholder visits", () => {
         findMany.mockResolvedValue([loneVolunteer]);
         coverFindMany.mockResolvedValue([]);
         for (const kiosk of [false, true]) {
-            invalidateAttendanceCache();
             const { attendance, counts, safety } = await getFullAttendance({ kiosk });
             expect(attendance[0].noKeyholder).toBe(true);
             // Present and counted — the kiosk shows them — but the building is not open.
@@ -316,57 +313,8 @@ describe("two-deep calc fails closed on unknown DOB", () => {
     });
 });
 
-describe("attendance cache", () => {
-    it("hits the DB once per shape until a write invalidates", async () => {
-        await getFullAttendance({ kiosk: true });
-        await getFullAttendance({ kiosk: true });
-        expect(findMany).toHaveBeenCalledTimes(1);
-
-        await getFullAttendance();
-        await getFullAttendance();
-        expect(findMany).toHaveBeenCalledTimes(2);
-
-        invalidateAttendanceCache();
-        await getFullAttendance({ kiosk: true });
-        expect(findMany).toHaveBeenCalledTimes(3);
-    });
-
-    it("does not store a result an invalidate raced past", async () => {
-        let release!: (v: unknown) => void;
-        findMany.mockImplementationOnce(() => new Promise((r) => { release = r; }));
-        const inFlight = getFullAttendance({ kiosk: true });
-        await Promise.resolve();
-        invalidateAttendanceCache();
-        release(rows);
-        await inFlight;
-
-        // The pre-invalidate result was returned but not cached.
-        findMany.mockResolvedValue([]);
-        const fresh = await getFullAttendance({ kiosk: true });
-        expect(fresh.counts.total).toBe(0);
-        expect(findMany).toHaveBeenCalledTimes(2);
-    });
-
-    describe("staleness bound", () => {
-        const fakeClock = (now: string) => jest.useFakeTimers({ now: new Date(now), doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] });
-        afterEach(() => jest.useRealTimers());
-
-        it("refills after 60s while the building is occupied", async () => {
-            fakeClock("2026-10-05T12:00:00Z");
-            await getFullAttendance({ kiosk: true });
-            jest.setSystemTime(new Date("2026-10-05T12:01:01Z"));
-            await getFullAttendance({ kiosk: true });
-            expect(findMany).toHaveBeenCalledTimes(2);
-        });
-
-        it("never expires an empty building, so the database can pause", async () => {
-            findMany.mockResolvedValue([]);
-            fakeClock("2026-10-05T12:00:00Z");
-            await getFullAttendance({ kiosk: true });
-            jest.setSystemTime(new Date("2026-10-05T18:00:00Z"));
-            await getFullAttendance({ kiosk: true });
-            expect(findMany).toHaveBeenCalledTimes(1);
-        });
-    });
+it.each([true, false])("reads the roster fresh on every call (kiosk: %p)", async (kiosk) => {
+    expect((await getFullAttendance({ kiosk })).counts.total).toBe(2);
+    findMany.mockResolvedValue([rows[0]]);
+    expect((await getFullAttendance({ kiosk })).counts.total).toBe(1);
 });
-

@@ -6,9 +6,10 @@ import { db, isUniqueConstraintError } from "../db";
 import type { MatchingPendingReason, ReceivedReceipt, ReceivedReceiptState } from "../db/schema";
 import { executePushAndSettle } from "../lib/apply-receipt";
 import { insertAuditEvent } from "../lib/audit";
+import { lineQuantities } from "../lib/stock-count";
 import { catalogLookupResultSchema, type CatalogLookupResult } from "../contract";
 import { assertOrg, getOrgId, ports } from "../runtime";
-import { initialReceiptState, receivedReceiptMachine } from "../workflows/received-receipt.machine";
+import { areAllLinesResolved, initialReceiptState, receivedReceiptMachine } from "../workflows/received-receipt.machine";
 import { isNonInventoryVendor } from "./nonInventoryVendorService";
 
 export type Recognized = Map<number, { gtin13: string; conversionFactor: number; conversionVersion: number }>;
@@ -89,8 +90,19 @@ export async function ingestReceipt(input: z.input<typeof CompletedReceiptSchema
     : await matchLines(receipt.lineItems, receipt.vendorName);
   if (!matching.ran) console.warn(`[workflow-mapping/intake] catalog lookup failed (${matching.reason}):`, matching.err);
   const newlyRecognized: Recognized = matching.ran ? matching.recognized : new Map();
-  const hasUnrecognized = !nonInventory && receipt.lineItems.some((li) => !newlyRecognized.has(li.receiptLineItemId));
-  const initialState = initialReceiptState(hasUnrecognized);
+  const lines = receipt.lineItems.map((li) => {
+    const resolved = newlyRecognized.get(li.receiptLineItemId);
+    return {
+      receiptLineItemId: li.receiptLineItemId,
+      recognitionStatus: nonInventory ? "non_inventory" : resolved ? "recognized" : "unrecognized",
+      assignedGtin13: resolved?.gtin13 ?? null,
+      provisionalItemGtin13: null,
+      conversionFactor: resolved?.conversionFactor ?? 1,
+      conversionVersion: resolved?.conversionVersion ?? 1,
+      stockCount: null,
+    };
+  });
+  const initialState = initialReceiptState(!areAllLinesResolved(lines, lineQuantities(receipt.lineItems)));
 
   const stored = { orgId, receiptJson: JSON.stringify(receipt) };
   let inserted: Pick<ReceivedReceipt, "id" | "orgId" | "receiptJson">;
@@ -104,17 +116,7 @@ export async function ingestReceipt(input: z.input<typeof CompletedReceiptSchema
         matchingPendingReason: matching.ran ? null : matching.reason,
       }, initialState);
       await tx.receivedReceiptLineStatus.createMany({
-        data: receipt.lineItems.map((li) => {
-          const resolved = newlyRecognized.get(li.receiptLineItemId);
-          return {
-            receivedReceiptId: row.id,
-            receiptLineItemId: li.receiptLineItemId,
-            recognitionStatus: nonInventory ? "non_inventory" : resolved ? "recognized" : "unrecognized",
-            assignedGtin13: resolved?.gtin13 ?? null,
-            conversionFactor: resolved?.conversionFactor ?? 1,
-            conversionVersion: resolved?.conversionVersion ?? 1,
-          };
-        }),
+        data: lines.map((line) => ({ ...line, receivedReceiptId: row.id })),
       });
       await insertAuditEvent(tx, {
         orgId,

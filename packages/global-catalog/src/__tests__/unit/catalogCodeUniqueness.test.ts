@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, expect, it } from "vitest";
 import { describeDb, racing, resetDb } from "../helpers/db";
-import { initDb, prisma } from "../../db";
+import { initDb, prisma, type Tx } from "../../db";
 import * as categories from "../../routes/categories";
 import * as subcategories from "../../routes/subcategories";
 import { resolveOrCreateCategory, resolveOrCreateSubcategory } from "../../services/categoryService";
@@ -8,7 +8,6 @@ import { allocateAndInsertItem, createItem, resolveItemContext } from "../../ser
 import { allocateNextProvisionalGtin, approveProvisionalProposal, createProvisionalItem } from "../../services/provisionalGtinService";
 import { buildGtin13 } from "../../lib/gtin";
 import type { CatalogRouteCtx } from "../../contract";
-import type { Prisma } from "../../generated/prisma/client";
 
 const call = (method: string, body: object, id?: number): CatalogRouteCtx => ({
   req: new Request("http://test/catalog", { method, body: JSON.stringify(body) }),
@@ -147,7 +146,7 @@ describeDb("a Part ID carries its category's current letter", () => {
     subcategoryId = (await prisma.subcategory.create({ data: { name: "Sub", number: 1, categoryId } })).id;
   });
   const widget = () => ({ name: "Widget", categoryId, subcategoryId, usageBehavior: "Durable" as const });
-  const reletteredToK = (tx: Prisma.TransactionClient) => tx.category.update({ where: { id: categoryId }, data: { letter: "K" } });
+  const reletteredToK = (tx: Tx) => tx.category.update({ where: { id: categoryId }, data: { letter: "K" } });
 
   it("a letter change on a category with no items is saved, and its first item takes the new letter", async () => {
     await expect(categories.update(call("PUT", { name: "Cat", letter: "k" }, categoryId))).resolves.toMatchObject({ Category: { id: categoryId, letter: "K" } });

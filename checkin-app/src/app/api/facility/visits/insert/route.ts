@@ -5,7 +5,6 @@ import type { TxClient } from "@/lib/db-client";
 import { handler, ApiResponseError, badRequest, notFound, unauthorized } from "@/security/handler";
 import { parseVisitTime, visitSpanError } from "@/lib/visitTimes";
 import { findAssociatedEventAt } from "@/lib/attendanceTransitions";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
 import { createSignificance } from "@/lib/visit/significance";
 import { assertStaffMayChangeVisitsOf } from "@/lib/visit/scope";
@@ -102,9 +101,6 @@ export const POST = handler('POST /api/facility/visits/insert', async ({ req, au
         throw e;
     });
     if ('openSince' in result) throw new ApiResponseError(409, await openOverlapRefusal(result.openSince));
-    // A closed keyholder visit can cover someone's arrival and clear their
-    // "no keyholder" mark on the live roster.
-    invalidateAttendanceCache();
 
     return { Visit: result.visit };
 });

@@ -9,7 +9,7 @@ import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineIte
 import { reimburseeOptions, reimburseesNamed, setReimbursee, signLine, signoffStatus } from "../../services/signoffService";
 import { checkAndProcessExpense } from "../../lib/expense-qb-processor";
 import { checkApprovalAutoTransition } from "../../lib/financial-flow";
-import { setDepreciationCycle, seedCapitalAssets, submitCapitalReview } from "../../services/capitalService";
+import { setDepreciationCycle, submitCapitalReview } from "../../services/capitalService";
 import { registerAssets, type AssetSource } from "../../lib/capital-register";
 import { checkOffFlag, listOpenFlags, raiseFlag } from "../../services/flagService";
 import { financeQueueRows } from "../../services/financeQueueService";
@@ -537,6 +537,10 @@ describeDb("capital register", () => {
   async function mint(source: AssetSource, units = 1) {
     return db.$transaction((tx) => registerAssets(tx, { userId: 3 }, ORG, source, Array.from({ length: units }, () => lathe)));
   }
+  /** Historical assets as the register holds them, with no high-water mark of their own. */
+  async function importedAssets(...assetNumbers: string[]) {
+    await db.capitalAsset.createMany({ data: assetNumbers.map((assetNumber) => ({ orgId: ORG, assetNumber, description: "Lathe", seeded: true })) });
+  }
   async function expenseLine() {
     const id = await seedExpense({ state: "set_depreciation_cycle" });
     return { kind: "expense_line" as const, expenseId: id, lineItemId: await seedLineItem(id) };
@@ -552,30 +556,24 @@ describeDb("capital register", () => {
     expect(audit.map((a) => a.entityId)).toEqual(["ITFA001", "ITFA002"]);
   });
 
-  it("never issues a number twice: a removed asset's number stays used, and a higher seeded number raises the mark", async () => {
+  it("never issues a number twice: a removed asset's number stays used, and a mint passes a higher imported number", async () => {
     await mint(await expenseLine());
     await db.capitalAsset.deleteMany();
     expect(await mint(await expenseLine())).toEqual(["ITFA002"]);
-    await seedCapitalAssets(FINANCE, [{ assetNumber: "ITFA020", description: "Old saw" }]);
+    await importedAssets("ITFA020");
     expect(await mint(await expenseLine())).toEqual(["ITFA021"]);
   });
 
-  it("a seed before an org's first mint starts the mark at the seeded number", async () => {
-    await seedCapitalAssets(FINANCE, [{ assetNumber: "ITFA020", description: "Old saw" }]);
-    expect(await db.capitalAssetSequence.findUnique({ where: { orgId: ORG } })).toMatchObject({ highestIssued: 20 });
+  it("an org's first mint starts after its highest imported number and sets the mark there", async () => {
+    await importedAssets("ITFA003", "ITFA020");
     expect(await mint(await expenseLine())).toEqual(["ITFA021"]);
+    expect(await db.capitalAssetSequence.findUnique({ where: { orgId: ORG } })).toMatchObject({ highestIssued: 21 });
   });
 
   it("a mark behind the register mints past the register's highest number", async () => {
     await db.capitalAssetSequence.create({ data: { orgId: ORG, highestIssued: 5 } });
-    await db.capitalAsset.create({ data: { orgId: ORG, assetNumber: "ITFA020", description: "Old saw", seeded: true } });
+    await importedAssets("ITFA020");
     expect(await mint(await expenseLine())).toEqual(["ITFA021"]);
-  });
-
-  it("after a seed and an org's first mint run together, the next mint still finds a free number", async () => {
-    const source = await expenseLine();
-    await Promise.all([mint(source, 3), seedCapitalAssets(FINANCE, [{ assetNumber: "ITFA002", description: "Old saw" }])]);
-    await expect(mint(await expenseLine())).resolves.toHaveLength(1);
   });
 
   it("two concurrent mints get different numbers", async () => {
@@ -613,7 +611,7 @@ describeDb("capital register", () => {
 
   describe("a backfilled expense", () => {
     async function backfilled(quantity = 2) {
-      await seedCapitalAssets(FINANCE, [{ assetNumber: "ITFA005", description: "Lathe" }, { assetNumber: "ITFA006", description: "Lathe" }]);
+      await importedAssets("ITFA005", "ITFA006");
       const id = await seedExpense({ state: "set_depreciation_cycle", backfill: true });
       const li = await seedLineItem(id, { quantity, isCapital: true, description: "Lathe" });
       return { id, li };
@@ -634,7 +632,7 @@ describeDb("capital register", () => {
       const { id, li } = await backfilled();
       await expect(setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, budgetOwnerId: 100 }] })).rejects.toMatchObject({ status: 400 });
       await expect(setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, budgetOwnerId: 100, seededAssetNumbers: ["ITFA005"] }] })).rejects.toMatchObject({ status: 400 });
-      await expect(setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, budgetOwnerId: 100, seededAssetNumbers: ["ITFA005", "ITFA009"] }] })).rejects.toMatchObject({ status: 400 });
+      await expect(setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, budgetOwnerId: 100, seededAssetNumbers: ["ITFA005", "ITFA009"] }] })).rejects.toMatchObject({ status: 400, message: "ITFA009 is not on the register as an imported asset" });
       expect(await db.capitalAsset.count({ where: { sourceKind: { not: null } } })).toBe(0);
       expect((await db.expense.findUniqueOrThrow({ where: { id } })).state).toBe("set_depreciation_cycle");
     });
@@ -648,44 +646,11 @@ describeDb("capital register", () => {
     });
 
     it("an expense that is not backfilled takes no seeded numbers", async () => {
-      await seedCapitalAssets(FINANCE, [{ assetNumber: "ITFA005", description: "Lathe" }]);
+      await importedAssets("ITFA005");
       const id = await seedExpense({ state: "set_depreciation_cycle" });
       const li = await seedLineItem(id, { quantity: 1, isCapital: true });
       await expect(setDepreciationCycle(FINANCE, id, { items: [{ lineItemId: li, depreciationYears: 5, budgetOwnerId: 100, seededAssetNumbers: ["ITFA005"] }] })).rejects.toMatchObject({ status: 400 });
     });
-  });
-
-  it("seeding is idempotent per asset number and canonicalizes it", async () => {
-    const rows = [{ assetNumber: "itfa3", description: "Saw" }, { assetNumber: "BAD", description: "x" }];
-    expect(await seedCapitalAssets(FINANCE, rows)).toMatchObject({ created: 1, skipped: 0, errors: 1 });
-    expect(await seedCapitalAssets(FINANCE, rows)).toMatchObject({ created: 0, skipped: 1, errors: 1 });
-    expect(await db.capitalAsset.findMany({ select: { assetNumber: true } })).toEqual([{ assetNumber: "ITFA003" }]);
-  });
-
-  it("a number seeded at two widths is one asset, stored with three digits, and the next mint follows it", async () => {
-    expect(await seedCapitalAssets(FINANCE, [{ assetNumber: "ITFA002", description: "Saw" }, { assetNumber: "ITFA02", description: "Saw" }]))
-      .toMatchObject({ created: 1, skipped: 1, errors: 0, results: [{ assetNumber: "ITFA002" }, { assetNumber: "ITFA002" }] });
-    expect(await db.capitalAsset.findMany({ select: { assetNumber: true } })).toEqual([{ assetNumber: "ITFA002" }]);
-    await seedCapitalAssets(FINANCE, [{ assetNumber: "ITFA022", description: "Drill" }]);
-    expect(await mint(await expenseLine())).toEqual(["ITFA023"]);
-  });
-
-  it("a seed refuses a number the app already minted, naming it, and leaves the minted asset alone", async () => {
-    expect(await mint(await expenseLine())).toEqual(["ITFA001"]);
-    const result = await seedCapitalAssets(FINANCE, [{ assetNumber: "ITFA001", description: "Old saw" }, { assetNumber: "ITFA002", description: "Old drill" }]);
-    expect(result).toMatchObject({ created: 1, skipped: 0, errors: 1 });
-    expect(result.results[0]).toMatchObject({ assetNumber: "ITFA001", status: "error", error: expect.stringContaining("ITFA001 was already issued") });
-    expect(await db.capitalAsset.findMany({ select: { assetNumber: true, seeded: true }, orderBy: { assetNumber: "asc" } }))
-      .toEqual([{ assetNumber: "ITFA001", seeded: false }, { assetNumber: "ITFA002", seeded: true }]);
-    expect(await db.expenseOrgAuditLog.count({ where: { action: "seeded" } })).toBe(1);
-  });
-
-  it("a seed refuses a seeded number given different details, and skips an exact repeat", async () => {
-    await seedCapitalAssets(FINANCE, [{ assetNumber: "ITFA004", description: "Lathe", costCents: 100 }]);
-    expect(await seedCapitalAssets(FINANCE, [{ assetNumber: "ITFA4", description: "Lathe", costCents: 100 }])).toMatchObject({ created: 0, skipped: 1, errors: 0 });
-    const result = await seedCapitalAssets(FINANCE, [{ assetNumber: "ITFA004", description: "Drill press" }]);
-    expect(result.results).toEqual([{ assetNumber: "ITFA004", status: "error", error: expect.stringContaining("ITFA004 was already issued") }]);
-    expect(await db.capitalAsset.findMany({ select: { description: true, costCents: true } })).toEqual([{ description: "Lathe", costCents: 100 }]);
   });
 });
 

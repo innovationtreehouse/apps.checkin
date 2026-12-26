@@ -1,14 +1,14 @@
-import { db } from "../db";
+import { apply, create } from "@checkin/lifecycle";
+import { db, type Tx } from "../db";
 import { createConversionChallengeRepository } from "../repositories/conversionChallenge";
 import { createItemReferenceRepository } from "../repositories/itemReference";
-import type { Prisma } from "../generated/prisma/client";
-import { ConversionChallengeStatus, type ConversionChallenge } from "../db/schema";
+import type { ConversionChallenge } from "../db/schema";
 
 const challengeRepo = createConversionChallengeRepository(db);
 import { ServiceError } from "@checkin/component-kit";
-import { reviewTransitionError } from "./categoryService";
-import { assertConversionChallengeTransition } from "../workflows/conversion-challenge.machine";
-import { emitOrgEvent, recordTransition, transactionWithEvents } from "./orgEventService";
+import { conversionChallengeMachine } from "../workflows/conversion-challenge.machine";
+import { canMove, type MoveRecord } from "../workflows/engine";
+import { emitOrgEvent, transactionWithEvents } from "./orgEventService";
 import { isItemArchived } from "./referenceMatchingService";
 
 const ALREADY_REVIEWED = "Challenge was already reviewed";
@@ -23,7 +23,7 @@ export interface SubmitChallengeParams {
 }
 
 /** Serializes one org's pending-challenge check and create on one reference. */
-export async function lockChallengeSubmission(tx: Prisma.TransactionClient, itemReferenceId: number, orgId: string): Promise<void> {
+export async function lockChallengeSubmission(tx: Tx, itemReferenceId: number, orgId: string): Promise<void> {
   await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${`conversion-challenge:${itemReferenceId}:${orgId}`}, 0))`;
 }
 
@@ -44,12 +44,10 @@ export async function submitChallenge(params: SubmitChallengeParams): Promise<Co
     }
 
     await lockChallengeSubmission(tx, params.itemReferenceId, params.orgId);
-    const repo = createConversionChallengeRepository(tx);
-
-    const existing = await repo.findPendingByReferenceAndOrg(params.itemReferenceId, params.orgId);
+    const existing = await createConversionChallengeRepository(tx).findPendingByReferenceAndOrg(params.itemReferenceId, params.orgId);
     if (existing) throw new ServiceError(409, "A pending challenge already exists for this reference from your organization");
 
-    return repo.create({
+    const created = await create(tx, conversionChallengeMachine, {
       itemReferenceId: params.itemReferenceId,
       localUserId: params.localUserId,
       orgId: params.orgId,
@@ -57,20 +55,15 @@ export async function submitChallenge(params: SubmitChallengeParams): Promise<Co
       currentFactor: ref.conversionFactor,
       proposedFactor: params.proposedFactor,
       reason,
-      status: ConversionChallengeStatus.pending,
     });
+    return tx.conversionChallenge.findUniqueOrThrow({ where: created });
   });
 }
 
 export async function acceptChallenge(challengeId: number, userId: number, username?: string): Promise<void> {
   const challenge = await challengeRepo.findById(challengeId);
   if (!challenge) throw new ServiceError(404, "Challenge not found");
-  let acceptedStatus: ConversionChallengeStatus;
-  try {
-    acceptedStatus = assertConversionChallengeTransition(challenge.status, "ACCEPT");
-  } catch (err) {
-    throw reviewTransitionError(err, challenge.status !== ConversionChallengeStatus.pending, ALREADY_REVIEWED);
-  }
+  if (!canMove(conversionChallengeMachine, challenge.status, "accept")) throw new ServiceError(409, ALREADY_REVIEWED);
 
   await transactionWithEvents(async (tx) => {
     const ref = await createItemReferenceRepository(tx).findByIdForUpdate(challenge.itemReferenceId);
@@ -78,11 +71,12 @@ export async function acceptChallenge(challengeId: number, userId: number, usern
     if (ref.archivedAt) throw new ServiceError(409, "This reference is archived");
     if (await isItemArchived(tx, ref.gtin13)) throw new ServiceError(409, "This reference's item is archived");
 
-    const { count } = await tx.conversionChallenge.updateMany({
-      where: { id: challengeId, status: challenge.status },
-      data: { status: acceptedStatus, reviewedByUserId: userId, reviewedAt: new Date() },
+    const accepted = await apply(tx, conversionChallengeMachine, { id: challengeId }, "accept", {
+      actor: userId,
+      with: { reviewedByUserId: userId, reviewedAt: new Date() },
+      record: (): MoveRecord => ({ orgId: challenge.orgId }),
     });
-    if (count === 0) throw new ServiceError(409, ALREADY_REVIEWED);
+    if (!accepted.applied) throw new ServiceError(409, ALREADY_REVIEWED);
 
     // The reviewer decided on currentFactor, and the event publishes it as previousFactor.
     const moved = await tx.itemReference.updateMany({
@@ -100,7 +94,6 @@ export async function acceptChallenge(challengeId: number, userId: number, usern
       select: { conversionVersion: true },
     });
 
-    await recordTransition(tx, "conversion_challenge", challengeId, challenge.orgId, challenge.status, acceptedStatus, userId);
     await emitOrgEvent(tx, challenge.orgId, {
       eventType: "conversion_challenge_accepted",
       version: 1,
@@ -116,21 +109,16 @@ export async function acceptChallenge(challengeId: number, userId: number, usern
 export async function rejectChallenge(challengeId: number, userId: number): Promise<void> {
   const challenge = await challengeRepo.findById(challengeId);
   if (!challenge) throw new ServiceError(404, "Challenge not found");
-  let rejectedStatus: ConversionChallengeStatus;
-  try {
-    rejectedStatus = assertConversionChallengeTransition(challenge.status, "REJECT");
-  } catch (err) {
-    throw reviewTransitionError(err, challenge.status !== ConversionChallengeStatus.pending, ALREADY_REVIEWED);
-  }
+  if (!canMove(conversionChallengeMachine, challenge.status, "reject")) throw new ServiceError(409, ALREADY_REVIEWED);
 
   await transactionWithEvents(async (tx) => {
-    const { count } = await tx.conversionChallenge.updateMany({
-      where: { id: challengeId, status: challenge.status },
-      data: { status: rejectedStatus, reviewedByUserId: userId, reviewedAt: new Date() },
+    const rejected = await apply(tx, conversionChallengeMachine, { id: challengeId }, "reject", {
+      actor: userId,
+      with: { reviewedByUserId: userId, reviewedAt: new Date() },
+      record: (): MoveRecord => ({ orgId: challenge.orgId }),
     });
-    if (count === 0) throw new ServiceError(409, ALREADY_REVIEWED);
+    if (!rejected.applied) throw new ServiceError(409, ALREADY_REVIEWED);
 
-    await recordTransition(tx, "conversion_challenge", challengeId, challenge.orgId, challenge.status, rejectedStatus, userId);
     await emitOrgEvent(tx, challenge.orgId, {
       eventType: "conversion_challenge_rejected",
       version: 1,

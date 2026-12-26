@@ -206,7 +206,7 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
               placeholder="Search by name, email, or ID..."
               selectedId={leadMentorId || null}
               selectedLabel={mentorSearch}
-              search={(q) => api<{ people?: ParticipantOption[] }>(peoplePickerUrl(q, { filter: 'adults' }))
+              search={(q) => api<{ people?: ParticipantOption[] }>(peoplePickerUrl(q, { filter: 'adults', position: 'leader' }))
                 .then((data) => data.people ?? [])}
               getOptionLabel={(p) => p.name || 'Unnamed'}
               getOptionDescription={(p) => p.email}

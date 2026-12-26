@@ -113,6 +113,29 @@ describe("expense signer directory excludes people in a DENIED household", () =>
   });
 });
 
+describe("a bucket's approvers are the ones the Board stored on it", () => {
+  it("reads the bucket's own owner and treasurers, never a program's leaders", async () => {
+    budgetOwnerFindUnique.mockResolvedValue({
+      isOrgLevel: false,
+      owner: { id: 7, household: { orgMembership: { status: "ACTIVE" } } },
+      treasurers: [{ personId: 8 }],
+    });
+
+    await expect((await signoff()).bucketApprovers(100)).resolves.toEqual({ orgLevel: false, approvers: [7, 8], owner: 7 });
+    const { where, select } = budgetOwnerFindUnique.mock.calls[0][0];
+    expect(where).toEqual({ id: 100 });
+    expect(Object.keys(select).sort()).toEqual(["isOrgLevel", "owner", "treasurers"]);
+  });
+
+  it("finds a person's buckets by owner or treasurer alone", async () => {
+    budgetOwnerFindMany.mockResolvedValue([{ id: 100 }]);
+
+    await expect((await signoff()).bucketsApprovedBy(7)).resolves.toEqual([100]);
+    const { OR } = budgetOwnerFindMany.mock.calls[0][0].where;
+    expect(OR.map((leg: Record<string, unknown>) => Object.keys(leg))).toEqual([["ownerId", "owner"], ["treasurers"]]);
+  });
+});
+
 describe("the live person an id resolves to", () => {
   const people: Record<number, { id: number }> = { 2: { id: 2 } };
   const archive: Record<number, { toId: number }> = { 1: { toId: 2 }, 3: { toId: 2 }, 5: { toId: 6 } };

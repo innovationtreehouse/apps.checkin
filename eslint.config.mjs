@@ -1,6 +1,7 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
+import time from "./scripts/eslint-plugin-time.mjs";
 
 // Bare error logs regress silently: console.error(err) and .catch(console.error)
 // emit a stack with no stable context prefix, so grepping prod logs for a
@@ -84,36 +85,63 @@ const routeFileImport = [
   },
 ];
 
-// Client code reads through useLoad and writes through api() from @/lib/api, so a
-// write re-reads every load on screen and a failure arrives as the route's words.
-const rawFetchGlobal = [
-  { name: "fetch", message: "Use api() or useLoad from @/lib/api." },
-];
-const rawFetchProperties = ["window", "globalThis", "self"].map((object) => ({
-  object,
-  property: "fetch",
-  message: "Use api() or useLoad from @/lib/api.",
-}));
+// Client code reads through useLoad and writes through api(), so a write re-reads
+// every load on screen and a failure arrives as the route's words. The app and the
+// packages bind those two in different places, so each names its own in the message.
+const rawFetchRules = (message) => ({
+  "no-restricted-globals": ["error", { name: "fetch", message }],
+  "no-restricted-properties": [
+    "error",
+    ...["window", "globalThis", "self"].map((object) => ({ object, property: "fetch", message })),
+  ],
+});
 
 // Files that still call fetch, one reason each.
 const rawFetchExemptions = [
   // Reads the payments and sync status on load; only the sync-run lookup, billed per wake, runs from a button.
   "checkin-app/src/app/finance-ops/payments/page.tsx",
-  // Billed diagnostics behind buttons, plus public GitHub calls outside the app's routes.
+  // Billed diagnostics behind buttons, public GitHub calls outside the app's routes, and a Retry whose refusal body HttpError cannot hold.
   "checkin-app/src/components/admin/SystemHealthPanels.tsx",
   // Its read wakes the database on purpose, on its own schedule.
   "checkin-app/src/components/DbWakeNotice.tsx",
   // It re-checks on every path change, which useLoad's dedupe would skip.
   "checkin-app/src/components/OnboardingGate.tsx",
-  // A nav-wide shared store with its own refresh broadcast.
-  "checkin-app/src/hooks/useTodoCounts.ts",
-  // Its after-save read retries by hand.
-  "checkin-app/src/app/membership/useMembershipPage.ts",
-  // Its mount sends a sync POST when the person returns from signing.
-  "checkin-app/src/app/membership/KeyVolunteerAgreementPanel.tsx",
   // A 409 refusal carries the matching people, which HttpError cannot hold.
   "checkin-app/src/app/membership-ops/volunteer-memberships/page.tsx",
+  // The kit's own request function, which api() and useLoad call.
+  "packages/component-ui/src/http.ts",
+  // Shows a text file's body; api() and useLoad read only JSON.
+  "packages/receipt/src/components/ReceiptFile.tsx",
 ];
+
+// A rules file decides from the values it is handed; its caller reads the database, settings and clock.
+const rulesImports = [
+  {
+    regex: "(^|/)(db|db-client|db/client|prisma|logger|config|settings|settingsService|appSettings|outbox|emailOutbox)(\\.js)?$",
+    message: "A rules file takes loaded rows and settings, and logs and sends nothing.",
+  },
+  {
+    // The generated client's enums and types stay importable.
+    regex: "(^|/)generated/[^/]*prisma/client(\\.js)?$|^@prisma/client$|^@checkin/s-ingest-core/client$",
+    importNames: ["PrismaClient"],
+    message: "A rules file takes loaded rows; its caller reads the database.",
+  },
+];
+const rulesSyntax = [
+  {
+    selector: ":function[async=true], AwaitExpression, ForOfStatement[await=true], ImportExpression",
+    message: "A rules file is synchronous; its caller does the waiting.",
+  },
+  {
+    selector:
+      "NewExpression[callee.name='Date'][arguments.length=0], CallExpression[callee.name='Date'], MemberExpression[object.name='Date'][property.name='now']",
+    message: "Take today or now as a parameter.",
+  },
+];
+const rulesGlobals = [
+  "process", "console", "fetch", "performance", "globalThis",
+  "setTimeout", "setInterval", "setImmediate", "queueMicrotask",
+].map((name) => ({ name, message: "A rules file reads nothing but its arguments." }));
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -183,6 +211,16 @@ const eslintConfig = defineConfig([
     },
   },
   {
+    // A day, an hour or a wall-clock time comes from lib/time.ts, which names the zone;
+    // no other code reads the zone the process runs in. Hits that predate the rule are
+    // counted in scripts/time-baseline.json, whose entries only shrink. See
+    // docs/conventions.md, "A day is not a moment".
+    files: ["checkin-app/src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}"],
+    ignores: ["**/__tests__/**", "**/*.test.{ts,tsx}", "checkin-app/src/lib/time.ts"],
+    plugins: { time },
+    rules: { "time/no-server-zone": ["error", { baseline: "scripts/time-baseline.json" }] },
+  },
+  {
     // dangerouslySetInnerHTML skips React's escaping, so app and package code never render raw HTML.
     files: ["checkin-app/src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}"],
     rules: { "react/no-danger": "error" },
@@ -207,10 +245,13 @@ const eslintConfig = defineConfig([
       "**/*.test.{ts,tsx}",
       ...rawFetchExemptions,
     ],
-    rules: {
-      "no-restricted-globals": ["error", ...rawFetchGlobal],
-      "no-restricted-properties": ["error", ...rawFetchProperties],
-    },
+    rules: rawFetchRules("Use api() or useLoad from @/lib/api."),
+  },
+  {
+    // A package's client code. Its server code (lib, services, routes) calls outside services with fetch.
+    files: ["packages/*/src/{pages,components,hooks}/**/*.{ts,tsx}", "packages/component-ui/src/**/*.{ts,tsx}"],
+    ignores: ["**/__tests__/**", "**/*.test.{ts,tsx}", ...rawFetchExemptions],
+    rules: rawFetchRules("Use the package's api() or useLoad, bound with createClient from @checkin/component-ui."),
   },
   // API routes must log through @/lib/logger (console sink + logBackendError),
   // not raw console. Scoped to server routes only — client code can't use the
@@ -273,6 +314,33 @@ const eslintConfig = defineConfig([
         },
         ...bareConsoleErrorRules,
         ...nodeEnvRules,
+      ],
+    },
+  },
+  {
+    // Flat config replaces a same-named rule, so each list restates what the blocks above set for these files.
+    files: ["checkin-app/src/lib/**/rules/**/*.ts", "packages/*/src/**/rules/**/*.ts"],
+    ignores: ["**/__tests__/**", "**/*.test.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": ["error", { patterns: [...rulesImports, ...fixtureClientImport] }],
+      "no-restricted-syntax": [
+        "error",
+        ...rulesSyntax,
+        ...bareConsoleErrorRules,
+        ...nodeEnvRules,
+        ...literalRoleGateRules,
+      ],
+      "no-restricted-globals": ["error", ...rulesGlobals],
+    },
+  },
+  {
+    // Lifecycle rules files also stay free of Prisma values, as the lifecycle block above requires.
+    files: ["checkin-app/src/lib/lifecycle/**/rules/**/*.ts", "packages/lifecycle/src/**/rules/**/*.ts"],
+    ignores: ["**/__tests__/**", "**/*.test.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        { patterns: [...rulesImports, ...noPrismaValueImport, ...fixtureClientImport] },
       ],
     },
   },

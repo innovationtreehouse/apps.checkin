@@ -7,7 +7,6 @@ import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { nameWrite, nicknameWrite, isNicknameWrite } from "@/lib/person/name";
 import { apiError } from "@/lib/api-response";
 import { AGE_REQUIRED_REFUSAL, changesAge, leavesAgeUnknown } from "@/lib/person/adultDob";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { OWN_HOUSEHOLD_EMAIL_CHANGE_REFUSAL, refuseSelfGrant } from "@/lib/membership/selfGrantGuard";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 import { EMAIL_CHANGE_IN_USE_REFUSAL, isBadEmailChange, isEmailInUseError } from "@/lib/household/emailInUse";
@@ -173,8 +172,6 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
             }
             return updated;
         });
-        // Name, DOB/adult and keyholder fields all feed the live roster.
-        invalidateAttendanceCache();
 
         const formatted = {
             id: updatedParticipant.id,

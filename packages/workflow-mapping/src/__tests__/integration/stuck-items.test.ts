@@ -45,10 +45,11 @@ describeDb("stuckItems", () => {
     const items = await stuckItems();
 
     expect(items).toHaveLength(4);
+    expect(items.find((i) => i.id === unstamped.receiptId)).not.toHaveProperty("settledOnPage");
     expect(items).toEqual(expect.arrayContaining([
-      { id: failed.receiptId, step: "apply", href: `/inventory/receiving/${failed.receiptId}`, failedAt: first },
+      { id: failed.receiptId, step: "apply", href: `/inventory/receiving/${failed.receiptId}`, failedAt: first, settledOnPage: true },
       { id: unstamped.receiptId, step: "apply", href: `/inventory/receiving/${unstamped.receiptId}`, failedAt: first },
-      { id: untimed.receiptId, step: "apply", href: `/inventory/receiving/${untimed.receiptId}`, failedAt: untimed.updatedAt },
+      { id: untimed.receiptId, step: "apply", href: `/inventory/receiving/${untimed.receiptId}`, failedAt: untimed.updatedAt, settledOnPage: true },
       { id: "41", step: "catalog event", href: null, failedAt: first },
     ]));
   });

@@ -149,6 +149,15 @@ describe('program payment plans — Past', () => {
         expect(row?.decidedAt).not.toBeNull();
     });
 
+    it('tells a refusal by its audit row alone: the place carries no refusal stamp', async () => {
+        const place = await prisma.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId: refusedId } } });
+        const audit = await prisma.auditLog.findFirstOrThrow({ where: { AND: [PROGRAM_DECISION_AUDIT, { secondaryAffectedEntity: programId, affectedEntityId: refusedId }] } });
+        expect(place.paymentPlanDeniedAt).toBeNull();
+        expect(audit.newData).toEqual({ feeHelpRequest: 'DENIED' });
+        asFinance();
+        expect((await mine()).find((r) => r.personId === refusedId)).toMatchObject({ id: `audit:${audit.id}`, decidedAt: audit.timestamp.toISOString() });
+    });
+
     it('lists an approved request with its approver', async () => {
         asBoard();
         const row = (await mine()).find((r) => r.personId === approvedId);

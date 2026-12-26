@@ -7,6 +7,7 @@ import { normalizeAddressInput, pickAddress, type StructuredAddress } from "@/li
 import { apiError } from "@/lib/api-response";
 import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { parseDateOnly } from "@/lib/time";
 import { DENIED_MARK_REFUSAL } from "@/lib/membership/volunteerDesignation";
 import type { EmergencyContact, OrgMembershipStatus } from "@/generated/prisma/client";
 
@@ -69,8 +70,8 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
 
         let memberSinceChange: { orgMembershipId: number; oldValue: Date; newValue: Date } | null = null;
         if (typeof body.memberSince === "string" && body.memberSince !== "") {
-            const parsed = new Date(`${body.memberSince}T00:00:00.000Z`);
-            if (isNaN(parsed.getTime())) {
+            const parsed = parseDateOnly(`${body.memberSince}T00:00:00.000Z`);
+            if (!parsed || isNaN(parsed.getTime())) {
                 return apiError("Invalid Treehouse Member since date", 400);
             }
             // Org didn't exist before this date, so no membership can predate it.

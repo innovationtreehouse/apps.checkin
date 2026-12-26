@@ -2,6 +2,12 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/test-helpers/rtl";
 import ReceivingPage from "@checkin/workflow-mapping/pages/receiving";
 
+jest.mock("@checkin/component-ui", () => ({
+  ...jest.requireActual("@checkin/component-ui"),
+  useViewer: () => mockUser,
+  invalidateLoads: jest.fn(),
+}));
+import { invalidateLoads } from "@checkin/component-ui";
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn() } }));
 import { notifications } from "@mantine/notifications";
 
@@ -12,12 +18,10 @@ jest.mock("next/navigation", () => ({
 }));
 
 let mockUser: Record<string, unknown> = { id: 1, isInventoryManager: true };
-jest.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: mockUser } }) }));
 
 const row = (id: number, validationNotes = "Inventory: down") => ({
   id, state: "apply_failed", vendorName: `Vendor ${id}`, receiptTotalCents: 1000, currency: "USD", lineItemCount: 1, validationNotes, createdAt: "2026-10-01T00:00:00Z",
 });
-const mockReload = jest.fn();
 let mockFailed = [row(1), row(2), row(3)];
 jest.mock("@checkin/workflow-mapping/components/api", () => ({
   ...jest.requireActual("@checkin/workflow-mapping/components/api"),
@@ -26,7 +30,7 @@ jest.mock("@checkin/workflow-mapping/components/api", () => ({
       : path === "/non-inventory-vendors" ? []
       : mockFailed,
     error: null,
-    reload: mockReload,
+    reload: jest.fn(),
   }),
 }));
 
@@ -39,7 +43,7 @@ beforeEach(() => {
   mockSearch = new URLSearchParams("queue=failed");
   mockUser = { id: 1, isInventoryManager: true };
   mockFailed = [row(1), row(2), row(3)];
-  mockReload.mockClear();
+  jest.mocked(invalidateLoads).mockClear();
   (notifications.show as jest.Mock).mockClear();
   fetchMock.mockReset();
   global.fetch = fetchMock as unknown as typeof fetch;
@@ -102,8 +106,7 @@ describe("Receiving › Apply failed Retry all", () => {
     expect(calls()).toEqual(["1/retry-apply", "2/retry-apply", "2/apply", "3/retry-apply", "3/apply"]);
     expect(notifications.show).toHaveBeenCalledTimes(1);
     expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "1 applied, 2 still failed", color: "red", autoClose: false }));
-    // One reload each for rows and counts.
-    expect(mockReload).toHaveBeenCalledTimes(2);
+    expect(invalidateLoads).toHaveBeenCalledTimes(1);
   });
 
   it("counts a receipt left applying as still sending, not applied", async () => {

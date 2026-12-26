@@ -6,6 +6,8 @@
  *   1. on-diagram ⟹ clean:      classify(row) ≠ null  ⟹  validate(row) == null
  *   2. off-diagram ⟹ flagged:   classify(row) == null ⟹  validate(row) ≠ null
  *      (so `validate` totally detects every off-diagram tuple — the reconciler's oracle)
+ *      Enrollment has no `validate`: Postgres refuses its off-diagram tuples
+ *      (enrollmentGuards.integration.test.ts).
  *   3. no legal path escapes:    every classifiable state is a node the transition
  *      graph can actually reach (bfsStates), and every reachable node is realized
  *      by some tuple — no orphan diagram nodes, no reachable-but-off-diagram states.
@@ -18,7 +20,6 @@ import { bfsStates, reachability, reachableStatesViolating } from '@/lib/lifecyc
 import {
     classify as classifyEnrollment,
     enumerateEnrollmentRows,
-    validate as validateEnrollment,
     STATES as ENROLLMENT_STATES,
     TRANSITIONS as ENROLLMENT_TRANSITIONS,
     type EnrollmentStateName,
@@ -47,21 +48,15 @@ describe('enrollment — exhaustive state space', () => {
     const reachable = new Set(bfsStates(ENROLLMENT_TRANSITIONS, ['∅']));
     const realized = new Set<string>();
 
-    test('every (status × held × ask) tuple is on-diagram-clean or off-diagram-flagged', () => {
+    test('every named (status × held × ask) tuple is reachable and matches its StateSet', () => {
         for (const row of enumerateEnrollmentRows()) {
             const name = classifyEnrollment(row);
-            if (name !== null) {
-                // on-diagram ⟹ no invariant broken
-                expect(validateEnrollment(row)).toBeNull();
-                // classify agrees with the StateSet predicate for this tuple
-                expect(ENROLLMENT_STATES[name as EnrollmentStateName].has(row)).toBe(true);
-                // classifiable ⟹ a node the graph can reach (no off-diagram escapee)
-                expect(reachable.has(name)).toBe(true);
-                realized.add(name);
-            } else {
-                // off-diagram ⟹ validate flags exactly one invariant
-                expect(validateEnrollment(row)).not.toBeNull();
-            }
+            if (name === null) continue;
+            // classify agrees with the StateSet predicate for this tuple
+            expect(ENROLLMENT_STATES[name as EnrollmentStateName].has(row)).toBe(true);
+            // classifiable ⟹ a node the graph can reach (no off-diagram escapee)
+            expect(reachable.has(name)).toBe(true);
+            realized.add(name);
         }
     });
 

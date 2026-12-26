@@ -97,7 +97,7 @@ describe('GET /api/people/search — query shape', () => {
         expect(args).not.toHaveProperty('include');
         const { select } = args;
         expect(Object.keys(select).sort()).toEqual([
-            'dateOfBirth', 'email', 'household', 'id', 'isDeclaredAdult', 'lastBackgroundCheck', 'name', 'nickname', 'phone', 'roles',
+            '_count', 'dateOfBirth', 'email', 'household', 'householdJoinPending', 'id', 'isDeclaredAdult', 'lastBackgroundCheck', 'name', 'nickname', 'phone', 'roles',
         ]);
         expect(Object.keys(select.household.select).sort()).toEqual(['householdMembers', 'id', 'name', 'orgMembership']);
         expect(select.household.select.orgMembership).toEqual({ select: { status: true } });

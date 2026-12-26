@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Button, Code, Group, Select, Table, Text, Title } from "@mantine/core";
-import { api, notifyNavCounts, refusalMessage, useIsFinance, useLoad } from "../components/api";
+import { api, refusalMessage, useIsFinance, useLoad } from "../components/api";
 import { InactivePickWarning, LoadError, QuickBooksListsRefresh, showError, showSuccess } from "@checkin/component-ui";
 import { LINE_ACCOUNT_TYPES } from "@checkin/quickbooks/accountTypes";
 
@@ -68,7 +68,6 @@ export default function ItemsPage() {
         : { method: "PUT", body: JSON.stringify(change) });
       showSuccess("Category saved; applies to deposits created from now on");
       items.reload();
-      notifyNavCounts();
     } catch (err) {
       showError(refusalMessage(err));
     } finally {

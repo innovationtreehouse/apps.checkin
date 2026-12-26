@@ -8,7 +8,7 @@ import { useDisclosure } from "@mantine/hooks";
 import { IconEye, IconLink, IconX } from "@tabler/icons-react";
 import { formatGtinDisplay } from "../lib/gtin";
 import { api, useCanManage, useLoad } from "./api";
-import { catalogItemLabel, catalogSearchTerm, errorMessage, LoadError, MIN_CATALOG_SEARCH_LENGTH, showError, showSuccess, useCatalogSearch, type CatalogItem } from "@checkin/component-ui";
+import { catalogItemLabel, catalogSearchTerm, errorMessage, LoadError, MIN_CATALOG_SEARCH_LENGTH, showError, showSuccess, useCatalogSearch, useOrgTimeFormat, type CatalogItem } from "@checkin/component-ui";
 import { USAGE_BEHAVIORS } from "./viewTypes";
 import type { CategoryRow, ProvisionalItemRow, SubcategoryRow } from "./viewTypes";
 
@@ -29,6 +29,7 @@ function ProposedPart({ p }: { p: ProvisionalItemRow }) {
 }
 
 export default function ProvisionalProposalsClient() {
+  const { formatDate } = useOrgTimeFormat();
   const canManage = useCanManage();
   const [onlyPending, setOnlyPending] = useState(true);
 
@@ -149,7 +150,7 @@ export default function ProvisionalProposalsClient() {
         <Table.Td>{partLabel(p)}</Table.Td>
         <Table.Td>{p.retailer ?? "—"}</Table.Td>
         <Table.Td>×{p.conversionFactor}</Table.Td>
-        <Table.Td>{new Date(p.proposedAt).toLocaleDateString()}</Table.Td>
+        <Table.Td>{formatDate(p.proposedAt)}</Table.Td>
         <Table.Td><Badge color={STATUS_COLORS[p.status] ?? "gray"} size="sm">{p.status}</Badge></Table.Td>
         {canManage && (
           <Table.Td>

@@ -11,6 +11,7 @@ import { POST } from '@/app/api/membership-ops/households/route';
 import { authenticateRequest } from '@/lib/auth';
 import prisma from '@/lib/prisma';
 import { asFixtureClient, fixtureClient } from '@/lib/dev/fixtureClient';
+import { signedIn } from '@/test-helpers/signedIn';
 import { roleRows } from '@/lib/dev/fixtureRoles';
 import { toolNameFields } from '@/lib/shop/toolName';
 import { getServerSession } from 'next-auth/next';
@@ -119,7 +120,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         // The lock is on existing BOARD rows; production always has at least one.
         await prisma.personRole.upsert({ where: { personId_role: { personId: boardId, role: 'BOARD' } }, create: { personId: boardId, role: 'BOARD' }, update: {} });
         const grantee = await fixtureClient.person.create({
-            data: { email: `grantee-${TAG}@example.com`, name: 'Grantee', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
+            data: { ...signedIn(), email: `grantee-${TAG}@example.com`, name: 'Grantee', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
 
         await seedSignedKeyVolunteer(fixtureClient, grantee.id);

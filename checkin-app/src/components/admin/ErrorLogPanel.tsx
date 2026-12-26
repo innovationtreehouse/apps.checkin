@@ -4,6 +4,7 @@ import { Fragment, useState } from "react";
 import { Card, Center, Code, Loader, Stack, Table, Text, Title, UnstyledButton } from "@mantine/core";
 import { LoadError } from "@checkin/component-ui";
 import { useLoad } from "@/lib/api";
+import { useOrgTime } from "@/components/TimezoneProvider";
 
 type ErrorLogRow = {
   id: number;
@@ -15,6 +16,7 @@ type ErrorLogRow = {
 };
 
 export function ErrorLogPanel() {
+  const { formatDateTime } = useOrgTime();
   const { data, error, reload } = useLoad<{ errors?: ErrorLogRow[] }>("/api/system-status/errors");
   const [expanded, setExpanded] = useState<number | null>(null);
 
@@ -64,7 +66,7 @@ export function ErrorLogPanel() {
                 >
                   <Table.Td style={{ whiteSpace: "nowrap" }}>
                     <UnstyledButton aria-expanded={expanded === e.id} fz="inherit" lh="inherit">
-                      {new Date(e.timestamp).toLocaleString()}
+                      {formatDateTime(e.timestamp)}
                     </UnstyledButton>
                   </Table.Td>
                   <Table.Td>{e.route ? <Code>{e.route}</Code> : <Text c="dimmed">—</Text>}</Table.Td>

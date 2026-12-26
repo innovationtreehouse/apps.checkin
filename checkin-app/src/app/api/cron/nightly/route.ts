@@ -9,7 +9,6 @@ import { LIVE_KEYHOLDER, LIVE_VISIT } from "@/lib/visit/filters";
 import { runPersonAgreementSweep } from "@/lib/membership/personAgreementTriggers";
 import { checkAgreementFiles } from "@/lib/membership/agreementFileCheck";
 import { systemActor } from "@/lib/auditActor";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { lockFacility } from "@/lib/facilityLock";
 import { duringNightlyRun } from "@/lib/attendance/nightlyClose";
 import { firstScheduledCloseAfter, nightlySchedule } from "@/lib/attendance/nightlySchedule";
@@ -153,10 +152,6 @@ export const GET = withCron(() => duringNightlyRun(async () => {
                     tonight.push({ text: `Nightly close could not check out ${detail}; it stays open until the next run` });
                 }
             }
-            // After every per-visit transaction commits: the checkout's own
-            // invalidation runs inside the transaction, so a concurrent read
-            // could refill the cache from the still-open rows.
-            invalidateAttendanceCache();
 
             // Every visit the sweep closed is a missed badge-out, recorded in the
             // SYSTEM_NOTIFY audit row. That row also names each keyholder still in,

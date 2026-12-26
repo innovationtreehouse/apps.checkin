@@ -150,16 +150,6 @@ describeDb("holds, reviews and settings routes", () => {
     expect(await db.expenseOrgSettings.findUniqueOrThrow({ where: { orgId: ORG } })).toMatchObject(raise);
   });
 
-  it("seeding the capital register stores each asset's cost, and seeds nothing for a bad cost or another caller", async () => {
-    const row = { assetNumber: "ITFA7", description: "Lathe", costCents: 120_000 };
-    await expect(call(finance.capitalSeed, FINANCE, {}, [row, { ...row, assetNumber: "ITFA8", costCents: 99.5 }])).rejects.toMatchObject(refused(400));
-    await expect(call(finance.capitalSeed, BOARD, {}, [row])).rejects.toMatchObject(refused(403));
-    expect(await db.capitalAsset.count()).toBe(0);
-
-    expect(await call(finance.capitalSeed, FINANCE, {}, [row])).toMatchObject({ ExpenseCapitalSeedResult: { created: 1, errors: 0 } });
-    expect(await db.capitalAsset.findMany()).toEqual([expect.objectContaining({ orgId: ORG, assetNumber: "ITFA007", costCents: 120_000, seeded: true })]);
-  });
-
   it("the ledger of posted expenses lists this org's only", async () => {
     const mine = await seedExpense({ state: "qb_complete", receiptTotalCents: 4200 });
     const theirs = await seedExpense({ state: "qb_complete", orgId: "org-2" });

@@ -9,8 +9,10 @@
 import type { NextRequest } from 'next/server';
 import { GET } from '../route';
 import prisma from '@/lib/prisma';
+import { positionMergeBlock } from '@/lib/person/merge/positionBlock';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
+jest.mock('@/lib/person/merge/positionBlock', () => ({ positionMergeBlock: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
@@ -185,6 +187,16 @@ describe('GET merge/analyze Treehouse account household', () => {
         const { membershipBlock } = await analyze();
         expect(membershipBlock).toEqual({ aAsKeeper: null, bAsKeeper: null });
         expect(db.person.findMany).not.toHaveBeenCalled();
+    });
+});
+
+describe('GET merge/analyze position of trust', () => {
+    it('reports the block in the direction it applies to', async () => {
+        mockPeople({ 1: { lastBackgroundCheck: null }, 2: { lastBackgroundCheck: null } });
+        jest.mocked(positionMergeBlock).mockImplementation(async (_db, keepId) => keepId === 2 ? 'no sign-in' : null);
+        const { membershipBlock } = await analyze();
+        expect(membershipBlock).toEqual({ aAsKeeper: null, bAsKeeper: 'no sign-in' });
+        jest.mocked(positionMergeBlock).mockResolvedValue(null);
     });
 });
 

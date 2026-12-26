@@ -9,6 +9,7 @@ import { handler } from "@/security/handler";
 import { isLibraryKey, type LibraryKey } from "@/lib/libraryRelease";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { variantSlotYears } from "@/lib/programYear";
+import { parseDateOnly } from "@/lib/time";
 import { closeProgramStore, openProgramStore, storeSwitchRefusalMessage } from "@/lib/programs/storeSwitch";
 import { settleApplicationsAwaitingCheck } from "@/lib/membership/settleHouseholdBg";
 import { refreshAllCheckGates } from "@/lib/membership/checkGate";
@@ -104,7 +105,9 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
         data.volunteerMembershipFeeCents = Math.round(body.volunteerMembershipFeeCents);
     }
     if (body.orgMembershipYearBoundary !== undefined) {
-        data.orgMembershipYearBoundary = body.orgMembershipYearBoundary ? new Date(body.orgMembershipYearBoundary) : null;
+        const boundary = parseDateOnly(body.orgMembershipYearBoundary);
+        if (boundary && Number.isNaN(boundary.getTime())) return apiError("orgMembershipYearBoundary must be a real date, or null", 400);
+        data.orgMembershipYearBoundary = boundary;
     }
     if (body.volunteerFamilyDiscountCode !== undefined) {
         data.volunteerFamilyDiscountCode = body.volunteerFamilyDiscountCode?.trim() || null;

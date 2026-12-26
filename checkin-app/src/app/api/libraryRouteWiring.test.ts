@@ -160,7 +160,6 @@ const WIRING: [Verb, string, Caller[], Reaches][] = [
     ['PUT', '/api/expense/account-mapping/[id]', FINANCE, 'finance.updateAccountMapping'],
     ['DELETE', '/api/expense/account-mapping/[id]', FINANCE, 'finance.deleteAccountMapping'],
     ['GET', '/api/expense/account-mapping/catalog', FINANCE_OR_BOARD, 'finance.mappingCatalog'],
-    ['POST', '/api/expense/capital-assets/seed', FINANCE, 'finance.capitalSeed'],
     ['GET', '/api/expense/counts', EXPENSE_APPROVER, 'expenses.counts'],
     ['GET', '/api/expense/expense-events', FINANCE_OR_BOARD, 'finance.expenseEvents'],
     ['GET', '/api/expense/expense-events/count', FINANCE_OR_BOARD, 'finance.expenseEventsCount'],

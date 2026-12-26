@@ -1,3 +1,4 @@
+import { applySteps } from "@checkin/lifecycle";
 import { db } from "../db";
 import { createItemReferenceRepository } from "../repositories/itemReference";
 import { createCatalogRepository } from "../repositories/catalog";
@@ -5,13 +6,13 @@ import type { ConflictResolution } from "../db/schema";
 
 const itemRefRepo = createItemReferenceRepository(db);
 const catalogRepo = createCatalogRepository(db);
-import type { ConflictResolutionStatus } from "../workflows/conflict-resolution.machine";
 import { ServiceError } from "@checkin/component-kit";
 import { formatGtinDisplay } from "../lib/gtin";
-import { reviewTransitionError } from "./categoryService";
-import { assertConflictResolutionTransition } from "../workflows/conflict-resolution.machine";
-import { recordTransition } from "./orgEventService";
+import { ANSWERS, conflictResolutionMachine } from "../workflows/conflict-resolution.machine";
+import type { MoveRecord } from "../workflows/engine";
 import { assertNoReferenceConflict, isItemArchived } from "./referenceMatchingService";
+
+const ALREADY_RESOLVED = "Conflict was already resolved";
 
 export interface ReportConflictParams {
   orgId: string;
@@ -69,28 +70,23 @@ export async function resolveConflict(
 ): Promise<void> {
   const conflict = await itemRefRepo.findConflictById(conflictId);
   if (!conflict) throw new ServiceError(404, "Conflict not found");
-  const currentState = conflict.resolvedAt ? (conflict.resolution as ConflictResolutionStatus) : ("open" as ConflictResolutionStatus);
-  let nextState: ConflictResolutionStatus;
-  try {
-    nextState = assertConflictResolutionTransition(currentState, { type: "RESOLVE", resolution });
-  } catch (err) {
-    throw reviewTransitionError(err, currentState !== "open", "Conflict was already resolved");
-  }
+  if (conflictResolutionMachine.classify(conflict) !== "open") throw new ServiceError(409, ALREADY_RESOLVED);
 
   await db.$transaction(async (tx) => {
     const ref = await createItemReferenceRepository(tx).findByIdForUpdate(conflict.itemReferenceId);
     if (!ref) throw new ServiceError(404, "Conflict not found");
 
-    const { count } = await tx.referenceConflict.updateMany({
-      where: { id: conflictId, resolvedAt: null },
-      data: { resolvedAt: new Date(), resolution: nextState as ConflictResolution, resolvedByUserId: userId, existingGtin13: ref.gtin13 },
+    const resolved = await applySteps(tx, conflictResolutionMachine, { id: conflictId }, ANSWERS[resolution], {
+      actor: userId,
+      with: { resolvedByUserId: userId, existingGtin13: ref.gtin13 },
+      record: (): MoveRecord => ({ orgId: conflict.orgId, note: auditNote(conflict.existingGtin13, ref.gtin13, conflict.proposedGtin13) }),
     });
-    if (count === 0) throw new ServiceError(409, "Conflict was already resolved");
+    if (!resolved.applied) throw new ServiceError(409, ALREADY_RESOLVED);
     if (ref.gtin13 !== shownExistingGtin13) {
       throw new ServiceError(409, "This part moved to another item while the conflict was open. The conflict has been reloaded; please review it again.");
     }
 
-    if (nextState === "use_proposed" && ref.gtin13 !== conflict.proposedGtin13) {
+    if (resolution === "use_proposed" && ref.gtin13 !== conflict.proposedGtin13) {
       if (await isItemArchived(tx, conflict.proposedGtin13)) {
         throw new ServiceError(409, "The proposed item is archived, so the part can't move to it");
       }
@@ -107,7 +103,5 @@ export async function resolveConflict(
         data: { gtin13: conflict.proposedGtin13, updatedByUserId: userId, updatedByUsername: username ?? null },
       });
     }
-
-    await recordTransition(tx, "reference_conflict", conflictId, conflict.orgId, currentState, nextState, userId, auditNote(conflict.existingGtin13, ref.gtin13, conflict.proposedGtin13));
   });
 }

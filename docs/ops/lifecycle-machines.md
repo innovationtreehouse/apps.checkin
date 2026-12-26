@@ -7,8 +7,8 @@ legal states and its transition table:
   `feeHelpRequest`): a
   participant's place in a program, from no place through payment or a scholarship
   hold to active. Two `CHECK` constraints make every combination
-  outside its named states unstorable. Its writes also set `isPaymentPlanRequested`
-  and `paymentPlanDeniedAt`, which no longer decide the state. It is a step machine: each event is a sequence of
+  outside its named states unstorable. The retired columns `isPaymentPlanRequested`
+  and `paymentPlanDeniedAt` are neither written nor part of the state. It is a step machine: each event is a sequence of
   compare-and-set steps, run in order by `applySteps` in
   `src/lib/lifecycle/machine.ts`, which locks the row first. A place is created by
   `createAs` and deleted by `remove`. The commands in
@@ -42,7 +42,7 @@ legal states and its transition table:
   its own.
 
 Enrollment and the membership process also name the query filter for each state
-set and a `validate()` that flags rows sitting off the diagram.
+set. The membership process has a `validate()` that flags rows sitting off the diagram.
 
 **Not modelled: the grace layer (backlog M1).** Household status has no GRACE or
 INACTIVE state and nothing moves an ACTIVE household on when its year runs out
@@ -98,7 +98,8 @@ Eight guards cover this area, and each fails for a different reason:
   consuming a state set's query filter. Consume the definition, or add an
   allowlist entry with a justification.
 - **State-space safety** — the bounded state space is enumerated exhaustively and
-  `classify` and `validate` disagreed somewhere in it. One of the two is wrong.
+  `classify` disagreed somewhere in it with `validate` (membership) or with the state
+  sets and the transition graph (enrollment). One of the two is wrong.
 - **Sealed client** (`sealed.test.ts`, under tsc) — the machine registries changed,
   or a direct write of a sealed column stopped failing to compile.
 - **Enum parity** — a status was added to or removed from the Prisma enum without
@@ -112,10 +113,10 @@ Eight guards cover this area, and each fails for a different reason:
 
 ## Off-diagram rows in production
 
-A cron sweep scans the enrollment and membership-process models with their own
-`validate()`. Household status has no sweep: every status is a legal resting
-state. The sweep repairs an enrollment holding a seat it has already been granted,
-by releasing the seat back to the store, and the membership track columns below.
+A cron sweep scans the membership processes with their own `validate()`.
+Enrollment has no sweep: its `CHECK` constraints refuse an off-diagram row.
+Household status has none either: every status is a legal resting state. The
+sweep repairs the membership track columns below.
 Everything else is reported to the sysadmin and board channel, and shows up in System Status
 under **Lifecycle**, for a person to resolve. Nothing ambiguous is changed automatically.
 
