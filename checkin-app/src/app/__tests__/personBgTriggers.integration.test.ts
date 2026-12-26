@@ -14,7 +14,7 @@ import { attest, eligibleReviewProcessIds, ReviewError } from '@/lib/membership/
 import { activate } from '@/lib/membership/payment';
 import { startIntake } from '@/lib/membership/intake';
 import { HOUSEHOLD } from '@/lib/membership/householdStatus';
-import { staleCheckHouseholds } from '@/lib/membership/compliance/households';
+import { failingCheckHouseholds } from '@/lib/membership/compliance/households';
 import { loadCompliancePolicy } from '@/lib/membership/compliance/policy';
 import { apply } from '@/lib/lifecycle/machine';
 import { personActor } from '@/lib/auditActor';
@@ -268,7 +268,7 @@ describe('PERSON_BG triggers + subject-scoped clear + gate', () => {
 
         expect(await personBgCountFor(lead.id)).toBe(0);
         expect(await personBgCountFor(programAdult.id)).toBe(0);
-        const owing = await staleCheckHouseholds(prisma, await loadCompliancePolicy(prisma, await orgToday()));
+        const owing = [...(await failingCheckHouseholds(prisma, await loadCompliancePolicy(prisma, await orgToday()))).keys()];
         expect(owing).toContain(activeHh.id);
         expect(owing).not.toContain(hh.id);
     });

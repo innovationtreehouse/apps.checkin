@@ -8,7 +8,7 @@
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { peopleAwaitingAgreement, peopleFreeTimeWithoutAgreement } from '@/lib/membership/compliance/agreements';
-import { complianceHouseholds, householdReasons, staleCheckHouseholds, stuckAtClearanceHouseholds } from '@/lib/membership/compliance/households';
+import { complianceHouseholds, failingCheckHouseholds, householdReasons, stuckAtClearanceHouseholds } from '@/lib/membership/compliance/households';
 import { peopleOwingCheck, peopleWithDisputedCheck } from '@/lib/membership/compliance/people';
 import { loadCompliancePolicy, type CompliancePolicy } from '@/lib/membership/compliance/policy';
 import { blanketStampedChecks, mergeInheritedChecks } from '@/lib/membership/compliance/unnamedChecks';
@@ -155,10 +155,10 @@ describe('compliance report library', () => {
     });
 
     it('lists an ACTIVE household whose lead check is stale, not a fresh one, and none with the policy unset', async () => {
-        const stale = await staleCheckHouseholds(prisma, policy);
-        expect(stale).toContain(id.staleHh);
-        expect(stale).not.toContain(id.freshHh);
-        expect(await staleCheckHouseholds(prisma, { ...policy, checkPolicySet: false })).toEqual([]);
+        const failing = await failingCheckHouseholds(prisma, policy);
+        expect(failing.get(id.staleHh)).toEqual(['STALE_BG']);
+        expect(failing.has(id.freshHh)).toBe(false);
+        expect((await failingCheckHouseholds(prisma, { ...policy, checkPolicySet: false })).size).toBe(0);
     });
 
     it('does not list a household for being revoked or denied', async () => {

@@ -1,22 +1,34 @@
 import type { DbClient } from "@/lib/db-client";
 import { leadMembersWhere } from "@/lib/household/leads";
-import { checkStandingsByHousehold, householdQualifies } from "@/lib/membership/checkStanding";
+import { checkStandingsByHousehold, householdQualifies, type HouseholdCheckStandings } from "@/lib/membership/checkStanding";
 import { bgThresholdForYear } from "@/lib/membership/renewal";
 import type { CompliancePolicy } from "./policy";
 
 /**
  * Why a household is on the report:
- *   STALE_BG — ACTIVE, and no longer qualifies on its people's checks (householdQualifies).
+ *   STALE_BG — ACTIVE, and no lead has a check date that is still valid.
+ *   BG_AWAITING_REVIEWER — ACTIVE, and a check requested for it is open and names nobody yet.
+ *   BG_DISPUTED — ACTIVE, and someone in it has a disputed check.
  *   STUCK_BG_CLEARANCE — a process parked at PENDING_BG_CLEARANCE: paid, never cleared.
  */
-export type HouseholdReason = "STALE_BG" | "STUCK_BG_CLEARANCE";
+export type HouseholdReason = "STALE_BG" | "BG_AWAITING_REVIEWER" | "BG_DISPUTED" | "STUCK_BG_CLEARANCE";
+
+/** Why a household fails householdQualifies; one that fails always has at least one reason. */
+export function checkFailureReasons({ members, awaitingNaming }: HouseholdCheckStandings): HouseholdReason[] {
+    const reasons: HouseholdReason[] = [];
+    if (!members.some((m) => m.isHouseholdLead && m.dateValid)) reasons.push("STALE_BG");
+    if (awaitingNaming) reasons.push("BG_AWAITING_REVIEWER");
+    if (members.some((m) => m.standing === "DISPUTED")) reasons.push("BG_DISPUTED");
+    return reasons;
+}
 
 /**
  * ACTIVE households whose checks fail at the start of the year their application paid
- * for, or the live year when no paid application names one. Empty when the policy is unset.
+ * for, or the live year when no paid application names one, each with its reasons.
+ * Empty when the policy is unset.
  */
-export async function staleCheckHouseholds(db: DbClient, policy: CompliancePolicy): Promise<number[]> {
-    if (!policy.checkPolicySet) return [];
+export async function failingCheckHouseholds(db: DbClient, policy: CompliancePolicy): Promise<Map<number, HouseholdReason[]>> {
+    if (!policy.checkPolicySet) return new Map();
     const active = await db.orgMembership.findMany({
         where: { status: "ACTIVE" },
         select: {
@@ -33,7 +45,7 @@ export async function staleCheckHouseholds(db: DbClient, policy: CompliancePolic
         active.map((m) => [m.householdId, bgThresholdForYear(policy.boundary, policy.bgRecheckMonths, m.processes[0]?.appliesToYear ?? policy.liveYear)]),
     );
     const standings = await checkStandingsByHousehold(db, thresholds);
-    return [...standings].filter(([, standing]) => !householdQualifies(standing)).map(([householdId]) => householdId);
+    return new Map([...standings].filter(([, standing]) => !householdQualifies(standing)).map(([householdId, standing]) => [householdId, checkFailureReasons(standing)]));
 }
 
 export async function stuckAtClearanceHouseholds(db: DbClient): Promise<number[]> {
@@ -52,7 +64,7 @@ export async function householdReasons(db: DbClient, policy: CompliancePolicy): 
         set.add(reason);
         reasons.set(householdId, set);
     };
-    for (const id of await staleCheckHouseholds(db, policy)) add(id, "STALE_BG");
+    for (const [id, failures] of await failingCheckHouseholds(db, policy)) failures.forEach((reason) => add(id, reason));
     for (const id of await stuckAtClearanceHouseholds(db)) add(id, "STUCK_BG_CLEARANCE");
     return reasons;
 }

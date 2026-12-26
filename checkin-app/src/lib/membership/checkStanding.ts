@@ -81,9 +81,14 @@ export function disputingReviews(reviews: readonly CheckReviewFacts[]): CheckRev
     return reviews.filter((r) => r.status === "BLOCKED" || (r.status === "PENDING_BG_REVIEW" && r.sentBack));
 }
 
+/** Whether a check date falls inside the window, whatever the person's reviews say. */
+function checkDateValid(lastBackgroundCheck: Date | null, threshold: Date | null): boolean {
+    return !!threshold && !!lastBackgroundCheck && lastBackgroundCheck.getTime() >= threshold.getTime();
+}
+
 export function checkStanding(lastBackgroundCheck: Date | null, reviews: readonly CheckReviewFacts[], threshold: Date | null): CheckStanding {
     if (disputingReviews(reviews).length) return "DISPUTED";
-    if (threshold && lastBackgroundCheck && lastBackgroundCheck.getTime() >= threshold.getTime()) return "CLEARED";
+    if (checkDateValid(lastBackgroundCheck, threshold)) return "CLEARED";
     if (reviews.some((r) => r.status === "PENDING_BG_REVIEW" && r.bgConsentAt)) return "PENDING";
     return "NONE";
 }
@@ -151,8 +156,9 @@ export async function loadCheckReviews(db: DbClient, personIds: readonly number[
     return byPerson;
 }
 
-type HouseholdCheckStandings = {
-    members: { personId: number; isHouseholdLead: boolean; standing: CheckStanding; disputing: CheckReviewFacts[] }[];
+export type HouseholdCheckStandings = {
+    /** `dateValid`: their check date is inside the window, even when a dispute outweighs it. */
+    members: { personId: number; isHouseholdLead: boolean; standing: CheckStanding; dateValid: boolean; disputing: CheckReviewFacts[] }[];
     awaitingNaming: boolean;
 };
 
@@ -169,8 +175,9 @@ export async function checkStandingsByHousehold(db: DbClient, thresholds: Readon
     const reviews = await loadCheckReviews(db, people.map((m) => m.id));
     for (const m of people) {
         const own = reviews.get(m.id) ?? [];
-        const standing = checkStanding(m.lastBackgroundCheck, own, thresholds.get(m.householdId) ?? null);
-        standings.get(m.householdId)?.members.push({ personId: m.id, isHouseholdLead: m.isHouseholdLead, standing, disputing: disputingReviews(own) });
+        const threshold = thresholds.get(m.householdId) ?? null;
+        const standing = checkStanding(m.lastBackgroundCheck, own, threshold);
+        standings.get(m.householdId)?.members.push({ personId: m.id, isHouseholdLead: m.isHouseholdLead, standing, dateValid: checkDateValid(m.lastBackgroundCheck, threshold), disputing: disputingReviews(own) });
     }
     const unnamed = await db.orgMembershipProcess.findMany({
         where: { kind: "PERSON_BG", requestedForHouseholdId: { in: householdIds }, subjectPersonId: null, ...personBgOpen.where },

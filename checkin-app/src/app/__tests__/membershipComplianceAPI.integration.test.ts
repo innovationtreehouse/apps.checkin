@@ -103,8 +103,8 @@ describe('membership compliance report', () => {
         freshId = await makeHousehold('fresh', new Date());
         await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: freshId, status: 'ACTIVE' } });
 
-        // ACTIVE, lead check today, but a second adult's check review is rejected → STALE_BG
-        // (the household no longer qualifies) and the adult is listed as disputed.
+        // ACTIVE, lead check today, but a second adult's check review is rejected → BG_DISPUTED
+        // (the household no longer qualifies), not STALE_BG, and the adult is listed as disputed.
         disputedHhId = await makeHousehold('disputed', new Date());
         await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: disputedHhId, status: 'ACTIVE' } });
         const spouse = await fixtureClient.person.create({ data: { email: `spouse-${TAG}@example.com`, name: 'Disputed spouse', householdId: disputedHhId } });
@@ -157,7 +157,7 @@ describe('membership compliance report', () => {
         expect(byId.has(freshId)).toBe(false);
         expect(byId.has(revokedId)).toBe(false);
         expect(byId.has(deniedId)).toBe(false);
-        expect(byId.get(disputedHhId)?.reasons).toContain('STALE_BG');
+        expect(byId.get(disputedHhId)?.reasons).toEqual(['BG_DISPUTED']);
     });
 
     it('covers a household by one lead checked for the year it paid for, and lists neither lead', async () => {
