@@ -22,7 +22,8 @@ import { isTreehouseHousehold, refusesTreehouseSignIn } from "@/lib/household/tr
 import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { applyKeeperUpdate, type KeeperUpdate } from "@/lib/person/backgroundCheckCommands";
 import { deletePerson } from "@/lib/person/householdCommands";
-import { bgSubjectKey, bringsOthersIntoKeeperHousehold, disputedCheckBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL, type CheckSide } from "./guard";
+import { canonicalizeEmail } from "@/lib/emailNormalize";
+import { bgSubjectKey, bringsOthersIntoKeeperHousehold, disputedCheckBlock, listChoice, listChoiceBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL, type CheckSide } from "./guard";
 import { applicationMergeBlock } from "./applicationBlock";
 import { positionMergeBlock } from "./positionBlock";
 import {
@@ -140,6 +141,9 @@ export async function prepareMerge(
     const collisionBlock = await collisionRefusal(prisma, keep, merge);
     if (collisionBlock) return { refused: collisionBlock };
 
+    const listBlock = await listChoiceRefusal(prisma, keepId, mergeId);
+    if (listBlock) return { refused: listBlock };
+
     const parsed = parseFieldChoices(keep, merge, fieldChoices);
     if ('error' in parsed) return { refused: { status: 400, error: parsed.error } };
 
@@ -240,6 +244,16 @@ async function collisionRefusal(db: DbClient, keep: KeepSubject, merge: MergeSub
     return { status: 409, error: `Cannot merge: ${collisions.map(c => c.message).join('; ')}`, collisions };
 }
 
+/** The list-choice refusal for this pair, or null. */
+async function listChoiceRefusal(db: DbClient, keepId: number, mergeId: number): Promise<MergeRefusal | null> {
+    const rows = await db.listSyncState.findMany({
+        where: { personId: { in: [keepId, mergeId] } },
+        select: { personId: true, targetKind: true, targetRef: true, lastIntent: true, appliedAt: true },
+    });
+    const error = listChoiceBlock(keepId, rows);
+    return error ? { status: 409, error } : null;
+}
+
 /** Per-relation tallies recorded in the merge's audit row. */
 function emptyTallies() {
     return {
@@ -272,6 +286,7 @@ function emptyTallies() {
         bucketTreasurers: { migrated: 0, deduped: 0 },
         programAdministrators: { migrated: 0, deduped: 0 },
         mailAliases: { migrated: [] as number[], deduped: [] as number[] },
+        listSyncStates: { migrated: 0, deduped: 0 },
     };
 }
 type Tallies = ReturnType<typeof emptyTallies>;
@@ -307,6 +322,7 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser): P
         await moveBucketTreasurers(tx, keepId, mergeId, moved);
         await moveProgramAdministrators(tx, keepId, mergeId, moved);
         await moveMailAliases(tx, keepId, mergeId, moved);
+        await moveListSyncStates(tx, keepId, mergeId, moved);
         refuseLeftRows(moved);
 
         // 6. The household lead guard ran pre-tx. The merged-away record's
@@ -395,6 +411,8 @@ async function recheckSubjects(tx: TxClient, plan: MergePlan, actor: Authenticat
     if (selfGrant) throw new SelfGrantMergeRefusedError(selfGrant);
     const refusal = subjectRefusal(keep, merge, actor) ?? await openApplicationRefusal(tx, keep, merge) ?? await treehouseMergeRefusal(tx, keep, merge) ?? await collisionRefusal(tx, keep, merge);
     if (refusal) throw new MergeRefusedError(refusal);
+    const listBlock = await listChoiceRefusal(tx, keep.id, merge.id);
+    if (listBlock) throw new MergeRefusedError(listBlock);
     const parsed = parseFieldChoices(keep, merge, plan.choices);
     const keeperUpdate = 'error' in parsed ? parsed : planKeeperUpdate(keep, merge, parsed.choices);
     if ('error' in keeperUpdate) throw new MergeRefusedError(CHANGED_WHILE_MERGING);
@@ -768,6 +786,30 @@ async function moveMailAliases(tx: TxClient, keepId: number, mergeId: number, mo
             moved.mailAliases.migrated.push(alias.id);
         }
     }
+}
+
+/**
+ * List-sync rows follow the survivor. For a list both have a row for (the guard has
+ * already refused differing choices), the keeper's row stays unless it holds no choice.
+ * The dropped row's applied addresses become the survivor's staleEmails, so the sync can still remove them.
+ */
+async function moveListSyncStates(tx: TxClient, keepId: number, mergeId: number, moved: Tallies): Promise<void> {
+    const kept = await tx.listSyncState.findMany({ where: { personId: keepId } });
+    const theirs = await tx.listSyncState.findMany({ where: { personId: mergeId } });
+    for (const row of theirs) {
+        const dup = kept.find((k) => k.targetKind === row.targetKind && k.targetRef === row.targetRef);
+        const keepsDup = !!dup && (listChoice(dup) !== null || listChoice(row) === null);
+        const [survivor, dropped] = keepsDup ? [dup!, row] : [row, dup];
+        if (dropped) await tx.listSyncState.delete({ where: { id: dropped.id } });
+        const own = survivor.appliedAt && survivor.appliedEmail ? canonicalizeEmail(survivor.appliedEmail) : null;
+        const old = [...survivor.staleEmails, ...(dropped?.staleEmails ?? []), ...(dropped?.appliedAt && dropped.appliedEmail ? [dropped.appliedEmail] : [])];
+        const staleEmails = [...new Map(old.map((e) => [canonicalizeEmail(e), e])).entries()].filter(([k]) => k !== own).map(([, e]) => e);
+        await tx.listSyncState.update({ where: { id: survivor.id }, data: { personId: keepId, staleEmails } });
+        if (keepsDup) moved.listSyncStates.deduped++;
+        else moved.listSyncStates.migrated++;
+    }
+    await tx.listSyncState.updateMany({ where: { lastIntentActorId: mergeId }, data: { lastIntentActorId: keepId } });
+    await tx.programExternalContact.updateMany({ where: { createdById: mergeId }, data: { createdById: keepId } });
 }
 
 /**

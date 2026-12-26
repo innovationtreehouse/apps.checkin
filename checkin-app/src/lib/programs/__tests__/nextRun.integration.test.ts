@@ -262,6 +262,10 @@ describe('the route', () => {
 
 describe('a start', () => {
     it('copies the settings and staff, links the run and engages the staff', async () => {
+        const GROUPS = {
+            participantsGoogleGroupEmail: `team-${TAG}@lists.example.org`, parentsGoogleGroupEmail: `parents-${TAG}@lists.example.org`,
+            mentorsGoogleGroupEmail: `mentors-${TAG}@lists.example.org`, externalGoogleGroupEmail: `outside-${TAG}@lists.example.org`,
+        };
         const leader = await person();
         const administrator = await person();
         const core = await person();
@@ -277,6 +281,7 @@ describe('a start', () => {
                 minAge: 8, maxAge: 14, publiclyVisible: true, maxParticipants: 12, announceOnOpen: true,
                 reservationsEnabled: true, ongoing: true, confirmationReminderDays: [7, 2],
                 orgMemberPriceCents: 500, nonOrgMemberPriceCents: 900, enrollmentStatus: 'OPEN', offSaleAt: new Date('2099-03-01'),
+                ...GROUPS,
             },
         });
         const name = `${TAG} copy ${seq}`;
@@ -289,7 +294,7 @@ describe('a start', () => {
             name, previousRunId: previous.id, leadMentorId: leader.id, appliesToYear: YEAR,
             startAt: new Date(NEXT_DATES.startAt), endAt: new Date(NEXT_DATES.endAt),
             minAge: 8, maxAge: 14, orgMemberOnly: false, publiclyVisible: true, maxParticipants: 12, announceOnOpen: true,
-            reservationsEnabled: true, ongoing: true, confirmationReminderDays: [7, 2],
+            reservationsEnabled: true, ongoing: true, confirmationReminderDays: [7, 2], ...GROUPS,
             orgMemberPriceCents: 1000, nonOrgMemberPriceCents: 2000,
             phase: 'PLANNING', enrollmentStatus: 'CLOSED', offSaleAt: null, confirmationRemindersSetAt: null,
         });

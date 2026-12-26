@@ -63,6 +63,25 @@ enum VisitSource {
   AUTO_CLOSE
 }
 
+/// A list's medium. The role a person is on it for goes in ListSyncState.reasons, so one
+/// address used for two roles is one list with one choice per person.
+enum ListTargetKind {
+  GOOGLE_GROUP
+  NEWSLETTER
+}
+
+enum ListIntent {
+  IN
+  OUT
+}
+
+enum ListIntentSource {
+  APP
+  EXTERNAL
+  BOARD
+  DEFAULT
+}
+
 enum ProgramPhase {
   PLANNING
   UPCOMING
@@ -245,6 +264,9 @@ model Person {
   budgetOwnersOwned   BudgetOwner[]        @relation("BudgetOwnerOwner")
   budgetOwnerTreasurerships BudgetOwnerTreasurer[]
   mailAliases         PersonMailAlias[]
+  listSyncStates      ListSyncState[]              @relation("ListSyncPerson")
+  listIntentsRecorded ListSyncState[]              @relation("ListSyncIntentActor")
+  externalContactsAdded ProgramExternalContact[]
   programParticipants ProgramParticipant[]
   programOrderSeats   ProgramOrderSeat[]
   placesReserved      ProgramParticipant[]         @relation("ProgramParticipantReservedBy")
@@ -1190,6 +1212,12 @@ model BoardSettings {
   /// to From). Need not be on the sending domain.
   /// @sensitivity:public
   emailReplyToAddress        String?
+  /// Google Group the sync keeps in step with current members. NULL = no list.
+  /// @sensitivity:internal
+  membersGoogleGroupEmail    String?
+  /// Google Group the sync keeps in step with everyone on file with an email. NULL = no list.
+  /// @sensitivity:internal
+  newsletterGoogleGroupEmail String?
   /// The org's Employer Identification Number, stated in the donor letter for a gift of goods.
   /// Null = unset: no donor letter is handed over until it is set. @sensitivity:public
   taxIdNumber                String?
@@ -1613,6 +1641,17 @@ model Program {
   /// @sensitivity:internal
   confirmationRemindersSent Int[]     @default([])
 
+  /// Google Group addresses the sync fills for this program; each list is off while NULL.
+  /// The app never creates a group.
+  /// @sensitivity:internal
+  participantsGoogleGroupEmail String?
+  /// @sensitivity:internal
+  parentsGoogleGroupEmail      String?
+  /// @sensitivity:internal
+  mentorsGoogleGroupEmail      String?
+  /// @sensitivity:internal
+  externalGoogleGroupEmail     String?
+
   volunteers   ProgramVolunteer[]
   administrators ProgramAdministrator[]
   participants ProgramParticipant[]
@@ -1620,6 +1659,7 @@ model Program {
   reservationNotices ReservationNotice[]
   events       Event[]
   instances    ProgramInstance[]
+  externalContacts ProgramExternalContact[]
 
   @@unique([nameKey, appliesToYear])
   @@index([leadMentorId])
@@ -2877,6 +2917,84 @@ model ProblemDismissal {
   note          String?
 
   @@unique([library, step, itemId, failedAt])
+}
+
+/// What the Google Group sync applied for one person, or one external address, on one
+/// list, and the last choice made about it. A cache: desired state is always recomputed.
+/// See docs/in-design/MEMBERSHIP_SYNC.md sections 2.2 and 10.1.
+model ListSyncState {
+  /// @sensitivity:internal
+  id               Int               @id @default(autoincrement())
+  /// Null for an external contact's row, which externalEmail keys instead.
+  /// @sensitivity:internal
+  personId         Int?
+  person           Person?           @relation("ListSyncPerson", fields: [personId], references: [id], onDelete: Restrict)
+  /// An external contact's canonical address, so its choice follows the list, not the program.
+  /// @sensitivity:pii
+  externalEmail    String?
+  /// @sensitivity:internal
+  targetKind       ListTargetKind
+  /// The list's canonical group address (trimmed, lower-cased).
+  /// @sensitivity:internal
+  targetRef        String
+  /// The address the external add was applied under.
+  /// @sensitivity:pii
+  appliedEmail     String?
+  /// Addresses applied earlier (a merged record's) that the sync must still take off.
+  /// @sensitivity:pii
+  staleEmails      String[]          @default([])
+  /// @sensitivity:internal
+  appliedAt        DateTime?
+  /// @sensitivity:internal
+  reasons          String[]
+  /// @sensitivity:internal
+  lastIntent       ListIntent?
+  /// @sensitivity:internal
+  lastIntentAt     DateTime?
+  /// @sensitivity:internal
+  lastIntentSource ListIntentSource?
+  /// The Board member for a BOARD intent; null otherwise.
+  /// @sensitivity:internal
+  lastIntentActorId Int?
+  lastIntentActor  Person?           @relation("ListSyncIntentActor", fields: [lastIntentActorId], references: [id])
+  /// @sensitivity:internal
+  lastNoticeYear   Int?
+  /// @sensitivity:internal
+  lastError        String?
+  /// @sensitivity:internal
+  retryCount       Int               @default(0)
+  /// @sensitivity:internal
+  createdAt        DateTime          @default(now())
+  /// @sensitivity:internal
+  updatedAt        DateTime          @updatedAt
+
+  @@unique([personId, targetKind, targetRef])
+  @@unique([targetKind, targetRef, externalEmail])
+  @@index([lastIntentActorId])
+}
+
+/// An address on a program's external contact list that is not a checkin person,
+/// kept by program staff. Its sync state is a ListSyncState row keyed by the address.
+model ProgramExternalContact {
+  /// @sensitivity:internal
+  id          Int      @id @default(autoincrement())
+  /// @sensitivity:internal
+  programId   Int
+  program     Program  @relation(fields: [programId], references: [id], onDelete: Cascade)
+  /// @sensitivity:pii
+  email       String
+  /// @sensitivity:pii
+  name        String?
+  /// @sensitivity:internal
+  removedAt   DateTime?
+  /// @sensitivity:internal
+  createdAt   DateTime @default(now())
+  /// @sensitivity:internal
+  createdById Int?
+  createdBy   Person?  @relation(fields: [createdById], references: [id])
+
+  @@unique([programId, email])
+  @@index([createdById])
 }
 
 /// How a decision-or-money email's send stands (lib/emailOutbox.ts).
