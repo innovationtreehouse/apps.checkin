@@ -54,7 +54,7 @@ export const expenseOutcomes: ExpenseOutcomes = {
       where: { orgId: await getOrgId(), id: { in: ids } },
       select: {
         id: true,
-        stage: true,
+        state: true,
         qbMatchState: true,
         backfill: true,
         needsReimbursement: true,
@@ -63,6 +63,6 @@ export const expenseOutcomes: ExpenseOutcomes = {
         _count: { select: { lineItems: { where: { signoffs: { none: { seat: "SUBMITTER" } } } } } },
       },
     });
-    return new Map(expenses.map((e) => [e.id, expenseOutcomeOf({ ...e, state: e.stage, skippedAs: e.auditLog[0]?.valueAfter ?? null, unconfirmedLines: e._count.lineItems })]));
+    return new Map(expenses.map((e) => [e.id, expenseOutcomeOf({ ...e, skippedAs: e.auditLog[0]?.valueAfter ?? null, unconfirmedLines: e._count.lineItems })]));
   },
 };

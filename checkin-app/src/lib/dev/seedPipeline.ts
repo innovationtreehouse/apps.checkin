@@ -323,7 +323,7 @@ async function moveExpenses(prisma: Db, orgId: string, ids: Map<string, string>)
     for (const a of await approvals("exception")) await raiseException(owner, ids.get("exception")!, a.id, "Team dinner was paid from the parents' fund, not the program");
 
     const drill = await expenseDb.expense.findUniqueOrThrow({ where: { id: ids.get("capital-period")! }, include: { lineItems: true } });
-    if (drill.stage === "capital_review") {
+    if (drill.state === "capital_review") {
         await submitCapitalReview(finance, drill.id, { lineItems: drill.lineItems.map((li) => ({ lineItemId: li.id, isCapital: true })) });
     }
     // The Treasurer signs the two org-level expenses; account matching then holds the
@@ -343,8 +343,8 @@ async function moveExpenses(prisma: Db, orgId: string, ids: Map<string, string>)
         .then(() => checkAndProcessExpense(orgId, errorId))
         .finally(() => configureExpense(bound));
     for (const [key, id] of ids) {
-        const e = await expenseDb.expense.findUnique({ where: { id }, select: { stage: true } });
-        if (e) console.log(`expense ${key}: ${e.stage}`);
+        const e = await expenseDb.expense.findUnique({ where: { id }, select: { state: true } });
+        if (e) console.log(`expense ${key}: ${e.state}`);
     }
 }
 

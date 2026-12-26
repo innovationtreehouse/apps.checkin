@@ -215,8 +215,8 @@ describeDb("a batch of decisions interrupted", () => {
     bindPorts({ signoff: failingOnce("financeHolders", 2) });
 
     expect(await recoverStrandedQbExpenses()).toEqual({ checked: 2, failed: 1 });
-    expect((await expenseRow(ids[0])).stage).toBe("qb_pending");
-    expect((await expenseRow(ids[1])).stage).toBe("qb_complete");
+    expect((await expenseRow(ids[0])).state).toBe("qb_pending");
+    expect((await expenseRow(ids[1])).state).toBe("qb_complete");
     expect(await db.expenseEvent.findMany({ select: { expenseId: true } })).toEqual([{ expenseId: ids[1] }]);
   });
 });
@@ -233,7 +233,7 @@ describeDb("naming who is paid after a signature", () => {
     expect(await db.expenseLineSignoff.count({ where: { expenseId: id } })).toBe(1);
 
     await setReimbursee(ORG, id, { personId: 7 }, FINANCE);
-    expect(await expenseRow(id)).toMatchObject({ reimburseePersonId: 7, stage: "owner_approval" });
+    expect(await expenseRow(id)).toMatchObject({ reimburseePersonId: 7, state: "owner_approval" });
     expect(await db.expenseLineSignoff.count({ where: { expenseId: id } })).toBe(0);
     expect(await db.lineItemOwnerApproval.findUniqueOrThrow({ where: { id: approvalId } })).toMatchObject({ status: "pending", decidedByUserId: null });
     expect(await db.expenseAuditLog.findFirst({ where: { expenseId: id, action: "submitter_confirmation_voided" } })).toMatchObject({ userId: 3, fieldChanged: "reimbursee" });

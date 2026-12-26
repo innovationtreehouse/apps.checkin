@@ -4,7 +4,7 @@ import { fixture } from "@checkin/receipt-contract-fixtures";
 import { db } from "../../db";
 import { receiveCompletedReceipt } from "../../services/intakeService";
 import { retryStuckItem, stuckItems } from "../../stuckItems";
-import { describeDb, stateColumns, unsealed } from "../helpers/db";
+import { describeDb, stateNamed, unsealed } from "../helpers/db";
 import { bindPorts, directory, ORG, seedExpense } from "../helpers/seed";
 
 beforeEach(() => bindPorts({}));
@@ -39,7 +39,7 @@ describeDb("stuckItems", () => {
 
   it("lists a QuickBooks post only while it waits at NEEDS_FINANCE, and times a qb_error expense with no stamp from its submission", async () => {
     const at = new Date("2026-11-01T10:00:00Z");
-    for (const data of [{ qbMatchState: "UNMATCHED" }, { qbMatchState: "POST_FAILED" }, { ...stateColumns("rejected"), qbMatchState: "NEEDS_FINANCE" }]) {
+    for (const data of [{ qbMatchState: "UNMATCHED" }, { qbMatchState: "POST_FAILED" }, { state: stateNamed("rejected"), qbMatchState: "NEEDS_FINANCE" }]) {
       const id = await seedExpense();
       await unsealed().expense.update({ where: { id }, data: { ...data, qbFirstFailedAt: new Date() } });
     }

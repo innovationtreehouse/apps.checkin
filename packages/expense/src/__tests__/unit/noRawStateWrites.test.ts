@@ -1,7 +1,7 @@
 /**
- * The sealed client refuses an expense's state columns through Prisma's model methods; raw
+ * The sealed client refuses an expense's state through Prisma's model methods; raw
  * SQL is the one path it leaves open. No source file writes `expenses` with raw SQL
- * that names `state` or `stage`: an expense moves only through its machine.
+ * that names the enum column `stage` or the unused text column `state`: an expense moves only through its machine.
  *
  * ponytail: a regex scan of each raw statement, not a SQL parser. Upgrade if a statement
  * builds its column list at runtime.

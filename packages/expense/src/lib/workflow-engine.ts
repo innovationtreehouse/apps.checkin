@@ -62,7 +62,7 @@ export async function advanceWorkflowInTx(tx: Db, opts: TransitionOptions): Prom
   if (!spec.from.some((state) => state === currentState)) throw new ExpenseMoveRefusedError(currentState, event);
 
   const record = { action, valueBefore: currentState, valueAfter: spec.to, lineItemId: auditLineItemId, notes: auditNotes };
-  const moved = await apply(tx, expenseMachine, { id: expenseId, orgId }, event, { actor, where: { stage: currentState }, record: () => record });
+  const moved = await apply(tx, expenseMachine, { id: expenseId, orgId }, event, { actor, where: { state: currentState }, record: () => record });
   if (!moved.applied || !moved.moved) throw new StaleStateError(expenseId, currentState);
   await oweOutcomeNotice(tx, expenseId, spec.to, notToBook);
   return spec.to;
