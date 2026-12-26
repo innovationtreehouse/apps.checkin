@@ -3,7 +3,7 @@ import prisma from "@/lib/prisma";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { ReviewError, applicantHousehold, reviewHouseholds, throwIfMoved, wrongPersonClosedAt } from "@/lib/membership/review";
 import { reviewHoldsRejection } from "@/lib/membership/checkStanding";
-import { CLOSABLE_STATUSES, DENY_CLOSE_REASON, HOUSEHOLD_CLOSABLE_STATUSES, RESTORABLE_STATUSES, fromWhere, openProcess } from "@/lib/membership/lifecycle";
+import { DENY_CLOSE_REASON, HOUSEHOLD_CLOSABLE_STATUSES, RESTORABLE_STATUSES, closeRefusal, fromWhere, openProcess } from "@/lib/membership/lifecycle";
 import { advanceExternalIfComplete, pickUpMissedSignature } from "@/lib/membership/external";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { personActor, type AuditActor } from "@/lib/auditActor";
@@ -43,15 +43,6 @@ async function lockAndAssertNoConflict(tx: TxClient, process: OrgMembershipProce
     await assertNoConflict(tx, process, households, actorId, verb);
 }
 
-/** Why a status can't be closed, or null when it can. Close is for long-idle, unpaid applications. */
-function closeRefusal(process: OrgMembershipProcess): string | null {
-    if (process.status === "ACTIVE") return "A completed membership cannot be closed.";
-    if (process.status === "BLOCKED") return "A blocked application cannot be closed. Reset it for re-review, or clear it with a board override.";
-    if (process.paidAt) return "This application has a payment recorded. Refund it in Shopify and record the refund first, then close it.";
-    if (!(CLOSABLE_STATUSES as readonly string[]).includes(process.status)) return "This application cannot be closed from its current step.";
-    return null;
-}
-
 /** A check review that still carries a rejection would lose it on closing. */
 async function throwIfHoldsRejection(db: DbClient, process: OrgMembershipProcess) {
     if (process.kind === "PERSON_BG" && await reviewHoldsRejection(db, process.id)) {
@@ -77,7 +68,7 @@ export async function archiveApplication(processId: number, actorId: number) {
     if (process.status === "ARCHIVED") return { status: "ARCHIVED" as const };
     const households = await reviewHouseholds(prisma, process);
     await assertNoConflict(prisma, process, households, actorId, "close");
-    const refusal = closeRefusal(process);
+    const refusal = closeRefusal(process.status, !!process.paidAt);
     if (refusal) throw new ReviewError("wrong_phase", refusal);
     await throwIfHoldsRejection(prisma, process);
 

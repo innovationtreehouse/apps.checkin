@@ -5,7 +5,7 @@
  * a keyholder's one-badge close. Without a kiosk key the roster reads as unconfirmed.
  */
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
-import { toDatetimeLocal } from "@/lib/time";
+import { APP_TIMEZONE, toDatetimeLocal } from "@/lib/time";
 import { api, loginAs } from "../flow-tests/helpers";
 import { runNightly } from "./support/cron";
 import { newFamily } from "./support/families";
@@ -20,6 +20,8 @@ const NO_OPEN_VISITS = "No open visits recorded.";
 const COLUMNS = ["Keyholders", "Volunteers/Adults", "Students"];
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+/** A moment as typed into a datetime-local box, in the zone the seeded organization keeps. */
+const orgInput = (at: Date) => toDatetimeLocal(at, APP_TIMEZONE);
 const nameOf = async (email: string) => (await persona(email)).name;
 
 /** A family checked in at the door, with its name as the pages show it. */
@@ -228,7 +230,7 @@ test.describe.serial("check-in and check-out in the browser", () => {
       await expect(controls).toHaveCount(0);
 
       await page.goto("/attendance/manual");
-      await page.getByLabel("Arrival Time (Required)").fill(toDatetimeLocal(minutesAgo(60)));
+      await page.getByLabel("Arrival Time (Required)").fill(orgInput(minutesAgo(60)));
       await expect(page.getByRole("button", { name: "Record Time Entry" })).toBeDisabled();
     });
 
@@ -249,8 +251,8 @@ test.describe.serial("check-in and check-out in the browser", () => {
       await page.goto("/attendance/manual");
       // A new family is asked for an emergency contact; skipping lasts for this tab.
       await page.getByRole("button", { name: "Ask me next time" }).click();
-      await page.getByLabel("Arrival Time (Required)").fill(toDatetimeLocal(minutesAgo(180)));
-      await page.getByLabel("Departure Time (Required)").fill(toDatetimeLocal(minutesAgo(120)));
+      await page.getByLabel("Arrival Time (Required)").fill(orgInput(minutesAgo(180)));
+      await page.getByLabel("Departure Time (Required)").fill(orgInput(minutesAgo(120)));
       await page.getByRole("button", { name: "Record Time Entry" }).click();
       await expect(page.getByText("Visit recorded successfully.")).toBeVisible();
 
@@ -258,7 +260,7 @@ test.describe.serial("check-in and check-out in the browser", () => {
       const row = page.getByRole("row").filter({ has: page.getByRole("button", { name: "Edit visit" }) });
       const before = await row.innerText();
       await row.getByRole("button", { name: "Edit visit" }).click();
-      await page.getByLabel("Departure time").fill(toDatetimeLocal(minutesAgo(60)));
+      await page.getByLabel("Departure time").fill(orgInput(minutesAgo(60)));
       await page.getByRole("button", { name: "Save" }).click();
       await expect(page.getByText("Visit updated.")).toBeVisible();
       await expect(row).not.toHaveText(before);

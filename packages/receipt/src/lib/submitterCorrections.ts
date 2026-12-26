@@ -26,7 +26,7 @@ const isBlank = (value: string | null) => value === null || value.trim() === "" 
  * The corrections a receipt's submitter made, from their audited field edits oldest first. Only a
  * field that was truly blank counts as entered; a $0 tax was a value, so changing it is a change.
  */
-export function submitterCorrections(edits: FieldEdit[], current: { taxCents: number | null; receiptDate: string | null }): SubmitterCorrection[] {
+export function submitterCorrections(edits: FieldEdit[], current: { taxCents: number | null; receiptDate: string | null; currency?: string }): SubmitterCorrection[] {
   const first = (field: string) => edits.find((e) => e.fieldChanged === field);
   const corrections: SubmitterCorrection[] = [];
   const date = first("receiptDate");
@@ -36,8 +36,8 @@ export function submitterCorrections(edits: FieldEdit[], current: { taxCents: nu
   }
   const tax = first("taxCents");
   if (tax) {
-    const before = isBlank(tax.valueBefore) ? null : formatCents(Number(tax.valueBefore));
-    corrections.push({ field: "tax", kind: before === null ? "entered" : "changed", before, after: formatCents(current.taxCents ?? 0) });
+    const before = isBlank(tax.valueBefore) ? null : formatCents(Number(tax.valueBefore), current.currency);
+    corrections.push({ field: "tax", kind: before === null ? "entered" : "changed", before, after: formatCents(current.taxCents ?? 0, current.currency) });
   }
   return corrections;
 }

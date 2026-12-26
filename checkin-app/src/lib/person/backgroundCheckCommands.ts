@@ -7,12 +7,13 @@
 import type { Person } from "@/generated/prisma/client";
 import type { TxClient } from "@/lib/db-client";
 import { ownedDelegate } from "@/lib/lifecycle/machine";
+import type { CalendarDay } from "@/lib/time";
 
 /** The one writer of a person's check date. */
 const people = (tx: TxClient) => ownedDelegate(tx, "Person");
 
 /** Records person `personId`'s background check as cleared on `clearedOn`, the org's calendar day. */
-export async function recordBackgroundCheck(tx: TxClient, personId: number, clearedOn: Date): Promise<void> {
+export async function recordBackgroundCheck(tx: TxClient, personId: number, clearedOn: CalendarDay): Promise<void> {
     await people(tx).update({ where: { id: personId }, data: { lastBackgroundCheck: clearedOn } });
 }
 

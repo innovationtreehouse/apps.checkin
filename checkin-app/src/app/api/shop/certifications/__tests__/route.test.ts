@@ -30,7 +30,6 @@ jest.mock('@/lib/membership/selfGrantGuard', () => ({
     refuseSelfGrant: jest.fn().mockResolvedValue(false),
     SELF_GRANT_REFUSAL_MESSAGE: 'self grant refused',
 }));
-jest.mock('@/lib/getKioskCertifications', () => ({ invalidateKioskCertificationsCache: jest.fn() }));
 jest.mock('@/lib/changeNotices', () => ({ enqueueCertifierChange: jest.fn().mockResolvedValue(31) }));
 jest.mock('@/lib/emailOutbox', () => ({ deliverOutbox: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/logger', () => ({ logBackendError: jest.fn() }));
@@ -41,7 +40,7 @@ const personFindUnique = jest.fn();
 const ADULT = new Date('1980-01-01T00:00:00Z');
 const CURRENT_CHECK = { dateOfBirth: ADULT, lastBackgroundCheck: new Date('2026-01-01T00:00:00Z') };
 const tx = {
-    person: { findUnique: jest.fn() },
+    person: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn().mockResolvedValue({ householdJoinPending: false, _count: { accounts: 1 } }) },
     boardSettings: { findUnique: jest.fn().mockResolvedValue(null) },
     orgMembershipProcess: { findMany: jest.fn().mockResolvedValue([]) },
     toolStatus: {

@@ -3,7 +3,6 @@
  */
 jest.mock('@/lib/emailOutbox', () => ({ postKeyed: jest.fn().mockResolvedValue(undefined), outboxStatesByKey: jest.fn() }));
 jest.mock('@/lib/emailRecipients', () => ({ listTarget: jest.fn() }));
-jest.mock('@/lib/components/host', () => ({ getOrg: jest.fn().mockResolvedValue({ id: 'org-1', name: 'Example Makerspace' }) }));
 
 import prisma from '@/lib/prisma';
 import { postKeyed } from '@/lib/emailOutbox';
@@ -24,6 +23,7 @@ const LETTER: DonorLetter = {
 
 const settings = (taxIdNumber: string | null, donorLetterOrgName: string | null = null) => {
     prisma.boardSettings.findUnique = jest.fn().mockResolvedValue({ taxIdNumber, donorLetterOrgName });
+    prisma.org.findUnique = jest.fn().mockResolvedValue({ name: 'Example Makerspace' });
 };
 
 beforeEach(() => {

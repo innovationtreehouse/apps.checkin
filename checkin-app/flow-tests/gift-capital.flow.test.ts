@@ -24,7 +24,6 @@ type Gift = {
   events: GiftEvent[];
 };
 type Thresholds = { capitalTotalThresholdCents: number | null; capitalLineItemThresholdCents: number | null };
-type SeedResult = { created: number; skipped: number; errors: number };
 
 // The first test to touch each route waits on the dev server compiling it.
 jest.setTimeout(120_000);
@@ -137,12 +136,6 @@ describe("gift capital review", () => {
     expect(afterDesignation.lines.map((l) => l.isCapital)).toEqual([true, false]);
     expect(afterDesignation.waitingOn).toContain("capital");
 
-    // No route lists the register, so the mint is read through the seed route: a number it already
-    // holds is refused. Seeding above every number issued fixes what the mint takes next.
-    const base = Math.floor(Date.now() / 1000) + 100;
-    const seed = (n: number) => post<SeedResult>(finance, "/api/expense/capital-assets/seed", [{ assetNumber: `ITFA${n}`, description: `Probe ${stamp}` }]);
-    expect((await seed(base)).json).toMatchObject({ created: 1 });
-
     const period = await post(finance, `${giftPath(id)}/set-depreciation-cycle`, { items: [{ lineItemId: lathe.id, depreciationYears: 5, budgetOwnerId: bucket }] });
     expect(period.status).toBe(200);
 
@@ -153,8 +146,7 @@ describe("gift capital review", () => {
     expect(unregistered.waitingOn).not.toContain("capital");
     expect(unregistered.revenueBooking).toBeNull();
     expect(unregistered.expenseBooking).toBeNull();
-    // The next number is still free, so the period step minted nothing; the drain mints the two after it.
-    expect((await seed(base + 1)).json).toMatchObject({ created: 1 });
+    expect(unregistered.events.filter((e) => e.eventType === "IN_KIND_CAPITAL_REGISTERED")).toEqual([]);
 
     const registered = await drainUntil(id, (g) => g.lines[0].registeredAt !== null);
     expect(registered.waitingOn).not.toContain("register");
@@ -162,9 +154,11 @@ describe("gift capital review", () => {
 
     const stamped = registered.events.filter((e) => e.eventType === "IN_KIND_CAPITAL_REGISTERED");
     expect(stamped).toHaveLength(1);
-    expect(JSON.parse(stamped[0].payload ?? "null")).toEqual({ lineId: lathe.id, assetNumbers: [`ITFA${base + 2}`, `ITFA${base + 3}`] });
-    expect((await seed(base + 2)).json).toMatchObject({ created: 0, skipped: 0, errors: 1 });
-    expect((await seed(base + 3)).json).toMatchObject({ created: 0, skipped: 0, errors: 1 });
+    const { lineId, assetNumbers } = JSON.parse(stamped[0].payload ?? "null") as { lineId: number; assetNumbers: string[] };
+    expect(lineId).toBe(lathe.id);
+    expect(assetNumbers).toEqual([expect.stringMatching(/^ITFA\d{3,}$/), expect.stringMatching(/^ITFA\d{3,}$/)]);
+    const [first, second] = assetNumbers.map((n) => Number(n.slice("ITFA".length)));
+    expect(second).toBe(first + 1);
 
     // The step is taken once.
     expect((await post(finance, `${giftPath(id)}/set-depreciation-cycle`, { items: [{ lineItemId: lathe.id, depreciationYears: 5, budgetOwnerId: bucket }] })).status).toBe(409);

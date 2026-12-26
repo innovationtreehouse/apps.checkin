@@ -12,6 +12,12 @@ export type AgeFacts = {
   ageToCome: AgeToCome | null | undefined;
 };
 
+/** A household member with no age on file, and the age group staff recorded for them, if any. */
+export type PersonOwingAge = { id: number; name: string; ageToCome: AgeToCome | null };
+
+/** An age a household lead must give before opening any page. */
+export type OwedAge = PersonOwingAge & { ageToCome: AgeToCome };
+
 /**
  * Whether we KNOW this person is an adult: declared over 25, 18+ by DOB, or recorded by
  * staff as an adult whose exact age is to come.

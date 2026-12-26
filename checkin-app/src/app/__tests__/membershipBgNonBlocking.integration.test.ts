@@ -440,7 +440,7 @@ describe('background check is non-blocking', () => {
         expect(await statusOf(processId)).toBe('PENDING_BG_CLEARANCE'); // paid first, check still open
     });
 
-    it('a fresh check auto-clears at submit', async () => {
+    it('a fresh check auto-clears at submit, asks for no new check, and signing opens payment', async () => {
         await setBgPolicy();
         const { processId, householdId, leadId } = await makeApplicant('PENDING_EXTERNAL_ACTION', { lastBackgroundCheck: new Date() });
         await fixtureClient.orgMembershipProcess.update({ where: { id: processId }, data: applicationTracks('INITIAL', 'INTAKE') });
@@ -457,6 +457,9 @@ describe('background check is non-blocking', () => {
 
         await markContractSigned(processId);
         expect(await statusOf(processId)).toBe('PENDING_PAYMENT');
+        expect(await prisma.orgMembershipProcess.count({
+            where: { kind: 'PERSON_BG', OR: [{ requestedForHouseholdId: householdId }, { subjectPerson: { householdId } }] },
+        })).toBe(0);
     });
 
     it('fresh-check renewal opens payment on signature alone', async () => {

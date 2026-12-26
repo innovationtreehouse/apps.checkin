@@ -4,7 +4,9 @@ import { db } from "../db";
 import { EDITABLE_RECEIPT_WHERE } from "../db/schema";
 import type { OrgEventConsumer, OrgEventRecord } from "../contract";
 import { insertAuditEvent } from "../lib/audit";
+import { tryAutoProceedApply } from "../lib/auto-proceed";
 import { getOrgId, ports } from "../runtime";
+import { auditStockCount, lockLine } from "./receiptLookup";
 
 /** Whether this event already wrote its audit row, so a replay does not write it again. */
 async function alreadyAudited(eventType: string, eventId: number): Promise<boolean> {
@@ -14,7 +16,8 @@ async function alreadyAudited(eventType: string, eventId: number): Promise<boole
 /**
  * Point lines still provisional on this GTIN at the catalog's real item, on receipts still in
  * review only: once a receipt leaves review its lines keep the mapping any apply or retry sends.
- * A line the manager has since linked or marked not-inventory keeps that decision.
+ * A line the manager has since linked or marked not-inventory keeps that decision. A remapped line
+ * loses its stock count, since the unit may have changed; a receipt it leaves settled is sent on.
  */
 async function remapProvisional(
   orgId: string,
@@ -29,6 +32,7 @@ async function remapProvisional(
   });
   for (const line of lines) {
     await db.$transaction(async (tx) => {
+      const before = await lockLine(tx, line.id);
       const { count } = await tx.receivedReceiptLineStatus.updateMany({
         where: {
           id: line.id,
@@ -42,23 +46,25 @@ async function remapProvisional(
           proposedName: null,
           conversionFactor: ev.conversionFactor,
           conversionVersion: ev.conversionVersion,
+          stockCount: null,
         },
       });
       if (count === 0) return;
+      const by = { orgId, actorUserId: null, receivedReceiptId: line.receivedReceiptId, lineStatusId: line.id };
       await insertAuditEvent(tx, {
-        orgId,
-        actorUserId: null,
+        ...by,
         eventType: "line_remapped",
-        receivedReceiptId: line.receivedReceiptId,
-        lineStatusId: line.id,
         details: JSON.stringify({
           eventType: ev.eventType,
           provisionalGtin13: ev.provisionalGtin13,
           realGtin13: ev.realGtin13,
         }),
       });
+      await auditStockCount(tx, by, before?.stockCount ?? null, null);
     });
   }
+  const receipts = await db.receivedReceipt.findMany({ where: { id: { in: lines.map((l) => l.receivedReceiptId) } } });
+  for (const receipt of receipts) await tryAutoProceedApply(receipt.id, receipt, null);
 }
 
 async function applyEvent(event: OrgEventRecord): Promise<void> {

@@ -3,11 +3,11 @@ import { correctionSpan, twoDeepProbe } from "@/lib/supervisionHistory";
 import { handler, badRequest, notFound, unauthorized, ApiResponseError } from "@/security/handler";
 import { appendPresenceEvent, classifyPresenceEvent, PresenceClass } from "@/lib/presence/events";
 import { findAssociatedEventAt } from "@/lib/attendanceTransitions";
+import { parseDateOnly } from "@/lib/time";
 import { withinMaxDuration } from "@/lib/visitTimes";
 import { lockFacility } from "@/lib/facilityLock";
 import { resolveMergedPerson } from "@/lib/person/mergeChain";
 import { LIVE_VISIT } from "@/lib/visit/filters";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { createSignificance } from "@/lib/visit/significance";
 
 // Registry-governed (POST /api/system-status/unsynced-scans/[id]): admission
@@ -63,7 +63,7 @@ export const POST = handler<{ id: string }>(
             return {};
         }
 
-        const parsedDeparted = typeof body.departedAt === 'string' ? new Date(body.departedAt) : null;
+        const parsedDeparted = typeof body.departedAt === 'string' ? parseDateOnly(body.departedAt) : null;
         if (!parsedDeparted || isNaN(parsedDeparted.getTime())) {
             throw badRequest("A departure time is required, as an ISO date string.");
         }
@@ -194,7 +194,6 @@ export const POST = handler<{ id: string }>(
             timeout: 15000,
         });
 
-        invalidateAttendanceCache();
 
         // Empty bag — the panel drops the row client-side; the registry
         // declares `envelope: null` and the 200 body is `{}`.

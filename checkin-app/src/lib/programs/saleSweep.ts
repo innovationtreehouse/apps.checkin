@@ -5,6 +5,7 @@ import { logger } from "@/lib/logger";
 import { deliverOutbox, enqueueToList } from "@/lib/emailOutbox";
 import { orgToday } from "@/lib/appSettings";
 import { reportShopifyFailure } from "@/lib/shopify/client";
+import { ensurePlaceNotice } from "@/lib/shopify/products";
 import { setProgramProductOffSale } from "@/lib/shopify/stock";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 
@@ -170,12 +171,31 @@ async function notifyUnpaidClaims(now: Date): Promise<number> {
     return notified;
 }
 
+/**
+ * Keeps the "buying this guarantees nothing" notice, under the organization's current
+ * name, on both store products of every paid program that is not finished.
+ */
+async function ensurePlaceNotices(): Promise<number> {
+    const programs = await prisma.program.findMany({
+        where: {
+            phase: { not: "FINISHED" },
+            AND: [
+                { OR: [{ orgMemberPriceCents: { gt: 0 } }, { nonOrgMemberPriceCents: { gt: 0 } }] },
+                { OR: [{ shopifyProductId: { not: null } }, { claimantShopifyProductId: { not: null } }] },
+            ],
+        },
+        select: { shopifyProductId: true, claimantShopifyProductId: true },
+    });
+    return ensurePlaceNotice(programs.flatMap((p) => [p.shopifyProductId, p.claimantShopifyProductId]).filter((id): id is string => id !== null));
+}
+
 /** Daily program-sale sweep. Idempotent; never throws. */
-export async function runSaleSweep(now: Date = new Date()): Promise<{ salesEnded: number; productsHidden: number; unpaidNotified: number } | { error: string }> {
+export async function runSaleSweep(now: Date = new Date()): Promise<{ salesEnded: number; productsHidden: number; unpaidNotified: number; noticesWritten: number } | { error: string }> {
     try {
         const salesEnded = await endDueSales(now, await orgToday(now));
         const productsHidden = await hideEndedProducts(now) + await hideUnsellableProducts(now);
-        return { salesEnded, productsHidden, unpaidNotified: await notifyUnpaidClaims(now) };
+        const unpaidNotified = await notifyUnpaidClaims(now);
+        return { salesEnded, productsHidden, unpaidNotified, noticesWritten: await ensurePlaceNotices() };
     } catch (e) {
         logger.error("[sale-sweep] failed:", e);
         return { error: e instanceof Error ? e.message : String(e) };

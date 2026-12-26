@@ -8,7 +8,6 @@ import { api } from '@/lib/api';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { hasAnyRole } from '@/lib/nav/gates';
 import { PAYMENT_PROBLEM_ROLES } from '@/lib/nav/sections/revenueOps';
-import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { PageLoader } from "@/components/ui/PageLoader";
 import { MatchAuditPanel } from "@/components/admin/MatchAuditPanel";
 import type { PaymentException, SyncRun, SyncStatus } from './payments';
@@ -135,7 +134,6 @@ export default function PaymentProblemsPage() {
     try {
       await api(`/api/finance-ops/payments/${id}`, { method: 'PATCH', body: JSON.stringify({ action, note: noteText }) });
       await fetchRows();
-      notifyNavRefresh();
       showSuccess(DONE_MESSAGES[action]);
     } catch (e) {
       showError(errorMessage(e));

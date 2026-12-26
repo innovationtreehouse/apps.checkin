@@ -7,7 +7,6 @@ import { errorMessage, FAILURE_TEXT, HttpError, LoadError, showError, showSucces
 import { modals } from "@mantine/modals";
 import { type AlertTone } from "@/components/admin/AlertBanner";
 import { api, useLoad } from "@/lib/api";
-import { notifyNavRefresh } from "@/lib/nav-refresh";
 
 import { PageLoader } from "@/components/ui/PageLoader";
 import { ApprovedList } from "./ApprovedList";
@@ -50,7 +49,6 @@ export default function MembershipReviewPage() {
     try {
       await api("/api/membership/reviews", { method: "POST", body: JSON.stringify({ processId, result: "APPROVE" }) });
       showSuccess("Your answer is now an approval. The review needs one more reviewer to clear.");
-      notifyNavRefresh();
     } catch (e) {
       showError(failureText(e, "Could not change your answer."));
       if (e instanceof HttpError) { reload(); reloadRejected(); }
@@ -86,7 +84,6 @@ export default function MembershipReviewPage() {
       showSuccess(closeAsWrongPerson ? "Review closed as opened for the wrong person." : "Review started over — reviewers have been notified.");
       // A repeated reset passes the server's check once the review is open, so the row stays busy until it re-reads.
       await Promise.all([reload(), reloadMine()]);
-      notifyNavRefresh();
     } catch (e) {
       showError(failureText(e, "Could not reset this review."));
       if (e instanceof HttpError) await Promise.all([reload(), reloadMine()]);
@@ -140,7 +137,6 @@ export default function MembershipReviewPage() {
     try {
       await api("/api/membership/reviews/undo", { method: "POST", body: JSON.stringify({ processId, reason }) });
       showSuccess("Your approval was withdrawn. The review is waiting for reviewers again.");
-      notifyNavRefresh();
     } catch (e) {
       showError(failureText(e, "Could not undo your approval."));
       if (e instanceof HttpError) { reload(); reloadMine(); }
@@ -169,7 +165,6 @@ export default function MembershipReviewPage() {
     try {
       await api("/api/membership/reviews/dismiss", { method: "POST", body: JSON.stringify({ processId, reason }) });
       showSuccess("Dismissed: the check is no longer marked started.");
-      notifyNavRefresh();
     } catch (e) {
       showError(failureText(e, "Could not dismiss this check review."));
       if (e instanceof HttpError) reload();
@@ -203,7 +198,6 @@ export default function MembershipReviewPage() {
       });
       showSuccess(result === "APPROVE" ? "Attestation recorded — thank you." : "Recorded. The board has been notified.");
       setSubjects((s) => { const next = { ...s }; delete next[processId]; return next; });
-      notifyNavRefresh();
     } catch (e) {
       if (e instanceof HttpError && e.code === "already_attested") {
         showError(failureText(e, "Already attested."));

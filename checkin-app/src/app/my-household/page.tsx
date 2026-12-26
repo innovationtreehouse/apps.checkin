@@ -10,7 +10,6 @@ import { AlertBanner, type AlertTone } from '@/components/admin/AlertBanner';
 import { PageContainer } from '@/components/ui/PageContainer';
 import TrustedAdultPanel from '@/components/TrustedAdultPanel';
 import TodoCard from '@/components/TodoCard';
-import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { isOrgAccount } from '@/lib/orgAccount';
 import { formatAddress, pickAddress, validateAddress, type StructuredAddress, type AddressField } from '@/lib/address';
 import { useUnsavedGuard, shallowEqual } from '@/components/UnsavedChangesProvider';
@@ -85,7 +84,6 @@ export default function HouseholdPage() {
       await api('/api/household/settings', { method: 'PATCH', body: JSON.stringify(address) });
       showSuccess("Settings updated successfully!");
       setInitialAddress(address);
-      notifyNavRefresh();
     } catch (e) {
       showError(errorMessage(e));
     } finally {

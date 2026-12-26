@@ -19,7 +19,6 @@ jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/visit/scope", () => ({ visitSubject: jest.fn() }));
 jest.mock("@/lib/attendanceTransitions", () => ({ findAssociatedEventAt: jest.fn().mockResolvedValue(null) }));
 jest.mock("@/lib/household/archiveGuard", () => ({ lockLiveHouseholdsOf: jest.fn().mockResolvedValue(undefined) }));
-jest.mock("@/lib/getFullAttendance", () => ({ invalidateAttendanceCache: jest.fn() }));
 
 const tx = {
     $executeRaw: jest.fn(),
@@ -36,10 +35,10 @@ const OWN_ID = 7;
 const ARRIVED = "2026-07-20T14:00:00Z";
 const DEPARTED = "2026-07-20T16:00:00Z";
 
-const post = (departedAt = DEPARTED) => POST(new Request("http://localhost/api/attendance/manual", {
+const post = (departedAt = DEPARTED, arrivedAt = ARRIVED) => POST(new Request("http://localhost/api/attendance/manual", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ arrivedAt: ARRIVED, departedAt }),
+    body: JSON.stringify({ arrivedAt, departedAt }),
 }) as unknown as NextRequest);
 
 const auditedNewData = () => tx.auditLog.create.mock.calls[0][0].data.newData;
@@ -81,6 +80,22 @@ it.each([
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: message });
     expect(tx.visit.create).not.toHaveBeenCalled();
+});
+
+it.each([
+    ["arrival", "2026-03-03T12:00:00Z", "2026-02-31T10:00:00Z", "Invalid arrival time"],
+    ["departure", "2026-02-31T12:00:00Z", "2026-03-03T10:00:00Z", "Invalid departure time"],
+])("refuses a visit whose %s is on a day the calendar lacks with a 400 and records nothing", async (_field, departedAt, arrivedAt, message) => {
+    jest.useFakeTimers({ now: new Date("2026-12-01T00:00:00Z"), doNotFake: ["nextTick", "setImmediate"] });
+    try {
+        const res = await post(departedAt, arrivedAt);
+
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error: message });
+        expect(tx.visit.create).not.toHaveBeenCalled();
+    } finally {
+        jest.useRealTimers();
+    }
 });
 
 it("flags an entry that overlaps a closed visit for the corrections review", async () => {

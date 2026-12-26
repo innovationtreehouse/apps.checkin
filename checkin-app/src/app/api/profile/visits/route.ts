@@ -1,8 +1,8 @@
-import type { Prisma } from "@/generated/prisma/client";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
 import prisma from "@/lib/prisma";
+import { parseDay } from "@/lib/time";
 import { arrivedInPastDays, arrivedWithinWeekOf } from "@/lib/visit/filters";
-import { handler, unauthorized } from "@/security/handler";
+import { badRequest, handler, unauthorized } from "@/security/handler";
 
 // Registry-governed (GET /api/profile/visits): admission 'authenticated';
 // view grants their_own:personal only — arrivedAt/departedAt (personal tier)
@@ -16,16 +16,12 @@ export const GET = handler('GET /api/profile/visits', async ({ req, auth }) => {
     const userId = auth.user.id;
 
     const { searchParams } = new URL(req.url);
-    const filterDateStr = searchParams.get('date');
+    const date = searchParams.get('date');
+    const day = parseDay(date);
+    if (date && !day) throw badRequest("Invalid date");
 
-    let arrivedAt: Prisma.DateTimeFilter;
-
-    if (filterDateStr) {
-        const day = new Date(filterDateStr);
-        arrivedAt = arrivedWithinWeekOf(day, await resolveDisplayTimezone());
-    } else {
-        arrivedAt = arrivedInPastDays(14, new Date(), await resolveDisplayTimezone());
-    }
+    const timeZone = await resolveDisplayTimezone();
+    const arrivedAt = day ? arrivedWithinWeekOf(day, timeZone) : arrivedInPastDays(14, new Date(), timeZone);
 
     // Row filter (security-critical, enforced in the query): own rows
     // only, not-deleted, within the date window.

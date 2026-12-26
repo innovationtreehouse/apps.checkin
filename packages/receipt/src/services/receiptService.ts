@@ -30,8 +30,10 @@ import { oweOutcomeNotice, sendOutcomeNotices } from "./outcomeNotices";
 import { BODY_COPY_DISCARDED, checkDuplicate, financialReviewReasons, getOrgSettings, pushReceipt, runFullFlow, SUBMITTER_CORRECTION_FIELDS } from "../lib/receipt-flow";
 import { listWords, missingDetails } from "../lib/missingDetails";
 import { READING_APPLIED } from "../lib/submitterCorrections";
+import { inUsDollars, isForeign } from "../lib/usDollars";
 import {
   AddLineItemSchema,
+  ApproveInputSchema,
   EditLineItemSchema,
   EditReceiptSchema,
   InKindInputSchema,
@@ -275,8 +277,45 @@ async function writeAccess(row: ReceiptRow, access: Access, actor: ReceiptPrinci
   return "finance";
 }
 
-/** Receipt fields that hold what a reimbursement's submitter claimed or is paid. */
-const CLAIM_FIELDS: ReadonlySet<string> = new Set(["receiptDate", "currency", "shippingCents", "taxCents", "tipCents", "feeCents", "discountCents", "receiptTotalCents"]);
+/** The printed figures finance's dollar total stands for: receipt fields, and the lines as a whole. */
+const PRINTED_FIGURES: ReadonlySet<string> = new Set(["currency", "shippingCents", "taxCents", "tipCents", "feeCents", "discountCents", "receiptTotalCents", "lineItems"]);
+/** What a reimbursement's submitter claimed or is paid. */
+const CLAIM_FIELDS: ReadonlySet<string> = new Set([...PRINTED_FIGURES, "receiptDate"]);
+
+/** After an edit to `fields`: clears the dollar total entered for the old figures, and voids the confirmation of them. */
+async function afterEdit(tx: Tx, row: ReceiptRow, actor: ReceiptPrincipal, fields: string[]): Promise<void> {
+  await clearDollarTotal(tx, row, actor, fields);
+  await voidConfirmation(tx, row, actor, fields.filter((f) => CLAIM_FIELDS.has(f)));
+}
+
+/** Clears finance's dollar total, and the approval given with it, when a figure it was entered for changes. Audited. */
+async function clearDollarTotal(tx: Tx, row: ReceiptRow, actor: ReceiptPrincipal, fields: string[]): Promise<void> {
+  if (row.usdTotalCents === null || !fields.some((f) => PRINTED_FIGURES.has(f))) return;
+  await tx.receiptDetail.update({ where: { id: row.id }, data: { usdTotalCents: null, approvedAt: null } });
+  await tx.receiptFinanceReview.deleteMany({ where: { receiptId: row.id } });
+  await audit(tx, row.id, actor, { action: "usd_total_cleared", fieldChanged: "usdTotalCents", valueBefore: String(row.usdTotalCents) });
+}
+
+/**
+ * The dollar total finance approves a receipt with, in cents: what the card or bank charged on a
+ * receipt in another currency, and null on one in US dollars. A receipt that totals 0 needs none typed.
+ */
+async function approvedDollarTotal(row: ReceiptRow, usdTotal: number | undefined): Promise<number | null> {
+  if (!isForeign(row)) {
+    if (usdTotal !== undefined) throw new ServiceError(400, "This receipt is already in US dollars");
+    return null;
+  }
+  const cents = toCents(usdTotal);
+  if (row.receiptTotalCents === 0) {
+    if (cents !== 0) throw new ServiceError(400, "This receipt totals 0, so its US dollar total is 0");
+    return 0;
+  }
+  if (cents === 0) throw new ServiceError(400, "Enter the total in US dollars, from the card or bank statement");
+  const { charges, lines } = inUsDollars(row, await receiptRepo.listLineItems(row.id), cents);
+  const amounts = [...Object.values(charges), ...lines.flatMap((l) => [l.unitPriceCents, l.totalPriceCents])];
+  if (amounts.some((c) => c > MAX_CENTS)) throw new ServiceError(400, "That US dollar total is too large for this receipt");
+  return cents;
+}
 
 /**
  * Clears the submitter's confirmation of a reimbursement when anyone but the person whose
@@ -773,6 +812,7 @@ async function confirmationView(row: ReceiptRow & { reimburseePersonId: number }
     feeCents: row.feeCents,
     discountCents: row.discountCents,
     receiptTotalCents: row.receiptTotalCents,
+    usdTotalCents: row.usdTotalCents,
     onBehalf,
     changedFields,
     lineItems: lines.map((li) => ({
@@ -1161,7 +1201,7 @@ export const receiptService = {
       const reopensReview = asSubmitter && changed.some(([field]) => SUBMITTER_CORRECTION_FIELDS.includes(field));
       await tx.receiptDetail.update({ where: { id }, data: reopensReview ? { ...next, approvedAt: null } : next });
       if (reopensReview) await tx.receiptFinanceReview.deleteMany({ where: { receiptId: id } });
-      await voidConfirmation(tx, locked, actor, changed.map(([field]) => field).filter((f) => CLAIM_FIELDS.has(f)));
+      await afterEdit(tx, locked, actor, changed.map(([field]) => field));
       for (const [field, after] of changed) {
         await audit(tx, id, actor, {
           action: "field_edit",
@@ -1189,7 +1229,7 @@ export const receiptService = {
       const [data] = toLineRows([{ ...toLine(line), lineNumber: (last._max.lineNumber ?? 0) + 1 }]);
       const created = await tx.receiptLineItem.create({ data: { ...data, receiptId: id } });
       await audit(tx, id, actor, { action: "line_added", lineItemId: created.id });
-      await voidConfirmation(tx, locked, actor, ["lineItems"]);
+      await afterEdit(tx, locked, actor, ["lineItems"]);
       return created;
     });
   },
@@ -1245,7 +1285,7 @@ export const receiptService = {
           lineItemId,
         });
       }
-      if (edited.length > 0) await voidConfirmation(tx, locked, actor, ["lineItems"]);
+      if (edited.length > 0) await afterEdit(tx, locked, actor, ["lineItems"]);
       return updated;
     });
   },
@@ -1262,7 +1302,7 @@ export const receiptService = {
       if (!li) throw new ServiceError(404, "Line item not found");
       await audit(tx, id, actor, { action: "line_deleted", lineItemId });
       await tx.receiptLineItem.delete({ where: { id: lineItemId } });
-      await voidConfirmation(tx, locked, actor, ["lineItems"]);
+      await afterEdit(tx, locked, actor, ["lineItems"]);
     });
   },
 
@@ -1303,15 +1343,31 @@ export const receiptService = {
     return load(id, access, actor);
   },
 
-  /** Finance sign-off; no conflicted party can decide. */
-  async approveFinancial(id: string) {
+  /**
+   * Finance sign-off; no conflicted party can decide. On a receipt in another currency it takes the
+   * dollar total, and a new or changed one sends a reimbursement back to be confirmed again.
+   */
+  async approveFinancial(id: string, rawInput: unknown = {}) {
     const actor = await requireActor();
+    const { usdTotal } = parse(ApproveInputSchema, rawInput);
     const row = await loadForChange(id, "finance", actor);
     await refuseSelfDecision(row, actor, "approve");
-    const reasons = row.state === "financial_review" ? await financialReviewReasons(row, await getOrgSettings(row.orgId)) : [];
+    assertMove(row, "approveFinancial");
+    const usdTotalCents = await approvedDollarTotal(row, usdTotal);
+    const reasons = await financialReviewReasons(row, await getOrgSettings(row.orgId));
     const now = new Date();
-    const set = { core: recordFinanceReview("approved", row, reasons, actor, null, now), detail: { approvedAt: now } };
-    await step(row, "approveFinancial", set, actor, "financial_approved");
+    const set = { core: recordFinanceReview("approved", row, reasons, actor, null, now), detail: { approvedAt: now, usdTotalCents } };
+    await db.$transaction(async (tx) => {
+      await step(row, "approveFinancial", set, actor, "financial_approved", null, tx);
+      if (usdTotalCents === row.usdTotalCents) return;
+      await audit(tx, id, actor, {
+        action: "usd_total_entered",
+        fieldChanged: "usdTotalCents",
+        valueBefore: row.usdTotalCents === null ? null : String(row.usdTotalCents),
+        valueAfter: String(usdTotalCents),
+      });
+      if (row.needsReimbursement) await voidConfirmation(tx, row, actor, ["usdTotalCents"]);
+    });
     await runFlowLogged(id, actor);
     return load(id, "finance", actor);
   },
@@ -1649,6 +1705,7 @@ export const receiptService = {
       id: held.id,
       retailer: held.retailer,
       receiptDate: held.receiptDate,
+      currency: held.currency,
       receiptTotalCents: held.receiptTotalCents,
       memberCount: members.length,
       includesRejected: members.some((m) => m.state === "rejected"),
@@ -1731,6 +1788,7 @@ export const receiptService = {
       receiptDate: r.receiptDate,
       currency: r.currency,
       receiptTotalCents: r.receiptTotalCents,
+      usdTotalCents: r.usdTotalCents,
       rejectionReason: r.state === "rejected" ? r.validationNotes : null,
       reimbursement: paid && !paid.get(r.id)?.statusUnavailable ? { paidOn: paid.get(r.id)?.paidOn ?? null } : { paidOn: null, statusUnavailable: true },
       purchaseOutcome: outcomeOf(r, outcomes),

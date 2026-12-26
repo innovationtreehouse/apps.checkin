@@ -1,6 +1,6 @@
-import type { Prisma } from "@/generated/prisma/client";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
 import prisma from "@/lib/prisma";
+import { parseDay } from "@/lib/time";
 import { arrivedInPastDays, arrivedWithinWeekOf } from "@/lib/visit/filters";
 import { badRequest, handler, unauthorized } from "@/security/handler";
 
@@ -9,17 +9,12 @@ export const GET = handler('GET /api/household/visits', async ({ req, auth }) =>
     const userId = auth.user.id;
 
     const { searchParams } = new URL(req.url);
-    const filterDateStr = searchParams.get('date');
+    const date = searchParams.get('date');
+    const day = parseDay(date);
+    if (date && !day) throw badRequest("Invalid date");
 
-    let arrivedAt: Prisma.DateTimeFilter;
-
-    if (filterDateStr) {
-        const day = new Date(filterDateStr);
-        if (Number.isNaN(day.getTime())) throw badRequest("Invalid date");
-        arrivedAt = arrivedWithinWeekOf(day, await resolveDisplayTimezone());
-    } else {
-        arrivedAt = arrivedInPastDays(7, new Date(), await resolveDisplayTimezone());
-    }
+    const timeZone = await resolveDisplayTimezone();
+    const arrivedAt = day ? arrivedWithinWeekOf(day, timeZone) : arrivedInPastDays(7, new Date(), timeZone);
 
     const user = await prisma.person.findUnique({
         where: { id: userId },

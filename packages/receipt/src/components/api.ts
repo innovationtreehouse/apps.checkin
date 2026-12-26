@@ -1,5 +1,5 @@
 "use client";
-import { createClient, errorMessage, notifyNavCounts, request, showError, showSuccess, useViewer } from "@checkin/component-ui";
+import { createClient, errorMessage, request, showError, showSuccess, useViewer } from "@checkin/component-ui";
 import type { PurchaseOutcomeView } from "../lib/purchaseOutcome";
 
 /**
@@ -11,14 +11,9 @@ export const BASE = "/api/receipts";
 
 export const { api, useLoad } = createClient(BASE);
 
-/**
- * Multipart upload; the browser sets the boundary header. A success tells the host nav to
- * refetch its pills, since the new receipt may already wait on its uploader.
- */
-export async function upload<T>(form: FormData): Promise<T> {
-  const receipt = await request<T>(`${BASE}/upload`, { method: "POST", body: form });
-  notifyNavCounts();
-  return receipt;
+/** Multipart upload; the browser sets the boundary header. */
+export function upload<T>(form: FormData): Promise<T> {
+  return request<T>(`${BASE}/upload`, { method: "POST", body: form });
 }
 
 /** What a saved step that ran the intake flow shows when the flow failed after it. */
@@ -30,8 +25,7 @@ export function showFlowFailed(success: string): void {
 }
 
 /**
- * Sends a write, toasts the outcome, and reports whether it succeeded. A success tells the
- * host nav to refetch its pills, since a write can move a receipt into or out of the caller's hands.
+ * Sends a write, toasts the outcome, and reports whether it succeeded.
  * A failure stays on screen until dismissed, titled `failed` with the server's reason below it.
  * With `runsFlow`, a saved write that answers with the receipt in `flow_error` raises the red
  * flow-failed chip in place of the green one.
@@ -39,7 +33,6 @@ export function showFlowFailed(success: string): void {
 export async function send(path: string, method: string, body: unknown, success: string, failed: string, { runsFlow = false } = {}): Promise<boolean> {
   try {
     const answer = await api<{ state?: string } | null>(path, { method, body: JSON.stringify(body) });
-    notifyNavCounts();
     if (runsFlow && answer?.state === "flow_error") showFlowFailed(success);
     else showSuccess(success);
     return true;
@@ -64,7 +57,10 @@ export interface ReceiptListRow {
   uploadedByUserId: number;
   retailer: string | null;
   receiptDate: string | null;
+  currency?: string;
   receiptTotalCents: number | null;
+  /** The dollar total finance entered on a receipt in another currency. */
+  usdTotalCents?: number | null;
   state: string;
   needsReimbursement: boolean;
   isInKind: boolean;
@@ -100,6 +96,7 @@ export interface ReceiptConfirmation {
   feeCents?: number;
   discountCents: number;
   receiptTotalCents: number | null;
+  usdTotalCents?: number | null;
   onBehalf: boolean;
   /** The fields of the finance change that cleared the last confirmation; empty when none was given. */
   changedFields: string[];

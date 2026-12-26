@@ -93,7 +93,7 @@ export { describeKept, describeReceipt };
 
 /** Each receipt's description by id, for labels and messages. */
 export async function describeReceipts(client: Client, ids: string[]): Promise<Map<string, string>> {
-  const rows = await client.receiptDetail.findMany({ where: { id: { in: ids } }, select: { id: true, retailer: true, receiptDate: true, receiptTotalCents: true } });
+  const rows = await client.receiptDetail.findMany({ where: { id: { in: ids } }, select: { id: true, retailer: true, receiptDate: true, receiptTotalCents: true, currency: true } });
   return new Map(rows.map((r) => [r.id, describeReceipt(r)]));
 }
 

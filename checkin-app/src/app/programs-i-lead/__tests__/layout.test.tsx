@@ -61,7 +61,7 @@ const renderLayout = (pathname: string, session: typeof mockSession, counts: Tod
 };
 
 const leadCounts = {
-  lead: { programs: [{ id: 1, name: "Robotics", totalEnrolled: 4, pending: [{ id: 1, label: "x" }], upcoming: [] }] },
+  lead: { programs: [{ id: 1, name: "Robotics", totalEnrolled: 4, unpaid: 0, reserved: 0, pending: [{ id: 1, label: "x" }], upcoming: [] }] },
 } as unknown as TodoCounts;
 
 const noLeadCounts = { lead: { programs: [] } } as unknown as TodoCounts;
@@ -107,7 +107,7 @@ describe("ProgramsILeadLayout tab badges", () => {
   it("caps both pills at 99+ and keeps the exact counts in their accessible names", () => {
     const pending = Array.from({ length: 250 }, (_, i) => ({ id: i, label: "x" }));
     const counts = {
-      lead: { programs: [{ id: 1, name: "Robotics", totalEnrolled: 4, pending, upcoming: [] }] },
+      lead: { programs: [{ id: 1, name: "Robotics", totalEnrolled: 4, unpaid: 0, reserved: 0, pending, upcoming: [] }] },
     } as unknown as TodoCounts;
     mockConflicts = Array.from({ length: 250 }, (_, i) => ({ id: i }));
     renderLayout("/programs-i-lead", { status: "authenticated" }, counts);

@@ -654,6 +654,46 @@ describe("AdminMembershipPage", () => {
         await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Check review reopened." })));
     });
 
+    it("cancels a recorded signature, with a reason", async () => {
+        setSession({ id: 99, householdId: 99, isBoardMember: true });
+        const fetchMock = mockFetchJson({
+            "/api/membership-ops/applications": { processes: rows },
+            "/api/membership-ops/applications/external": { ok: true },
+        });
+        renderPage();
+        await screen.findByText("Payment Family");
+
+        // Only the signed, unpaid household application offers it: the others are unsigned or paid.
+        fireEvent.click(screen.getByRole("button", { name: "Cancel recorded signature" }));
+        const dialog = await screen.findByRole("dialog", { name: "Cancel the recorded signature?" });
+        fireEvent.click(within(dialog).getByRole("button", { name: "Cancel signature" }));
+        expectReasonFlagged(dialog, "A reason is required to cancel a recorded signature.");
+        expect(fetchMock.mock.calls.some(([url]) => String(url).includes("external"))).toBe(false);
+        fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: " wrong family " } });
+        fireEvent.click(within(dialog).getByRole("button", { name: "Cancel signature" }));
+
+        await waitFor(() =>
+            expect(fetchMock).toHaveBeenCalledWith(
+                "/api/membership-ops/applications/external",
+                expect.objectContaining({ body: JSON.stringify({ processId: 2, action: "cancel-signature", reason: "wrong family" }) }),
+            ),
+        );
+        await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Signature cancelled. The household can sign again." })));
+    });
+
+    it("offers no signature cancel to a sysadmin off the board, and disables it for the actor's own household", async () => {
+        mockFetchJson({ "/api/membership-ops/applications": { processes: rows } });
+        setSession({ id: 99, householdId: 99, isSysadmin: true });
+        const { unmount } = renderPage();
+        await screen.findByText("Payment Family");
+        expect(screen.queryByRole("button", { name: "Cancel recorded signature" })).toBeNull();
+        unmount();
+
+        setSession({ id: 99, householdId: 2, isBoardMember: true });
+        renderPage();
+        expect(await screen.findByRole("button", { name: "Cancel recorded signature" })).toBeDisabled();
+    });
+
     it("releases a blocked household whose rejected person has left, with a reason", async () => {
         setSession({ id: 99, householdId: 99, isBoardMember: true });
         const fetchMock = mockFetchJson({
@@ -892,7 +932,7 @@ describe("Reset for re-review while the reload is in flight", () => {
     it("sends no second request on a second click", async () => {
         setSession({ id: 1, isBoardMember: true });
         const blocked = { ...archivedRows[0], id: 7, status: "BLOCKED", orgMembership: null, subjectPerson: { id: 9, name: "Pat" }, attestations: [] };
-        let finishReload: (rows: unknown) => void = () => {};
+        const held: Array<(rows: unknown) => void> = [];
         let reads = 0;
         const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
             const answer = (body: unknown) => ({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) }) as Response;
@@ -900,7 +940,7 @@ describe("Reset for re-review while the reload is in flight", () => {
             if (!String(input).startsWith("/api/membership-ops/applications")) return answer({});
             reads += 1;
             if (reads === 1) return answer({ processes: [blocked] });
-            return new Promise<Response>((resolve) => { finishReload = (rows) => resolve(answer({ processes: rows })); });
+            return new Promise<Response>((resolve) => { held.push((rows) => resolve(answer({ processes: rows }))); });
         });
         global.fetch = fetchMock as unknown as typeof fetch;
         renderPage();
@@ -911,13 +951,13 @@ describe("Reset for re-review while the reload is in flight", () => {
         fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: "start over" } });
         fireEvent.click(within(dialog).getByRole("button", { name: "Start over" }));
         await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Sent back for re-review." })));
-        await waitFor(() => expect(reads).toBe(2));
+        await waitFor(() => expect(held.length).toBeGreaterThan(0));
 
         fireEvent.click(screen.getByRole("button", { name: "Reset for re-review" }));
         await new Promise((resolve) => setTimeout(resolve, 50));
         expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
 
-        finishReload([{ ...blocked, status: "PENDING_BG_REVIEW" }]);
+        held.forEach((finish) => finish([{ ...blocked, status: "PENDING_BG_REVIEW" }]));
         await waitFor(() => expect(screen.queryByRole("button", { name: "Reset for re-review" })).not.toBeInTheDocument());
     });
 });

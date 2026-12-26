@@ -4,7 +4,7 @@
  * records the audit rows written, and can let a concurrent write land between
  * the engine's read and its compare-and-set.
  */
-import type { ProgramParticipantStatus } from "@/generated/prisma/client";
+import type { FeeHelpRequest, ProgramParticipantStatus } from "@/generated/prisma/client";
 import { systemActor } from "@/lib/auditActor";
 import type { DbClient } from "@/lib/db-client";
 import type { Equal, Expect } from "..";
@@ -17,7 +17,7 @@ type Row = {
     personId: number;
     status: ProgramParticipantStatus;
     inventoryHeldAt: Date | null;
-    isPaymentPlanRequested: boolean;
+    feeHelpRequest: FeeHelpRequest;
     endedAt: Date | null;
     reservedById: number | null;
 };
@@ -26,7 +26,7 @@ const SEAT = defineStepMachine("ProgramParticipant")({
     key: ["programId", "personId"],
     entity: "personId",
     secondary: "programId",
-    columns: ["status", "inventoryHeldAt", "isPaymentPlanRequested"],
+    columns: ["status", "inventoryHeldAt", "feeHelpRequest"],
     statuses: ["PENDING", "ACTIVE", "WITHDRAWN", "RESERVED"],
     states: ["OPEN", "HELD", "DONE", "GONE", "KEPT"],
     classify: (row) => {
@@ -46,7 +46,7 @@ const SEAT = defineStepMachine("ProgramParticipant")({
         reserve: { to: "KEPT", actor: "leader", data: () => ({ status: "RESERVED" }) },
     },
     steps: {
-        flag: { where: { status: "PENDING", isPaymentPlanRequested: false }, data: () => ({ isPaymentPlanRequested: true }) },
+        flag: { where: { status: "PENDING", feeHelpRequest: "NONE" }, data: () => ({ feeHelpRequest: "OPEN" }) },
         hold: { where: { status: "PENDING", inventoryHeldAt: null }, data: (now) => ({ inventoryHeldAt: now }) },
         finishHeld: { where: { status: "PENDING", inventoryHeldAt: { not: null } }, data: () => ({ status: "ACTIVE", inventoryHeldAt: null }) },
         finishOpen: { where: { status: "PENDING", inventoryHeldAt: null }, data: () => ({ status: "ACTIVE" }) },
@@ -82,7 +82,7 @@ class NotFound extends Error {
 }
 
 function seat(status: ProgramParticipantStatus, held: boolean, extra: Partial<Row> = {}): Row {
-    return { programId: 7, personId: 3, status, inventoryHeldAt: held ? HELD_AT : null, isPaymentPlanRequested: false, endedAt: null, reservedById: null, ...extra };
+    return { programId: 7, personId: 3, status, inventoryHeldAt: held ? HELD_AT : null, feeHelpRequest: "NONE", endedAt: null, reservedById: null, ...extra };
 }
 
 /** An in-memory ProgramParticipant table behind the delegate methods the engine calls. */
@@ -107,7 +107,7 @@ function fakeDb(rows: Row[], opts: { beforeUpdate?: (row: Row) => void } = {}) {
                 return { count: hit.length };
             },
             create: async ({ data }: { data: Pick<Row, "programId" | "personId" | "status"> & Partial<Row> }) => {
-                const row = { inventoryHeldAt: null, isPaymentPlanRequested: false, endedAt: null, reservedById: null, ...data };
+                const row = { inventoryHeldAt: null, feeHelpRequest: "NONE" as const, endedAt: null, reservedById: null, ...data };
                 rows.push(row);
                 return { ...row };
             },
@@ -134,7 +134,7 @@ const KEY = { programId: 7, personId: 3 };
 /** One sample row per named state, plus two rows no state describes. */
 const SAMPLES: Row[] = [
     seat("PENDING", false),
-    seat("PENDING", false, { isPaymentPlanRequested: true }),
+    seat("PENDING", false, { feeHelpRequest: "OPEN" }),
     seat("PENDING", true),
     seat("ACTIVE", false),
     seat("WITHDRAWN", false),
@@ -181,7 +181,7 @@ describe("checkAdmission", () => {
 
     it("runs the steps before the admitting one first", () => {
         const holdOnceFlagged: Step<"ProgramParticipant"> = {
-            where: { status: "PENDING", inventoryHeldAt: null, isPaymentPlanRequested: true },
+            where: { status: "PENDING", inventoryHeldAt: null, feeHelpRequest: "OPEN" },
             data: SEAT.steps.hold.data,
         };
         const flagFirst = { ...SEAT, steps: { ...SEAT.steps, hold: holdOnceFlagged } };
@@ -239,7 +239,7 @@ describe("applySteps", () => {
         const { db, rows } = fakeDb([seat("PENDING", true)]);
         const result = await applySteps(db, SEAT, KEY, "ask", { actor, reason: "x" });
         expect(result).toEqual({ matched: { flag: 1, hold: 0 }, applied: false, at: "HELD" });
-        expect(rows[0].isPaymentPlanRequested).toBe(true);
+        expect(rows[0].feeHelpRequest).toBe("OPEN");
     });
 
     it("puts the extra conditions and columns on the admitting step only", async () => {

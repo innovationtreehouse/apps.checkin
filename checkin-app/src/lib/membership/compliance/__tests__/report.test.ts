@@ -126,13 +126,13 @@ describe("complianceReport", () => {
     });
 
     it("shapes the households that have a reason, with every reason", async () => {
-        const db = fakeDb(null);
-        db.orgMembership.findMany.mockResolvedValue([{ householdId: 7, status: "REVOKED" }]);
+        const db = fakeDb({ orgMembershipYearBoundary: BOUNDARY, bgRecheckMonths: 24 });
+        db.orgMembership.findMany.mockImplementation(async ({ where }) => (where.status === "ACTIVE" ? [{ householdId: 7, processes: [] }] : []));
         db.orgMembershipProcess.findMany.mockImplementation(async ({ where }) =>
             where.status === "PENDING_BG_CLEARANCE" ? [{ orgMembership: { householdId: 7 } }, { orgMembership: null }] : []);
         db.household.findMany.mockResolvedValue([{ id: 7, name: "", householdMembers: [] }]);
         expect((await report(db)).households).toEqual([
-            { id: 7, name: "Household #7", reasons: ["REVOKED", "STUCK_BG_CLEARANCE"], lastBackgroundCheck: null, leads: [] },
+            { id: 7, name: "Household #7", reasons: ["STALE_BG", "STUCK_BG_CLEARANCE"], lastBackgroundCheck: null, leads: [] },
         ]);
         expect(db.household.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [7] } } }));
     });

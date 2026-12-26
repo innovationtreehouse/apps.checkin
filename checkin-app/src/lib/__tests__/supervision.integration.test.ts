@@ -14,7 +14,7 @@
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { sendEmail } from '@/lib/email';
-import { getFullAttendance, invalidateAttendanceCache } from '@/lib/getFullAttendance';
+import { getFullAttendance } from '@/lib/getFullAttendance';
 import { processCheckin, processCheckout, type ScanOutcome } from '@/lib/attendance/scan';
 import { toResponse } from '@/app/api/scan/scanResponse';
 import { supervisingAdultCount, supervisingAdultVisits } from '@/lib/supervision';
@@ -257,7 +257,6 @@ describe('supervising adults (integration)', () => {
             await checkIn('ann');
             const fay = await checkIn('fay');
             const ben = await prisma.visit.create({ data: { personId: people.ben.id, arrivedAt: new Date(Date.now() - 20 * HOUR) } });
-            invalidateAttendanceCache();
 
             expect(await count()).toBe(2);
             const { attendance, safety } = await getFullAttendance();
@@ -279,7 +278,6 @@ describe('supervising adults (integration)', () => {
 
             const body = await (await wire(processCheckin(people.fay, await orgToday()))).json();
             expect(body.warning).toMatch(/fewer than 2 supervising adults/i);
-            invalidateAttendanceCache();
             expect((await getFullAttendance({ kiosk: true })).safety.isTwoDeepViolation).toBe(true);
             expect((await getFullAttendance()).safety.isTwoDeepViolation).toBe(true);
 

@@ -1,5 +1,4 @@
-import type { Prisma } from "../generated/prisma/client";
-import { db } from "../db";
+import { db, type Tx } from "../db";
 import { createItemReferenceRepository } from "../repositories/itemReference";
 import { ServiceError } from "@checkin/component-kit";
 import { formatGtinDisplay } from "../lib/gtin";
@@ -97,7 +96,7 @@ export async function lookupMany(retailer: string, lookups: LookupEntry[]): Prom
  * highest id (most recently created) as the tie-break. No active reference →
  * {1, 1} ("each", the default unit).
  */
-export async function getCanonicalConversion(tx: Prisma.TransactionClient, gtin13: string): Promise<{ conversionFactor: number; conversionVersion: number }> {
+export async function getCanonicalConversion(tx: Tx, gtin13: string): Promise<{ conversionFactor: number; conversionVersion: number }> {
   // Holds the item's references until the caller's transaction commits, so an accepted
   // conversion challenge lands either before this read or after the caller's event.
   await tx.$queryRaw`SELECT 1 FROM item_references WHERE gtin13 = ${gtin13} ORDER BY id FOR UPDATE`;
@@ -149,7 +148,7 @@ export async function checkReferences(params: {
 }
 
 /** Holds the item's row until `tx` ends, so it can't be archived or unarchived under the caller's write. */
-export async function isItemArchived(tx: Prisma.TransactionClient, gtin13: string): Promise<boolean> {
+export async function isItemArchived(tx: Tx, gtin13: string): Promise<boolean> {
   await tx.$queryRaw`SELECT 1 FROM items WHERE gtin13 = ${gtin13} FOR SHARE`;
   const item = await tx.item.findFirst({ where: { gtin13 }, select: { archivedAt: true } });
   if (!item) throw new ServiceError(404, "Item not found");
@@ -157,7 +156,7 @@ export async function isItemArchived(tx: Prisma.TransactionClient, gtin13: strin
 }
 
 /** Refuses a write that would change the references of an archived item. */
-export async function assertItemNotArchived(tx: Prisma.TransactionClient, gtin13: string): Promise<void> {
+export async function assertItemNotArchived(tx: Tx, gtin13: string): Promise<void> {
   if (await isItemArchived(tx, gtin13)) throw new ServiceError(409, "This item is archived, so its references can't be changed");
 }
 
@@ -173,14 +172,14 @@ function referenceKeys(fields: RefFields): string[] {
 }
 
 /** Holds each of the reference's lookup keys until `tx` ends, in sorted order so writers can't deadlock. */
-export async function lockReferenceKeys(tx: Prisma.TransactionClient, fields: RefFields): Promise<void> {
+export async function lockReferenceKeys(tx: Tx, fields: RefFields): Promise<void> {
   for (const key of referenceKeys(fields).sort()) {
     await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${`item-reference:${key}`}, 0))`;
   }
 }
 
 async function findAutoConflict(
-  tx: Prisma.TransactionClient,
+  tx: Tx,
   ownGtin13: string,
   fields: RefFields,
   excludeId?: number,
@@ -219,7 +218,7 @@ async function findAutoConflict(
  * ponytail: app-level locks, so a writer that skips this isn't stopped; a partial EXCLUDE constraint is the upgrade.
  */
 export async function assertNoReferenceConflict(
-  tx: Prisma.TransactionClient,
+  tx: Tx,
   ownGtin13: string,
   fields: RefFields,
   excludeId?: number,

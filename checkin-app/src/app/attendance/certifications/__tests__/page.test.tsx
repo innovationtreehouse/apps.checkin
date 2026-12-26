@@ -7,6 +7,7 @@ import { renderWithProviders, mockFetchJson, resetRtl, setSearchParams } from "@
 import { jsonBody } from "@/test-helpers/jsonBody";
 import { pinTimezone } from "@/test-helpers/tz";
 import { TimezoneProvider } from "@/components/TimezoneProvider";
+import { POLL_IDLE_STOP_MS } from "@/hooks/usePolling";
 import KioskCertificationsDisplay from "../page";
 
 beforeEach(() => resetRtl());
@@ -201,6 +202,49 @@ describe("KioskCertificationsDisplay", () => {
         fireEvent.click(screen.getByRole("button", { name: "Retry" }));
         expect(await screen.findByText("Alex")).toBeInTheDocument();
         expect(screen.queryByText("Couldn't load certifications")).not.toBeInTheDocument();
+    });
+
+    describe("after 5 minutes with no input", () => {
+        // One poll at a time, so each read settles before the next is due.
+        async function pass(ms: number) {
+            for (let waited = 0; waited < ms; waited += 10_000) {
+                await act(async () => { jest.advanceTimersByTime(10_000); });
+            }
+        }
+
+        async function readsWhileIdle(params: string) {
+            setSearchParams(params);
+            const fetchMock = mockFetchJson({ "/api/kioskdisplay/certifications": { participants, tools } });
+            renderWithProviders(<KioskCertificationsDisplay />);
+            expect(await screen.findByText("Alex")).toBeInTheDocument();
+            await pass(POLL_IDLE_STOP_MS);
+            const whenIdle = fetchMock.mock.calls.length;
+            expect(whenIdle).toBeGreaterThan(1);
+            await pass(60_000);
+            return { fetchMock, whenIdle };
+        }
+
+        beforeEach(() => { jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate"] }); });
+        afterEach(() => { jest.useRealTimers(); });
+
+        it.each([
+            ["the page", ""],
+            ["the grid embedded in a staff page", "mode=kiosk&attended=true"],
+        ])("%s stops polling, and reads at once on the next touch", async (_what, params) => {
+            const { fetchMock, whenIdle } = await readsWhileIdle(params);
+            expect(fetchMock).toHaveBeenCalledTimes(whenIdle);
+
+            await act(async () => { fireEvent.pointerDown(window); });
+            expect(fetchMock).toHaveBeenCalledTimes(whenIdle + 1);
+        });
+
+        it.each([
+            ["the kiosk display", "mode=kiosk"],
+            ["a signed kiosk display", "sig=abc&ts=123&nonce=xyz"],
+        ])("%s keeps polling", async (_what, params) => {
+            const { fetchMock, whenIdle } = await readsWhileIdle(params);
+            expect(fetchMock.mock.calls.length).toBeGreaterThan(whenIdle);
+        });
     });
 
     it("sends the kiosk-signature headers from the URL", async () => {

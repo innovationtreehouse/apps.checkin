@@ -135,9 +135,10 @@ How they are used:
 - **Enforced only when asked.** A service calls `assertLegalTransition` or
   `resolveNextState` before it writes. Nothing makes it ask, and the write itself
   is an ordinary Prisma update of a `String` column.
-- **No database protection.** Every stage column is a free `String` with a
-  default. No package schema declares an enum for one, and no migration adds a
-  `CHECK` on one. (Receipt already uses `CHECK` for other columns, such as
+- **No database protection.** When this was written, every stage column was a free
+  `String` with a default. No package schema declared an enum for one, and no
+  migration added a `CHECK` on one. The catalog and inventory status columns have
+  since become enums (section 5). (Receipt already uses `CHECK` for other columns, such as
   rotation and pair-decision kind, so the pattern exists in a package chain.)
 - **Each package owns its client and database.** Each has its own
   `schema.prisma`, its own generated client and its own migration chain; the
@@ -163,8 +164,8 @@ case; these are places where nothing would notice if the code changed.
 | Workflow-mapping settles a push without asking the machine. Its moves (`applying` → `resolved` or `apply_failed`) are legal edges, guarded by a compare-and-set on the claim. | `settleIfApplying` in `workflow-mapping/src/lib/apply-receipt.ts` | closed by step 3 |
 | An expense move the machine refuses was written anyway: `resolveNextState` returns the current state for an unhandled event, and the writer saved it and logged an audit row. | `advanceWorkflowInTx` in `expense/src/lib/workflow-engine.ts` | fix open (#4236) |
 | A machine nothing used. | received-org-event, local-inventory | deletion open (#4237) |
-| Repository writers that take any update, stage included, and have no callers. | `updateReferenceConflict` (item-reference repository), `update` (conversion-challenge repository), global-catalog | deletion open (#4240) |
-| No stage column has a database constraint. | every package schema | open; each migration adds one |
+| Repository writers that take any update, stage included, and have no callers. | `updateReferenceConflict` (item-reference repository), `update` (conversion-challenge repository), global-catalog | closed by #4240 |
+| No stage column has a database constraint. | every package schema | open; each migration adds one. A catalog conflict has no stage column to constrain (section 3, step 4) |
 
 ---
 
@@ -194,6 +195,9 @@ Today the engine is bound to the app in four places, and each needs a parameter:
    filters on it. A machine declares a `scope` column, and the engine adds it to
    each read and compare-and-set so a move cannot reach another organisation's
    row. It is added in step 1, with receipt as its first user. [Decision — owner]
+   The global catalog is the exception: a catalog manager reviews every
+   organisation's proposals, so its services find a row by id alone and its
+   machines declare no scope.
 4. **The audit row.** The engine calls the app's `recordAudit`. Each package has
    its own audit table and shape (`receipt_audit_log`, `expense_audit_log`,
    workflow-mapping's audit events, catalog's `recordTransition`, disbursement's
@@ -227,7 +231,12 @@ to one of five places, chosen by guards checked in order:
 | last | none (fallback) | `receipt_finalized` |
 
 Expense has three such choices of its own (owners resolved, rejected or capital,
-capital items), and conflict resolution and provisional proposal one each.
+capital items). Conflict resolution and provisional proposal each have a guard,
+but neither picks between destinations from facts, so neither has a router. A
+conflict's `RESOLVE` carries the reviewer's answer, which names its destination:
+each answer is its own event. A provisional proposal's guard asks for a category
+and a subcategory before the one move to `approved`: it is a precondition, and
+stays in the approve command.
 
 The design separates choosing from moving. **A router is a pure function from
 facts to an event name; `apply` then moves the row by that event.** The router is
@@ -316,8 +325,7 @@ The rule this follows, for every machine: **a state is stored only when a row
 can wait in it**, for a person or for something outside the app. Receipt's
 reading already follows it: reading takes time, so `ocr_queued` and
 `auto_upload` are stored states. A decision made in one step is a choice point.
-Expense's three routed choices, and the one-guard choices in conflict resolution
-and provisional proposal, are drawn the same way.
+Expense's three routed choices are drawn the same way.
 
 Two consequences of the engine's semantics need handling in receipt:
 
@@ -389,7 +397,7 @@ recorded zero divergence for the step it builds on.
 | 1 | Receipt, with the engine's row key and tenant scope (section 1, items 2 and 3) | The hardest case (routing, sweeps, the `flow_error` writes) and the strongest regression net: its services were replayed against Postgres, not only the machine. Doing it first proves the routing design where it is hardest. Its string key and `orgId` scope are the first users of the row key and the scope. | An exhaustive equivalence test: for every source state and every combination of the nine context flags (512 per state), `route` + the event's destination equals the old machine's `resolveNextState`. Committed, run once against both, then the old machine is deleted. |
 | 2 | Expense | Three routed choices, and the illegal-move gap (#4236) is the case `apply` refuses by construction. | The same exhaustive equivalence test over its context flags. |
 | 3 | Workflow-mapping | Small. `settleIfApplying` has two callers that move the receipt, to `resolved` and to `apply_failed`; each becomes `apply` with `where: { applyClaimedAt }`, which is the same compare-and-set. Its other use records a failure that leaves the receipt `applying`, so that stays an ordinary write. A retry from `applying` goes back to `applying`, for which the engine writes nothing, so `retryApply` keeps its own conditional write and audit row for it. Intake creates a receipt in `pending_review` or `applying`, so the machine declares two start states. | Claim-race tests already in the package pass unchanged. |
-| 4 | Global catalog (4) and local inventory (2) | Single-destination events, apart from two one-guard choices; mostly mechanical. The two uncalled repository writers are deleted, and the sealed client keeps them deleted. | Per-machine transition tests, rewritten against the transition table. |
+| 4 | Global catalog (4) and local inventory (2) | Single-destination events, with no router; mostly mechanical. The status columns are already enums, so the step has no migration. Conflict resolution has no status column: a conflict is open until `resolvedAt` is set, and `resolution`, a `String`, then names the answer. It is a step machine over those two columns, the first in a package, and the step engine takes a model with no status column and a mapped table name for it. Superseding a part's other proposals was one bulk update; it is now one `apply` per proposal. The two uncalled repository writers are deleted, and the sealed client keeps them deleted. | Per-machine transition tests, rewritten against the transition table. |
 | 5 | Disbursement | Already has the guarantees in hand-written form, so the least to gain; and its snapshot-plus-delete shape needs the step-machine engine's `remove` or a design of its own. Decided late, once the earlier steps have landed (open question 3). | Its concurrency tests (serializable retries, version conflicts) pass unchanged. |
 | 6 | Remove `xstate` | After the last machine moves. | `@checkin/workflows` and the `xstate` dependency are deleted; nothing imports them. |
 
@@ -412,7 +420,8 @@ For one machine, in order:
    them. The old xstate definition and its tests are deleted in the same change.
 2. **A database constraint on the stage column**: a `CHECK` in the machine's own
    release, then an enum column over the next three (section 5). Workflow-mapping
-   converts its column to an enum in its own release instead.
+   converts its column to an enum in its own release instead, and the catalog and
+   inventory status columns already are enums.
 3. **Generated artifacts.** The package's machines are rendered into
    `docs/generated/lifecycle/` by the shared renderer, and a drift test in the
    package's own Vitest suite compares them. The package's database tier, which
@@ -465,6 +474,15 @@ and sets the default back, in one transaction. This is safe for three reasons:
 The rewrite holds an exclusive lock on the table, which is acceptable at this
 size. The decision covers workflow-mapping only: receipt and expense still finish
 the four releases below, and it changes nothing for disbursement.
+
+**The catalog and inventory status columns were converted in place before their
+machines moved**, with the same old-client tests. #4521 converted the catalog's
+item-reference proposal, conversion challenge and provisional item. #4530 converted
+local-inventory's provisional item and merge conflict, and two columns no machine
+moves: the received org event and the received inventory delta. Step 4
+therefore adds no `CHECK`, no `mirror` and no migration. Catalog conflict
+resolution has no status column, so its states are checked against the package's
+own list of resolutions, and the database does not constrain `resolution`.
 
 **Every other machine reaches the enum by expand and contract.** The enum is worth
 having: `defineMachine` checks a machine's states against its enum at compile
@@ -569,7 +587,12 @@ its smallest features. The convergence costs more once and nothing after.
 - Every stage column has a database constraint naming its legal values.
 - Every machine has generated, drift-tested artifacts.
 - Every stage write goes through the engine, enforced by the compiler where the
-  sealed client reaches and by a scan where it does not.
+  sealed client reaches and by a scan where it does not. Two creates are the
+  exception: local-inventory's merge conflict and the catalog's reference conflict
+  are upserts, because a repeat of the same event or report must leave the existing
+  row alone, and the engine's `create` would fail on it. Neither upsert names a
+  stage column; a new row starts in the machine's start state through the column
+  defaults. Every later move of both goes through the engine.
 - `xstate` and `@checkin/workflows` are removed.
 
 **Non-goals**
@@ -596,8 +619,9 @@ its smallest features. The convergence costs more once and nothing after.
 
 1. **Enum, or `CHECK` only?** [Decision — owner] The enum, with no trial on dev
    first, by the multi-release sequence in section 5. A change that takes several
-   releases to reach prod is already normal here. Workflow-mapping is the
-   exception: it converts its column in place, in one release.
+   releases to reach prod is already normal here. Workflow-mapping, the
+   catalog and inventory are the exceptions: their columns are converted in place,
+   in one release.
 2. **Should the behaviour replays become a test tier in the repo?** [Decision —
    owner] No. They stay outside the repo; the migration's coordinator runs them
    before and after each step, and no PR that depends on a proof starts until

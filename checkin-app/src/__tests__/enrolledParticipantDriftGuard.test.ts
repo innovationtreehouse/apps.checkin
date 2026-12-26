@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import { countProblems, type Allowlist } from '../../test-support/exactCounts';
 
 /**
  * ENROLLED_PARTICIPANT drift guard (lib/person/filters.ts) for the
@@ -26,7 +27,7 @@ import { join, relative, sep } from 'node:path';
  *
  * A `status: true` select is not a filter; only a status condition counts.
  *
- * Two assertions: no unlisted unfiltered site, and no stale allowlist entry.
+ * ALLOWLIST counts are exact: a new unfiltered site fails, and so does a removed one.
  */
 
 const SRC = join(__dirname, '..');
@@ -37,26 +38,23 @@ const ROOTS = ['app', 'lib', 'security'].map((d) => join(SRC, d));
  * Rule: a read that decides who is enrolled now filters; a read that settles
  * money, audits history, or targets one row by its order or key does not.
  */
-const ALLOWLIST: Record<string, string> = {
+const ALLOWLIST: Allowlist = {
     // ── money: an order or refund must still find the row it paid for ─────────
-    'lib/finance/reconcile/program.ts': 'Payment reconciler: matches Shopify orders to enrollment rows by order id. A withdrawn row keeps its shopifyOrderId, and a late order or refund must still land on it rather than read as unmatched.',
-    'lib/finance/reconcile/reversals.ts': 'Refund/chargeback reconciler: matches by shopifyOrderId. A late refund on a withdrawn row must attach to it rather than delete it.',
-    'lib/finance/paymentPlanHistory.ts': 'Payment-plan decision history: an approved or refused request stays decided after the place is withdrawn.',
-    'lib/finance/matchAudit.ts': 'Order-match audit: a historical report over which orders claimed which enrollments. A withdrawn row still claimed its order.',
-    'app/api/finance-ops/s-read/match-audit/track/route.ts': 'Order-claim check: "has any enrollment claimed this order". A withdrawn row still holds its order; filtering it would report the order unmatched.',
-
-    // ── sweeps that must see every row ────────────────────────────────────────
-    'lib/lifecycleDrift.ts': 'Invariant scanner and auto-heal over every enrollment row. It must see a WITHDRAWN row to check the invariants on it.',
+    'lib/finance/reconcile/program.ts': [1, 'Payment reconciler: matches Shopify orders to enrollment rows by order id. A withdrawn row keeps its shopifyOrderId, and a late order or refund must still land on it rather than read as unmatched.'],
+    'lib/finance/reconcile/reversals.ts': [1, 'Refund/chargeback reconciler: matches by shopifyOrderId. A late refund on a withdrawn row must attach to it rather than delete it.'],
+    'lib/finance/paymentPlanHistory.ts': [1, 'Payment-plan decision history: an approved or refused request stays decided after the place is withdrawn.'],
+    'lib/finance/matchAudit.ts': [1, 'Order-match audit: a historical report over which orders claimed which enrollments. A withdrawn row still claimed its order.'],
+    'app/api/finance-ops/s-read/match-audit/track/route.ts': [1, 'Order-claim check: "has any enrollment claimed this order". A withdrawn row still holds its order; filtering it would report the order unmatched.'],
 
     // ── history and identity tooling ──────────────────────────────────────────
-    'lib/person/merge/plan.ts': 'Person merge plan: moves every enrollment row, withdrawn ones included, so history follows the surviving person.',
-    'app/api/membership-ops/people/merge/analyze/route.ts': 'Person merge analysis: shows every enrollment row the merge will move, withdrawn ones included.',
+    'lib/person/merge/plan.ts': [1, 'Person merge plan: moves every enrollment row, withdrawn ones included, so history follows the surviving person.'],
+    'app/api/membership-ops/people/merge/analyze/route.ts': [3, 'Person merge analysis: shows every enrollment row the merge will move, withdrawn ones included.'],
 
     // ── reservations ──────────────────────────────────────────────────────────
-    'lib/programs/reservations.ts': 'Reservations: the carry-over list reads the previous run\'s whole roster (a withdrawn person may be ticked back in), and the reserve, confirm and decline checks read one row by its key to tell a withdrawn place from a reserved or confirmed one.',
+    'lib/programs/reservations.ts': [2, 'Reservations: the carry-over list reads the previous run\'s whole roster (a withdrawn person may be ticked back in), and the reserve, confirm and decline checks read one row by its key to tell a withdrawn place from a reserved or confirmed one.'],
 
     // ── dev-only tooling ──────────────────────────────────────────────────────
-    'app/api/dev/shopify/orders-paid/route.ts': 'Dev-only mock-webhook firer (isDevInstance gated). Reads the rows named in the request body. No production effect.',
+    'app/api/dev/shopify/orders-paid/route.ts': [1, 'Dev-only mock-webhook firer (isDevInstance gated). Reads the rows named in the request body. No production effect.'],
 };
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -188,34 +186,37 @@ const RELATION_RE = /\b(?:programParticipants|participants)\s*:\s*(true|\{)/g;
 const RELATION_CONFIG_KEYS = new Set(['select', 'include', 'where', 'some', 'every', 'none']);
 const QUANTIFIERS = ['some', 'every', 'none'];
 
-/** Whether one source file holds an unfiltered ProgramParticipant read. */
-function hasUnfilteredRead(src: string): boolean {
+/** The line of each unfiltered ProgramParticipant read in one source file. */
+function unfilteredReads(src: string): number[] {
     let m: RegExpExecArray | null;
+    const lines: number[] = [];
+    const hit = (index: number) => lines.push(src.slice(0, index).split('\n').length);
 
     CALL_RE.lastIndex = 0;
     while ((m = CALL_RE.exec(src))) {
         const args = captureAt(src, skipSpace(src, m.index + m[0].length));
         const where = args && valueOf(args, 'where');
-        if (!where || !filtersOwnStatus(where)) return true;
+        if (!where || !filtersOwnStatus(where)) hit(m.index);
     }
 
     RELATION_RE.lastIndex = 0;
     while ((m = RELATION_RE.exec(src))) {
-        if (m[1] === 'true') return true;
+        if (m[1] === 'true') { hit(m.index); continue; }
         const obj = captureAt(src, m.index + m[0].length - 1);
         if (!obj) continue;
         const keys = topLevelEntries(obj).map((e) => e.key);
         if (!keys.some((k) => RELATION_CONFIG_KEYS.has(k))) continue;
         const bodies = [valueOf(obj, 'where'), ...QUANTIFIERS.map((q) => valueOf(obj, q))].filter((b): b is string => b !== null);
-        if (!bodies.some(filtersOwnStatus)) return true;
+        if (!bodies.some(filtersOwnStatus)) hit(m.index);
     }
-    return false;
+    return lines.sort((a, b) => a - b);
 }
 
-function scan(): Set<string> {
-    const hits = new Set<string>();
+function scan(): Map<string, number[]> {
+    const hits = new Map<string, number[]>();
     for (const file of ROOTS.flatMap((r) => walk(r))) {
-        if (hasUnfilteredRead(maskComments(readFileSync(file, 'utf8')))) hits.add(relative(SRC, file).split(sep).join('/'));
+        const lines = unfilteredReads(maskComments(readFileSync(file, 'utf8')));
+        if (lines.length) hits.set(relative(SRC, file).split(sep).join('/'), lines);
     }
     return hits;
 }
@@ -229,7 +230,7 @@ describe('drift guard scanner', () => {
         ['a filtered quantifier', 'prisma.person.findMany({ where: { programParticipants: { some: { programId, ...ENROLLED_PARTICIPANT } } } })'],
         ['a filtered relation select', 'prisma.program.findMany({ select: { participants: { where: ENROLLED_PARTICIPANT, select: { personId: true } } } })'],
     ])('passes %s', (_, src) => {
-        expect(hasUnfilteredRead(src)).toBe(false);
+        expect(unfilteredReads(src)).toEqual([]);
     });
 
     it.each([
@@ -241,22 +242,13 @@ describe('drift guard scanner', () => {
         ['a status term in only one OR branch', 'db.programParticipant.findFirst({ where: { personId, OR: [{ status: "PENDING" }, { shopifyOrderId }] } })'],
         ['a bare relation include', 'prisma.person.findMany({ include: { programParticipants: true } })'],
     ])('flags %s', (_, src) => {
-        expect(hasUnfilteredRead(src)).toBe(true);
+        expect(unfilteredReads(src)).toEqual([1]);
     });
 });
 
 describe('ENROLLED_PARTICIPANT drift guard', () => {
-    const flagged = [...scan()];
-    const known = new Set(Object.keys(ALLOWLIST));
-
-    it('no unfiltered ProgramParticipant read outside the ALLOWLIST', () => {
-        // A new one must filter on status (spread ENROLLED_PARTICIPANT), or be
-        // added to ALLOWLIST with a reviewed reason.
-        expect(flagged.filter((f) => !known.has(f)).sort()).toEqual([]);
-    });
-
-    it('has no stale allowlist entry', () => {
-        const live = new Set(flagged);
-        expect([...known].filter((f) => !live.has(f)).sort()).toEqual([]);
+    it('unfiltered ProgramParticipant reads appear only where ALLOWLIST says, at its exact counts', () => {
+        expect(countProblems(scan(), ALLOWLIST,
+            'Filter on status (spread ENROLLED_PARTICIPANT), or raise the ALLOWLIST count with a reviewed reason.')).toEqual([]);
     });
 });

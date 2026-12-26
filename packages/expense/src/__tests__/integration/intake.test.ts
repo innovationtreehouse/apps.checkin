@@ -9,9 +9,11 @@ import { describeDb } from "../helpers/db";
 import { bindPorts, directory, principal, seedExpense, ORG } from "../helpers/seed";
 import { db } from "../../db";
 import { receiveCompletedReceipt, replayReceivedPayloads, retryFailedPayload } from "../../services/intakeService";
+import { detail } from "../../routes/expenses";
 import { updateExpenseSettings } from "../../services/settingsService";
 import { storedTaxNeedsFinance } from "../../services/flagService";
 import { financeQueueRows } from "../../services/financeQueueService";
+import { lineKind } from "../../lib/signoff";
 import { ServiceError, type FailureReport } from "@checkin/component-kit";
 
 type Receipt = { receiptId: string; orgId: string; taxCents: number; lineItems: Array<{ gtin13?: string | null; isProvisional?: boolean }> };
@@ -40,6 +42,24 @@ describe("S2 intake — contract guard", () => {
 
   it("rejects a malformed payload", async () => {
     await expect(receiveCompletedReceipt({ receiptId: "x" })).rejects.toThrow();
+  });
+});
+
+describeDb("S2 intake — a receipt in another currency", () => {
+  const read = async (p: ReturnType<typeof principal>) => detail({ req: new Request("http://test"), params: { id: allRecognized.receiptId }, principal: p });
+
+  it("keeps the printed amount beside the dollars, and tells finance who entered them", async () => {
+    bindPorts({ people: { nameOf: async (id) => (id === 3 ? "Pat Example" : null) }, signoff: directory({ finance: [3] }) });
+    const financeReview = { outcome: "approved", reasons: ["foreign_currency"], decidedByPersonId: 3, note: null, decidedAt: "2026-12-01T00:00:00.000Z" };
+    await receiveCompletedReceipt({ ...allRecognized, originalCurrency: "EUR", originalTotalCents: 2770, financeReview });
+    expect(await db.expense.findUnique({ where: { id: allRecognized.receiptId } })).toMatchObject({ currency: "USD", originalCurrency: "EUR", originalTotalCents: 2770 });
+    expect((await read(principal(3, { isFinance: true }))).ExpenseDollarEntry).toEqual({ enteredByName: "Pat Example" });
+  });
+
+  it("stores and tells nothing of the kind for a receipt in US dollars", async () => {
+    await receiveCompletedReceipt(allRecognized);
+    expect(await db.expense.findUnique({ where: { id: allRecognized.receiptId } })).toMatchObject({ originalCurrency: null, originalTotalCents: null });
+    expect(await read(principal(3, { isFinance: true }))).not.toHaveProperty("ExpenseDollarEntry");
   });
 });
 
@@ -395,5 +415,22 @@ describeDb("S2 intake — expense owns a payload once it is stored", () => {
 
     await expect(receiveCompletedReceipt({ ...allRecognized, taxCents: allRecognized.taxCents + 1, receiptTotalCents: 3001 })).rejects.toMatchObject({ status: 409 });
     expect(JSON.parse((await snapshot(allRecognized.receiptId)).payloads[0].payloadJson).taxCents).toBe(allRecognized.taxCents);
+  });
+});
+
+describeDb("S2 intake — what kind of expense a receipt makes", () => {
+  it.each([
+    ["a reimbursement receipt makes a reimbursement", { needsReimbursement: true, reimburseePersonId: 9 }, "reimbursement"],
+    ["a receipt nobody is reimbursed for makes a Treehouse Card charge", { needsReimbursement: false }, "card_charge"],
+    ["a receipt that names a person but is not a reimbursement makes a Treehouse Card charge", { needsReimbursement: false, reimbursementFor: "Pat Example", reimburseePersonId: 9 }, "card_charge"],
+  ])("%s, and no payment method is recorded", async (_name, over, kind) => {
+    bindPorts({ signoff: directory({}) });
+    await receiveCompletedReceipt({ ...allRecognized, ...over, paymentMethod: "personal Visa" });
+
+    const expense = await db.expense.findUniqueOrThrow({ where: { id: allRecognized.receiptId } });
+    expect(lineKind(expense)).toBe(kind);
+    expect(Object.keys(expense).filter((column) => /payment/i.test(column))).toEqual([]);
+    const { payloadJson } = await db.receivedExpensePayload.findUniqueOrThrow({ where: { receiptId: allRecognized.receiptId } });
+    expect(payloadJson).not.toMatch(/payment|Visa/i);
   });
 });

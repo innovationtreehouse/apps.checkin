@@ -11,6 +11,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
+import { signedIn } from '@/test-helpers/signedIn';
 import { createClaimantProduct, createShopifySingleVariantProgram } from '@/lib/shopify/products';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 
@@ -61,7 +62,7 @@ describe('program name is unique per membership year', () => {
             data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: TAG } } },
         });
         const lead = await fixtureClient.person.create({
-            data: { email: `lead-${TAG}@example.com`, name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: TAG } } },
+            data: { ...signedIn(), email: `lead-${TAG}@example.com`, name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: TAG } } },
         });
         boardId = board.id;
         leadId = lead.id;

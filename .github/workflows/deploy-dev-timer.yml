@@ -1,0 +1,46 @@
+name: Dev deploy timer
+
+# Waits 30 minutes, then starts Deploy dev, so merges close together ship in one
+# deploy (docs/ops/dev-instance.md, "Deploys"). Deploy dev starts this when it has
+# something to ship later.
+#
+# The wait is the wait timer on the dev-deploy-timer environment (repo Settings →
+# Environments). A job waiting on it holds no runner.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write  # read the environment, start Deploy dev
+
+# One timer runs and one waits its turn. The second covers a merge that lands as
+# the first one ends.
+concurrency:
+  group: dev-deploy-timer
+  cancel-in-progress: false
+
+jobs:
+  wait:
+    name: Wait, then start Deploy dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: dev-deploy-timer
+      deployment: false
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      # GitHub creates a missing environment with no timer. Deploy dev and this
+      # workflow would then start each other without a pause.
+      - name: Check that the environment has a wait timer
+        run: |
+          set -euo pipefail
+          minutes=$(gh api "repos/$GITHUB_REPOSITORY/environments/dev-deploy-timer" \
+            --jq '[.protection_rules[] | select(.type == "wait_timer") | .wait_timer][0] // 0')
+          if [ "$minutes" -lt 1 ]; then
+            echo "::error::The dev-deploy-timer environment has no wait timer. Set it to 30 minutes in the repo settings."
+            exit 1
+          fi
+
+      - name: Start Deploy dev
+        run: gh workflow run deploy-dev.yml --repo "$GITHUB_REPOSITORY" --ref main -f after_timer=true

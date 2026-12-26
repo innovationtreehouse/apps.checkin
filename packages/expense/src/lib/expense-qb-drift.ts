@@ -11,6 +11,7 @@ import { SYSTEM_ACTOR } from "./system-actor";
 import { lineCents, type LineAmounts } from "../qb-write";
 import type { Expense, ExpenseLineItem } from "../db/schema";
 import { logError } from "./logger";
+import { qbStatesWhere } from "./qb-match-states";
 
 export type DriftField = "missing" | "amount" | "date" | "key" | "accounts" | "vendor";
 
@@ -153,7 +154,7 @@ export async function checkQbDrift(now = new Date()): Promise<DriftCounts | "unb
   const posting = await getExpenseRuntime().quickbooks.posting();
   if (!posting) return "unbound";
   const inQb = await db.expense.findMany({
-    where: { orgId: await getOrgId(), qbMatchState: { in: ["CREATED", "MATCHED"] }, qbTxnId: { not: null }, receiptDate: { not: null } },
+    where: { orgId: await getOrgId(), qbMatchState: { in: qbStatesWhere("booked") }, qbTxnId: { not: null }, receiptDate: { not: null } },
     orderBy: { id: "asc" },
     select: { id: true },
   });

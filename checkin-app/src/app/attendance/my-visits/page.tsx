@@ -9,8 +9,6 @@ import { PageContainer } from "@/components/ui/PageContainer";
 import { PageLoader } from "@/components/ui/PageLoader";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { api, useLoad } from "@/lib/api";
-import { notifyNavRefresh } from "@/lib/nav-refresh";
-import { toDatetimeLocal } from "@/lib/time";
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { AttendanceTabs } from "../AttendanceTabs";
 
@@ -25,7 +23,7 @@ type Visit = {
 // deletable, no approval step — significant changes are flagged to the board
 // server-side (trust-first).
 export default function MyVisits() {
-  const { formatVisitRange, formatDate } = useOrgTime();
+  const { formatVisitRange, formatDate, toDatetimeLocal, fromDatetimeLocal } = useOrgTime();
   const { ready, loading: authLoading } = useRequireRole([]);
   const { data, error: loadError, reload } = useLoad<{ visits: Visit[] }>(ready ? "/api/profile/visits" : null);
   const visits = data?.visits ?? null;
@@ -46,7 +44,6 @@ export default function MyVisits() {
       await api(`/api/attendance/manual/${id}`, init);
       showSuccess(okMessage);
       setEditing(null);
-      notifyNavRefresh();
     } catch (err) {
       showError(errorMessage(err));
     } finally {
@@ -57,10 +54,9 @@ export default function MyVisits() {
   const saveEdit = (id: number) =>
     submit(id, {
       method: "PATCH",
-      // datetime-local is naive — send a real instant (same rule as manual entry).
       body: JSON.stringify({
-        arrivedAt: arrivedAt ? new Date(arrivedAt).toISOString() : "",
-        departedAt: departedAt ? new Date(departedAt).toISOString() : "",
+        arrivedAt: fromDatetimeLocal(arrivedAt),
+        departedAt: fromDatetimeLocal(departedAt),
       }),
     }, "Visit updated.");
 
@@ -104,7 +100,7 @@ export default function MyVisits() {
             <Table.Tbody>
               {visits.map((v) => (
                 <Table.Tr key={v.id}>
-                  <Table.Td>{new Date(v.arrivedAt).toLocaleDateString()}</Table.Td>
+                  <Table.Td>{formatDate(v.arrivedAt)}</Table.Td>
                   <Table.Td>
                     {editing === v.id ? (
                       <Group gap="xs" wrap="nowrap">

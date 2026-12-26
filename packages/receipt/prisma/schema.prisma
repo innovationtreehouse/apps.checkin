@@ -178,6 +178,10 @@ model ReceiptDetail {
   /// @sensitivity:internal
   /// @financeMark
   receiptTotalCents          Int?      @map("receipt_total_cents")
+  /// What the card or bank charged in US dollars, entered by finance on a receipt in another currency. The amounts above stay as printed.
+  /// @sensitivity:internal
+  /// @financeMark
+  usdTotalCents              Int?      @map("usd_total_cents")
   // Unused text column awaiting its drop; `stage` holds the state. Hidden from the client so no code reads or writes it before the column goes.
   /// @sensitivity:internal
   state                      String?   @ignore
@@ -206,6 +210,12 @@ model ReceiptDetail {
   /// When the uploader acknowledged finance's rejection; until then the receipt counts in their pill.
   /// @sensitivity:internal
   rejectionAcknowledgedAt    DateTime? @map("rejection_acknowledged_at")
+  // Unused columns awaiting their drop. Hidden from the client so no code reads or writes them before
+  // the columns go. A CHECK keeps both set or both null; the defaults satisfy it.
+  /// @sensitivity:personal
+  noteReason                 String?   @map("note_reason") @ignore
+  /// @sensitivity:internal
+  notePaymentType            String?   @map("note_payment_type") @ignore
 
   // Backfill import: the pre-matched QuickBooks transaction + idempotency key (source unit).
   /// @sensitivity:internal

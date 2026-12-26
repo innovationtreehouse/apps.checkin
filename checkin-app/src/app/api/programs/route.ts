@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import type { Program } from "@/generated/prisma/client";
+import type { Prisma, Program } from "@/generated/prisma/client";
 import { withAuth } from "@/lib/auth";
 import { ApiResponseError, handler } from "@/security/handler";
 import type { AuthenticatedUser } from "@/types/auth";
@@ -11,7 +11,6 @@ import { fullPriceToSave } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { adjustProgramInventory } from "@/lib/shopify/stock";
 import { logBackendError } from "@/lib/logger";
-import { isMembershipFeeSettled } from "@/lib/orgMembership";
 import { dollarsToCentsOrNull } from "@checkin/money";
 import { apiError } from "@/lib/api-response";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
@@ -23,9 +22,11 @@ import { parseProgramName, resolveProgramYear } from "@/lib/programs/update";
 import { leaderEmailRefusal, programLeaderIneligibility } from "@/lib/programs/leaderEligibility";
 import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib/programs/nameKey";
 import { enrollmentClosedBy } from "@/lib/programs/saleState";
+import { visibleProgramClauses } from "@/lib/programs/visibility";
 import { orgToday } from "@/lib/appSettings";
 import { isLiveHousehold } from "@/lib/household/archived";
 import { ARCHIVED_HOUSEHOLD_REFUSAL, lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
+import { assertMayTakePosition } from "@/lib/person/positionEligibility";
 import { ServiceError } from "@checkin/component-kit";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
@@ -90,29 +91,14 @@ async function catalogRows(req: NextRequest, user: AuthenticatedUser | undefined
     const { searchParams } = new URL(req.url);
     const activeOnly = searchParams.get("active") === "true";
 
-    // The membership fee is settled, not "is a member": a paid household awaiting
-    // background clearance sees members-only programs too.
-    const isSysAdminOrBoard = hasAnyRole(user, SYSADMIN_OR_BOARD);
-    const canSeeMembersOnly = isSysAdminOrBoard || (user ? await isMembershipFeeSettled(user.id) : false);
-
     const today = await orgToday();
-    const andClauses: Record<string, unknown>[] = [];
+    const andClauses: Prisma.ProgramWhereInput[] = [];
 
     if (activeOnly) {
         andClauses.push({ endAt: { gte: today } });
     }
 
-    // A members-only program is hidden from non-members unless its leader opted
-    // it into the public catalogue (publiclyVisible) — enrollment stays gated.
-    if (!canSeeMembersOnly) {
-        andClauses.push({ OR: [{ orgMemberOnly: false }, { publiclyVisible: true }] });
-    }
-
-    if (!isSysAdminOrBoard) {
-        andClauses.push(user
-            ? { OR: [{ phase: { not: 'PLANNING' } }, { leadMentorId: user.id }] }
-            : { phase: { not: 'PLANNING' } });
-    }
+    andClauses.push(...await visibleProgramClauses(user && { id: user.id, seesAll: hasAnyRole(user, SYSADMIN_OR_BOARD) }));
 
     const where = andClauses.length > 0 ? { AND: andClauses } : undefined;
 
@@ -160,8 +146,6 @@ function withClosedBy<P extends Omit<Parameters<typeof enrollmentClosedBy>[0], '
     return { ...prg, enrollmentClosedBy: enrollmentClosedBy({ ...prg, saleEndedAt: null }, prg._count?.participants, today) };
 }
 
-const STALE_PRICE_PAGE_MESSAGE = 'This page is out of date. Reload it and enter the prices again.';
-
 const CREATED_BUT_UNFINISHED = "Program created, but finishing its setup failed. Run Sync to Shopify to link its store products.";
 // Sync to Shopify refuses a program whose store products are already linked.
 const LINKED_BUT_UNFINISHED = "Program created and linked to its store products, but finishing its setup failed, so it may show as sold out. Check System Status > Link Status.";
@@ -176,11 +160,6 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
 
     try {
         const body = await req.json();
-        // A create page from an older build sends bare memberPrice/nonMemberPrice; reading
-        // neither would save a paid program as free, so ask that page to reload.
-        if ('memberPrice' in body || 'nonMemberPrice' in body) {
-            return apiError(STALE_PRICE_PAGE_MESSAGE, 400);
-        }
         const { leadMentorId, startAt, endAt, appliesToYear, orgMemberOnly, publiclyVisible, minAge, maxAge, orgMemberPrice, nonOrgMemberPrice, maxParticipants } = body;
 
         const parsedName = parseProgramName(body.name ?? "");
@@ -268,11 +247,6 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
             orgMemberPriceCents: orgMemberCents,
             nonOrgMemberPriceCents: dollarsToCentsOrNull(nonOrgMemberPrice != null ? String(nonOrgMemberPrice) : undefined),
         });
-        // A create page from an older build sends no Free choice, so its unpriced program
-        // could be free or a paid one missing its price; ask that page to reload.
-        if (typeof body.free !== 'boolean' && orgMemberCents == null && nonOrgMemberCents == null) {
-            return apiError(STALE_PRICE_PAGE_MESSAGE, 400);
-        }
         const priceRefusal = programPriceRefusal({ free: body.free, orgMemberCents, nonOrgMemberCents, orgMemberOnly: Boolean(orgMemberOnly) });
         if (priceRefusal) return apiError(priceRefusal, 400);
         if (copySource) {
@@ -293,6 +267,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         // The row commits before any store product exists, so a create refused as a duplicate name leaves nothing in Shopify.
         const { created: createdProgram, ackIds: copyAckIds, emails } = await prisma.$transaction(async (tx) => {
             await lockLiveHouseholdsOf(tx, [mentorId, ...copiedVolunteers.map((v) => v.personId)]);
+            await assertMayTakePosition(tx, mentorId);
             const created = await tx.program.create({
                 data: {
                     ...programNameFields(name),

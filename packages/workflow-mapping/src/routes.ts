@@ -4,6 +4,7 @@
  * the registry's `returns` model names.
  */
 import { httpError, parseBody, parseId } from "@checkin/component-kit";
+import { z } from "zod";
 import { requireActor } from "./runtime";
 import { rerunMatching } from "./services/pendingMatching";
 import { assertEditable, loadReceipt } from "./services/receiptLookup";
@@ -46,9 +47,13 @@ export const receiptDetail: WorkflowRouteHandler = async ({ params }) => {
   return { ReceivedReceipt: receipt, WorkflowReceiptView: parsedReceipt, ReceivedReceiptLineStatus: lineStatuses };
 };
 
+const BeforeSchema = z.union([z.iso.datetime({ offset: true, local: true }), z.iso.date()]);
+
+/** `?before=` pages back: only entries older than that ISO timestamp, such as a row's `createdAt`. */
 export const auditLog: WorkflowRouteHandler = async ({ req }) => {
   const sp = new URL(req.url).searchParams;
   const before = sp.get("before");
+  if (before && !BeforeSchema.safeParse(before).success) throw httpError(400, "Invalid before");
   return {
     WorkflowAuditLog: await receiptService.auditLog({
       receiptId: sp.has("receiptId") ? parseId(sp.get("receiptId"), "receiptId") : null,

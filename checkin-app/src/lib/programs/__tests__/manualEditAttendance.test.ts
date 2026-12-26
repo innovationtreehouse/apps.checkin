@@ -29,7 +29,6 @@ jest.mock('@/lib/prisma', () => ({
     },
 }));
 
-jest.mock('@/lib/getFullAttendance', () => ({ invalidateAttendanceCache: jest.fn() }));
 // The archived-household guard has its own tests; here every household is live.
 jest.mock('@/lib/household/archiveGuard', () => ({
     ...jest.requireActual('@/lib/household/archiveGuard'),

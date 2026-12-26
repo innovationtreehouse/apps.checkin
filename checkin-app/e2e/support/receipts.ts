@@ -1,7 +1,8 @@
 /** Receipt setup over HTTP, for specs whose subject is a later page than the upload, and the step that resolves one in the browser. */
 import { expect, type Page } from "@playwright/test";
 import { returnPath } from "@/lib/returnPath";
-import { api, BASE, differentPurchases, untilRead, type Session } from "../../flow-tests/helpers";
+import { api, BASE, differentPurchases, loginAs, untilRead, type Session } from "../../flow-tests/helpers";
+import { APPROVER, FINANCE, INVENTORY_MANAGER, send } from "./seedState";
 
 export interface UploadedReceipt { id: string; state: string }
 
@@ -76,6 +77,28 @@ export async function expenseFrom(manager: Session, retailer: string, lines: Man
     if (res.status !== 200) throw new Error(`non-inventory answered ${res.status}`);
   }
   return receiptId;
+}
+
+/** The API path of the expense's first line's bucket approval; each act on it is a path below. */
+async function approvalPath(finance: Session, expenseId: string): Promise<string> {
+  const approvals = `/api/expense/expenses/${encodeURIComponent(expenseId)}/line-item-approvals`;
+  const { json } = await api<{ LineItemOwnerApproval: Array<{ id: number }> }>(finance, approvals);
+  return `${approvals}/${json.LineItemOwnerApproval[0].id}`;
+}
+
+/** An expense whose only line FINANCE has put in the bucket, so it waits on the bucket's approver; returns its id. */
+export async function expenseInBucket(bucketId: number, retailer: string, line: string): Promise<string> {
+  const id = await expenseFrom(await loginAs(INVENTORY_MANAGER), retailer, [{ description: line, quantity: 2, unitPrice: 61.73 }]);
+  const finance = await loginAs(FINANCE);
+  const assigned = await send(finance, "POST", `${await approvalPath(finance, id)}/assign-owner`, { budgetOwnerId: bucketId });
+  expect(assigned.status).toBe(200);
+  return id;
+}
+
+/** Has APPROVER, the bucket's owner, raise an exception on the expense's first line. */
+export async function raiseException(expenseId: string, notes: string): Promise<void> {
+  const path = await approvalPath(await loginAs(FINANCE), expenseId);
+  expect((await send(await loginAs(APPROVER), "POST", `${path}/raise-exception`, { notes })).status).toBe(200);
 }
 
 /**

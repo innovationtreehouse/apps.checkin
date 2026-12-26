@@ -221,9 +221,9 @@ for `prisma generate` of every schema and about 13 s for a cold checkin tsc.
 ## Browser e2e tests
 
 `test:affected` does not run the browser tier, and PR CI doesn't either.
-`.github/workflows/e2e-tests.yml` runs it nightly on `main`, on the same
-dev-server stack as `--flow`, and skips when `main` hasn't moved since the last
-green nightly run. To test a branch, start the workflow by hand on that ref
+`.github/workflows/e2e-tests.yml` runs it nightly on `main`, on the
+`--flow` stack serving a production build (`FLOW_APP_SCRIPT=serve:built`), and
+skips when `main` hasn't moved since the last green nightly run. To test a branch, start the workflow by hand on that ref
 (Actions → Browser e2e tests → Run workflow). A failing nightly run opens or
 updates the issue "Nightly browser tests failing", and the next green run closes
 it. Run the tier locally only when your coordinator or user says yes, as with
@@ -236,8 +236,8 @@ any Docker-backed tier.
 - With a seeded dev server already up (`CHECKIN_ENV=local`), `npm run test:e2e`
   runs against `FLOW_BASE_URL` (default `http://localhost:4000`). Install a
   browser first with `npx playwright install chromium`.
-- Start-up costs the same as `--flow`. Each spec logs in through the seeded
-  personas and assumes a fresh seed.
+- Start-up costs the same as `--flow` plus the production build. Each spec logs in
+  through the seeded personas and assumes a fresh seed.
 - Each run uploads the HTML report, the JSON results and the traces as the
   `playwright-report` artifact. Open a trace with
   `npx playwright show-trace <trace.zip>`.

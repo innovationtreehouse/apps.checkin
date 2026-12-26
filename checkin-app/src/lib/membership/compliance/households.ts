@@ -7,10 +7,9 @@ import type { CompliancePolicy } from "./policy";
 /**
  * Why a household is on the report:
  *   STALE_BG — ACTIVE, and no longer qualifies on its people's checks (householdQualifies).
- *   REVOKED / DENIED — its membership status.
  *   STUCK_BG_CLEARANCE — a process parked at PENDING_BG_CLEARANCE: paid, never cleared.
  */
-export type HouseholdReason = "STALE_BG" | "REVOKED" | "DENIED" | "STUCK_BG_CLEARANCE";
+export type HouseholdReason = "STALE_BG" | "STUCK_BG_CLEARANCE";
 
 /**
  * ACTIVE households whose checks fail at the start of the year their application paid
@@ -37,16 +36,6 @@ export async function staleCheckHouseholds(db: DbClient, policy: CompliancePolic
     return [...standings].filter(([, standing]) => !householdQualifies(standing)).map(([householdId]) => householdId);
 }
 
-const isRevokedOrDenied = (status: string): status is "REVOKED" | "DENIED" => status === "REVOKED" || status === "DENIED";
-
-export async function revokedOrDeniedHouseholds(db: DbClient): Promise<{ householdId: number; status: "REVOKED" | "DENIED" }[]> {
-    const memberships = await db.orgMembership.findMany({
-        where: { status: { in: ["REVOKED", "DENIED"] } },
-        select: { householdId: true, status: true },
-    });
-    return memberships.flatMap(({ householdId, status }) => (isRevokedOrDenied(status) ? [{ householdId, status }] : []));
-}
-
 export async function stuckAtClearanceHouseholds(db: DbClient): Promise<number[]> {
     const stuck = await db.orgMembershipProcess.findMany({
         where: { status: "PENDING_BG_CLEARANCE" },
@@ -64,7 +53,6 @@ export async function householdReasons(db: DbClient, policy: CompliancePolicy): 
         reasons.set(householdId, set);
     };
     for (const id of await staleCheckHouseholds(db, policy)) add(id, "STALE_BG");
-    for (const m of await revokedOrDeniedHouseholds(db)) add(m.householdId, m.status);
     for (const id of await stuckAtClearanceHouseholds(db)) add(id, "STUCK_BG_CLEARANCE");
     return reasons;
 }

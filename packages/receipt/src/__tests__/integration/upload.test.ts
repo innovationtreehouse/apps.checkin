@@ -223,7 +223,7 @@ describeDb("manual upload", () => {
       lineItems: [{ description: "Bolt", partNumber: "B-100", manufacturer: "Fastenal", quantity: 2, unitPrice: 10, isDelayed: true }],
     });
     const r = await uploadRead(textFile(), "text/plain", { details });
-    expect(r.state).toBe("receipt_finalized");
+    expect(r.state).toBe("financial_review");
     const detail = await db.receiptDetail.findUnique({ where: { id: r.id } });
     expect(detail).toMatchObject({ currency: "CAD", discountCents: 200, receiptTotalCents: 1800 });
     const lines = await db.receiptLineItem.findMany({ where: { receiptId: r.id } });

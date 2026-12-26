@@ -15,7 +15,7 @@ import { deliverOutbox } from "@/lib/emailOutbox";
 import type { DbClient } from "@/lib/db-client";
 import { config } from "@/lib/config";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
-import { householdLeadsWhere } from "@/lib/household/leads";
+import { householdLeadsWhere, setsHouseholdAges } from "@/lib/household/leads";
 import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
 import { parsePersonId, readObjectBody } from "@/app/api/programs/[id]/requestBody";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
@@ -95,12 +95,20 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         // A scholarship request IS a payment situation, so it is not a youth's to
         // make about themselves — a household lead does it. Same known-adult rule
         // as the enroll route.
-        if (isSelf && !isKnownAdult({
+        const selfBand = isSelf ? ageBand({
             dateOfBirth: participant.person?.dateOfBirth ?? null,
             isDeclaredAdult: participant.person?.isDeclaredAdult,
             ageToCome: participant.person?.ageToCome,
-        }, today)) {
+        }, today) : null;
+        if (selfBand === "youth") {
             return apiError("A household lead must request a payment plan for a participant under 18.", 403);
+        }
+        const householdId = participant.person?.householdId;
+        if (selfBand === "unknown") {
+            const setsOwnAge = !householdId || await setsHouseholdAges(prisma, currentUserId, householdId);
+            return apiError(setsOwnAge
+                ? "Add your date of birth (or confirm you are over 25) before requesting a payment plan."
+                : "A household lead must add your date of birth before you can request a payment plan.", 403);
         }
 
         if (participant.status !== 'PENDING') {
@@ -114,7 +122,6 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             return apiError(await deniedRequestMessage(), 409);
         }
 
-        const householdId = participant.person?.householdId;
         const isExternalAdmin = isSysAdminOrBoard && !isSelf && !(await hasHouseholdConflict(prisma, currentUserId, householdId));
         if (!isExternalAdmin && !(await householdMayEnrol(prisma, householdId))) {
             return apiError(NO_EMERGENCY_CONTACT_TO_ENROL, 400);

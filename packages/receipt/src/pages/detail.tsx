@@ -2,19 +2,20 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { showError, showSuccess, showWarning, useOrgTimeZone, useViewer } from "@checkin/component-ui";
+import { showError, showSuccess, showWarning, useOrgTimeFormat, useOrgTimeZone, useViewer } from "@checkin/component-ui";
 import { Alert, Anchor, Badge, Button, Group, Mark, Modal, Paper, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
 import DonationFields, { donorInput, NO_DONATION } from "../components/DonationFields";
 import DuplicateCompare, { type CompareReceipt } from "../components/DuplicateCompare";
 import ReceiptFile from "../components/ReceiptFile";
 import { useRotation } from "../components/useRotation";
 import ReceiptEditor from "../components/ReceiptEditor";
-import { CONFIRM_AS_READ, confirmedByReimbursee } from "../components/ConfirmationList";
+import { CONFIRM_AS_READ, confirmedByReimbursee, DollarTotal } from "../components/ConfirmationList";
 import { api, BASE, errorMessage, outcomeSteps, receiptStateLabel, send, showFlowFailed, useLoad, useRoles, type ReceiptListRow } from "../components/api";
 import { formatCents } from "@checkin/money";
-import { draftBalance, draftMath, draftProblem, EMPTY_DRAFT, hasTypedDetails, isDirty, planSave, type Draft, type ServerLine } from "../components/receiptDraft";
+import { draftBalance, draftCurrency, draftMath, draftProblem, EMPTY_DRAFT, hasTypedDetails, isDirty, parseCents, planSave, toDollars, type Draft, type ServerLine } from "../components/receiptDraft";
 import { returnQueue, reviewDetailHref, reviewHref } from "../components/reviewQueue";
 import { useReceipts } from "../components/useReceipts";
+import { RECEIPT_CONFIRM_NAV } from "../nav";
 import { day, REJECTED_AS_COPY } from "../lib/describeReceipt";
 import type { DuplicateGroup } from "../lib/duplicateGroup";
 import { missingDetails } from "../lib/missingDetails";
@@ -29,6 +30,7 @@ const REVIEW_REASON_LABELS: Record<string, string> = {
   old_date: "the receipt is older than the age limit",
   future_date: "the receipt is dated in the future",
   submitter_correction: "the submitter changed the tax or date",
+  foreign_currency: "it is not in US dollars",
 };
 
 /** Marks a value that is a reason the receipt is in finance review. */
@@ -48,7 +50,6 @@ interface Receipt extends ReceiptListRow {
   fileHash?: string;
   receiptNumber?: string | null;
   orderNumber?: string | null;
-  currency?: string;
   financialReviewReasons: string[];
   lineItems: ServerLine[];
   /** The viewer's own other copy of this receipt; never another person's. */
@@ -144,9 +145,11 @@ const TERMINAL = new Set(["receipt_finalized", "discarded", "rejected"]);
 /**
  * /receipts/[id] — one receipt: its file, details and lines, and the actions its state allows the
  * caller. Opened from the host's finance queue at `queueBase` (`?queue=` present), a decision
- * returns to that queue.
+ * returns to that queue. A caller who can't submit receipts is here as the person reimbursed: My
+ * receipts and the reading switch refuse them, so the page links back to To confirm and skips the switch.
  */
-export default function ReceiptDetailPage({ queueBase }: { queueBase?: string }) {
+export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { queueBase?: string; canSubmit?: boolean }) {
+  const { formatDateTime } = useOrgTimeFormat();
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const queueParam = useSearchParams().get("queue");
@@ -158,7 +161,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
   const receipt = { ...read, data: read.data?.ReceiptView ?? null };
   const stuckNotice = read.data?.ReceiptOutcomeNoticeView ?? null;
   const audit = useLoad<AuditRow[]>(isFinance || isBoard ? `/${id}/audit-logs` : null);
-  const ocrOff = useLoad<{ ocrEnabled: boolean }>("/settings/ocr").data?.ocrEnabled === false;
+  const ocrOff = useLoad<{ ocrEnabled: boolean }>(canSubmit ? "/settings/ocr" : null).data?.ocrEnabled === false;
   const open = receipt.data != null && !TERMINAL.has(receipt.data.state);
   const held = receipt.data?.state === "duplicate_flagged";
   const group = useLoad<DuplicateGroup>((isFinance || isBoard) && open ? `/${id}/duplicate-group` : null);
@@ -207,6 +210,8 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
   }, [loadErrors]);
   const [note, setNote] = useState("");
   const [rejectReason, setRejectReason] = useState("");
+  // The dollar total as typed; null until then, when the field shows the one already entered.
+  const [usdTotal, setUsdTotal] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [saving, setSaving] = useState(false);
   const [confirmingRead, setConfirmingRead] = useState(false);
@@ -220,16 +225,22 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
 
   const back = fromReview
     ? { href: reviewHref(queueBase, returnQueue(queueParam, r.state)), label: "Finance review" }
-    : { href: "/receipts", label: "My receipts" };
+    : canSubmit
+      ? { href: "/receipts", label: "My receipts" }
+      : { href: RECEIPT_CONFIRM_NAV.href, label: RECEIPT_CONFIRM_NAV.name };
 
   const reasons = r.financialReviewReasons;
+  // A receipt in another currency is approved with its dollar total, unless it totals nothing.
+  const takesDollars = reasons.includes("foreign_currency") && r.receiptTotalCents !== 0;
+  const usdTyped = usdTotal ?? (r.usdTotalCents == null ? "" : toDollars(r.usdTotalCents));
+  const usdCents = parseCents(usdTyped);
   const dateFlagged = reasons.includes("old_date") || reasons.includes("future_date");
   const taxFlagged = reasons.includes("tax");
   // Finance and the Board read the audit log, so they see whether each correction entered a value or changed one.
   const corrections = audit.data
     ? submitterCorrections(
         audit.data.filter((a) => a.action === "field_edit" && a.userId === r.uploadedByUserId),
-        { taxCents: r.taxCents, receiptDate: r.receiptDate },
+        { taxCents: r.taxCents, receiptDate: r.receiptDate, currency: r.currency },
       )
     : [];
   const correctionOf = (field: SubmitterCorrection["field"]) => corrections.find((c) => c.field === field);
@@ -238,13 +249,17 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
       ? corrections.map(describeCorrection).join("; ")
       : (REVIEW_REASON_LABELS[reason] ?? reason);
   const own = viewer?.id === r.uploadedByUserId;
-  const isAdult = viewer?.ageBand === "adult";
   const reimburseeConfirms = confirmedByReimbursee(r);
-  // `decides` marks an action that moves the receipt out of the queue it was opened from; `runsFlow` one that runs the intake flow.
-  const act = async (path: string, method: string, body: unknown, success: string, failed: string, decides = false, runsFlow = false) => {
+  // The server refuses the person reimbursed any edit or decision on a receipt someone else uploaded, finance or not.
+  const paysViewer = reimburseeConfirms && viewer?.id === r.reimburseePersonId;
+  const decides = isFinance && !own && !paysViewer;
+  const mayEdit = own || decides;
+  const isAdult = viewer?.ageBand === "adult";
+  // `movesOn` marks an action that moves the receipt out of the queue it was opened from; `runsFlow` one that runs the intake flow.
+  const act = async (path: string, method: string, body: unknown, success: string, failed: string, movesOn = false, runsFlow = false) => {
     const sent = runsFlow ? send(`/${id}${path}`, method, body, success, failed, { runsFlow }) : send(`/${id}${path}`, method, body, success, failed);
     if (await sent) {
-      if (decides && fromReview) {
+      if (movesOn && fromReview) {
         router.push(back.href);
         return;
       }
@@ -278,7 +293,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
     redrawCompare();
   };
   const hrefOf = (other: string) => reviewDetailHref(other, returnQueue(queueParam, r.state));
-  const editing = EDITABLE.has(r.state) && !r.pushedAt && (own || isFinance);
+  const editing = EDITABLE.has(r.state) && !r.pushedAt && mayEdit;
   const dirty = editing && isDirty(r, draft);
   const totalsOff = r.state === "validation_failed";
   // A saved receipt whose lines already add up still needs a way out of Totals off.
@@ -350,7 +365,6 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
       showError(errorMessage(err), { title: saved ? "Saved, but couldn't resubmit" : "Couldn't resubmit this receipt" });
       return;
     }
-    window.dispatchEvent(new Event("nav-counts-mutated"));
     if (after.state === "flow_error") {
       showFlowFailed(saved ? "Saved and resubmitted" : "Resubmitted");
     } else if (after.state === "validation_failed") {
@@ -373,7 +387,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
       if (math?.balanced) await resubmit(dirty);
       else if (disagreements.length > 0) stillOff(`Saved. ${disagreements.join("; ")}; stays in Totals off.`);
       else {
-        const off = math && differenceCents !== null ? `${formatCents(Math.abs(differenceCents))} off` : "off";
+        const off = math && differenceCents !== null ? `${formatCents(Math.abs(differenceCents), draftCurrency(r, draft))} off` : "off";
         stillOff(`Saved. Still ${off}; stays in Totals off.`);
       }
     });
@@ -435,6 +449,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
           hrefOf={hrefOf}
           isFinance={isFinance}
           own={own}
+          paysViewer={paysViewer}
           onNotThisOne={(otherId) => void notThisOne(otherId)}
           onUndo={(otherId) => void undoNotThisOne(otherId)}
           onDifferentPurchases={() => void act("/different-purchases", "POST", { shownIds: liveIds }, "Recorded as different purchases", "Couldn't record different purchases", true).then(redrawCompare)}
@@ -457,11 +472,12 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
         <Stack miw={280}>
           <Text>Date: <Flagged on={dateFlagged}>{r.receiptDate ?? "—"}</Flagged>{correctionNote(correctionOf("date"))}</Text>
           <Text>
-            Total: {formatCents(r.receiptTotalCents)} (<Flagged on={taxFlagged}>tax {formatCents(r.taxCents)}</Flagged>{correctionNote(correctionOf("tax"))}, shipping {formatCents(r.shippingCents)}
-            {r.tipCents ? `, tip ${formatCents(r.tipCents)}` : ""}
-            {r.feeCents ? `, fee ${formatCents(r.feeCents)}` : ""}
-            {r.discountCents ? `, discount ${formatCents(r.discountCents)}` : ""})
+            Total: {formatCents(r.receiptTotalCents, r.currency)} (<Flagged on={taxFlagged}>tax {formatCents(r.taxCents, r.currency)}</Flagged>{correctionNote(correctionOf("tax"))}, shipping {formatCents(r.shippingCents, r.currency)}
+            {r.tipCents ? `, tip ${formatCents(r.tipCents, r.currency)}` : ""}
+            {r.feeCents ? `, fee ${formatCents(r.feeCents, r.currency)}` : ""}
+            {r.discountCents ? `, discount ${formatCents(r.discountCents, r.currency)}` : ""})
           </Text>
+          {r.usdTotalCents != null && <DollarTotal cents={r.usdTotalCents} />}
           {r.needsReimbursement && <Text>Reimbursement owed{r.reimbursementFor ? ` to ${r.reimbursementFor}` : ""}</Text>}
           {!editing && (
             <Table>
@@ -473,7 +489,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
                   <Table.Tr key={l.id}>
                     <Table.Td>{l.description}{l.isDelayed && <Badge ml="xs" size="xs" color="orange">Backordered</Badge>}</Table.Td>
                     <Table.Td>{l.quantity}</Table.Td>
-                    <Table.Td>{formatCents(l.totalPriceCents)}</Table.Td>
+                    <Table.Td>{formatCents(l.totalPriceCents, r.currency)}</Table.Td>
                   </Table.Tr>
                 ))}
               </Table.Tbody>
@@ -506,13 +522,13 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
                 )}
               </>
             )}
-            {(own || isFinance) && r.state === "ocr_failed" && ocrOff && (
+            {mayEdit && r.state === "ocr_failed" && ocrOff && (
               <Text size="sm" c="dimmed">{OCR_OFF_NOTE}</Text>
             )}
-            {(own || isFinance) && r.state === "ocr_failed" && !ocrOff && (
+            {mayEdit && r.state === "ocr_failed" && !ocrOff && (
               <Button size="xs" variant="light" disabled={saving} onClick={() => (dirty || hasTypedDetails(r) ? setConfirmingRead(true) : void readAgain())}>Read it again</Button>
             )}
-            {isFinance && r.state === "ocr_queued" && ocrOff && (
+            {isFinance && !paysViewer && r.state === "ocr_queued" && ocrOff && (
               <Button size="xs" variant="light" disabled={saving} onClick={() => void act("/retry-ocr", "POST", {}, "Reading this receipt", "Couldn't read this receipt")}>Read this one</Button>
             )}
             {(isFinance || isBoard) && allowanceUsedUp && <AllowanceReset personId={r.uploadedByUserId} />}
@@ -538,26 +554,49 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
                 <Text fw={500} size="sm">Finance</Text>
                 {r.lastPushFailedAt && (
                   <Text size="sm" c="red">
-                    Stuck since {new Date(r.lastPushFailedAt).toLocaleString()}: {r.lastError ?? "no error recorded"}
+                    Stuck since {formatDateTime(r.lastPushFailedAt)}: {r.lastError ?? "no error recorded"}
                   </Text>
                 )}
-                {r.state === "financial_review" && !own && (
-                  <Button size="xs" w="fit-content" color="green" onClick={() => void act("/approve", "POST", {}, "Approved", "Couldn't approve this receipt", true, true)}>Approve</Button>
+                {r.state === "financial_review" && decides && (
+                  <>
+                    {takesDollars && (
+                      <TextInput
+                        label="Total in US dollars"
+                        description="What the card or bank statement shows was charged"
+                        required
+                        inputMode="decimal"
+                        leftSection="$"
+                        w={280}
+                        value={usdTyped}
+                        onChange={(e) => setUsdTotal(e.currentTarget.value)}
+                      />
+                    )}
+                    <Button
+                      size="xs"
+                      w="fit-content"
+                      color="green"
+                      disabled={takesDollars && !usdCents}
+                      onClick={() => void act("/approve", "POST", takesDollars && usdCents ? { usdTotal: usdCents / 100 } : {}, "Approved", "Couldn't approve this receipt", true, true)}
+                    >
+                      Approve
+                    </Button>
+                  </>
                 )}
-                {!TERMINAL.has(r.state) && !r.pushedAt && !own && (
+                {!TERMINAL.has(r.state) && !r.pushedAt && decides && (
                   <Group align="end" gap="xs">
                     <Textarea label="Reason to reject" autosize value={rejectReason} onChange={(e) => setRejectReason(e.currentTarget.value)} style={{ flex: 1 }} />
                     <Button size="xs" color="red" variant="light" disabled={saving || !rejectReason.trim()} onClick={() => void act("/reject", "POST", { reason: rejectReason.trim() }, "Rejected", "Couldn't reject this receipt", true)}>Reject</Button>
                   </Group>
                 )}
                 {r.state === "financial_review" && own && <Text size="sm" c="dimmed">Someone else in finance decides on your own receipt.</Text>}
-                {held && (isFinance || isBoard) && group.data && !comparing && !own && (
+                {r.state === "financial_review" && paysViewer && <Text size="sm" c="dimmed">Someone else in finance decides on a receipt that pays you back.</Text>}
+                {held && decides && group.data && !comparing && (
                   <Group gap="xs">
                     <Text size="sm">No other receipt matches this one now.</Text>
                     <Button size="xs" w="fit-content" onClick={() => void act("/different-purchases", "POST", { shownIds: [id] }, "Released from the duplicate hold", "Couldn't release this receipt", true)}>Different purchases</Button>
                   </Group>
                 )}
-                {r.state === "flow_error" && (
+                {r.state === "flow_error" && !paysViewer && (
                   <Button size="xs" w="fit-content" onClick={() => void act("/restart-flow", "POST", {}, "Restarted", "Couldn't restart this receipt", true)}>Restart</Button>
                 )}
                 {(r.state === "discarded" || r.state === "rejected") && (
@@ -601,7 +640,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
           <Text fw={500} size="sm" mb="xs">History</Text>
           {audit.data.map((a) => (
             <Text key={a.id} size="xs">
-              {new Date(a.changedAt).toLocaleString()} · {a.username ?? "system"} · {a.action}{a.valueAfter ? ` (${a.valueAfter})` : ""}
+              {formatDateTime(a.changedAt)} · {a.username ?? "system"} · {a.action}{a.valueAfter ? ` (${a.valueAfter})` : ""}
             </Text>
           ))}
         </Paper>

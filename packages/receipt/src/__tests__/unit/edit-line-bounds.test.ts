@@ -17,7 +17,7 @@ vi.mock("../../repositories/receipt", async (importOriginal) => ({
   audit: vi.fn(),
 }));
 
-const row = { id: "r-1", orgId: "org-1", state: "submitter_review", uploadedByUserId: 7, pushedAt: null };
+const row = { id: "r-1", orgId: "org-1", state: "submitter_review", uploadedByUserId: 7, pushedAt: null, usdTotalCents: null };
 const line = { id: 5, receiptId: "r-1", description: "Saw", partNumber: null, manufacturer: null, quantity: 1, unitPriceCents: 100_000, totalPriceCents: 100_000, isDelayed: false };
 
 beforeEach(() => {

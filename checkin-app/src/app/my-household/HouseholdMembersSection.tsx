@@ -7,7 +7,6 @@ import { Badge, Button, Card, Checkbox, Group, SimpleGrid, Stack, Text, TextInpu
 import { api } from '@/lib/api';
 import { calculateAge } from '@/lib/time';
 import { isKnownAdult, isYouthPerson } from '@/lib/programAge';
-import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { formatPhone } from '@/lib/phone';
 import { lockedEmailHelp } from '@/lib/person/signInEmail';
 import { AGE_LEAD_ONLY_REFUSAL, over25Refusal } from '@/lib/person/adultDob';
@@ -47,7 +46,6 @@ export default function HouseholdMembersSection({ members, userId, viewerIsLead,
       });
       setEditErrors({});
       setEditingHouseholdMemberId(null);
-      notifyNavRefresh();
       // A member edit can both collide with an emergency contact (warning,
       // which also opens the add-contact flow) and be declined the lead
       // promotion (leadRejection). Surface the contact warning first since

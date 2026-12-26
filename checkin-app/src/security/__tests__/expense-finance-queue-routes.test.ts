@@ -4,12 +4,14 @@
 /**
  * Admission and view for the finance queue's expense tabs (registry/expense.ts):
  * GET /api/expense/finance-queue and its counts admit FINANCE and BOARD only, the
- * expense detail carries the open queue reasons, and finance alone approves tax.
+ * expense detail carries the open queue reasons, finance alone approves tax, and both
+ * roles, but not a bucket approver, read who is named on an expense they have no part in.
  * Auth runs through the real authenticateRequest; only next-auth's
  * getServerSession is stubbed (jest.setup.js mocks it).
  */
 import type { NextRequest as NextRequestType } from 'next/server';
 import { getServerSession } from 'next-auth/next';
+import { bucketsApprovedBy } from '@/lib/finance/bucketApprovers';
 import { getRoute, type Token } from '@/security/core';
 import type { CallerContext } from '@/security/access-resolvers';
 import { handler } from '@/security/handler';
@@ -20,6 +22,7 @@ jest.mock('@/lib/finance/financeViewLog', () => ({
     ...jest.requireActual('@/lib/finance/financeViewLog'),
     recordFinanceViewCall: jest.fn().mockResolvedValue(undefined),
 }));
+jest.mock('@/lib/finance/bucketApprovers', () => ({ bucketsApprovedBy: jest.fn() }));
 const mockSession = getServerSession as jest.MockedFunction<typeof getServerSession>;
 
 const ROWS = 'GET /api/expense/finance-queue';
@@ -194,6 +197,53 @@ describe('expense detail reasons', () => {
         const { detail: _detail, ...codes } = reason;
         expect(stripValue('ExpenseQueueReason', reason, ['everyones:internal', 'public'], ctx)).toEqual(codes);
         expect(stripValue('ExpenseQueueReason', reason, ['public'], ctx)).toEqual({});
+    });
+});
+
+describe("someone else's expense", () => {
+    const LIST = 'GET /api/expense/expenses';
+    const DETAIL = 'GET /api/expense/expenses/[id]';
+    // The caller is person 5; everyone named here is someone else.
+    const listed = { id: 'e-1', vendorName: 'Acme', submitterId: 7 };
+    const detail = {
+        ...listed,
+        reimburseePersonId: 8,
+        reimbursementFor: 'Pat Doe',
+        lineItems: [{ id: 3, signoffs: [{ id: 1, seat: 'TREASURER', signerUserId: 9, signerUsername: 'jordan' }] }],
+        approvals: [{ id: 2, lineItemId: 3, decidedByUserId: 10 }],
+    };
+    const read = (endpoint: string, body: unknown) =>
+        handler(endpoint, async () => ({ Expense: body }))(new NextRequest('http://localhost/api/expense/expenses/e-1'), { params: Promise.resolve({ id: 'e-1' }) });
+
+    it.each([
+        ['FINANCE', { isFinance: true }],
+        ['BOARD', { isBoardMember: true }],
+    ] as const)('shows %s who submitted it, who approved and signed it and who is reimbursed', async (_who, flags) => {
+        signIn(flags);
+        const list = await read(LIST, [listed]);
+        expect(list.status).toBe(200);
+        expect(await list.json()).toEqual([listed]);
+
+        const one = await read(DETAIL, detail);
+        expect(one.status).toBe(200);
+        expect(await one.json()).toEqual(detail);
+    });
+
+    it('shows a bucket approver the same expense without those people', async () => {
+        signIn({});
+        jest.mocked(bucketsApprovedBy).mockResolvedValue([4]);
+        const list = await read(LIST, [listed]);
+        expect(list.status).toBe(200);
+        expect(await list.json()).toEqual([{ id: 'e-1', vendorName: 'Acme' }]);
+
+        const one = await read(DETAIL, detail);
+        expect(one.status).toBe(200);
+        expect(await one.json()).toEqual({
+            id: 'e-1',
+            vendorName: 'Acme',
+            lineItems: [{ id: 3, signoffs: [{ id: 1, seat: 'TREASURER' }] }],
+            approvals: [{ id: 2, lineItemId: 3 }],
+        });
     });
 });
 

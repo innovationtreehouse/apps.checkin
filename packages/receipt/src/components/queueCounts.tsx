@@ -1,5 +1,4 @@
 "use client";
-import { useEffect } from "react";
 import { Badge } from "@mantine/core";
 import { useLoad } from "./api";
 import { NOT_PUSHED } from "./reviewQueue";
@@ -18,13 +17,9 @@ export interface QueueCounts {
 
 export const QUEUE_COUNTS_PATH = "/queue-counts";
 
-/** The review queues' counts, reloaded whenever a receipt write tells the nav to refetch. */
+/** The review queues' counts. */
 export function useQueueCounts(): { counts: QueueCounts | null; error: string | null; status: number | null; reload: () => void } {
   const { data, error, status, reload } = useLoad<QueueCounts>(QUEUE_COUNTS_PATH);
-  useEffect(() => {
-    window.addEventListener("nav-counts-mutated", reload);
-    return () => window.removeEventListener("nav-counts-mutated", reload);
-  }, [reload]);
   return { counts: data, error, status, reload };
 }
 

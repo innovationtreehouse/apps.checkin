@@ -1,8 +1,8 @@
 name: Deploy dev
 
-# Deploy the checkin app to the AWS dev environment: the first merge to main after
-# a quiet window at once, later ones together on the next scheduled run
-# (docs/ops/dev-instance.md, "Deploys"). Ships only a commit whose "CI" push run
+# Deploy the checkin app to the AWS dev environment. A merge to main starts a
+# 30-minute timer (deploy-dev-timer.yml), and everything merged by its end ships
+# together (docs/ops/dev-instance.md, "Deploys"). Ships only a commit whose "CI" push run
 # passed: builds an ARM64 image, runs DB migrations, rolls out the ECS service,
 # and posts the result on every PR it ships.
 #
@@ -19,12 +19,13 @@ on:
     workflows: ["CI"]
     types: [completed]
     branches: [main]
-  # One run per window; keep in step with WINDOW_MINUTES. GitHub delays runs
-  # scheduled at the top of the hour, so these avoid it.
-  schedule:
-    - cron: "7,37 * * * *"
-  # Deploys main now, without waiting for the window.
+  # Deploys main now, without waiting for the timer.
   workflow_dispatch:
+    inputs:
+      after_timer:
+        description: Set by the Dev deploy timer workflow. Leave this off.
+        type: boolean
+        default: false
 
 permissions:
   id-token: write       # assume the deploy role via OIDC
@@ -47,7 +48,6 @@ concurrency:
 
 env:
   AWS_REGION: us-east-2
-  WINDOW_MINUTES: 30
   MAX_FAILURES: 3  # failed deploys of one commit before its retries stop
   IMAGE_REPO: ghcr.io/innovationtreehouse/checkin-dev
   ECS_CLUSTER: checkin-dev
@@ -70,6 +70,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       deploy: ${{ steps.gate.outputs.deploy }}
+      wait: ${{ steps.gate.outputs.wait }}
       target: ${{ steps.gate.outputs.target }}
       prs: ${{ steps.gate.outputs.prs }}
       commits: ${{ steps.gate.outputs.commits }}
@@ -93,7 +94,7 @@ jobs:
         id: gate
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EVENT: ${{ github.event_name }}
+          EVENT: ${{ inputs.after_timer && 'timer' || github.event_name }}
           CI_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -o pipefail
@@ -346,7 +347,7 @@ jobs:
           ### ❌ Dev deploy failed
           Commit \`$SHORT_SHA\` did **not** deploy to dev (status: \`$STATUS\`).
           - [Deploy run]($RUN_URL) — check the logs.
-          - Scheduled runs try again until this commit has failed $MAX_FAILURES times. After that, a new merge or a manual run of Deploy dev tries again.
+          - Deploy dev tries again every 30 minutes until this commit has failed $MAX_FAILURES times. After that, a new merge or a manual run of Deploy dev tries again.
           - Further failures are not posted here.
 
           In this deploy:
@@ -354,7 +355,7 @@ jobs:
           fi
 
           for pr in $PRS; do
-            # A failing deploy is retried every window, so a PR hears of it once.
+            # A failing deploy is retried, so a PR hears of it once.
             if [ "$STATUS" != "success" ]; then
               told=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$pr/comments" --jq '.[].body' || true)
               if grep -qF -- "$FAILED_MARK" <<<"$told"; then continue; fi
@@ -362,6 +363,26 @@ jobs:
             gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" --body "$BODY" \
               || echo "::warning::could not comment on PR #$pr"
           done
+
+  # A failed check or deploy also gets a timer, so its merges are not left waiting
+  # for the next one. Not a run someone cancelled.
+  timer:
+    name: Start the timer
+    needs: [gate, deploy]
+    if: >-
+      !cancelled() &&
+      (needs.gate.outputs.wait == 'true' ||
+       contains(fromJSON('["failure", "cancelled"]'), needs.gate.result) ||
+       contains(fromJSON('["failure", "cancelled"]'), needs.deploy.result))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the Dev deploy timer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run deploy-dev-timer.yml --repo "$GITHUB_REPOSITORY" --ref main
 
   # s-read rides every dev deploy: the checkin pipeline owns s-read deploys,
   # and deploy-s-read.yml's manual dispatch serves ad-hoc runs. Runs after the app is out; same commit; migrate-and-code mode.

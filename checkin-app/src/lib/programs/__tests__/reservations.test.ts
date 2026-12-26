@@ -10,6 +10,7 @@ import { carryOverCandidates, confirmReservation, declineReservation, movePlace,
 import { NO_FUTURE_DEADLINE, REMINDERS_FIRST, RESERVATIONS_OFF } from '@/lib/programs/reservationRules';
 import { deleteAndReleaseHold, ProgramCapacityError } from '@/lib/program/capacity';
 import { isMembershipFeeSettledThrough } from '@/lib/orgMembership';
+import { setsHouseholdAges } from '@/lib/household/leads';
 import { householdMayEnrol } from '@/lib/emergencyContacts/service';
 
 const TODAY = new Date('2099-09-10T00:00:00Z');
@@ -17,6 +18,7 @@ jest.mock('@/lib/appSettings', () => ({ orgToday: jest.fn(async () => new Date('
 jest.mock('@/lib/household/archiveGuard', () => ({ lockLiveHouseholdsOf: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/household/leads', () => ({
     householdHasAdultLead: jest.fn().mockResolvedValue(true),
+    setsHouseholdAges: jest.fn().mockResolvedValue(true),
     householdLeadsWhere: (householdId: number) => ({ householdId, isHouseholdLead: true }),
 }));
 jest.mock('@/lib/emergencyContacts/service', () => ({ householdMayEnrol: jest.fn().mockResolvedValue(true), NO_EMERGENCY_CONTACT_TO_ENROL: 'no contact' }));
@@ -119,6 +121,14 @@ describe('confirming', () => {
         await expect(confirmReservation(run.id, KID.id, { id: KID.id })).rejects.toMatchObject({ status: 403, message: expect.stringContaining('Add your date of birth') });
         db.person.findFirst.mockResolvedValue(unknown);
         await expect(confirmReservation(run.id, KID.id, { id: LEAD.id })).rejects.toMatchObject({ status: 403, message: expect.stringContaining('Add your date of birth') });
+        expect(tx.programParticipant.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('sends someone of unknown age to a household lead when they may not set their own age', async () => {
+        db.person.findUnique.mockResolvedValueOnce({ ...KID, dateOfBirth: null });
+        jest.mocked(setsHouseholdAges).mockResolvedValueOnce(false);
+        await expect(confirmReservation(run.id, KID.id, { id: KID.id })).rejects.toMatchObject({ status: 403, message: 'A household lead must add your date of birth before you can confirm your place.' });
+        expect(setsHouseholdAges).toHaveBeenCalledWith(prisma, KID.id, KID.householdId);
         expect(tx.programParticipant.updateMany).not.toHaveBeenCalled();
     });
 

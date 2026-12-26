@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useState } from 'react';
-import { ActionIcon, Alert, Badge, Box, Button, Card, Checkbox, Flex, Group, Menu, Modal, Radio, SimpleGrid, Stack, Text, Textarea, TextInput, Title } from '@mantine/core';
+import { ActionIcon, Alert, Badge, Box, Button, Card, Checkbox, Flex, Group, List, Menu, Modal, Radio, SimpleGrid, Stack, Text, Textarea, TextInput, Title } from '@mantine/core';
 import { IconDotsVertical } from '@tabler/icons-react';
 import { useDisclosure } from '@mantine/hooks';
 import { modals } from '@mantine/modals';
@@ -11,6 +11,7 @@ import { EntityPicker } from '@/components/admin/EntityPicker';
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { formatPhone } from '@/lib/phone';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
+import type { EnrollmentLimit } from '@/lib/programs/participantEnrollment';
 import type { ProgramDetail, EligibleOption } from './page';
 import { CheckLapsedBadge, lapsedCheckIds } from './CheckLapsedBadge';
 
@@ -57,6 +58,15 @@ function RowActions({ name, onEnroll, onRemove }: { name: string; onEnroll?: () 
 type Basis = 'OUTSIDE_PAYMENT' | 'MATCHED_ORDER' | 'COMP';
 // Who the Enroll dialog is for: someone picked from the search, or an unpaid place on the roster.
 type EnrollTarget = { personId: number; name: string };
+// An enrollment waiting on the Board's answer about the limits it would skip.
+type LimitQuestion = { target: EnrollTarget; fields: Record<string, unknown>; limits: EnrollmentLimit[] };
+
+/** The limits a refusal asks about; empty for a refusal this viewer cannot override. */
+function limitsToConfirm(e: unknown): EnrollmentLimit[] {
+  if (!(e instanceof HttpError)) return [];
+  const { limits } = (e.body ?? {}) as { limits?: EnrollmentLimit[] };
+  return Array.isArray(limits) ? limits : [];
+}
 
 type ProgramRosterTabProps = {
   programId: string;
@@ -82,6 +92,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
   const [basis, setBasis] = useState<Basis | null>(null);
   const [orderId, setOrderId] = useState("");
   const [enrollNote, setEnrollNote] = useState("");
+  const [limitQuestion, setLimitQuestion] = useState<LimitQuestion | null>(null);
   const [confirmRemovePartOpened, { open: openConfirmRemovePart, close: closeConfirmRemovePart }] = useDisclosure(false);
   const [pendingRemovePart, setPendingRemovePart] = useState<Participant | null>(null);
   const [pendingRemoveNeedsReason, setPendingRemoveNeedsReason] = useState(false);
@@ -188,33 +199,46 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
   const handleAddParticipant = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newPartId) return;
-    if (isPriced) openEnroll({ personId: parseInt(newPartId), name: partLabel });
-    else enroll(parseInt(newPartId), { override: true });
+    const target = { personId: parseInt(newPartId), name: partLabel };
+    if (isPriced) openEnroll(target);
+    else enroll(target, {});
   };
 
   const doEnroll = () => {
     if (!enrollTarget || !basis) return;
-    enroll(enrollTarget.personId, {
+    enroll(enrollTarget, {
       basis,
       ...(basis === 'MATCHED_ORDER' && { shopifyOrderId: orderId.trim() }),
       ...(enrollNote.trim() && { note: enrollNote.trim() }),
-      // The Board may also waive the program's limits (age, capacity, closed enrollment).
-      ...(isBoardMember && { override: true }),
     });
   };
 
-  const enroll = async (personId: number, fields: Record<string, unknown>) => {
+  // Sent first without an override. When limits apply, the server names them all and the Board
+  // is asked; a yes waives only the limits it was shown, so a new one is asked about again.
+  const enroll = async (target: EnrollTarget, fields: Record<string, unknown>, acknowledged: EnrollmentLimit[] = []) => {
+    const { personId } = target;
     setSaving(true);
     try {
       const data = await api<ApiFeedback>(`/api/programs/${programId}/participants`, {
         method: 'POST',
-        body: JSON.stringify({ personId, ...fields }),
+        body: JSON.stringify({
+          personId,
+          ...fields,
+          ...(acknowledged.length > 0 && { override: true, acknowledgedLimits: acknowledged.map((l) => l.code) }),
+        }),
       });
       if (data?.warning) showWarning(data.warning);
+      setLimitQuestion(null);
       setEnrollTarget(null);
       if (String(personId) === newPartId) { setNewPartId(""); setPartLabel(""); }
       await fetchProgram();
     } catch (e) {
+      const limits = limitsToConfirm(e);
+      if (limits.length > 0) {
+        setLimitQuestion({ target, fields, limits });
+        return;
+      }
+      setLimitQuestion(null);
       showError(errorMessage(e));
       // A 409 is a double submit or a stale view.
       if (e instanceof HttpError && e.status === 409) await fetchProgram();
@@ -409,7 +433,8 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
         </Group>
       </Modal>
 
-      <Modal opened={enrollTarget !== null} onClose={() => setEnrollTarget(null)} title={<Text span fw={700} fz="lg">Enroll {enrollTarget?.name}</Text>} centered>
+      {/* Hidden while the limits are asked about, so a cancel comes back to what was typed. */}
+      <Modal opened={enrollTarget !== null && limitQuestion === null} onClose={() => setEnrollTarget(null)} title={<Text span fw={700} fz="lg">Enroll {enrollTarget?.name}</Text>} centered>
         <Stack>
           <Radio.Group label="What does this enrollment stand for?" value={basis} onChange={(v) => setBasis(v as Basis)} required>
             <Stack gap="xs" mt="xs">
@@ -441,6 +466,17 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
             <Button onClick={doEnroll} disabled={saving || !basis || (basis === 'MATCHED_ORDER' && !/^\d+$/.test(orderId.trim()))} loading={saving}>Enroll</Button>
           </Group>
         </Stack>
+      </Modal>
+
+      <Modal opened={limitQuestion !== null} onClose={() => { if (!saving) setLimitQuestion(null); }} title={<Text span fw={700} fz="lg">Add {limitQuestion?.target.name} anyway?</Text>} centered>
+        <Text mb="xs">Adding them skips {limitQuestion?.limits.length === 1 ? 'this limit' : 'these limits'}:</Text>
+        <List mb="lg">
+          {limitQuestion?.limits.map((l) => <List.Item key={l.code}>{l.message}</List.Item>)}
+        </List>
+        <Group justify="flex-end">
+          <Button variant="default" disabled={saving} onClick={() => setLimitQuestion(null)}>Cancel</Button>
+          <Button loading={saving} onClick={() => limitQuestion && enroll(limitQuestion.target, limitQuestion.fields, limitQuestion.limits)}>Add anyway</Button>
+        </Group>
       </Modal>
 
       <Modal opened={confirmRemovePartOpened} onClose={closeConfirmRemovePart} title={<Text span fw={700} fz="lg">Remove Participant</Text>} centered>

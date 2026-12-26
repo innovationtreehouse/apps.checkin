@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import type { DbClient } from "@/lib/db-client";
-import { APP_TIMEZONE, calendarDayIn } from "@/lib/time";
+import { APP_TIMEZONE, calendarDayIn, type CalendarDay } from "@/lib/time";
 
 /** Default locale, mirrors the AppSettings.locale schema default. */
 export const APP_LOCALE = "en-US";
@@ -52,6 +52,6 @@ export async function resolveDisplayTimezone(db?: DbClient): Promise<string> {
  * Today's calendar day (UTC midnight, the `@db.Date` shape) in the organisation's configured
  * zone. Pass `db` when already inside a transaction (see {@link resolveDisplayTimezone}).
  */
-export async function orgToday(now: Date = new Date(), db?: DbClient): Promise<Date> {
+export async function orgToday(now: Date = new Date(), db?: DbClient): Promise<CalendarDay> {
     return calendarDayIn(now, await resolveDisplayTimezone(db));
 }

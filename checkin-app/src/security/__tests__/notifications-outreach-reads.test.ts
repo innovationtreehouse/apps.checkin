@@ -2,8 +2,7 @@
  * @jest-environment node
  */
 /**
- * Admission and view for the in-app notification counts and the outreach send
- * panel (registry.ts). Each case sends a request through handler() with the
+ * Admission and view for the outreach send panel (registry.ts). Each case sends a request through handler() with the
  * real authenticateRequest; only next-auth's getServerSession is stubbed
  * (jest.setup.js mocks it). A refused caller never reaches the impl.
  */
@@ -16,7 +15,6 @@ import { resolveAccess, type CallerContext } from '@/security/access-resolvers';
 const { NextRequest } = jest.requireActual<{ NextRequest: typeof NextRequestType }>('next/server');
 const mockSession = getServerSession as jest.MockedFunction<typeof getServerSession>;
 
-const NOTIFICATIONS = 'GET /api/notifications';
 const OUTREACH = 'GET /api/outreach/status';
 
 type Flag = 'isFinance' | 'isBoardMember' | 'isInventoryManager' | 'isSysadmin' | 'isOperations' | 'isKeyholder' | 'isBackgroundCheckReviewer';
@@ -74,68 +72,6 @@ function tierOf(model: Models, field: string): unknown {
 }
 
 beforeEach(() => mockSession.mockReset());
-
-describe(NOTIFICATIONS, () => {
-    const counts = {
-        membership: { pendingReviews: 2, blocked: 1, openPaymentExceptions: 3 },
-        emergencyContacts: { householdsMissingValidContact: 4 },
-    };
-
-    it.each([
-        ['a sysadmin', { isSysadmin: true }],
-        ['BOARD', { isBoardMember: true }],
-        ['a background-check reviewer', { isBackgroundCheckReviewer: true }],
-        ['a keyholder', { isKeyholder: true }],
-    ] as const)('gives %s the counts in their current shape', async (_who, claims) => {
-        const { res } = await call(NOTIFICATIONS, claims, { Notifications: counts });
-        expect(res.status).toBe(200);
-        expect(await res.json()).toEqual(counts);
-    });
-
-    it.each([
-        ['an operations volunteer', { isOperations: true }],
-        ['FINANCE', { isFinance: true }],
-        ['an inventory manager', { isInventoryManager: true }],
-        ['a household lead', { householdId: 7, householdLead: true }],
-        ['a person with no role', {}],
-    ] as const)('keeps the zero-count shape the handler builds for %s', async (_who, claims) => {
-        const zeroes = {
-            membership: { pendingReviews: 0, blocked: 0, openPaymentExceptions: 0 },
-            emergencyContacts: { householdsMissingValidContact: 0 },
-        };
-        const { res } = await call(NOTIFICATIONS, claims, { Notifications: zeroes });
-        expect(res.status).toBe(200);
-        expect(await res.json()).toEqual(zeroes);
-    });
-
-    it('gives every session the same view', () => {
-        expect(getRoute(NOTIFICATIONS)?.orderedView).toEqual([['authenticated', ['everyones:internal', 'public']]]);
-    });
-
-    it('401s a signed-out caller', async () => {
-        const { res, impl } = await call(NOTIFICATIONS, null, { Notifications: counts });
-        expect(res.status).toBe(401);
-        expect(impl).not.toHaveBeenCalled();
-    });
-
-    it('refuses a kiosk', async () => {
-        expect(await admitsKiosk(NOTIFICATIONS)).toBe(false);
-    });
-
-    it('drops a field a count block does not declare', async () => {
-        const { res } = await call(NOTIFICATIONS, { isBoardMember: true }, {
-            Notifications: { ...counts, membership: { ...counts.membership, processIds: [1, 2] } },
-        });
-        expect(await res.json()).toEqual(counts);
-    });
-
-    it('keeps the counts at the tier of the status they count', () => {
-        for (const field of ['pendingReviews', 'blocked']) {
-            expect([field, tierOf('MembershipNotificationCounts', field)]).toEqual([field, tierOf('OrgMembershipProcess', 'status')]);
-        }
-        expect(tierOf('MembershipNotificationCounts', 'openPaymentExceptions')).toBe(tierOf('PaymentException', 'status'));
-    });
-});
 
 describe(OUTREACH, () => {
     const send = (id: number, completedAt: string | null) => ({

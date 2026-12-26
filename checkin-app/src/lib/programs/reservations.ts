@@ -6,7 +6,7 @@ import { orgToday } from "@/lib/appSettings";
 import { type AuditActor, personActor, systemActor } from "@/lib/auditActor";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
-import { householdHasAdultLead, householdLeadsWhere } from "@/lib/household/leads";
+import { householdHasAdultLead, householdLeadsWhere, setsHouseholdAges } from "@/lib/household/leads";
 import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
 import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
 import { isMembershipFeeSettledThrough, programCoverageDate } from "@/lib/orgMembership";
@@ -294,7 +294,9 @@ async function assertActsForFamily(actor: FamilyActor, personId: number, today: 
         if (!isKnownAdult(person, today)) {
             throw new ServiceError(403, ageBand(person, today) === "youth"
                 ? "A household lead confirms a place for someone under 18."
-                : "Add your date of birth (or confirm you are over 25) before confirming your place.");
+                : await setsHouseholdAges(prisma, actor.id, person.householdId)
+                    ? "Add your date of birth (or confirm you are over 25) before confirming your place."
+                    : "A household lead must add your date of birth before you can confirm your place.");
         }
         return { householdId: person.householdId };
     }

@@ -93,4 +93,26 @@ describe("a finalized receipt's detail page", () => {
     expect(screen.getByText("Line rejected")).toBeInTheDocument();
     expect(screen.getByText("Not a program cost")).toBeInTheDocument();
   });
+
+  it.each([
+    ["accepted", "Gift accepted"],
+    ["refused", "Gift refused"],
+    ["returned", "Gift returned"],
+  ])("shows the uploader of a gift of goods that it was received and %s", (gift, label) => {
+    mockReceipt = { ...receipt, state: "receipt_finalized", isInKind: true, purchaseOutcome: { receiving: "received", money: null, gift } };
+    wrap();
+    expect(screen.getByText("Received")).toBeInTheDocument();
+    expect(screen.getByText(label)).toBeInTheDocument();
+  });
+
+  it("shows the person reimbursed that the goods someone else bought were received", () => {
+    mockUserId = 2;
+    mockReceipt = {
+      ...receipt, state: "receipt_finalized", needsReimbursement: true, reimburseePersonId: 2,
+      purchaseOutcome: { receiving: "received", money: { status: "with_finance", notes: [] }, gift: null },
+    };
+    wrap();
+    expect(screen.getByText("Received")).toBeInTheDocument();
+    expect(screen.getByText("With finance")).toBeInTheDocument();
+  });
 });
