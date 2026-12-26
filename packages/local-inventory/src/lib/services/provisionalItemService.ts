@@ -1,24 +1,31 @@
-import type { Prisma } from "../../generated/prisma/client";
-import type { Db } from "../db/index";
+import type { Db, Tx } from "../db/index";
 import type { ProvisionalItemRepository } from "../repositories/provisionalItemRepository";
 import type { ProvisionalResolutionRepository } from "../repositories/provisionalResolutionRepository";
 import type { InventoryRepository } from "../repositories/inventoryRepository";
 import { ServiceError } from "@checkin/component-kit";
+import { apply } from "@checkin/lifecycle";
 import { formatGtinDisplay } from "../gtin";
 import { methodsFor, type QuantityMethod } from "../mergeConflictMethods";
 import { logRemovedOrgItem } from "./inventoryService";
-import {
-  assertProvisionalTransition,
-  assertMergeConflictTransition,
-  WorkflowTransitionError,
-} from "../../workflows/index";
+import { canMove, SYSTEM } from "../../workflows/engine";
+import { mergeConflictMachine } from "../../workflows/merge-conflict.machine";
+import { provisionalItemMachine, type ProvisionalItemMove } from "../../workflows/provisional-item.machine";
 import { InventoryProvisionalItemStatus, InventoryMergeConflictStatus } from "../db/schema";
+
+/** Each move as a refusal's message names it. */
+const MOVE_NAME: Record<ProvisionalItemMove, string> = { approve: "APPROVE", reject: "REJECT", mapToExisting: "MAP_TO_EXISTING" };
+
+function assertCanMove(status: InventoryProvisionalItemStatus, event: ProvisionalItemMove): void {
+  if (!canMove(provisionalItemMachine, status, event)) {
+    throw new ServiceError(409, `[provisionalItem] Cannot apply '${MOVE_NAME[event]}' in state '${status}'`);
+  }
+}
 
 /**
  * Lock both org-item rows (in GTIN order, so two lockers never deadlock on each other) and
  * read them under the lock, so a concurrent stock add waits for this transaction to commit.
  */
-export async function lockOrgItemPair(tx: Prisma.TransactionClient, orgId: string, provisionalGtin13: string, realGtin13: string) {
+export async function lockOrgItemPair(tx: Tx, orgId: string, provisionalGtin13: string, realGtin13: string) {
   await tx.$queryRaw`SELECT id FROM org_items WHERE org_id = ${orgId} AND gtin13 IN (${provisionalGtin13}, ${realGtin13}) ORDER BY gtin13 FOR UPDATE`;
   const [provisionalRow, existingRow] = await Promise.all([
     tx.orgItem.findFirst({ where: { orgId, gtin13: provisionalGtin13 } }),
@@ -31,7 +38,7 @@ export async function lockOrgItemPair(tx: Prisma.TransactionClient, orgId: strin
  * Lock the provisional's own row and read it under the lock. Merges, conflict resolves and stock
  * adds take it before the org-item pair, so they serialize even when neither GTIN has an org-item row yet.
  */
-export async function lockProvisional(tx: Prisma.TransactionClient, orgId: string, provisionalGtin13: string) {
+export async function lockProvisional(tx: Tx, orgId: string, provisionalGtin13: string) {
   await tx.$queryRaw`SELECT id FROM provisional_items WHERE org_id = ${orgId} AND provisional_gtin13 = ${provisionalGtin13} FOR UPDATE`;
   return tx.inventoryProvisionalItem.findFirst({ where: { orgId, provisionalGtin13 } });
 }
@@ -42,7 +49,7 @@ export async function lockProvisional(tx: Prisma.TransactionClient, orgId: strin
  * the provisional stock that the conflict's resolution settles. The locks order this against a
  * merge or resolution.
  */
-export async function receivingGtin13(tx: Prisma.TransactionClient, orgId: string, gtin13: string): Promise<string> {
+export async function receivingGtin13(tx: Tx, orgId: string, gtin13: string): Promise<string> {
   const provisional = await lockProvisional(tx, orgId, gtin13);
   if (!provisional?.resolvedToGtin13) return gtin13;
   await lockOrgItemPair(tx, orgId, gtin13, provisional.resolvedToGtin13);
@@ -68,7 +75,7 @@ export function createProvisionalItemService({
     provisionalGtin13: string,
     realGtin13: string,
     provisionalId: number,
-    finalStatus: InventoryProvisionalItemStatus,
+    event: "approve" | "mapToExisting",
     sourceEventId: number,
     // Factor the provisional's stock was counted under vs. the resolved real
     // item's canonical factor (from the S5 event). When they differ the two
@@ -82,11 +89,13 @@ export function createProvisionalItemService({
       const { provisionalRow, existingRow } = await lockOrgItemPair(tx, orgId, provisionalGtin13, realGtin13);
       // The caller read the status outside this transaction; a concurrent merge that already
       // resolved the provisional wins, and this one does nothing.
-      const claimed = await tx.inventoryProvisionalItem.updateMany({
-        where: { id: provisionalId, status: InventoryProvisionalItemStatus.pending },
-        data: { status: finalStatus, resolvedToGtin13: realGtin13, reviewedAt: now },
+      // The log row depends on what the merge does with the stock, so each branch below writes its own.
+      const claimed = await apply(tx, provisionalItemMachine, { id: provisionalId, orgId }, event, {
+        with: { resolvedToGtin13: realGtin13, reviewedAt: now },
+        record: "none",
       });
-      if (claimed.count === 0) return;
+      if (!claimed.applied || !claimed.moved) return;
+      const finalStatus = claimed.to;
 
       // The org holds none of the real item, so the provisional's received count carries over
       // with no factor check. A missing real row is unlocked, so a first receipt on the real
@@ -138,13 +147,14 @@ export function createProvisionalItemService({
       // corrupt stock. Park the decision for a human instead.
       if (provisionalConversionFactor !== existingConversionFactor) {
         const conflictType = "uom_mismatch";
+        // An upsert, so a repeat of the event leaves the conflict it opened alone; a new one takes
+        // the column's default, the machine's start state.
         await tx.inventoryMergeConflict.upsert({
           where: { sourceEventId },
           create: {
             orgId, provisionalGtin13, realGtin13, conflictType,
             provisionalConversionFactor,
             existingConversionFactor,
-            status: InventoryMergeConflictStatus.pending,
             sourceEventId,
           },
           update: {},
@@ -245,13 +255,8 @@ export function createProvisionalItemService({
       // must be harmless-if-unclaimed (do NOT throw).
       if (!provisional) return;
       if (provisional.status === InventoryProvisionalItemStatus.approved) return;
-      let nextStatus: InventoryProvisionalItemStatus;
-      try { nextStatus = assertProvisionalTransition(provisional.status, "APPROVE"); }
-      catch (err) {
-        if (err instanceof WorkflowTransitionError) throw new ServiceError(409, err.message);
-        throw err;
-      }
-      await mergeOrgItems(orgId, provisionalGtin13, realGtin13, provisional.id, nextStatus, sourceEventId, provisional.conversionFactor, realConversionFactor ?? 1);
+      assertCanMove(provisional.status, "approve");
+      await mergeOrgItems(orgId, provisionalGtin13, realGtin13, provisional.id, "approve", sourceEventId, provisional.conversionFactor, realConversionFactor ?? 1);
     },
 
     async rejectProvisional(
@@ -268,29 +273,18 @@ export function createProvisionalItemService({
       const provisional = await provisionalRepo.findByGtin(orgId, provisionalGtin13);
       if (!provisional) return; // benign no-op; reconcile applies on create
       if (provisional.status === InventoryProvisionalItemStatus.rejected) return;
-      let nextStatus: InventoryProvisionalItemStatus;
-      try { nextStatus = assertProvisionalTransition(provisional.status, "REJECT"); }
-      catch (err) {
-        if (err instanceof WorkflowTransitionError) throw new ServiceError(409, err.message);
-        throw err;
-      }
+      assertCanMove(provisional.status, "reject");
 
       const now = new Date();
-      await db.$transaction(async (tx) => {
-        // The status was read outside this transaction; a concurrent resolution that already
-        // claimed the provisional wins, and this one does nothing.
-        const claimed = await tx.inventoryProvisionalItem.updateMany({
-          where: { id: provisional.id, status: InventoryProvisionalItemStatus.pending },
-          data: { status: nextStatus, rejectionReason: rejectionReason ?? null, reviewedAt: now },
-        });
-        if (claimed.count === 0) return;
-        await tx.provisionalItemLog.create({
-          data: {
-            orgId, provisionalItemId: provisional.id, gtin13: provisionalGtin13,
-            eventType: nextStatus, notes: rejectionReason ?? null,
-            performedBy: null, createdAt: now,
-          },
-        });
+      // The status was read outside the move's transaction; a concurrent resolution that already
+      // claimed the provisional wins, and this one does nothing.
+      await apply(db, provisionalItemMachine, { id: provisional.id, orgId }, "reject", {
+        actor: SYSTEM,
+        with: { rejectionReason: rejectionReason ?? null, reviewedAt: now },
+        record: (row) => ({
+          orgId, provisionalItemId: row.id, gtin13: provisionalGtin13,
+          eventType: row.status, notes: row.rejectionReason, createdAt: now,
+        }),
       });
     },
 
@@ -313,13 +307,8 @@ export function createProvisionalItemService({
       const provisional = await provisionalRepo.findByGtin(orgId, provisionalGtin13);
       if (!provisional) return; // benign no-op; reconcile applies on create
       if (provisional.status === InventoryProvisionalItemStatus.mapped_to_existing) return;
-      let nextStatus: InventoryProvisionalItemStatus;
-      try { nextStatus = assertProvisionalTransition(provisional.status, "MAP_TO_EXISTING"); }
-      catch (err) {
-        if (err instanceof WorkflowTransitionError) throw new ServiceError(409, err.message);
-        throw err;
-      }
-      await mergeOrgItems(orgId, provisionalGtin13, realGtin13, provisional.id, nextStatus, sourceEventId, provisional.conversionFactor, realConversionFactor ?? 1);
+      assertCanMove(provisional.status, "mapToExisting");
+      await mergeOrgItems(orgId, provisionalGtin13, realGtin13, provisional.id, "mapToExisting", sourceEventId, provisional.conversionFactor, realConversionFactor ?? 1);
     },
 
     async listConflicts(orgId: string) {
@@ -344,12 +333,7 @@ export function createProvisionalItemService({
     ) {
       const conflict = await provisionalRepo.findConflict(conflictId, orgId);
       if (!conflict) throw new ServiceError(404, "Conflict not found");
-      let nextConflictStatus: InventoryMergeConflictStatus;
-      try { nextConflictStatus = assertMergeConflictTransition(conflict.status, "RESOLVE"); }
-      catch (err) {
-        if (err instanceof WorkflowTransitionError) throw new ServiceError(400, "Conflict is already resolved");
-        throw err;
-      }
+      if (!canMove(mergeConflictMachine, conflict.status, "resolve")) throw new ServiceError(400, "Conflict is already resolved");
 
       const now = new Date();
       const resolutionJson = await db.$transaction(async (tx) => {
@@ -369,12 +353,16 @@ export function createProvisionalItemService({
         else finalQuantity = provisionalQty + existingQty;
         const json = JSON.stringify({ finalQuantity, method: resolution.quantityMethod });
 
-        // Conditional on the status read above, so two concurrent resolves apply once.
-        const closed = await tx.inventoryMergeConflict.updateMany({
-          where: { id: conflictId, status: conflict.status },
-          data: { status: nextConflictStatus, resolvedByUserId: userId, resolvedAt: now, resolution: json },
+        // Two concurrent resolves apply once.
+        const closed = await apply(tx, mergeConflictMachine, { id: conflictId, orgId }, "resolve", {
+          actor: { performedBy: userId, performedByUsername: username ?? null },
+          with: { resolvedByUserId: userId, resolvedAt: now, resolution: json },
+          record: () => ({
+            orgId, provisionalItemId: null, gtin13: conflict.provisionalGtin13,
+            eventType: "conflict_resolved", notes: json, createdAt: now,
+          }),
         });
-        if (closed.count === 0) throw new ServiceError(400, "Conflict is already resolved");
+        if (!closed.applied || !closed.moved) throw new ServiceError(400, "Conflict is already resolved");
 
         let valueBefore = existingQty;
         let valueAfter = finalQuantity;
@@ -414,13 +402,6 @@ export function createProvisionalItemService({
           },
         });
 
-        await tx.provisionalItemLog.create({
-          data: {
-            orgId, provisionalItemId: null, gtin13: conflict.provisionalGtin13,
-            eventType: "conflict_resolved", notes: json,
-            performedBy: userId, performedByUsername: username ?? null, createdAt: now,
-          },
-        });
         return json;
       });
 
