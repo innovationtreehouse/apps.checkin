@@ -7,7 +7,6 @@ jest.mock('@/lib/auth', () => ({
 }));
 jest.mock('@/lib/logger', () => ({ logBackendError: jest.fn() }));
 jest.mock('@/lib/auditActor', () => ({ personActor: jest.fn(), recordAudit: jest.fn() }));
-jest.mock('@/lib/getKioskCertifications', () => ({ invalidateKioskCertificationsCache: jest.fn() }));
 const mockTx = { tool: { update: jest.fn(), findUniqueOrThrow: jest.fn() } };
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
@@ -79,6 +78,16 @@ describe('PATCH /api/shop/tools/[id]', () => {
         expect((await res.json()).error).toBe('Tool not found');
         expect(logBackendError).not.toHaveBeenCalled();
         expect(mockTx.tool.update).not.toHaveBeenCalled();
+        expect(recordAudit).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 for a tool deleted between the read and the update', async () => {
+        mockTx.tool.update.mockRejectedValue(Object.assign(new Error('No record was found for an update'), { code: 'P2025' }));
+        const res = await edit({ name: 'Lathe' });
+        expect(res.status).toBe(404);
+        expect((await res.json()).error).toBe('Tool not found');
+        expect(mockTx.tool.update).toHaveBeenCalledTimes(1);
+        expect(logBackendError).not.toHaveBeenCalled();
         expect(recordAudit).not.toHaveBeenCalled();
     });
 });

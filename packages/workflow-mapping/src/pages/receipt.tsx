@@ -6,12 +6,14 @@ import { Alert, Anchor, Badge, Button, Group, NumberInput, Paper, Radio, ScrollA
 import { formatGtinDisplay } from "@checkin/gtin";
 import {
   CATALOG_SEARCH_DEBOUNCE_MS, CatalogNamesUnavailable, HttpError, MIN_CATALOG_SEARCH_LENGTH, NO_CATALOG_NAMES, catalogItemLabel, catalogSearchTerm, useCatalogSearch, withLookup, withProvisionalNames, provisionalLabel, type ProvisionalName,
-  clearError, showError, showSuccess, showWarning, type CatalogItem, type CatalogNames,
+  clearError, invalidateLoads, showError, showSuccess, showWarning, type CatalogItem, type CatalogNames,
+  useOrgTimeFormat,
 } from "@checkin/component-ui";
-import { USAGE_BEHAVIORS } from "@checkin/receipt-types";
-import { LINE_STATUS_COLOR, LINE_STATUS_LABEL, api, stateColor, stateLabel, errorMessage, notifyNavCounts, useCanCloseOut, useCanManage, useLoad } from "../components/api";
+import { USAGE_BEHAVIORS, convertedQuantity } from "@checkin/receipt-types";
+import { LINE_STATUS_COLOR, LINE_STATUS_LABEL, api, stateColor, stateLabel, errorMessage, useCanCloseOut, useCanManage, useLoad } from "../components/api";
 import { formatCents } from "@checkin/money";
-import { type LineFormFields, type LineFormKind, lineFormBody, lineFormStart, lineFormUnchanged } from "../lib/line-form";
+import { type LineFormFields, type LineFormKind, lineFormBody, lineFormStart, lineFormUnchanged, suggestedStockCount } from "../lib/line-form";
+import { needsStockCount } from "../lib/stock-count";
 import { lineLockReason } from "../lib/line-lock";
 import { vendorKeyOf } from "../lib/vendor-key";
 import { MATCHING_PENDING_REASON } from "../db/schema";
@@ -68,6 +70,7 @@ interface LineStatus {
   provisionalItemGtin13: string | null;
   proposedName: string | null;
   conversionFactor: number;
+  stockCount: number | null;
 }
 interface Detail {
   ReceivedReceipt: Receipt;
@@ -89,6 +92,11 @@ interface SubcategoryOption {
 }
 /** The provisional names GET /api/inventory/org-items/{gtin13} returns beside the row. */
 interface OrgItemNames { InventoryProvisionalItem?: ProvisionalName[] }
+
+/** A line's conversion as the page writes it: "2.5 × 3 = 7.5". */
+function conversionMath(quantity: number, conversionFactor: number): string {
+  return `${quantity} × ${conversionFactor} = ${convertedQuantity(quantity, conversionFactor)}`;
+}
 
 /** A part's catalog name, else its provisional name from org-items, else the error the catalog or org-items read threw. */
 async function partName(gtin13: string): Promise<unknown> {
@@ -134,6 +142,7 @@ function sameVendorText(vendorName: string, receiptId: number, waiting: { id: nu
 }
 
 export default function ReceiptPage({ backHref = "/inventory/receiving" }: { backHref?: string }) {
+  const { formatDateTime } = useOrgTimeFormat();
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const canManage = useCanManage();
@@ -175,8 +184,8 @@ export default function ReceiptPage({ backHref = "/inventory/receiving" }: { bac
       return false;
     } finally {
       setBusy(false);
-      detail.reload();
-      notifyNavCounts();
+      // After a failure too: a refused step can still have moved the receipt.
+      invalidateLoads();
     }
   }
 
@@ -210,8 +219,8 @@ export default function ReceiptPage({ backHref = "/inventory/receiving" }: { bac
       showError(errorMessage(err), { title: "Couldn't run matching" });
     } finally {
       setBusy(false);
-      detail.reload();
-      notifyNavCounts();
+      // After a failure too: a refused step can still have moved the receipt.
+      invalidateLoads();
     }
   }
 
@@ -241,7 +250,7 @@ export default function ReceiptPage({ backHref = "/inventory/receiving" }: { bac
         <Field label="Shipping" value={formatCents(parsed.shippingCents, parsed.currency)} money />
         <Field label="Discount" value={formatCents(parsed.discountCents ? -parsed.discountCents : parsed.discountCents, parsed.currency)} money />
         <Field label="Receipt id" value={parsed.receiptId ?? "—"} mono />
-        <Field label="Received" value={new Date(receipt.createdAt).toLocaleString()} />
+        <Field label="Received" value={formatDateTime(receipt.createdAt)} />
       </Group>
       {receipt.matchingPendingSince && (
         <Text size="sm" c="dimmed" mb="md">{`Matching didn't run because ${matchingPendingReason(receipt)}. Run matching now, or map the lines by hand.`}</Text>
@@ -334,6 +343,7 @@ export default function ReceiptPage({ backHref = "/inventory/receiving" }: { bac
             const lineBase = `${base}/lines/${ls.id}`;
             const isOpen = editable && openLineId === ls.id;
             const mappedGtin = ls.assignedGtin13 ?? ls.provisionalItemGtin13;
+            const uncounted = needsStockCount(ls, li?.quantity);
             // A provisional part has no row until the receipt applies, and then takes the proposed name, else the line's description.
             const mappedName = (mappedGtin && partLookup.names.get(mappedGtin)) ?? (ls.assignedGtin13 ? undefined : ls.proposedName ?? li?.description) ?? (mappedGtin && partLabels.get(mappedGtin));
             return (
@@ -354,13 +364,19 @@ export default function ReceiptPage({ backHref = "/inventory/receiving" }: { bac
                         {formatGtinDisplay(mappedGtin)}{mappedName ? ` · ${mappedName}` : ""} ×{ls.conversionFactor}
                       </Text>
                     )}
+                    {uncounted && !lockReason && <Badge size="sm" variant="light" color="orange">Needs a stock count</Badge>}
+                    {li && mappedGtin && (uncounted || ls.stockCount != null) && (
+                      <Text size="xs" c="dimmed">
+                        {conversionMath(li.quantity, ls.conversionFactor)}{ls.stockCount != null ? ` · counted as ${ls.stockCount}` : ""}
+                      </Text>
+                    )}
                   </Table.Td>
                   {editable && (
                     <Table.Td>
                       {isOpen ? (
                         <Button size="xs" variant="subtle" onClick={() => setOpenLineId(null)}>Close</Button>
                       ) : ls.recognitionStatus !== "unrecognized" ? (
-                        <Button size="xs" variant="subtle" color="gray" onClick={() => setOpenLineId(ls.id)}>Change</Button>
+                        <Button size="xs" variant="subtle" color="gray" onClick={() => setOpenLineId(ls.id)}>{uncounted ? "Set count" : "Change"}</Button>
                       ) : (
                         <Group gap={4} wrap="nowrap">
                           <Button size="xs" variant="light" onClick={() => setOpenLineId(ls.id)}>Associate</Button>
@@ -380,6 +396,7 @@ export default function ReceiptPage({ backHref = "/inventory/receiving" }: { bac
                           <LineDetails item={li} currency={parsed.currency} />
                           <LineForm
                             start={lineFormStart(ls)}
+                            quantity={li?.quantity ?? 1}
                             busy={busy}
                             onCancel={() => setOpenLineId(null)}
                             onNonInventory={ls.recognitionStatus === "non_inventory" ? undefined : async () => {
@@ -472,6 +489,7 @@ const LEG_OUTCOME: Readonly<Record<string, string>> = { applied: "Applied", ...D
 
 /** Which parts applied and how the rest were settled, with who closed the receipt and their note. */
 function ClosedOutSummary({ receiptId, legs }: { receiptId: number; legs: { leg: ApplyLeg; applied: boolean }[] }) {
+  const { formatDateTime } = useOrgTimeFormat();
   const log = useLoad<CloseOutRow[]>(`/audit-log?receiptId=${receiptId}`);
   const row = log.data?.find((r) => r.eventType === "receipt_closed_by_hand");
   const record = row ? closeOutRecord(row.details) : null;
@@ -484,7 +502,7 @@ function ClosedOutSummary({ receiptId, legs }: { receiptId: number; legs: { leg:
           </Text>
         ))}
         {record && <Text size="sm">Note: {record.note}</Text>}
-        {row && <Text size="xs" c="dimmed">{row.actorUsername ?? "Someone"} closed it on {new Date(row.createdAt).toLocaleString()}</Text>}
+        {row && <Text size="xs" c="dimmed">{row.actorUsername ?? "Someone"} closed it on {formatDateTime(row.createdAt)}</Text>}
         {log.error && <Text size="xs" c="red">{`Couldn't load the close-out record: ${log.error}`}</Text>}
       </Stack>
     </Alert>
@@ -553,8 +571,12 @@ function useProvisionalParts(q: string): ProvisionalPart[] {
   return result && result.term === term ? result.parts : [];
 }
 
-function LineForm({ start, busy, onSubmit, onCancel, onNonInventory }: {
+/** The largest count the server takes: stock is a 32-bit integer. */
+const MAX_STOCK_COUNT = 2_147_483_647;
+
+function LineForm({ start, quantity, busy, onSubmit, onCancel, onNonInventory }: {
   start: LineFormFields;
+  quantity: number;
   busy: boolean;
   onSubmit: (form: LineFormKind, body: NonNullable<ReturnType<typeof lineFormBody>>) => void;
   onCancel: () => void;
@@ -575,14 +597,23 @@ function LineForm({ start, busy, onSubmit, onCancel, onNonInventory }: {
   const [usage, setUsage] = useState(start.usage);
   const [factor, setFactor] = useState<number | string>(start.conversionFactor);
   const conversionFactor = Number(factor) || 1;
+  const converted = convertedQuantity(quantity, conversionFactor);
+  const whole = Number.isInteger(converted);
+  // Null until the manager edits it, while the field shows the suggestion for a part-unit result.
+  const [typedCount, setTypedCount] = useState<number | string | null>(start.stockCount);
+  const count = typedCount ?? (whole ? "" : suggestedStockCount(converted));
+  const countMissing = count === "" && !whole;
+  /** A count belongs to one item and factor, so changing either drops it; going back to the line's own restores its count. */
+  const resetCount = (item: string | null, itemFactor: number | string) =>
+    setTypedCount(item !== null && item === start.gtin13 && Number(itemFactor) === start.conversionFactor ? start.stockCount : null);
   const categories = useLoad<CategoryOption[]>("/api/catalog/categories");
   const subcategories = useLoad<SubcategoryOption[]>("/api/catalog/subcategories");
   const categoryOptions = (categories.data ?? []).map((c) => ({ value: String(c.id), label: `${c.letter} — ${c.name}` }));
   const subcategoryOptions = (subcategories.data ?? [])
     .filter((s) => String(s.categoryId) === categoryId)
     .map((s) => ({ value: String(s.id), label: `${String(s.number).padStart(2, "0")} — ${s.name}` }));
-  const fields = { gtin13, name, categoryId, subcategoryId, usage, conversionFactor };
-  const body = lineFormUnchanged(form, start, fields) ? null : lineFormBody(form, fields);
+  const fields = { gtin13, name, categoryId, subcategoryId, usage, conversionFactor, stockCount: count === "" ? null : Number(count) };
+  const body = countMissing || lineFormUnchanged(form, start, fields) ? null : lineFormBody(form, fields);
 
   return (
     <Stack gap={4}>
@@ -608,6 +639,7 @@ function LineForm({ start, busy, onSubmit, onCancel, onNonInventory }: {
                   setChosen(results.find((item) => item.gtin13 === v) ?? null);
                   setChosenPart(parts.find((part) => part.gtin13 === v) ?? null);
                   setGtin13(v);
+                  resetCount(v, factor);
                 }}
               >
                 <Stack gap={6} py={4}>
@@ -619,7 +651,7 @@ function LineForm({ start, busy, onSubmit, onCancel, onNonInventory }: {
             </ScrollArea.Autosize>
           )}
           <Group>
-            <Button size="xs" variant="light" onClick={() => { setName(search.trim() || name); setForm("propose"); }}>Propose new item</Button>
+            <Button size="xs" variant="light" onClick={() => { setName(search.trim() || name); setForm("propose"); resetCount(null, factor); }}>Propose new item</Button>
           </Group>
         </>
       ) : (
@@ -650,7 +682,21 @@ function LineForm({ start, busy, onSubmit, onCancel, onNonInventory }: {
           <Select size="xs" placeholder="Usage behavior" data={[...USAGE_BEHAVIORS]} value={usage} onChange={setUsage} />
         </>
       )}
-      <NumberInput size="xs" label="Units per receipt unit" min={1} value={factor} onChange={setFactor} />
+      <NumberInput size="xs" label="Units per receipt unit" min={1} value={factor} onChange={(v) => { setFactor(v); resetCount(form === "associate" ? gtin13 : null, v); }} />
+      <NumberInput
+        size="xs"
+        label="Stock count"
+        description={whole
+          ? `${conversionMath(quantity, conversionFactor)}. Enter a count only to add a different number to stock.`
+          : `${conversionMath(quantity, conversionFactor)}, which isn't a whole number. Save adds this count to stock; change it if it's wrong.`}
+        error={countMissing && "Enter a whole number, or mark the line not inventory"}
+        min={1}
+        max={MAX_STOCK_COUNT}
+        allowDecimal={false}
+        allowNegative={false}
+        value={count}
+        onChange={setTypedCount}
+      />
       <Group gap={4}>
         <Button
           size="xs"
@@ -660,7 +706,7 @@ function LineForm({ start, busy, onSubmit, onCancel, onNonInventory }: {
         >
           Save
         </Button>
-        <Button size="xs" variant="subtle" onClick={form === "propose" ? () => setForm("associate") : onCancel}>Cancel</Button>
+        <Button size="xs" variant="subtle" onClick={form === "propose" ? () => { setForm("associate"); resetCount(gtin13, factor); } : onCancel}>Cancel</Button>
         {onNonInventory && (
           <Button size="xs" variant="subtle" color="gray" loading={busy} onClick={onNonInventory}>Not inventory</Button>
         )}

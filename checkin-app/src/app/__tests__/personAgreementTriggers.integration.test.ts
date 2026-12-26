@@ -24,10 +24,12 @@ import {
 import { orgToday } from '@/lib/appSettings';
 import { addHouseholdLead } from '@/lib/household/leads';
 import { markContractSigned } from '@/lib/membership/external';
+import { activateByProcessId } from '@/lib/membership/payment';
 import { GET as MEMBERSHIP_GET } from '@/app/api/membership/route';
 import { PATCH as PROGRAM_PATCH } from '@/app/api/programs/[id]/route';
 import { POST as PARTICIPANTS_POST } from '@/app/api/programs/[id]/participants/route';
 import { POST as VOLUNTEERS_POST } from '@/app/api/programs/[id]/volunteers/route';
+import { POST as SCAN_POST } from '@/app/api/scan/route';
 import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
 import prisma from '@/lib/prisma';
@@ -36,7 +38,9 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { deleteMembershipsWithDependents, deletePeopleWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
+import { signedIn } from '@/test-helpers/signedIn';
 import { householdWithLead } from '@/test-helpers/householdLead';
+import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import { applicationTracks } from '@/test-helpers/applicationTracks'
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -462,7 +466,7 @@ describe('PERSON_AGREEMENT triggers', () => {
             // A new leader needs a current check, and none is current while no recheck interval is set.
             await prisma.boardSettings.update({ where: { id: 1 }, data: { bgRecheckMonths: 29 } });
             const adultId = await memberAdult('route-leader');
-            await fixtureClient.person.update({ where: { id: adultId }, data: { lastBackgroundCheck: NOW } });
+            await fixtureClient.person.update({ where: { id: adultId }, data: { ...signedIn(), lastBackgroundCheck: NOW } });
             const programId = await openProgram('route-leader');
 
             const res = await PROGRAM_PATCH(send('PATCH', { leadMentorId: adultId }), params(programId));
@@ -471,6 +475,40 @@ describe('PERSON_AGREEMENT triggers', () => {
             expect((await prisma.program.findUniqueOrThrow({ where: { id: programId } })).leadMentorId).toBe(adultId);
             await expectOneOpened(adultId);
             await prisma.emailOutbox.deleteMany({ where: { recipientPersonId: { in: [adultId, programLeaderId] } } });
+        });
+
+        it('while it is unsigned they still check in and enroll themselves, and their household still becomes a member', async () => {
+            const householdId = await householdWithLead(fixtureClient, { name: `${TAG} unsigned`, ...WITH_EMERGENCY_CONTACT });
+            const adult = await makePerson('unsigned-adult', householdId, { dateOfBirth: AGE_30 });
+            const membership = await prisma.orgMembership.create({ data: { memberSince: NOW, householdId } });
+            const joining = await fixtureClient.orgMembershipProcess.create({
+                data: { orgMembershipId: membership.id, kind: 'INITIAL', ...applicationTracks('INITIAL', 'PENDING_PAYMENT', { gate: 'CLEARED' }), bgClearedAt: NOW, membershipYear: PAID_YEAR },
+            });
+            const agreement = await openPersonAgreementForBoard(adult.id, boardId, PAID_YEAR);
+            const programId = await openProgram('unsigned');
+
+            const prevEnv = process.env.CHECKIN_ENV;
+            process.env.CHECKIN_ENV = 'local'; // a request with no cookie is the kiosk
+            try {
+                const scanned = await SCAN_POST(new Request('http://localhost:4000/api/scan', { method: 'POST', body: JSON.stringify({ personId: adult.id }) }) as unknown as NextRequest);
+                expect(scanned.status).toBe(200);
+                expect((await scanned.json()).type).toBe('checkin');
+                expect(await prisma.visit.count({ where: { personId: adult.id, departedAt: null } })).toBe(1);
+            } finally {
+                if (prevEnv === undefined) delete process.env.CHECKIN_ENV;
+                else process.env.CHECKIN_ENV = prevEnv;
+                await prisma.visit.deleteMany({ where: { personId: adult.id } });
+                await prisma.rawBadgeLog.deleteMany({ where: { personId: adult.id } });
+            }
+
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adult.id, isSysadmin: false, isBoardMember: false } });
+            expect((await PARTICIPANTS_POST(send('POST', { personId: adult.id }), params(programId))).status).toBe(200);
+            expect(await prisma.programParticipant.findUnique({ where: { programId_personId: { programId, personId: adult.id } } })).toMatchObject({ status: 'ACTIVE' });
+
+            expect((await activateByProcessId(joining.id, `${TAG}-order`, { appliesToYear: PAID_YEAR })).outcome).toBe('active');
+            expect((await membershipOf(householdId)).status).toBe('ACTIVE');
+
+            expect(await agreementsFor(adult.id)).toMatchObject([{ id: agreement.id, status: 'PENDING_EXTERNAL_ACTION', contractSignedAt: null }]);
         });
     });
 

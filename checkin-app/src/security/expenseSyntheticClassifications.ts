@@ -2,11 +2,12 @@
  * Non-Prisma response models the expense library ships through handler()
  * (the catalogSyntheticClassifications.ts pattern).
  *
- * Counts, the injected bucket list, per-line sign-off status, the capital-seed
- * result and QuickBooks match candidates are not Prisma models, and handler()'s
- * stripper drops any bag key that isn't a known model. Who is reimbursed is `pii`
+ * Counts, the injected bucket list, per-line sign-off status and QuickBooks
+ * match candidates are not Prisma models, and handler()'s stripper drops any
+ * bag key that isn't a known model. Who is reimbursed is `pii`
  * wherever it appears: a candidate's `vendorRef` (on a Bill the vendor is the
- * reimbursee), a QuickBooks Vendor's name, and the reimbursee's id and name.
+ * reimbursee), a QuickBooks Vendor's name, and the reimbursee's id and name. So is
+ * the name of who entered a receipt's dollar total.
  * Stored error text (a queue reason's detail, a failed intake's reason) is
  * `personal`. Everything else is `internal`. No shape names a signer, and
  * what a caller may do on a line describes that caller only.
@@ -57,17 +58,6 @@ export const classifications = {
     seat: "internal",
     primary: "internal",
     noteRequired: "internal",
-  },
-  // POST /api/capital-assets/seed outcome.
-  ExpenseCapitalSeedResult: {
-    created: "internal",
-    skipped: "internal",
-    errors: "internal",
-  },
-  ExpenseCapitalSeedRow: {
-    assetNumber: "internal",
-    status: "internal",
-    error: "internal",
   },
   // A QuickBooks Purchase or Bill offered to finance as a match for a line.
   ExpenseQbCandidateView: {
@@ -127,6 +117,12 @@ export const classifications = {
   ExpenseOutcomeNoticeView: {
     failureReason: "personal",
   },
+  // GET /api/expense/expenses/[id], on an expense whose receipt is in another currency: who in
+  // finance entered its dollar total. A person's name, so `pii`: finance and the Board see it, a
+  // bucket approver does not.
+  ExpenseDollarEntry: {
+    enteredByName: "pii",
+  },
   // GET /api/expense/expenses/[id]: the QuickBooks entry the drift check expects for the
   // expense, for finance and the Board. `internal`, like the flag's `observed` it is compared with.
   ExpenseExpectedQbEntry: {
@@ -146,9 +142,6 @@ export const classifications = {
 export const relations = {
   ExpenseLineSignoffStatus: {
     actions: { model: "ExpenseLineActionView", isList: true },
-  },
-  ExpenseCapitalSeedResult: {
-    results: { model: "ExpenseCapitalSeedRow", isList: true },
   },
 } as const;
 

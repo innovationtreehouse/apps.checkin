@@ -93,10 +93,11 @@ export async function closeProgramStore(actorId: number, now: Date = new Date())
 /**
  * The Board reopens the store to program seats. Refused while any public item's
  * hide is unconfirmed (retried here first), or while the match audit lists a paid
- * program order nothing claims, because the re-count would put that buyer's seat
- * back on sale. Clears the switch (audited), then sets each open sale's stock to
- * capacity minus seats taken and clears its productHiddenAt, so the off-sale sweep
- * can hide the item again once a person re-lists it in Shopify.
+ * program order nothing claims, whether or not its unclaimed seats are already an
+ * open payment problem, because the re-count would put that buyer's seat back on
+ * sale. Clears the switch (audited), then sets each open sale's stock to capacity
+ * minus seats taken and clears its productHiddenAt, so the off-sale sweep can hide
+ * the item again once a person re-lists it in Shopify.
  */
 export async function openProgramStore(actorId: number, now: Date = new Date()): Promise<StoreSwitchRefusal | { recounted: ProgramStockResult[] }> {
     if (!(await isProgramStoreClosed())) return { refused: "notClosed" };
@@ -108,7 +109,14 @@ export async function openProgramStore(actorId: number, now: Date = new Date()):
     if (!audit.configured || audit.configuredVariants === 0 || (audit.variantCoverage.lines > 0 && audit.variantCoverage.withVariant === 0)) {
         return { refused: "auditUnavailable" };
     }
-    const unclaimed = audit.orders.filter((o) => o.bucket === "UNCLAIMED_PAID" && o.expected.some((e) => e.startsWith("program: ")));
+    const programOrders = audit.orders.filter((o) => o.expected.some((e) => e.startsWith("program: ")));
+    const trackedPaid = programOrders.filter((o) => o.bucket === "TRACKED_EXCEPTION" && o.financialStatus?.toUpperCase() === "PAID");
+    const openUnclaimed = await prisma.paymentException.findMany({
+        where: { kind: "UNCLAIMED_SEATS", personId: null, status: { not: "RESOLVED" }, shopifyOrderId: { in: trackedPaid.flatMap((o) => o.orderLegacyId ?? []) } },
+        select: { shopifyOrderId: true },
+    });
+    const awaitingBoard = new Set(openUnclaimed.map((e) => e.shopifyOrderId));
+    const unclaimed = programOrders.filter((o) => o.bucket === "UNCLAIMED_PAID" || awaitingBoard.has(o.orderLegacyId));
     if (unclaimed.length > 0) return { refused: "unclaimedOrders", orders: unclaimed.map((o) => o.name ?? o.orderLegacyId ?? "unnamed order") };
 
     if (!(await setSwitch(actorId, null))) return { refused: "notClosed" };

@@ -52,6 +52,7 @@ import { canReviewBackgroundChecks } from "@/lib/membership/review";
 import { executeMerge, prepareMerge } from "@/lib/person/merge/execute";
 import type { OrgMembershipProcessStatus, OrgMembershipStatus } from "@/generated/prisma/client";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
+import { signedIn } from "@/test-helpers/signedIn";
 import { toolNameFields } from "@/lib/shop/toolName";
 import { TEST_MEMBERSHIP_YEAR, testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
@@ -142,7 +143,7 @@ describe("Merge Participants API", () => {
         });
 
         const pKeep = await fixtureClient.person.create({
-            data: { name: "Keep User", email: "keep@example.com", householdId }
+            data: { ...signedIn(), name: "Keep User", email: "keep@example.com", householdId }
         });
         pKeepId = pKeep.id;
 
@@ -347,7 +348,9 @@ describe("Merge Participants API", () => {
 
     it("takes the household's membership row before its application row, so a payment holding the membership does not deadlock it", async () => {
         const otherHh = await makeHousehold("Merge Test Payment In Flight Household", "NONE");
-        await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: otherHh, isHouseholdLead: true } });
+        const otherLead = await fixtureClient.person.create({ data: { name: "Payment In Flight Lead", householdId: otherHh, isHouseholdLead: true } });
+        extraPersonIds.push(otherLead.id);
+        await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: otherHh } });
         const membership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: otherHh } });
         const process = await fixtureClient.orgMembershipProcess.create({
             data: { orgMembershipId: membership.id, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), contractSignedAt: new Date(), zohoSignerPersonId: pMergeId },
@@ -977,23 +980,6 @@ describe("Merge Participants API", () => {
             expect([404, 409]).toContain((await moveInto(mover.id, lonelyHh)).status);
             expect((await prisma.person.findUnique({ where: { id: mover.id }, select: { householdId: true } }))?.householdId).not.toBe(lonelyHh);
         });
-
-        it("refuses the archive with its reason and leaves the merge standing", async () => {
-            const paidHh = await makeHousehold("Merge Test Paid Household", "NONE");
-            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: paidHh, isHouseholdLead: true } });
-            const membership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: paidHh } });
-            const paid = await fixtureClient.orgMembershipProcess.create({
-                data: { orgMembershipId: membership.id, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_BG_CLEARANCE'), paidAt: new Date() },
-            });
-            createdProcessIds.push(paid.id);
-            expect((await POST(mergeReq(pKeepId, pMergeId))).status).toBe(200);
-
-            const res = await archive(paidHh);
-            expect(res.status).toBe(409);
-            expect((await res.json()).error).toContain("payment recorded");
-            expect(await archivedAt(paidHh)).toBeNull();
-            await expectMergedAway(pMergeId, pKeepId);
-        });
     });
 
     // OrgMembership is 1:1 with Household and the merge never moves it: the merged-away
@@ -1029,6 +1015,62 @@ describe("Merge Participants API", () => {
             expect(res.status).toBe(400);
             expect((await res.json()).error).toContain("last live member");
             await expectNotMerged(pMergeId);
+        });
+
+        describe("when the merged-away record is alone in a household with an application", () => {
+            async function aloneWithApplication(status: OrgMembershipProcessStatus, extra: { paidAt?: Date } = {}) {
+                const applicantHh = await makeHousehold("Applicant Household", "NONE");
+                await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: applicantHh, isHouseholdLead: true } });
+                const membership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: applicantHh } });
+                const application = await fixtureClient.orgMembershipProcess.create({
+                    data: { orgMembershipId: membership.id, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', status), ...extra },
+                });
+                createdProcessIds.push(application.id);
+                return application.id;
+            }
+
+            it.each([
+                ["not yet submitted", "INTAKE", {}],
+                ["awaiting payment", "PENDING_PAYMENT", {}],
+                ["paid", "PENDING_BG_CLEARANCE", { paidAt: new Date() }],
+            ] as const)("409s while the application is %s, and analyze reports it in that direction only", async (_label, status, extra) => {
+                const applicationId = await aloneWithApplication(status, extra);
+
+                const res = await POST(mergeReq(pKeepId, pMergeId));
+                expect(res.status).toBe(409);
+                expect((await res.json()).error).toContain(`application #${applicationId} is still open`);
+                await expectNotMerged(pMergeId);
+
+                const { membershipBlock } = await (await analyzeGET(analyzeReq(pKeepId, pMergeId))).json();
+                expect(membershipBlock.aAsKeeper).toContain(`application #${applicationId} is still open`);
+                expect(membershipBlock.bAsKeeper).toBeNull();
+            });
+
+            it.each([
+                ["blocked", "BLOCKED", {}],
+                ["paid but unsigned", "PENDING_EXTERNAL_ACTION", { paidAt: new Date() }],
+                ["paid and awaiting clearance", "PENDING_BG_CLEARANCE", {}],
+            ] as const)("says to swap, not to close, when the application is %s, and the swapped merge goes through", async (_label, status, extra) => {
+                const applicationId = await aloneWithApplication(status, extra);
+
+                const res = await POST(mergeReq(pKeepId, pMergeId));
+                expect(res.status).toBe(409);
+                const { error } = await res.json();
+                expect(error).toContain(`application #${applicationId} is still open`);
+                expect(error).toContain("can't be closed. Swap which record is kept");
+                expect(error).not.toContain("Close it");
+                await expectNotMerged(pMergeId);
+
+                expect((await POST(mergeReq(pMergeId, pKeepId))).status).toBe(200);
+                await expectMergedAway(pKeepId, pMergeId);
+            });
+
+            it("allows the merge once the application is closed", async () => {
+                await aloneWithApplication("ARCHIVED");
+
+                expect((await POST(mergeReq(pKeepId, pMergeId))).status).toBe(200);
+                await expectMergedAway(pMergeId, pKeepId);
+            });
         });
 
         it("allows an ACTIVE household merge when another live member remains", async () => {
@@ -1234,7 +1276,7 @@ describe("Merge Participants API", () => {
 
             it("lets a board member move it with a reason", async () => {
                 expect((await POST(mergeReq(pKeepId, pMergeId))).status).toBe(200);
-                expect(await prisma.account.count({ where: { userId: pKeepId } })).toBe(1);
+                expect(await prisma.account.count({ where: { userId: pKeepId } })).toBe(2);
             });
         });
 

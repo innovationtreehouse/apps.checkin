@@ -169,7 +169,7 @@ describe("MembershipSettingsPage", () => {
 
   it("shows a save-failure message", async () => {
     setSession({ id: 1, isSysadmin: true });
-    mockFetchJson({ "/api/settings/membership": { settings: SETTINGS } });
+    mockFetchJson({ "/api/settings/membership": body() });
     renderWithProviders(<MembershipSettingsPage />);
     await screen.findByDisplayValue("150.00");
 
@@ -485,13 +485,6 @@ describe("MembershipSettingsPage", () => {
       fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
       await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/settings/membership", expect.objectContaining({ method: "PUT" })));
       expect(putBody(fetchMock)).not.toHaveProperty("membershipYearVariants");
-    });
-
-    it("still loads from a task on the previous release, which returns the row directly", async () => {
-      setSession({ id: 1, isSysadmin: true });
-      mockFetchJson({ "/api/settings/membership": { settings: SETTINGS } });
-      renderWithProviders(<MembershipSettingsPage />);
-      expect(await screen.findByDisplayValue("150.00")).toBeInTheDocument();
     });
   });
 

@@ -1,8 +1,8 @@
 "use client";
 import { useState } from "react";
 import { Button, Code, Group, Table, Text, TextInput, Title } from "@mantine/core";
-import { api, errorMessage, notifyNavCounts, useIsFinance, useLoad } from "../components/api";
-import { LoadError, showError, showSuccess } from "@checkin/component-ui";
+import { api, errorMessage, useIsFinance, useLoad } from "../components/api";
+import { LoadError, showError, showSuccess, useOrgTimeFormat } from "@checkin/component-ui";
 
 interface ExclusionRow {
   id: number;
@@ -16,6 +16,7 @@ interface ExclusionRow {
  * check deposit whose amount collides with a payout). There is no undo.
  */
 export default function ExclusionsPage() {
+  const { formatDateTime } = useOrgTimeFormat();
   const rows = useLoad<ExclusionRow[]>("/qb-exclusions");
   const isFinance = useIsFinance();
   const [qbTxnId, setQbTxnId] = useState("");
@@ -30,7 +31,6 @@ export default function ExclusionsPage() {
       setQbTxnId("");
       setReason("");
       rows.reload();
-      notifyNavCounts();
     } catch (err) {
       showError(errorMessage(err));
     } finally {
@@ -63,7 +63,7 @@ export default function ExclusionsPage() {
             <Table.Tbody>
               {rows.data.map((r) => (
                 <Table.Tr key={r.id}>
-                  <Table.Td>{new Date(r.excludedAt).toLocaleString()}</Table.Td>
+                  <Table.Td>{formatDateTime(r.excludedAt)}</Table.Td>
                   <Table.Td><Code>{r.qbTxnId}</Code></Table.Td>
                   <Table.Td>{r.reason}</Table.Td>
                 </Table.Tr>

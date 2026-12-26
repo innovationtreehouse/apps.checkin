@@ -1,5 +1,5 @@
 "use client";
-import { createClient, notifyNavCounts, useViewer } from "@checkin/component-ui";
+import { createClient, useViewer } from "@checkin/component-ui";
 
 export { lastPage } from "@checkin/component-ui";
 
@@ -10,16 +10,7 @@ export { lastPage } from "@checkin/component-ui";
  */
 const BASE = "/api/catalog";
 
-const client = createClient(BASE);
-
-export const { useLoad } = client;
-
-/** Sends a request; a successful write tells the host nav to refetch its pills. */
-export async function api<T>(path: string, options: Parameters<typeof client.api>[1] = {}): Promise<T> {
-  const answer = await client.api<T>(path, options);
-  if (options.method && options.method !== "GET") notifyNavCounts();
-  return answer;
-}
+export const { api, useLoad } = createClient(BASE);
 
 /** Whether the viewer may curate the catalog (write). Mirrors the routes' INVENTORY_MANAGER gate. */
 export function useCanManage(): boolean {

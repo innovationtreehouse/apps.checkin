@@ -94,7 +94,7 @@ export function countsFor(user: AuthenticatedUser): TodoCounts {
         // The expense provider's approver signal, from the same stubbed directory as the server's.
         libraries: { expense: { approver: APPROVER_IDS.has(user.id) ? 1 : 0 } },
         lead: user.programsLed?.length
-            ? { programs: user.programsLed.map((id) => ({ id, name: `p${id}`, totalEnrolled: 0, pending: [], upcoming: [] })) }
+            ? { programs: user.programsLed.map((id) => ({ id, name: `p${id}`, totalEnrolled: 0, unpaid: 0, reserved: 0, pending: [], upcoming: [] })) }
             : undefined,
     };
 }
@@ -235,13 +235,6 @@ export const GATE_PAIRS: GatePair[] = [
     { name: 'tab /expense/account-mapping', client: tab(FINANCE, '/expense/account-mapping'), token: routeToken('GET /api/expense/account-mapping') },
     { name: 'tab /expense/qb-accounts', client: tab(FINANCE, '/expense/qb-accounts'), token: routeToken('GET /api/expense/qb-accounts') },
     { name: 'tab /expense/ownership-map', client: tab(FINANCE, '/expense/ownership-map'), token: routeToken('GET /api/expense/ownership-map') },
-    {
-        name: 'tab /expense/capital-seed',
-        client: tab(FINANCE, '/expense/capital-seed'),
-        token: routeToken('POST /api/expense/capital-assets/seed'),
-        // The tab shows to the whole Finance section; only FINANCE may seed.
-        differsFor: ['board'],
-    },
     { name: 'tab /books-map', client: tab(FINANCE, '/books-map'), token: routeToken('GET /api/books-map') },
     { name: 'tab /receipts/mail', client: tab(FINANCE, '/receipts/mail'), token: routeToken('GET /api/receipts/mail-items') },
     { name: 'tab /receipts/all', client: tab(FINANCE, '/receipts/all'), token: routeToken('GET /api/receipts') },

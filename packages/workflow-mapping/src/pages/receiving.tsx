@@ -3,8 +3,8 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Alert, Anchor, Badge, Button, Group, SegmentedControl, Table, Text, Title } from "@mantine/core";
-import { showError, showSuccess, showWarning } from "@checkin/component-ui";
-import { api, stateColor, stateLabel, errorMessage, notifyNavCounts, useCanManage, useLoad } from "../components/api";
+import { invalidateLoads, showError, showSuccess, showWarning, useOrgTimeFormat } from "@checkin/component-ui";
+import { api, stateColor, stateLabel, errorMessage, useCanManage, useLoad } from "../components/api";
 import { formatCents } from "@checkin/money";
 import { isUnreadableReceiptNote } from "../lib/unreadable-receipt";
 
@@ -35,6 +35,7 @@ const queueHref = (q: Queue) => `/inventory/receiving?queue=${q}`;
 
 /** /inventory/receiving — the receipt-mapping, apply-failed and in-progress queues. The queue rides in `?queue=`. */
 export default function ReceivingPage() {
+  const { formatDateTime } = useOrgTimeFormat();
   const router = useRouter();
   const param = useSearchParams().get("queue");
   const queue: Queue = isQueue(param) ? param : "mapping";
@@ -44,12 +45,6 @@ export default function ReceivingPage() {
   const canRetry = useCanManage() && queue === "failed";
   const [retrying, setRetrying] = useState<number | null>(null);
   const [bulk, setBulk] = useState<{ at: number; of: number } | null>(null);
-
-  function reloadAll() {
-    rows.reload();
-    counts.reload();
-    notifyNavCounts();
-  }
 
   // Retry resets the receipt to applying, then applies it, as the receipt page's Retry apply does.
   // "sending": a part went through but wasn't recorded, so the receipt stays applying.
@@ -71,7 +66,8 @@ export default function ReceivingPage() {
     else if (result.outcome === "sending") showWarning("Still sending: it stays In progress and the system retries it automatically.");
     else showSuccess("Applied");
     setRetrying(null);
-    reloadAll();
+    // After a failure too: a refused apply can still have moved the receipt.
+    invalidateLoads();
   }
 
   // A receipt whose stored data can't be read fails every retry, so Retry all leaves it out.
@@ -95,7 +91,8 @@ export default function ReceivingPage() {
     const allApplied = tally.applied === ids.length;
     if (allApplied) showSuccess(message);
     else showError(message);
-    reloadAll();
+    // After a failure too: a refused apply can still have moved the receipt.
+    invalidateLoads();
   }
 
   return (
@@ -143,7 +140,7 @@ export default function ReceivingPage() {
               {rows.data.map((r) => (
                 <Table.Tr key={r.id}>
                   <Table.Td>
-                    <Anchor component={Link} href={`/inventory/receiving/${r.id}?from=${encodeURIComponent(queueHref(queue))}`}>{new Date(r.createdAt).toLocaleString()}</Anchor>
+                    <Anchor component={Link} href={`/inventory/receiving/${r.id}?from=${encodeURIComponent(queueHref(queue))}`}>{formatDateTime(r.createdAt)}</Anchor>
                   </Table.Td>
                   <Table.Td>{r.vendorName ?? "—"}</Table.Td>
                   <Table.Td>{formatCents(r.receiptTotalCents, r.currency)}</Table.Td>
@@ -176,6 +173,7 @@ interface VendorRow {
 
 /** The vendors whose receipts skip part mapping as non-inventory; managers may remove one. */
 function NonInventoryVendors() {
+  const { formatDate } = useOrgTimeFormat();
   const vendors = useLoad<VendorRow[]>("/non-inventory-vendors");
   const canManage = useCanManage();
   const [removing, setRemoving] = useState<number | null>(null);
@@ -218,7 +216,7 @@ function NonInventoryVendors() {
                 <Table.Tr key={v.id}>
                   <Table.Td>{v.vendorName ?? "—"}</Table.Td>
                   <Table.Td>{v.addedByName ?? "—"}</Table.Td>
-                  <Table.Td>{new Date(v.createdAt).toLocaleDateString()}</Table.Td>
+                  <Table.Td>{formatDate(v.createdAt)}</Table.Td>
                   {canManage && (
                     <Table.Td>
                       <Button size="xs" variant="subtle" color="red" loading={removing === v.id} onClick={() => void remove(v)}>

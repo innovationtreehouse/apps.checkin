@@ -5,7 +5,6 @@ import { Anchor, Button, Group, Modal, Text } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { errorMessage, showError, showSuccess } from '@checkin/component-ui';
 import { api } from '@/lib/api';
-import { notifyNavRefresh } from '@/lib/nav-refresh';
 
 /** Lets a household lead end a place that cost nothing, with the roster's choice: "remove" deletes it, "withdraw" keeps it as history. */
 export function GiveUpPlace({ programId, personId, name, onChanged }: {
@@ -23,7 +22,6 @@ export function GiveUpPlace({ programId, personId, name, onChanged }: {
       await api(`/api/programs/${programId}/participants`, { method: 'DELETE', body: JSON.stringify({ personId, mode }) });
       close();
       showSuccess(`${name}'s place is given up.`);
-      notifyNavRefresh();
       await onChanged();
     } catch (e) {
       showError(errorMessage(e));

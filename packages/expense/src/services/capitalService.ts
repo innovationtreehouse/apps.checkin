@@ -1,16 +1,14 @@
 // Capital review, depreciation cycle and the ITFA capital register (FE4). FINANCE only.
-import { CapitalAssetStatus } from "../generated/prisma/enums";
-import { z } from "zod";
 import type { ExpenseLineItem } from "../generated/prisma/client";
 import { db, type Tx } from "../db";
 import type { ExpensePrincipal } from "../contract";
 import { getOrgId } from "../runtime";
 import { actorOf } from "../lib/caller";
-import { writeAudit, writeOrgAudit } from "../lib/audit";
+import { writeAudit } from "../lib/audit";
 import { dropHandSetAccount } from "../lib/account-types";
 import { drainExpense } from "../lib/financial-flow";
 import { advanceWorkflowInTx, type Actor } from "../lib/workflow-engine";
-import { formatItfa, fullyDepreciatedDate, linkAssets, parseItfa, raiseHighestIssued, registerAssets, seedCollision, unitCosts, unitsOf, type SeedColumns } from "../lib/capital-register";
+import { linkAssets, registerAssets, unitCosts, unitsOf } from "../lib/capital-register";
 import { bookedLineCents } from "../qb-write";
 import { reimburseeUnknown } from "../lib/signoff";
 import { route } from "@checkin/lifecycle";
@@ -22,18 +20,6 @@ import { capitalWaitsOn, designate, setPeriod, type CapitalLineStore, type Capit
 import { ServiceError } from "@checkin/component-kit";
 
 const expenseRepo = createExpenseRepository(db);
-
-/** One physical asset per record; the producer expands QB ranges/lists to individual numbers. */
-export const CapitalSeedSchema = z.array(z.object({
-  assetNumber: z.string().min(1).max(20),
-  description: z.string().min(1).max(500),
-  acquisitionDate: z.string().max(50).nullable().optional(),
-  costCents: z.number().int().nullable().optional(),
-  depreciationYears: z.number().int().positive().nullable().optional(),
-  parentAssetNumber: z.string().max(20).nullable().optional(),
-  sourceQbTxnId: z.string().max(100).nullable().optional(),
-  sourceQbTxnEntity: z.enum(["Bill", "Purchase"]).nullable().optional(),
-})).min(1).max(2000);
 
 async function loadExpense(expenseId: string, stateName: "capital_review" | "set_depreciation_cycle") {
   const expense = await expenseRepo.findExpenseById(expenseId, await getOrgId());
@@ -133,68 +119,4 @@ export async function setDepreciationCycle(
   });
 
   await drainExpense(expense.orgId, expenseId);
-}
-
-export interface CapitalSeedResult {
-  created: number;
-  skipped: number;
-  errors: number;
-  results: { assetNumber: string; status: "created" | "skipped" | "error"; error?: string }[];
-}
-
-/**
- * Seeds the register from historical QuickBooks asset numbers. An exact repeat of a seeded row is
- * skipped; a number already held by any other asset is refused for that row.
- */
-export async function seedCapitalAssets(
-  principal: ExpensePrincipal,
-  rows: z.infer<typeof CapitalSeedSchema>,
-): Promise<CapitalSeedResult> {
-  requireFinance(principal);
-  const actor = actorOf(principal);
-  const orgId = await getOrgId();
-  const results: CapitalSeedResult["results"] = [];
-  for (const r of rows) {
-    const seq = parseItfa(r.assetNumber);
-    if (seq === null) { results.push({ assetNumber: r.assetNumber, status: "error", error: "not an ITFA number" }); continue; }
-    const assetNumber = formatItfa(seq); // canonicalize (no space/dash, zero-padded)
-    const parentSeq = r.parentAssetNumber ? parseItfa(r.parentAssetNumber) : null;
-    const columns: SeedColumns = {
-      parentAssetNumber: parentSeq === null ? null : formatItfa(parentSeq),
-      description: r.description,
-      acquisitionDate: r.acquisitionDate ?? null,
-      costCents: r.costCents ?? null,
-      depreciationYears: r.depreciationYears ?? null,
-      sourceQbTxnId: r.sourceQbTxnId ?? null,
-      sourceQbTxnEntity: r.sourceQbTxnEntity ?? null,
-    };
-    const result = await db.$transaction(async (tx): Promise<CapitalSeedResult["results"][number]> => {
-      // Raising the mark first takes its lock, so no mint or other seed takes this number meanwhile.
-      await raiseHighestIssued(tx, orgId, seq);
-      const existing = await tx.capitalAsset.findUnique({ where: { capital_assets_org_number_unique: { orgId, assetNumber } } });
-      if (existing) {
-        const error = seedCollision(assetNumber, existing, columns);
-        return error ? { assetNumber, status: "error", error } : { assetNumber, status: "skipped" };
-      }
-      await tx.capitalAsset.create({
-        data: {
-          orgId,
-          assetNumber,
-          ...columns,
-          fullyDepreciatedDate: fullyDepreciatedDate(r.acquisitionDate, r.depreciationYears),
-          status: CapitalAssetStatus.tracked,
-          seeded: true,
-        },
-      });
-      await writeOrgAudit(tx, orgId, actor, { entityType: "capital_asset", entityId: assetNumber, action: "seeded", after: r });
-      return { assetNumber, status: "created" };
-    });
-    results.push(result);
-  }
-  return {
-    created: results.filter((x) => x.status === "created").length,
-    skipped: results.filter((x) => x.status === "skipped").length,
-    errors: results.filter((x) => x.status === "error").length,
-    results,
-  };
 }

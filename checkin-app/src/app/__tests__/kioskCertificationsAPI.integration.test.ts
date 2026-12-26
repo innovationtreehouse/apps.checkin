@@ -110,6 +110,23 @@ describe('Kiosk Certifications API Integration Tests', () => {
     });
 
     describe('GET /api/kioskdisplay/certifications', () => {
+        it.each([true, false])('shows a level changed directly in the database on the next read (limit_to_present=%p)', async (limit) => {
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: testUserId, isKeyholder: true } });
+            (getKioskPublicKeys as jest.Mock).mockReturnValue(['mock-pub-key']);
+            const level = async () => {
+                const res = await GET(new Request(`http://localhost:4000/api/kioskdisplay/certifications?limit_to_present=${limit}`) as unknown as NextRequest);
+                const { participants } = await res.json() as { participants: { id: number; toolStatuses: { toolId: number; level: string }[] }[] };
+                return participants.find((p) => p.id === testUserId)?.toolStatuses.find((t) => t.toolId === toolId)?.level;
+            };
+            expect(await level()).toBe('CERTIFIED');
+            try {
+                await prisma.toolStatus.updateMany({ where: { personId: testUserId, toolId }, data: { level: 'BASIC' } });
+                expect(await level()).toBe('BASIC');
+            } finally {
+                await prisma.toolStatus.updateMany({ where: { personId: testUserId, toolId }, data: { level: 'CERTIFIED' } });
+            }
+        });
+
         it('should return 401 Unauthorized without session or Kiosk header', async () => {
              (getServerSession as jest.Mock).mockResolvedValue(null);
              (getKioskPublicKeys as jest.Mock).mockReturnValue(['mock-pub-key']);

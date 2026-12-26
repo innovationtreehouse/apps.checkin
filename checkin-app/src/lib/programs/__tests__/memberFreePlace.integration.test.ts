@@ -275,7 +275,7 @@ describe('a place at a $0 member price', () => {
             await confirmReservation(programId, kid, actor(nonMember.lead));
 
             expect(await rowOf(kid)).toMatchObject({
-                status: 'PENDING', isPaymentPlanRequested: false, scholarshipRequestKind: null, feeHelpRequest: 'NONE',
+                status: 'PENDING', scholarshipRequestKind: null, feeHelpRequest: 'NONE',
                 wasOrgMemberAtApproval: null, inventoryHeldAt: null, seatTakenWithoutSaleAt: null, enrollmentBasis: null,
             });
             expect(await prisma.programParticipant.findUnique({ where: { programId_personId: { programId: previous.id, personId: kid } } })).toEqual(approved);

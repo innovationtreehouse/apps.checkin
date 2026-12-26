@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Alert, Button, Group, Pagination, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import useSWR, { useSWRConfig } from "swr";
@@ -59,6 +59,18 @@ export function OrgTimeZoneProvider({ value, children }: { value: string; childr
 /** The time zone to show a moment in; UTC where no host provides one. */
 export function useOrgTimeZone(): string {
   return useContext(OrgTimeZoneContext);
+}
+
+/** Formatters that show a moment in the organization's zone. A calendar day is not a moment: show it in UTC. */
+export function useOrgTimeFormat() {
+  const timeZone = useOrgTimeZone();
+  return useMemo(
+    () => ({
+      formatDate: (at: Date | string) => new Date(at).toLocaleDateString(undefined, { timeZone }),
+      formatDateTime: (at: Date | string) => new Date(at).toLocaleString(undefined, { timeZone }),
+    }),
+    [timeZone],
+  );
 }
 
 export interface Loaded<T> {
@@ -204,7 +216,7 @@ interface QuickBooksListStatus {
 
 const hostRoutes = createClient("/api");
 
-const asOf = (iso: string) => new Date(iso).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+const asOf = (iso: string, timeZone: string) => new Date(iso).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", timeZone });
 
 /**
  * When the app last copied QuickBooks' account and Class lists, and an "Update now" control that copies them again.
@@ -212,6 +224,7 @@ const asOf = (iso: string) => new Date(iso).toLocaleString("en-US", { dateStyle:
  * is for a page that loads its options another way.
  */
 export function QuickBooksListsRefresh({ onRefreshed }: { onRefreshed?: () => void }) {
+  const timeZone = useOrgTimeZone();
   const status = hostRoutes.useLoad<QuickBooksListStatus[]>("/api/books-map/quickbooks-lists", { retry: false });
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -234,7 +247,7 @@ export function QuickBooksListsRefresh({ onRefreshed }: { onRefreshed?: () => vo
   return (
     <Group gap="xs" wrap="wrap">
       <Text size="sm" c="dimmed">
-        {status.data === null ? "QuickBooks lists" : oldest ? `QuickBooks lists as of ${asOf(oldest)}` : "QuickBooks lists not copied yet"}
+        {status.data === null ? "QuickBooks lists" : oldest ? `QuickBooks lists as of ${asOf(oldest, timeZone)}` : "QuickBooks lists not copied yet"}
       </Text>
       <Button size="xs" variant="light" loading={busy} onClick={() => void update()}>Update now</Button>
       {failed && <Text size="sm" c="red">{failed}</Text>}
@@ -298,11 +311,6 @@ export function SameNameWarning<P extends { id: number; name: string }>({ messag
       </Group>
     </Alert>
   );
-}
-
-/** Tells the host nav to refetch its count pills after a write that changes them. */
-export function notifyNavCounts(): void {
-  if (typeof window !== "undefined") window.dispatchEvent(new Event("nav-counts-mutated"));
 }
 
 export const PAGE_SIZE = 50;

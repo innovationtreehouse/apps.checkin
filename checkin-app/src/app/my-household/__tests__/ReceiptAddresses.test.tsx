@@ -1,10 +1,14 @@
+jest.mock("next-auth/react", () => jest.requireActual("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { mockFetchJson, renderWithProviders, resetRtl } from "@/test-helpers/rtl";
+import { mockFetchJson, renderWithProviders, resetRtl, setSession } from "@/test-helpers/rtl";
 import ReceiptAddresses from "../ReceiptAddresses";
 
-beforeEach(() => resetRtl());
+beforeEach(() => {
+    resetRtl();
+    setSession({ id: 10, isActiveOrgMember: true, ageBand: "adult" });
+});
 
 describe("ReceiptAddresses", () => {
     it("lists the person's addresses, waiting and confirmed, and adds one", async () => {
@@ -33,7 +37,16 @@ describe("ReceiptAddresses", () => {
         await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/household/mail-aliases/1", expect.objectContaining({ method: "DELETE" })));
     });
 
-    it("shows nothing to someone who is not a receipt submitter", async () => {
+    it("asks for nothing and shows nothing to someone who may not submit receipts", async () => {
+        setSession({ id: 10, isActiveOrgMember: false, ageBand: "adult" });
+        const fetchMock = mockFetchJson({ "/api/household/mail-aliases": [] });
+        renderWithProviders(<ReceiptAddresses />);
+        await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(screen.queryByText("Other addresses you email receipts from")).not.toBeInTheDocument();
+    });
+
+    it("stays hidden when the server refuses a session that still says submitter", async () => {
         const fetchMock = jest.fn(async () => ({ ok: false, status: 403, json: async () => ({ error: "Forbidden" }), text: async () => '{"error":"Forbidden"}' }) as Response);
         global.fetch = fetchMock as unknown as typeof fetch;
         renderWithProviders(<ReceiptAddresses />);

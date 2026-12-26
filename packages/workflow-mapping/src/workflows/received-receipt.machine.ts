@@ -3,7 +3,7 @@
  * through its push to the money and inventory sides. `apply` moves a receipt by one of these
  * events, scoped to its organisation.
  *
- * A receipt whose lines are all recognized on arrival is created `applying` and skips mapping.
+ * A receipt whose lines are all settled on arrival is created `applying` and skips mapping.
  */
 import type * as lifecycle from "@checkin/lifecycle";
 import type { Equal, Expect } from "@checkin/lifecycle";
@@ -11,6 +11,7 @@ import type { $Enums, Prisma } from "../generated/prisma/client";
 import type { Tx } from "../db";
 import { receivedReceiptStateEnum, type ReceivedReceiptState, type WorkflowAuditEventType } from "../db/schema";
 import { insertAuditEvent } from "../lib/audit";
+import { isLineSettled, type CountedLine } from "../lib/stock-count";
 
 /** Who moved a receipt; both null for the system. */
 export interface MoveActor {
@@ -67,17 +68,12 @@ export function canMove(state: string, event: ReceivedReceiptMove): boolean {
   return receivedReceiptMachine.events[event].from.some((from) => from === state);
 }
 
-/** Where a receipt starts: in mapping while any line is unrecognized, else straight to apply. */
-export function initialReceiptState(hasUnrecognized: boolean): ReceivedReceiptState {
-  return hasUnrecognized ? "pending_review" : "applying";
+/** Where a receipt starts: in mapping while any line is unsettled, else straight to apply. */
+export function initialReceiptState(hasUnsettled: boolean): ReceivedReceiptState {
+  return hasUnsettled ? "pending_review" : "applying";
 }
 
-/** Whether every line is decided, so the receipt can go to apply. */
-export function areAllLinesResolved(lineStatuses: { recognitionStatus: string }[]): boolean {
-  return lineStatuses.every(
-    (ls) =>
-      ls.recognitionStatus === "recognized" ||
-      ls.recognitionStatus === "non_inventory" ||
-      ls.recognitionStatus === "provisional",
-  );
+/** Whether every line is settled, so the receipt can go to apply. `quantities` are the receipt's, by receiptLineItemId. */
+export function areAllLinesResolved(lineStatuses: (CountedLine & { receiptLineItemId: number })[], quantities: Map<number, number>): boolean {
+  return lineStatuses.every((ls) => isLineSettled(ls, quantities.get(ls.receiptLineItemId)));
 }

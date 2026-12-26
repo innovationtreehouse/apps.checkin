@@ -9,7 +9,7 @@
 import { POST, GET } from "@/app/api/household/emergency-contacts/route";
 import { DELETE, PATCH } from "@/app/api/household/emergency-contacts/[contactId]/route";
 import { PATCH as householdPATCH } from "@/app/api/membership-ops/households/[id]/route";
-import { findHouseholdsMissingValidContact } from "@/lib/emergencyContacts/service";
+import { findHouseholdsMissingValidContact } from "@/lib/membership/householdsMissingContact";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth/next";
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';

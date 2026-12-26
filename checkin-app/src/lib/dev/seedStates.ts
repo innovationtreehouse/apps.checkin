@@ -35,7 +35,7 @@ import { processVisitCheckout } from "@/lib/attendanceTransitions";
 import { applyPresenceIntent } from "@/lib/presence/project";
 import { computeRecipientSnapshot } from "@/lib/outreach/recipients";
 import { createFamily, liveYear, seedMembership, DAY_MS, type FamilySpec } from "@/lib/dev/seedScenario";
-import { seedToday, type SeedProgram } from "@/lib/dev/seed-helpers";
+import { seedSignIn, seedToday, type SeedProgram } from "@/lib/dev/seed-helpers";
 
 // The states seedScenario's households do not reach: each household, person and program here
 // stands for one more state a page can show. Reached through the app's own functions; the few
@@ -158,7 +158,9 @@ async function seedPersonStates(prisma: Db, byEmail: (email: string) => Promise<
     await markContractSigned(agreementId, board.id, true);
 
     // Key Volunteer granted, agreement not yet signed.
-    await setRoleFlag(prisma, (await byEmail("lucia.moreno@example.com")).id, "isKeyVolunteer", true, boardRole);
+    const keyVolunteer = await byEmail("lucia.moreno@example.com");
+    await seedSignIn(prisma, keyVolunteer.id);
+    await setRoleFlag(prisma, keyVolunteer.id, "isKeyVolunteer", true, boardRole);
 
     // A volunteer's own check: one waiting for reviewers, one rejected.
     await markCheckStarted((await byEmail("kenji.nakamura@example.com")).id, board.id);

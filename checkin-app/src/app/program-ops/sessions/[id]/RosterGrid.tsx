@@ -1,6 +1,7 @@
 "use client";
 
 import { Badge, Button, Group, Table, Text } from '@mantine/core';
+import { useOrgTime } from '@/components/TimezoneProvider';
 import type { EventData, RosterMember, Visit } from './eventDetail';
 
 export function RosterGrid({ eventData, canManageAttendance, onManualEdit }: {
@@ -8,6 +9,7 @@ export function RosterGrid({ eventData, canManageAttendance, onManualEdit }: {
   canManageAttendance: boolean;
   onManualEdit: (member: RosterMember, visit: Visit | undefined) => void;
 }) {
+  const { formatTime } = useOrgTime();
   if (!eventData.program) return null;
 
   const allRoster = [
@@ -37,8 +39,8 @@ export function RosterGrid({ eventData, canManageAttendance, onManualEdit }: {
             const visit = eventData.visits.find(v => v.personId === member.personId);
             let statusEl;
             if (visit) {
-              const arriveTime = new Date(visit.arrivedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-              const leaveTime = visit.departedAt ? new Date(visit.departedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Still Here';
+              const arriveTime = formatTime(visit.arrivedAt, { hour: '2-digit', minute: '2-digit' });
+              const leaveTime = visit.departedAt ? formatTime(visit.departedAt, { hour: '2-digit', minute: '2-digit' }) : 'Still Here';
               statusEl = <Text component="span" c="green">Arrived: {arriveTime} {visit.departedAt ? `| Left: ${leaveTime}` : ''}</Text>;
             } else {
               statusEl = <Text component="span" c="red">Absent</Text>;

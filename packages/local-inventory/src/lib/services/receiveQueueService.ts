@@ -1,8 +1,18 @@
 import type { Db } from "../db/index";
 import type { ReceiveQueueRepository } from "../repositories/receiveQueueRepository";
-import { applyQtyChangeIn } from "./inventoryService";
+import type { ReceiveQueue } from "../db/schema";
+import { applyQtyChangeIn, loggedQuantity } from "./inventoryService";
 import { receivingGtin13 } from "./provisionalItemService";
 import { ServiceError } from "@checkin/component-kit";
+
+/** The receipt's own quantity and factor for a queued line, with the count a person chose for it. */
+function receiptFigures(item: ReceiveQueue) {
+  return {
+    quantity: item.receiptQuantity ?? item.quantity,
+    conversionFactor: item.receiptFactor ?? item.conversionFactor,
+    stockCount: item.stockCount,
+  };
+}
 
 export function createReceiveQueueService({
   receiveQueueRepo,
@@ -50,14 +60,16 @@ export function createReceiveQueueService({
         const claimed = await tx.receiveQueue.updateMany({ where: open, data: { fulfilledAt: new Date() } });
         if (claimed.count === 0) await notOpen(id, orgId);
         const item = await tx.receiveQueue.findUniqueOrThrow({ where: { id } });
+        const { quantity, conversionFactor, stockCount } = receiptFigures(item);
 
-        await applyQtyChangeIn(tx, orgId, await receivingGtin13(tx, orgId, item.gtin13), item.quantity, {
+        await applyQtyChangeIn(tx, orgId, await receivingGtin13(tx, orgId, item.gtin13), quantity, {
           userId,
           username,
           changeType: "received",
           receiptId: item.receiptId,
-          conversionFactor: item.conversionFactor,
+          conversionFactor,
           conversionVersion: item.conversionVersion,
+          stockCount,
         });
         return item;
       });
@@ -75,12 +87,13 @@ export function createReceiveQueueService({
         });
         if (cancelled.count === 0) await notOpen(id, orgId);
         const item = await tx.receiveQueue.findUniqueOrThrow({ where: { id } });
+        const { quantity, conversionFactor, stockCount } = receiptFigures(item);
         await tx.inventoryLog.create({
           data: {
             orgId, userId, username: username ?? null, changedAt: now, changeType: "manual",
             gtin13: item.gtin13, fieldChanged: "receiveQueue",
-            valueBefore: String(item.quantity), valueAfter: `cancelled: ${cancelReason}`, receiptId: item.receiptId,
-            rawQuantity: item.quantity, conversionFactor: item.conversionFactor, conversionVersion: item.conversionVersion,
+            valueBefore: String(quantity), valueAfter: `cancelled: ${cancelReason}`, receiptId: item.receiptId,
+            ...loggedQuantity(quantity), conversionFactor, conversionVersion: item.conversionVersion, stockCount,
           },
         });
       });

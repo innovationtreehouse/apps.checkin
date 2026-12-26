@@ -1,21 +1,29 @@
 import prisma from "@/lib/prisma";
 import { membershipVariantYears } from "@/lib/finance/reconcile/membership";
 import { PAYMENT_BASIS_AUDITED_STATUSES } from "@/lib/membership/lifecycle";
-import { isPaid, isReversed } from "@/lib/finance/reconcile/orderStatus";
+import { isReversed } from "@/lib/finance/reconcile/orderStatus";
 import * as mirror from "@/lib/shopifyRead/client";
-import { normalizeAuditData } from "@/lib/auditPayload";
-import { programVariantIds } from "@/lib/programs/variants";
 import { personNamesById } from "@/lib/person/archivedPeople";
+import {
+    adminComp, auditOrders, enrollmentBucket, membershipBucket, newestCreates, programsByVariant,
+    type AuditEnrollmentRow, type AuditMembershipRow, type AuditOrderRow,
+} from "@/lib/finance/rules/matchAudit";
+
+export type {
+    AuditEnrollmentRow, AuditMembershipRow, AuditOrderRow, EnrollmentBucket, MembershipBucket, OrderBucket,
+} from "@/lib/finance/rules/matchAudit";
 
 /**
  * Bidirectional Shopify ↔ activation match audit — the completeness check the
  * daily reconciler deliberately is not.
  *
- * The reconciler (reconcile.ts) is a cursor-driven recovery loop: it acts on
- * orders it can attribute and silently passes over the rest, and its reversal
- * pass only inspects activations that already carry an order id. That leaves
- * four populations nobody ever lists:
+ * The reconciler (reconcile/) is a cursor-driven recovery loop: it raises each paid
+ * program order nobody claimed once, as its cursor passes, but passes over a
+ * membership order it cannot attribute, and its reversal pass only inspects
+ * activations that already carry an order id. That leaves four populations
+ * nothing else lists in full:
  *   - paid membership/program orders claimed by nothing (money in, no access),
+ *     including program orders the cursor had already passed,
  *   - activations whose order id isn't in the mirror (recorded, unverifiable),
  *   - activations with NO payment basis at all (access, no money) — the
  *     ACTIVE_WITHOUT_PAYMENT case, which only this audit computes,
@@ -31,79 +39,6 @@ import { personNamesById } from "@/lib/person/archivedPeople";
  * On-demand only (board click) — it reads the whole mirror-relevant surface,
  * which is exactly the kind of query the scale-to-zero cadence exists to bound.
  */
-
-export type OrderBucket =
-    /** Claimed by a membership process or program enrollment. */
-    | "MATCHED"
-    /** Not claimed, but an open/acknowledged PaymentException already tracks it. */
-    | "TRACKED_EXCEPTION"
-    /** Money is in, variant says membership/program, nothing claims it. THE gap. */
-    | "UNCLAIMED_PAID"
-    /** Not (or no longer) paid — pending/authorized/refunded/cancelled and unclaimed. Informational. */
-    | "UNCLAIMED_UNPAID";
-
-export interface AuditOrderRow {
-    bucket: OrderBucket;
-    orderLegacyId: string | null;
-    /** Shopify order name. */
-    name: string | null;
-    customerEmail: string | null;
-    financialStatus: string | null;
-    totalCents: number;
-    /** Order-level coupon codes (mirror shop_order.discount_codes). [] when un-couponed
-     *  or synced before the mirror carried codes. Shown on UNCLAIMED_PAID rows only — a coupon can explain a sub-fee total the
-     *  auditor is eyeballing. Absence is NOT "no coupon" (see MirrorOrder.discountCodes). */
-    discountCodes: string[];
-    /** Which membership/program the variant match points at, e.g. "membership", "program: Robotics". */
-    expected: string[];
-}
-
-export type MembershipBucket =
-    | "ORDER_MATCHED"
-    | "MANUAL_PAYMENT"
-    | "ORDER_NOT_IN_MIRROR"
-    | "PRE_MIRROR"
-    | "ORDER_REVERSED"
-    | "NO_PROCESS"
-    | "NO_PAYMENT_BASIS"
-    // Not claimed, but an open/acknowledged PaymentException already tracks it
-    // (the Track button on the panel raises one) — parity with the order side.
-    | "TRACKED_EXCEPTION";
-
-export type EnrollmentBucket =
-    | "ORDER_MATCHED"
-    | "SCHOLARSHIP_APPROVED"
-    | "ADMIN_COMPED"
-    // Enrolled by hand by the Board or Finance for a payment made outside the store.
-    | "PAID_OUTSIDE_STORE"
-    | "ORDER_NOT_IN_MIRROR"
-    | "PRE_MIRROR"
-    | "ORDER_REVERSED"
-    | "NO_PAYMENT_BASIS"
-    | "TRACKED_EXCEPTION";
-
-export interface AuditMembershipRow {
-    bucket: MembershipBucket;
-    /** Null only for NO_PROCESS rows, which have no process (they are keyed by membershipId). */
-    processId: number | null;
-    /** Set for NO_PROCESS rows (the OrgMembership id); null for process-derived rows. */
-    membershipId: number | null;
-    householdName: string | null;
-    shopifyOrderId: string | null;
-    /** Who recorded the payment, for the MANUAL_PAYMENT rows — the "what is in audit as manual" answer. */
-    manualPaymentByName: string | null;
-}
-
-export interface AuditEnrollmentRow {
-    bucket: EnrollmentBucket;
-    programId: number;
-    programName: string;
-    personId: number;
-    personName: string | null;
-    shopifyOrderId: string | null;
-    /** Who comped it, for ADMIN_COMPED rows (the AuditLog CREATE row's actor). Null otherwise. */
-    compedByName: string | null;
-}
 
 export interface MatchAuditResult {
     configured: boolean;
@@ -146,10 +81,7 @@ export async function runMatchAudit(): Promise<MatchAuditResult> {
     // The same set the reconciler's item gate uses — shared, not copied, so the
     // two can't drift.
     const membershipVariants = new Set((await membershipVariantYears(settings ?? null, new Date())).keys());
-    const programByVariant = new Map<string, { id: number; name: string }>();
-    for (const p of programs) {
-        for (const v of programVariantIds(p)) programByVariant.set(v, { id: p.id, name: p.name });
-    }
+    const programByVariant = programsByVariant(programs);
     const allVariants = [...membershipVariants, ...programByVariant.keys()];
 
     // ── Shopify → activation: every reconcilable order accounted for ──────────
@@ -177,85 +109,7 @@ export async function runMatchAudit(): Promise<MatchAuditResult> {
             select: { shopifyOrderId: true, processId: true, programId: true },
         }),
     ]);
-    const membershipClaimed = new Set(claimedProcs.map((r) => r.shopifyOrderId));
-    const programsClaimed = new Map<string, Set<number>>();
-    for (const r of claimedEnrolls) {
-        if (!r.shopifyOrderId) continue;
-        const set = programsClaimed.get(r.shopifyOrderId) ?? new Set<number>();
-        set.add(r.programId);
-        programsClaimed.set(r.shopifyOrderId, set);
-    }
-    // Tracking is per-kind too: an exception carrying processId covers the
-    // MEMBERSHIP half, programId covers THAT program, and an order-level
-    // exception (neither set, e.g. UNMATCHED_ORDER) covers the whole order.
-    // Without this, one tracked half hides the other half's untracked gap.
-    const trackedOrderLevel = new Set<string>();
-    const trackedMembership = new Set<string>();
-    const trackedPrograms = new Map<string, Set<number>>();
-    for (const r of trackedExceptions) {
-        if (!r.shopifyOrderId) continue;
-        if (r.processId == null && r.programId == null) trackedOrderLevel.add(r.shopifyOrderId);
-        if (r.processId != null) trackedMembership.add(r.shopifyOrderId);
-        if (r.programId != null) {
-            const set = trackedPrograms.get(r.shopifyOrderId) ?? new Set<number>();
-            set.add(r.programId);
-            trackedPrograms.set(r.shopifyOrderId, set);
-        }
-    }
-
-    const orderRows: AuditOrderRow[] = orders.map((o) => {
-        // What each matched variant should have produced, and whether it did.
-        // A kind is ACCOUNTED when claimed or covered by an unresolved exception;
-        // UNACCOUNTED kinds are the real gap.
-        const unclaimed: string[] = [];
-        const unaccounted: string[] = [];
-        const expected: string[] = [];
-        const orderTracked = !!o.legacyId && trackedOrderLevel.has(o.legacyId);
-        for (const v of new Set(o.matchedVariantIds ?? [])) {
-            if (membershipVariants.has(v)) {
-                if (!expected.includes("membership")) {
-                    expected.push("membership");
-                    if (!(o.legacyId && membershipClaimed.has(o.legacyId))) {
-                        unclaimed.push("membership");
-                        if (!orderTracked && !(o.legacyId && trackedMembership.has(o.legacyId))) unaccounted.push("membership");
-                    }
-                }
-            } else {
-                const program = programByVariant.get(v);
-                const label = `program: ${program?.name ?? v}`;
-                if (!expected.includes(label)) {
-                    expected.push(label);
-                    const claimedSet = o.legacyId ? programsClaimed.get(o.legacyId) : undefined;
-                    if (!(program && claimedSet?.has(program.id))) {
-                        unclaimed.push(label);
-                        const trackedSet = o.legacyId ? trackedPrograms.get(o.legacyId) : undefined;
-                        if (!orderTracked && !(program && trackedSet?.has(program.id))) unaccounted.push(label);
-                    }
-                }
-            }
-        }
-        const bucket: OrderBucket =
-            unclaimed.length === 0
-                ? "MATCHED"
-                : unaccounted.length === 0
-                  ? "TRACKED_EXCEPTION"
-                  : isPaid(o)
-                    ? "UNCLAIMED_PAID"
-                    : "UNCLAIMED_UNPAID";
-        return {
-            bucket,
-            orderLegacyId: o.legacyId,
-            name: o.name,
-            customerEmail: o.customerEmail,
-            financialStatus: o.financialStatus,
-            totalCents: o.totalCents,
-            discountCodes: o.discountCodes,
-            // MATCHED rows list everything the order bought; gap rows list only
-            // the UNACCOUNTED half (a tracked half is the exception queue's
-            // problem, not this row's), so a half-claimed checkout names its gap.
-            expected: unaccounted.length > 0 ? unaccounted : unclaimed.length > 0 ? unclaimed : expected,
-        };
-    });
+    const orderRows = auditOrders(orders, { membershipVariants, programByVariant }, { claimedProcs, claimedEnrolls, trackedExceptions });
 
     // ── activation → Shopify: every activation has a payment basis ────────────
     // INITIAL/RENEWAL only: PERSON_BG processes carry no payment by design, so
@@ -328,27 +182,15 @@ export async function runMatchAudit(): Promise<MatchAuditResult> {
               orderBy: { id: "desc" },
           })
         : [];
-    const createByKey = new Map<string, { actorId: number; status: string | null }>();
-    for (const r of createRows) {
-        const key = `${r.affectedEntityId}:${r.secondaryAffectedEntity}`;
-        if (createByKey.has(key)) continue; // desc order → first is newest
-        const status = (normalizeAuditData(r.newData) as { status?: string } | null)?.status ?? null;
-        createByKey.set(key, { actorId: r.actorId, status });
-    }
-    // A payment-bearing (free programs already filtered) enrollment CREATED active = admin comp.
-    // One created with a basis is a $0 member place: its creator is the family, who comped nobody.
-    // ponytail: a household-merge (membership-ops/people/merge) moves an enrollment to
-    // the surviving personId but the CREATE audit row still names the OLD personId, so a merged
-    // comp misses this lookup and falls to NO_PAYMENT_BASIS instead of ADMIN_COMPED. Safe
-    // direction (surfaces, never hides) and rare; re-key by merge history if it gets noisy.
-    const compActorId = (e: { personId: number; programId: number }) => createByKey.get(`${e.personId}:${e.programId}`)?.actorId;
-    const createdActive = (e: { personId: number; programId: number; shopifyOrderId: string | null; wasOrgMemberAtApproval: boolean | null; enrollmentBasis: string | null }) =>
-        !e.shopifyOrderId && e.enrollmentBasis == null && e.wasOrgMemberAtApproval == null && createByKey.get(`${e.personId}:${e.programId}`)?.status === "ACTIVE";
+    const createByKey = newestCreates(createRows);
 
     // manualPaymentById / comp actor ids have no Prisma relation — resolve every name in one batch.
     const manualPaymentActorIds = [...new Set(procs.map((p) => p.manualPaymentById).filter((v): v is number => v != null))];
     const comperActorIds = compCandidates
-        .map((e) => (createByKey.get(`${e.personId}:${e.programId}`)?.status === "ACTIVE" ? compActorId(e) : null))
+        .map((e) => {
+            const created = createByKey.get(`${e.personId}:${e.programId}`);
+            return created?.status === "ACTIVE" ? created.actorId : null;
+        })
         .filter((v): v is number => v != null);
     const nameIds = [...new Set([...manualPaymentActorIds, ...comperActorIds])];
     const personName = await personNamesById(prisma, nameIds);
@@ -399,34 +241,16 @@ export async function runMatchAudit(): Promise<MatchAuditResult> {
     // Reversal is only meaningful for orders that ARE present (test=false gated by inMirror below),
     // so a test order that ordersByLegacyIds returns can never become a payment basis here.
     const reversedIds = new Set(mirrorOrders.filter((o) => o.legacyId && isReversed(o)).map((o) => o.legacyId!));
-    // Recorded id below the mirror's low-water mark = pre-mirror history, informational not a gap.
-    const isPreMirror = (id: string) => minReal != null && /^\d+$/.test(id) && BigInt(id) < minReal;
+    const mirrored = { inMirror, reversedIds, minReal };
 
-    const membershipRows: AuditMembershipRow[] = procs.map((p) => {
-        const raw: MembershipBucket = p.shopifyOrderId
-            ? !inMirror.has(p.shopifyOrderId)
-                ? (isPreMirror(p.shopifyOrderId) ? "PRE_MIRROR" : "ORDER_NOT_IN_MIRROR")
-                : reversedIds.has(p.shopifyOrderId)
-                    ? "ORDER_REVERSED"
-                    : "ORDER_MATCHED"
-            : p.manualPaymentById != null
-                ? "MANUAL_PAYMENT"
-                : "NO_PAYMENT_BASIS";
-        // Override only the two trackable gaps — literal bucket names, so any
-        // other bucket is never touched.
-        const bucket: MembershipBucket =
-            (raw === "NO_PAYMENT_BASIS" || raw === "ORDER_NOT_IN_MIRROR") && trackedProcs.has(p.id)
-                ? "TRACKED_EXCEPTION"
-                : raw;
-        return {
-            bucket,
-            processId: p.id,
-            membershipId: null,
-            householdName: p.orgMembership?.household?.name ?? null,
-            shopifyOrderId: p.shopifyOrderId,
-            manualPaymentByName: p.manualPaymentById != null ? (personName.get(p.manualPaymentById) ?? `person ${p.manualPaymentById}`) : null,
-        };
-    });
+    const membershipRows: AuditMembershipRow[] = procs.map((p) => ({
+        bucket: membershipBucket(p, mirrored, trackedProcs.has(p.id)),
+        processId: p.id,
+        membershipId: null,
+        householdName: p.orgMembership?.household?.name ?? null,
+        shopifyOrderId: p.shopifyOrderId,
+        manualPaymentByName: p.manualPaymentById != null ? (personName.get(p.manualPaymentById) ?? `person ${p.manualPaymentById}`) : null,
+    }));
 
     const noProcessRows: AuditMembershipRow[] = noProcessMemberships.map((m) => ({
         bucket: "NO_PROCESS",
@@ -438,31 +262,15 @@ export async function runMatchAudit(): Promise<MatchAuditResult> {
     }));
 
     const enrollmentRows: AuditEnrollmentRow[] = enrolls.map((e) => {
-        const raw: EnrollmentBucket = e.shopifyOrderId
-            ? !inMirror.has(e.shopifyOrderId)
-                ? (isPreMirror(e.shopifyOrderId) ? "PRE_MIRROR" : "ORDER_NOT_IN_MIRROR")
-                : reversedIds.has(e.shopifyOrderId)
-                    ? "ORDER_REVERSED"
-                    : "ORDER_MATCHED"
-            : e.wasOrgMemberAtApproval != null
-                ? "SCHOLARSHIP_APPROVED"
-                : e.enrollmentBasis === "OUTSIDE_PAYMENT"
-                    ? "PAID_OUTSIDE_STORE"
-                    : e.enrollmentBasis === "COMP" || createdActive(e)
-                    ? "ADMIN_COMPED"
-                    : "NO_PAYMENT_BASIS";
-        const bucket: EnrollmentBucket =
-            (raw === "NO_PAYMENT_BASIS" || raw === "ORDER_NOT_IN_MIRROR") && trackedEnrolls.has(`${e.programId}:${e.personId}`)
-                ? "TRACKED_EXCEPTION"
-                : raw;
+        const comp = adminComp(e, createByKey);
         return {
-            bucket,
+            bucket: enrollmentBucket(e, mirrored, comp !== undefined, trackedEnrolls.has(`${e.programId}:${e.personId}`)),
             programId: e.programId,
             programName: e.program.name,
             personId: e.personId,
             personName: e.person.name,
             shopifyOrderId: e.shopifyOrderId,
-            compedByName: createdActive(e) ? (personName.get(compActorId(e)!) ?? null) : null,
+            compedByName: comp ? (personName.get(comp.actorId) ?? null) : null,
         };
     });
 

@@ -112,6 +112,11 @@ export const waitingOnCheckReview = (r: ProcessRow, rows: readonly ProcessRow[])
 export const closable = (r: ProcessRow) => !r.paidAt && (CLOSABLE_STATUSES as readonly string[]).includes(r.status);
 export const refundable = (r: ProcessRow) => refundableApplication.has({ status: r.status, paidAt: !!r.paidAt });
 
+// Mirrors cancelSignatureRefusal as far as the row tells: it doesn't say who recorded the
+// signature, so the server refuses one made through the e-signature service.
+export const signatureCancellable = (r: ProcessRow) =>
+  (r.kind === "INITIAL" || r.kind === "RENEWAL") && !!r.contractSignedAt && !r.paidAt && r.status !== "ACTIVE" && r.status !== "ARCHIVED";
+
 // An awaiting review only ever holds APPROVE attestations (any REJECT blocks it).
 export const approvals = (r: ProcessRow) => r.attestations.filter((a) => a.result === "APPROVE").length;
 

@@ -1,13 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
 import type { OrgMembershipProcessStatus, OrgMembershipStatus } from "@/generated/prisma/client";
-import { NETWORK_FAILURE_TEXT, showError, showSuccess } from "@checkin/component-ui";
+import { errorMessage, FAILURE_TEXT, HttpError, showError, showSuccess } from "@checkin/component-ui";
 import { useDisclosure } from "@mantine/hooks";
 import type { AlertTone } from "@/components/admin/AlertBanner";
-import { notifyNavRefresh } from "@/lib/nav-refresh";
 import { useUnsavedGuard } from "@/components/UnsavedChangesProvider";
 import { useSeedForm } from "@/hooks/useSeedForm";
-import { useLoad } from "@/lib/api";
+import { api, useLoad } from "@/lib/api";
 import {
   buildIntakePayload, mapServerFields, useMembershipForm, validateIntake, type IntakePrefill, type IntakeSaveAnswer,
 } from "./membershipForm";
@@ -69,13 +68,8 @@ export interface MembershipPayment {
   financeContactEmail: string | null;
 }
 
-// Build an error message from an API response, appending the dev-only `detail`
-// (the real server failure) when present so an "Internal Server Error" isn't a
-// dead end. Falls back to a friendly default when the body carries nothing.
-export const apiError = (data: { error?: string; detail?: string } | null | undefined, fallback: string) =>
-  [data?.error, data?.detail].filter(Boolean).join(" — ") || fallback;
-
-const networkError = () => showError(NETWORK_FAILURE_TEXT);
+/** The words for a refused request: the server's own, or `fallback` when it sent none. */
+const refusalText = (e: HttpError, fallback: string) => (e.message === FAILURE_TEXT ? fallback : e.message);
 
 /** A save's notes for the lead: the parts that didn't go through, then a flagged emergency contact. */
 const saveNotes = ({ rejections, warning }: IntakeSaveAnswer) =>
@@ -88,9 +82,11 @@ const UNREAD_SAVE_WARNING =
 /** Reads the state after a save, retrying a network failure or a 5xx with useLoad's backoff. Null when every attempt fails. */
 async function readSavedState(): Promise<IntakeState | null> {
   for (let attempt = 1; ; attempt++) {
-    const res = await fetch("/api/membership").catch(() => null);
-    if (res?.ok) return res.json().catch(() => null);
-    if ((res && res.status < 500) || attempt >= SAVED_READ_ATTEMPTS) return null;
+    try {
+      return await api<IntakeState>("/api/membership");
+    } catch (e) {
+      if ((e instanceof HttpError && e.status < 500) || attempt >= SAVED_READ_ATTEMPTS) return null;
+    }
     await new Promise((resolve) => setTimeout(resolve, 2000 * 2 ** (attempt - 1)));
   }
 }
@@ -193,13 +189,12 @@ export function useMembershipPage() {
         (async () => {
           let signedNow = false;
           try {
-            const res = await fetch("/api/membership/contract/sync", { method: "POST" });
-            const data = await res.json().catch(() => null);
+            const data = await api<{ status?: { contractSigned?: boolean } } | null>("/api/membership/contract/sync", { method: "POST" });
             signedNow = !!data?.status?.contractSigned;
           } catch {
-            /* best-effort — the Zoho webhook is still a backstop */
+            // Best-effort: the Zoho webhook may have recorded the signature already.
+            load();
           }
-          load();
           showSuccess(signedNow
             ? "Thanks — your signature was received."
             : "Signature received — finalizing. If it doesn't update shortly, use “Refresh status”.");
@@ -246,13 +241,14 @@ export function useMembershipPage() {
     setAwaitingPayment({ processId: state.process.id });
   };
 
-  const onMockPaid = async () => {
-    flash("Payment mocked (local) — updating status.");
-    notifyNavRefresh();
-    load();
+  const onMockPaid = async () => flash("Payment mocked (local) — updating status.");
+  const onMockFailed = (data: { error?: string } | null) => flash(data?.error || "Mock payment failed.", true);
+
+  /** Shows a failed save: a refusal in the page's alert, a request that got no answer in a chip. */
+  const failed = (e: unknown, fallback: string) => {
+    if (e instanceof HttpError) flash(refusalText(e, fallback), true);
+    else showError(errorMessage(e));
   };
-  const onMockFailed = (data: { error?: string; detail?: string } | null) =>
-    flash(apiError(data, "Mock payment failed."), true);
 
   // Clear a single field's error (called as the user edits it).
   const clearErr = (key: string) =>
@@ -262,12 +258,10 @@ export function useMembershipPage() {
     setSaving(true);
     flash("");
     try {
-      const res = await fetch("/api/membership", { method: "POST" });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) { hydrate(data.state); notifyNavRefresh(); }
-      else flash(apiError(data, "Could not start your application."), true);
-    } catch {
-      networkError();
+      const data = await api<{ state: IntakeState }>("/api/membership", { method: "POST" });
+      hydrate(data.state);
+    } catch (e) {
+      failed(e, "Could not start your application.");
     } finally {
       setSaving(false);
     }
@@ -279,27 +273,20 @@ export function useMembershipPage() {
     flash("");
     try {
       const body = JSON.stringify(buildIntakePayload(form.values));
-      const res = await fetch("/api/membership/intake", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body,
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        // A null state means saved but unread; read it so new people get their ids and a
-        // second save updates them rather than creating them again. A failed read leaves
-        // the form as typed and locks Save and Submit. This read is direct, not through
-        // useLoad, because a background reload must not replace input edited since.
-        const saved: IntakeState | null = data.state ?? await readSavedState();
-        if (saved) hydrate(saved);
-        else setUnreadSave(body);
-        flash("Progress saved.");
-        setWarnings(saveNotes(data));
-        // With no valid contact left, the form's emergency contact fields ask for a new one.
-        if (data.warning && !data.warning.hasValidContact) setFieldErrors((fe) => ({ ...fe, ...mapServerFields(["emergencyContact"]) }));
-      } else flash(apiError(data, "Could not save."), true);
-    } catch {
-      networkError();
+      const data = await api<IntakeSaveAnswer & { state: IntakeState | null }>("/api/membership/intake", { method: "PATCH", body });
+      // A null state means saved but unread; read it so new people get their ids and a
+      // second save updates them rather than creating them again. A failed read leaves
+      // the form as typed and locks Save and Submit. This read is direct, not through
+      // useLoad, because a background reload must not replace input edited since.
+      const saved = data.state ?? await readSavedState();
+      if (saved) hydrate(saved);
+      else setUnreadSave(body);
+      flash("Progress saved.");
+      setWarnings(saveNotes(data));
+      // With no valid contact left, the form's emergency contact fields ask for a new one.
+      if (data.warning && !data.warning.hasValidContact) setFieldErrors((fe) => ({ ...fe, ...mapServerFields(["emergencyContact"]) }));
+    } catch (e) {
+      failed(e, "Could not save.");
     } finally {
       setSaving(false);
     }
@@ -317,43 +304,27 @@ export function useMembershipPage() {
 
     setSaving(true);
     flash("");
+    let step = "Could not save.";
     try {
       // Persist latest edits first, then advance.
-      const saveRes = await fetch("/api/membership/intake", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildIntakePayload(form.values)),
-      });
-      const saveData = await saveRes.json();
-      if (!saveRes.ok) {
-        // The save can reject a field the client can't check locally (e.g. an
-        // emergency contact who is also a household member) — highlight it.
-        if (saveData.fields) setFieldErrors(mapServerFields(saveData.fields));
-        flash(apiError(saveData, "Could not save."), true);
+      const saved = await api<IntakeSaveAnswer>("/api/membership/intake", { method: "PATCH", body: JSON.stringify(buildIntakePayload(form.values)) });
+      step = "Could not submit.";
+      const data = await api<{ state: IntakeState }>("/api/membership/intake/submit", { method: "POST" });
+      setFieldErrors({});
+      hydrate(data.state);
+      flash("Submitted! Next: sign your contract and start your background check — then you can pay right away.");
+      setWarnings(saveNotes(saved));
+    } catch (e) {
+      if (e instanceof HttpError && e.code === "no_process") {
+        // The process advanced under this stale view, so show where it is now.
+        showError(refusalText(e, "No application is awaiting your information."));
+        load();
         return;
       }
-      const saveWarnings = saveNotes(saveData);
-      const res = await fetch("/api/membership/intake/submit", { method: "POST" });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        setFieldErrors({});
-        hydrate(data.state);
-        notifyNavRefresh();
-        flash("Submitted! Next: sign your contract and start your background check — then you can pay right away.");
-        setWarnings(saveWarnings);
-      } else if (data.code === "no_process") {
-        // Race: the process advanced out from under this stale view. Transient
-        // toast + re-hydrate; the `incomplete` field-error path below is untouched.
-        showError(data.error || "No application is awaiting your information.");
-        load();
-      } else {
-        // The server may flag fields the client can't check locally (e.g. an
-        // emergency contact who is a household member) — highlight those too.
-        if (data.fields) setFieldErrors(mapServerFields(data.fields));
-        flash(apiError(data, "Could not submit."), true);
-      }
-    } catch {
-      networkError();
+      // Either step can reject a field the client can't check locally (e.g. an
+      // emergency contact who is also a household member) — highlight it.
+      if (e instanceof HttpError && e.fields.length) setFieldErrors(mapServerFields([...e.fields]));
+      failed(e, step);
     } finally {
       setSaving(false);
     }
@@ -366,25 +337,24 @@ export function useMembershipPage() {
     setSaving(true);
     flash("");
     try {
-      const res = await fetch("/api/membership/contract/sign", { method: "POST" });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.url) {
+      const data = await api<{ url?: string }>("/api/membership/contract/sign", { method: "POST" });
+      if (data.url) {
+        // `saving` stays true while the browser leaves the page.
         window.location.href = data.url;
-      } else if (data.code === "not_configured" || data.code === "agreement_unavailable") {
+        return;
+      }
+      flash("Couldn't open the signing form. Please try again.", true);
+    } catch (e) {
+      if (e instanceof HttpError && (e.code === "not_configured" || e.code === "agreement_unavailable")) {
         // Zoho e-sign isn't set up yet (503) — retrying won't help.
         flash("Signing is temporarily unavailable — please check back soon.", true);
-        setSaving(false);
       } else {
-        flash(apiError(data, "Couldn't open the signing form. Please try again."), true);
-        setSaving(false);
+        failed(e, "Couldn't open the signing form. Please try again.");
         // The refusal may mean the signature was just found at Zoho.
-        load();
+        if (e instanceof HttpError) load();
       }
-    } catch {
-      networkError();
-      setSaving(false);
     }
-    // On success we navigate away, so we intentionally leave `saving` true.
+    setSaving(false);
   };
 
   // Ask the board's Scholarship Review Team for a payment plan on the membership fee.
@@ -408,20 +378,14 @@ export function useMembershipPage() {
     closeConfirmPlan();
     if (!state?.process) return;
     try {
-      const res = await fetch("/api/membership/request-payment-plan", {
+      await api("/api/membership/request-payment-plan", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ processId: state.process.id, kind: planKind }),
       });
-      if (res.ok) {
-        setPlanRequested(true);
-        showSuccess("Requested! The Scholarship Review Team will follow up.");
-      } else {
-        const data = await res.json().catch(() => ({}));
-        showError(data.error || "Could not request a payment plan.");
-      }
-    } catch {
-      networkError();
+      setPlanRequested(true);
+      showSuccess("Requested! The Scholarship Review Team will follow up.");
+    } catch (e) {
+      showError(e instanceof HttpError ? refusalText(e, "Could not request a payment plan.") : errorMessage(e));
     }
   };
 
@@ -429,16 +393,13 @@ export function useMembershipPage() {
     setSaving(true);
     flash("");
     try {
-      const res = await fetch("/api/membership/renew", { method: "POST" });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) { load(); notifyNavRefresh(); flash("Renewal started."); }
-      else if (data.code === "wrong_phase") {
-        showError(data.error || "This renewal is no longer awaiting your confirmation.");
+      await api("/api/membership/renew", { method: "POST" });
+      flash("Renewal started.");
+    } catch (e) {
+      if (e instanceof HttpError && e.code === "wrong_phase") {
+        showError(refusalText(e, "This renewal is no longer awaiting your confirmation."));
         load();
-      }
-      else flash(apiError(data, "Could not start renewal."), true);
-    } catch {
-      networkError();
+      } else failed(e, "Could not start renewal.");
     } finally {
       setSaving(false);
     }
@@ -448,16 +409,10 @@ export function useMembershipPage() {
     setSaving(true);
     flash("");
     try {
-      const res = await fetch("/api/membership/renew", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ open: true }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) { load(); notifyNavRefresh(); }
-      else { flash(apiError(data, "Could not open your renewal."), true); load(); }
-    } catch {
-      networkError();
+      await api("/api/membership/renew", { method: "POST", body: JSON.stringify({ open: true }) });
+    } catch (e) {
+      failed(e, "Could not open your renewal.");
+      if (e instanceof HttpError) load();
     } finally {
       setSaving(false);
     }

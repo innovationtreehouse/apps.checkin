@@ -1,8 +1,8 @@
 /**
  * In-kind gifts in the browser. An inventory manager records goods given without a receipt;
  * finance accepts the gift from the in-kind queue with a value and a bucket, then takes its
- * capital review on the gift's own page. The seed sets no capital threshold, so every accepted
- * gift waits on that review. The queue and the gift page are finance's and the Board's.
+ * capital review on the gift's own page: its value is over the seed's capital thresholds. The
+ * queue and the gift page are finance's and the Board's.
  */
 import { expect, test, type Page } from "@playwright/test";
 import { loginAs, newClassId } from "../flow-tests/helpers";
@@ -36,6 +36,7 @@ async function recordGift(page: Page, lastName: string, description: string): Pr
   await page.goto(RECORD_PAGE);
   await page.getByLabel("Donor first name").fill("E2E");
   await page.getByLabel("Donor last name").fill(lastName);
+  await page.getByLabel("Donor has no email and doesn't want a gift receipt").check();
   await page.getByRole("textbox", { name: "Add a catalog item" }).fill(SEEDED_ITEM);
   await page.getByRole("option", { name: new RegExp(`^${SEEDED_ITEM} \\(`) }).click();
   await page.getByLabel(`Description of ${SEEDED_ITEM}`).fill(description);

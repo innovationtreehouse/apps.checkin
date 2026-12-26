@@ -126,6 +126,17 @@ describe("the finance decision on a receipt in financial review", () => {
     await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/r1/approve", "POST", {}, "Approved", "Couldn't approve this receipt", { runsFlow: true }));
   });
 
+  it("approves a receipt in another currency only with its US dollar total", async () => {
+    mockLoads["/r1"] = { ...receipt, currency: "EUR", financialReviewReasons: ["foreign_currency"] };
+    wrap(<ReceiptDetailPage />);
+    expect(screen.getByText("Finance review: it is not in US dollars")).toBeInTheDocument();
+    expect(screen.getByText(/Total: €10\.00/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox", { name: /Total in US dollars/ }), { target: { value: "10.84" } });
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/r1/approve", "POST", { usdTotal: 10.84 }, "Approved", "Couldn't approve this receipt", { runsFlow: true }));
+  });
+
   it("does not send the reject reason with an approval", async () => {
     wrap(<ReceiptDetailPage />);
     fireEvent.change(screen.getByRole("textbox", { name: "Reason to reject" }), { target: { value: "personal purchase" } });

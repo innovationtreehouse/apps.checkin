@@ -36,7 +36,7 @@ esac
 EOF
 chmod +x "$T/bin/gh" "$T/bin/aws"
 export PATH="$T/bin:$PATH" STUB="$T" GITHUB_REPOSITORY=o/r GITHUB_OUTPUT="$T/out"
-export ECS_CLUSTER=c ECS_SERVICE=s WINDOW_MINUTES=30 MAX_FAILURES=3
+export ECS_CLUSTER=c ECS_SERVICE=s MAX_FAILURES=3
 
 # Ten commits on main: C1..C10, where commit N is PR N.
 cd "$T/repo" || exit 1
@@ -64,22 +64,16 @@ finished() { echo '{"statuses":[{"context":"dev-deploy","state":"success"}]}' > 
 green() {  # green <n>...
   local n; for n in "$@"; do echo "${C[n]}"; done | jq -R '{head_sha: .}' | jq -s '{workflow_runs: .}' > "$T/green"
 }
-live() {  # live <sha> <minutes ago>
-  echo "ghcr.io/o/r-dev:$1" > "$T/image"
-  python3 -c 'import sys, json, datetime as d
-at = d.datetime.now(d.timezone.utc) - d.timedelta(minutes=int(sys.argv[1]))
-old = at - d.timedelta(days=9)
-print(json.dumps({"taskDefinition": "td", "deployments": [
-  {"status": "ACTIVE", "createdAt": old.isoformat()}, {"status": "PRIMARY", "createdAt": at.isoformat()}]}))' "$2" > "$T/service"
-}
-reset() {  # dev runs C2, which finished deploying 62 minutes ago; all of main is green
+live() { echo "ghcr.io/o/r-dev:$1" > "$T/image"; }
+reset() {  # dev runs C2, which finished deploying; all of main is green
+  echo td > "$T/service"
   rm -f "$T"/status-* "$T"/pulls-* "$T"/history-*
   echo '[]' > "$T/no-history"
   echo '{"statuses":[]}' > "$T/no-status"
   echo '{"workflow_runs":[{"status":"completed"}]}' > "$T/rebuilds"
   local n; for n in 1 2 3 4 5 6 7 8 9 10; do pull "$n"; done
   green 1 2 3 4 5 6 7 8 9 10
-  finished "${C[2]}"; live "${C[2]}" 62
+  finished "${C[2]}"; live "${C[2]}"
 }
 gate() {  # gate <event> [CI_SHA]
   : > "$T/out"
@@ -89,74 +83,73 @@ ships() {  # ships <n> <prs> [commits]
   local want; want=$(printf 'deploy=true\ntarget=%s\nprs=%s\ncommits=%s' "${C[$1]}" "$2" "${3:-}")
   [ "$(cat "$T/out")" = "$want" ] || fail "want: $want; got: $(cat "$T/out")"
 }
+waits() { [ "$(cat "$T/out")" = "wait=true"$'\n'"deploy=false" ] || fail "should wait"; grep -qF -- "$1" "$T/log" || fail "log lacks: $1"; }
 stops() { [ "$(cat "$T/out")" = "deploy=false" ] || fail "should stop"; grep -qF -- "$1" "$T/log" || fail "log lacks: $1"; }
 
-# First merge after a quiet spell deploys at once.
-reset; green 1 2 3; gate workflow_run "${C[3]}"; ships 3 "3"
-# The run list lags: the commit that started the run still counts as green.
-reset; green 1 2; gate workflow_run "${C[3]}"; ships 3 "3"
-# Later in the window: wait, then the scheduled run ships everything.
-reset; finished "${C[5]}"; live "${C[5]}" 15
-gate workflow_run "${C[10]}"; stops "15 minutes ago"
-gate schedule; ships 10 "10 9 8 7 6"
+# A merge waits for the timer, which then ships everything merged by its end.
+reset; green 1 2 3; gate workflow_run "${C[3]}"; waits "${C[3]:0:7} ships when the timer ends"
+gate timer; ships 3 "3"
+reset; finished "${C[5]}"; live "${C[5]}"
+gate workflow_run "${C[10]}"; waits "ships when the timer ends"
+gate timer; ships 10 "10 9 8 7 6"
 gate workflow_dispatch; ships 10 "10 9 8 7 6"
 # The label counts on any PR waiting to ship, not only the newest.
 pull 7 deploy-now; gate workflow_run "${C[10]}"; ships 10 "10 9 8 7 6"
 # ...and not on one that already shipped.
-pull 7; pull 5 deploy-now; gate workflow_run "${C[10]}"; stops "15 minutes ago"
-# The window's edge.
-live "${C[5]}" 30; gate workflow_run "${C[10]}"; ships 10 "10 9 8 7 6"
+pull 7; pull 5 deploy-now; gate workflow_run "${C[10]}"; waits "ships when the timer ends"
+# The run list lags: the commit that started the run still counts as green.
+reset; green 1 2; pull 3 deploy-now; gate workflow_run "${C[3]}"; ships 3 "3"
 
 # Commits whose CI has not passed are passed over.
-reset; green 1 2 3 4; gate schedule; ships 4 "4 3"
+reset; green 1 2 3 4; gate timer; ships 4 "4 3"
 # A commit with no PR is listed by SHA.
-reset; green 1 2 3 4; echo '[]' > "$T/pulls-${C[3]}"; gate schedule; ships 4 "4" "${C[3]:0:7}"
+reset; green 1 2 3 4; echo '[]' > "$T/pulls-${C[3]}"; gate timer; ships 4 "4" "${C[3]:0:7}"
 
 # Two commits from one PR list it once.
-reset; green 1 2 3 4; cp "$T/pulls-${C[4]}" "$T/pulls-${C[3]}"; gate schedule; ships 4 "4"
+reset; green 1 2 3 4; cp "$T/pulls-${C[4]}" "$T/pulls-${C[3]}"; gate timer; ships 4 "4"
 
 # Nothing new, whoever asks.
-reset; finished "${C[10]}"; live "${C[10]}" 62
-gate schedule; stops "already runs this commit"
+reset; finished "${C[10]}"; live "${C[10]}"
+gate timer; stops "already runs this commit"
 gate workflow_dispatch; stops "already runs this commit"
 # Never step backwards when the live commit's CI is no longer green.
-green 1 2 3; gate schedule; stops "newer commit"
+green 1 2 3; gate timer; stops "newer commit"
 
-# A rebuild holds off every deploy, a manual one included.
+# A rebuild puts off every deploy, a manual one included.
 for s in queued in_progress; do
   reset; echo "{\"workflow_runs\":[{\"status\":\"completed\"},{\"status\":\"$s\"}]}" > "$T/rebuilds"
-  gate workflow_dispatch; stops "rebuild is running"
+  gate workflow_dispatch; waits "rebuild is running"
 done
 
 # A rollout that failed is live in ECS but not marked finished: try it again, and
 # report on every PR since the last deploy that finished.
-reset; green 1 2 3 4; live "${C[4]}" 20
-gate schedule; ships 4 "4 3"
-gate workflow_run "${C[4]}"; stops "20 minutes ago"
+reset; green 1 2 3 4; live "${C[4]}"
+gate timer; ships 4 "4 3"
+gate workflow_run "${C[4]}"; waits "ships when the timer ends"
 # Retries stop at the third failure of one commit, deploy-now or not.
-reset; green 1 2 3 4; failed 4 2; gate schedule; ships 4 "4 3"
-failed 4 3; gate schedule; stops "failed to deploy 3 times"
+reset; green 1 2 3 4; failed 4 2; gate timer; ships 4 "4 3"
+failed 4 3; gate timer; stops "failed to deploy 3 times"
 pull 4 deploy-now
-gate schedule; stops "failed to deploy 3 times"
+gate timer; stops "failed to deploy 3 times"
 gate workflow_run "${C[4]}"; stops "failed to deploy 3 times"
 # A manual run and a new commit still deploy.
 gate workflow_dispatch; ships 4 "4 3"
-green 1 2 3 4 5; gate schedule; ships 5 "5 4 3"
+green 1 2 3 4 5; gate timer; ships 5 "5 4 3"
 # Rolled back by hand: main ships again.
-reset; finished "${C[4]}"; green 1 2 3 4; gate schedule; ships 4 "4 3"
+reset; finished "${C[4]}"; green 1 2 3 4; gate timer; ships 4 "4 3"
 # No commit is marked yet: go by ECS alone.
-reset; rm "$T"/status-*; green 1 2 3 4; gate schedule; ships 4 "4 3"
-live "${C[4]}" 62; gate schedule; ships 4 "4"
+reset; rm "$T"/status-*; green 1 2 3 4; gate timer; ships 4 "4 3"
+live "${C[4]}"; gate timer; ships 4 "4"
 # An image that is not a commit on main says nothing about what is live.
 for tag in bootstrap "$OFF_MAIN"; do
-  reset; live "$tag" 5; green 1 2 3 4; gate schedule; ships 4 "4 3"
+  reset; live "$tag"; green 1 2 3 4; gate timer; ships 4 "4 3"
 done
 # Nothing green.
-reset; green; gate schedule; stops "passed CI"
+reset; green; gate timer; stops "passed CI"
 # A failed lookup fails the run; it never deploys on a guess.
 for f in rebuilds green service image "status-${C[2]}" "pulls-${C[4]}" no-history; do
   reset; rm "$T/$f" "$T/no-status"; : > "$T/out"
-  if EVENT=schedule CI_SHA="" bash "$GATE" > "$T/log" 2>&1; then fail "$f missing: gate should fail"; fi
+  if EVENT=timer CI_SHA="" bash "$GATE" > "$T/log" 2>&1; then fail "$f missing: gate should fail"; fi
   ! grep -q deploy=true "$T/out" || fail "$f missing: gate said deploy"
 done
 

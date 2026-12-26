@@ -32,6 +32,7 @@ interface DuplicateQueueRow {
   id: string;
   retailer: string | null;
   receiptDate: string | null;
+  currency?: string;
   receiptTotalCents: number | null;
   memberCount: number;
   includesRejected: boolean;
@@ -71,7 +72,7 @@ function DuplicateQueueList() {
                 <Anchor component={Link} href={reviewDetailHref(g.id, "duplicate_flagged")}>{g.retailer ?? "Receipt"}</Anchor>
               </Table.Td>
               <Table.Td>{g.receiptDate ?? "—"}</Table.Td>
-              <Table.Td>{formatCents(g.receiptTotalCents)}</Table.Td>
+              <Table.Td>{formatCents(g.receiptTotalCents, g.currency)}</Table.Td>
               <Table.Td>
                 {g.memberCount}
                 {g.includesRejected && <Badge ml="xs" size="xs" color="red">Includes a rejected receipt</Badge>}

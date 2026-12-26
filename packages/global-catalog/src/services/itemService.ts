@@ -1,13 +1,10 @@
-import { Prisma } from "../generated/prisma/client";
-import { conflictOnUniqueRace, db } from "../db";
+import { conflictOnUniqueRace, db, type Tx } from "../db";
 import { createCatalogRepository } from "../repositories/catalog";
 import type { UsageBehavior } from "../db/schema";
 
 const catalogRepo = createCatalogRepository(db);
 import { buildGtin13 } from "../lib/gtin";
 import { ServiceError } from "@checkin/component-kit";
-
-type Tx = Prisma.TransactionClient;
 
 export const ITEM_NAME_TAKEN = "An item with that name already exists";
 

@@ -181,8 +181,8 @@ are already gone.
   its local fields flips on the person's own birthday.
 
 - **A moment is displayed in the zone the organisation configured**, never one
-  compiled in. The exception is a native local-time input, which is local to
-  whoever is typing in it by definition.
+  compiled in and never the browser's. A `datetime-local` input is no exception:
+  it carries no zone, so `useOrgTime()` fills it and reads it in that zone.
   — *Principle: this codebase is not this organisation*
 
 - **A day is never taken from a moment.** Keeping the date part of "now" answers
@@ -193,11 +193,33 @@ are already gone.
   (`lib/appSettings.ts`), client code from `useOrgTime().today()`, and every caller
   downstream of it works in days.
 
-Nothing in the type system separates the two: both are a date object in the code,
-and in a UTC test environment both are right. The failure appears later as a
-birthday rendered a day early, an age gate that turns someone away on the morning
-they qualify, or a second record for a person because a lookup by exact date
-missed a row stored at a different time of day.
+- **The lint rule `time/no-server-zone` holds this outside `lib/time.ts`.** It
+  refuses a Date's local getters and setters, a date printed without a
+  `timeZone`, a Date built from parts or from a string with a time and no zone,
+  a timestamp cut to its first ten characters, date-fns's local-field functions,
+  and `now()`, `current_date` or `::date` in raw SQL. Code that predates the rule
+  is counted per file in `scripts/time-baseline.json`: a fix lowers a file's
+  entry, and no entry grows. A library package can't import `lib/time.ts`; it takes
+  the organisation's day and zone from its host. To recount, run
+  `TIME_BASELINE=off npx eslint -f json checkin-app/src packages | node scripts/time-baseline.mjs`.
+
+- **The types say which.** `lib/time.ts` types a moment as `Instant` and a day as
+  `CalendarDay`. Both are still a `Date`, so Prisma and JSON take them unchanged.
+  The moment helpers (`formatDate`, `formatTime`, `formatDateTime`,
+  `calendarDayIn`) refuse a `CalendarDay`; the day helpers (`formatDateOnly`,
+  `calculateAge`, `isYouth`'s `today`) refuse an `Instant`; `dayStartIn`, `isoDay`
+  and `addDays` take only a `CalendarDay`. `orgToday()`, `calendarDayIn()`,
+  `calendarDay()` and `parseDay()` give days; `dayStartIn()` and `dayFilterBound()`
+  give moments. A value read from the database is a plain `Date`, which passes
+  wherever a specific kind isn't required.
+
+- **A day in a query string is read with `parseDay()`**, which refuses a value that
+  carries a time. `parseDateOnly()` lets a time through.
+
+In a UTC test environment a mixed-up day and moment are both right. The failure
+appears later as a birthday rendered a day early, an age gate that turns someone
+away on the morning they qualify, or a second record for a person because a lookup
+by exact date missed a row stored at a different time of day.
 
 ---
 
@@ -215,7 +237,9 @@ missed a row stored at a different time of day.
   `LoadError` in place of the content; a failed write shows through
   `showError(errorMessage(e))`. ESLint's `no-restricted-globals` and
   `no-restricted-properties` rules in the root `eslint.config.mjs` ban `fetch`
-  in `src/app`, `src/components` and `src/hooks`, outside API routes and tests.
+  in `src/app`, `src/components` and `src/hooks`, outside API routes and tests,
+  in each package's `src/pages`, `src/components` and `src/hooks`, and in
+  `packages/component-ui/src`.
   A file that needs `fetch` goes on that config's `rawFetchExemptions` list with
   a one-line reason.
 
@@ -243,6 +267,34 @@ missed a row stored at a different time of day.
 - **Read and write it with `@checkin/component-ui`'s `useUrlPage` (or
   `useUrlBefore`), `useUrlFilter`, `useUrlChoice` and `useSetUrlFilters`**,
   never `useState` for the page or a filter.
+
+---
+
+## A shown number stays current without being asked
+
+- **No save asks for a refresh.** A successful write through `api()` re-reads
+  every cached load. A save that has to use raw `fetch` calls
+  `invalidateLoads()`; a loop of writes passes `invalidate: false` and calls it
+  once at the end. A load with `skipWriteReload` sits this out.
+- **Menu, tab and to-do counts come from `useTodoCounts`.** `AppFrame` re-reads
+  them on each page change and every minute, so someone else's save, a webhook
+  or a job shows within a minute. Don't add a second read or a refresh event.
+- **A poll on an attended page stops when idle**, with
+  `idleStopMs: POLL_IDLE_STOP_MS`, so the database can sleep. Only an unattended
+  display leaves it out. A list someone is working in is not re-read on a timer:
+  rows move, and some reads record a view.
+- **The server reads what a page shows fresh.** No cache that each save has to
+  remember to clear. A server copy is for a read that is costly, rarely changes
+  or calls an outside service, and it expires by age: about a minute. The public
+  program list alone serves an older copy, when a fresh read is slow or fails.
+- **A count includes only what its viewer may see.** A total shown in two places
+  counts the same things, or says how it differs. A menu count may be narrower
+  than its page when it counts only the work waiting on the viewer.
+- **Accepted:** a count can be a minute old, and a library whose count can't be
+  read shows no number until a later read works.
+
+The failure is a number that stays wrong until a reload, because one screen or
+one save forgot to say something changed.
 
 ---
 

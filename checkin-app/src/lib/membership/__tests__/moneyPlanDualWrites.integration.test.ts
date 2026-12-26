@@ -167,6 +167,21 @@ describe('money and plan dual writes', () => {
         await expectCopiesAgree(processId);
     });
 
+    it('a Board member who is not finance certifies a check while a request is open: the fee is settled and the request is withdrawn', async () => {
+        const { processId, leadId } = await application();
+        await request(processId, leadId, 'SCHOLARSHIP');
+        const certifier = await fixtureClient.person.create({
+            data: { name: 'Certifier', email: `certifier-${TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Certifier ${TAG}` } } },
+        });
+        await certifyPaymentPlan(processId, certifier.id, { year: YEAR, reason: 'check 1042' });
+
+        const [payment] = await paymentsOf(processId);
+        expect(payment).toMatchObject({ paying: true, recordedById: certifier.id, certificationNote: 'check 1042', planRequestId: null, state: 'PAID' });
+        const [req] = await requestsOf(processId);
+        expect(req.outcome).toBe('WITHDRAWN');
+        await expectCopiesAgree(processId);
+    });
+
     it('a Board grant records a grant row', async () => {
         const { processId } = await application();
         await certifyPaymentPlan(processId, boardId, { year: YEAR, grant: true, reason: 'granted' });

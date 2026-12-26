@@ -1,9 +1,9 @@
 /**
  * Expense line actions and capital review on expenses booked from fresh receipts: FINANCE assigns,
  * rejects and moves a line while the bucket approver and the Board are refused, and an expense at
- * the org's capital thresholds goes through capital review, minting one asset per unit, while one
- * under both skips it. Each case books its own receipt into its own buckets, so no case depends on
- * another or on seed rows. Real HTTP against the running dev server.
+ * the org's capital thresholds goes through capital review, while one under both skips it. Each
+ * case books its own receipt into its own buckets, so no case depends on another or on seed rows.
+ * Real HTTP against the running dev server.
  */
 import { api, BASE, loginAs, newClassId, orgToday, type Session } from "./helpers";
 
@@ -17,7 +17,6 @@ type Received = { id: number; receiptId: string; state: string };
 type Detail = { ReceivedReceipt: Received; ReceivedReceiptLineStatus: Array<{ id: number }> };
 type Approval = { id: number; lineItemId: number; budgetOwnerId: number | null; status: string };
 type ExpenseState = { Expense: { id: string; state: string } };
-type SeedResult = { created: number; skipped: number; errors: number };
 
 // The first test to touch each route waits on the dev server compiling it.
 jest.setTimeout(120_000);
@@ -176,7 +175,7 @@ describe("expense line actions", () => {
 });
 
 describe("expense capital review", () => {
-  it("reviews an expense at the thresholds, minting one asset per unit, and skips one under both", async () => {
+  it("reviews an expense at the thresholds and skips one under both", async () => {
     const bucket = await newBucket("Capital", approver.personaId);
 
     const current = await api<Thresholds>(board, "/api/expense/org-settings");
@@ -207,20 +206,10 @@ describe("expense capital review", () => {
     expect((await post(finance, `${E}/capital-review/submit`, { lineItems: [{ lineItemId, isCapital: true, capitalBudgetOwnerId: bucket }] })).status).toBe(200);
     expect(await stateOf(big.expenseId)).toBe("set_depreciation_cycle");
 
-    // No route lists the register, so the mint is read through the seed route: a number it
-    // already holds is refused. Seeding a number above every other makes the mint's numbers next.
-    const base = Math.floor(Date.now() / 1000);
-    const seed = (n: number) => post<SeedResult>(finance, "/api/expense/capital-assets/seed", [{ assetNumber: `ITFA${n}`, description: `Probe ${stamp}` }]);
-    expect((await seed(base)).json).toMatchObject({ created: 1 });
-
     expect((await post(finance, `${E}/set-depreciation-cycle/submit`, { items: [{ lineItemId, depreciationYears: 5, budgetOwnerId: bucket }] })).status).toBe(200);
     expect(await stateOf(big.expenseId)).toBe("qb_pending");
 
-    expect((await seed(base + 1)).json).toMatchObject({ created: 0, skipped: 0, errors: 1 });
-    expect((await seed(base + 2)).json).toMatchObject({ created: 0, skipped: 0, errors: 1 });
-    expect((await seed(base + 3)).json).toMatchObject({ created: 1, skipped: 0 });
-
-    // A second submit mints nothing more: the expense has left the depreciation step.
+    // The step is taken once: the expense has left it.
     expect((await post(finance, `${E}/set-depreciation-cycle/submit`, { items: [{ lineItemId, depreciationYears: 5, budgetOwnerId: bucket }] })).status).toBe(400);
   });
 });

@@ -13,7 +13,7 @@ import { ACTIVE_ORG_MEMBER_PERSON_WHERE, isActiveOrgMember } from "@/lib/orgMemb
 import { orgToday } from "@/lib/appSettings";
 import { emailAfterAssignment, gatePositionCheck } from "@/lib/membership/positionCheck";
 import { LAST_CERTIFIER_CODE } from "@/lib/shop/lastCertifierCode";
-import { invalidateKioskCertificationsCache } from "@/lib/getKioskCertifications";
+import { assertMayTakePosition } from "@/lib/person/positionEligibility";
 import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
@@ -258,6 +258,7 @@ export const POST = withAuth({}, async (req, auth) => {
             // Each warning throws until it is acknowledged, which rolls the write back.
             let checkAcknowledgementId: number | null = null;
             if (isCertifier) {
+                await assertMayTakePosition(tx, pId);
                 checkAcknowledgementId = await gatePositionCheck(tx, { personId: pId, position: 'TOOL_CERTIFIER', actorId: currentUserId, acknowledged: acknowledgeCheck === true, today });
             } else if (acknowledgeLastCertifier !== true && !(await toolHasWorkingCertifier(tx, tId))) {
                 throw new ServiceError(409, LAST_CERTIFIER_MESSAGE, LAST_CERTIFIER_CODE);
@@ -281,7 +282,6 @@ export const POST = withAuth({}, async (req, auth) => {
         }
         const upsertedCert = outcome.cert;
 
-        invalidateKioskCertificationsCache();
         await emailAfterAssignment(outcome.checkAcknowledgementId === null ? [] : [outcome.checkAcknowledgementId], currentUserId);
         await deliverOutbox(outcome.emails);
         return NextResponse.json({ success: true, certification: upsertedCert });

@@ -133,7 +133,7 @@ test.describe("household lead in the browser", () => {
       await myHousehold(page);
       const own = memberCard(page, name);
       await own.getByRole("button", { name: "Edit" }).click();
-      await expect(page.getByLabel("Email")).toBeDisabled();
+      await expect(page.getByLabel("Email", { exact: true })).toBeDisabled();
       await expect(page.getByText(CONTACT_BOARD)).toBeVisible();
     });
   });

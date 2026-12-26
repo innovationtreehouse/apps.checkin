@@ -35,6 +35,7 @@ const program = {
 const rowAtWrite = { ...program, name: 'Robotics (renamed meanwhile)' };
 
 const tx = {
+    person: { findUniqueOrThrow: jest.fn().mockResolvedValue({ householdJoinPending: false, _count: { accounts: 1 } }) },
     $queryRaw: jest.fn().mockResolvedValue([]),
     program: {
         findUnique: jest.fn().mockResolvedValue(rowAtWrite),

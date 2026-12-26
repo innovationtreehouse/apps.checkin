@@ -11,9 +11,12 @@ import { useEffect, useRef } from "react";
  *
  *   - pauseWhenHidden (default true): no ticks while the tab is hidden; on
  *     re-show, fire once immediately (data went stale) then resume the interval.
+ *     Coming back to the tab counts as activity, so it also ends an idle stop.
  *   - idleStopMs (opt-in): after this long with no user input, stop entirely;
  *     the next interaction resumes and fires once. Leave UNSET for an unattended
  *     display — a wall kiosk has no input and must not freeze.
+ *   - fireOnMount (default true): false when the caller's own load already reads
+ *     on mount.
  *
  * fn is kept in a ref, so passing a fresh closure each render does not reset the
  * timers. SSR-safe: no-op until document/window exist.
@@ -23,9 +26,9 @@ const ACTIVITY_EVENTS = ["pointerdown", "keydown", "mousemove", "scroll", "touch
 export function usePolling(
     fn: () => void,
     intervalMs: number,
-    opts: { pauseWhenHidden?: boolean; idleStopMs?: number } = {},
+    opts: { pauseWhenHidden?: boolean; idleStopMs?: number; fireOnMount?: boolean } = {},
 ): void {
-    const { pauseWhenHidden = true, idleStopMs } = opts;
+    const { pauseWhenHidden = true, idleStopMs, fireOnMount = true } = opts;
     const fnRef = useRef(fn);
     useEffect(() => { fnRef.current = fn; });
 
@@ -70,11 +73,14 @@ export function usePolling(
         };
 
         const onVisibility = () => {
-            if (document.visibilityState === "visible") start(true);
-            else stop();
+            if (document.visibilityState === "visible") {
+                idleStopped = false;
+                start(true);
+                armIdle();
+            } else stop();
         };
 
-        start(true);
+        start(fireOnMount);
         armIdle();
 
         if (pauseWhenHidden) document.addEventListener("visibilitychange", onVisibility);
@@ -90,8 +96,8 @@ export function usePolling(
                 for (const e of ACTIVITY_EVENTS) window.removeEventListener(e, onActivity);
             }
         };
-    }, [intervalMs, pauseWhenHidden, idleStopMs]);
+    }, [intervalMs, pauseWhenHidden, idleStopMs, fireOnMount]);
 }
 
 /** Default idle-stop for attended staff views. Tune if it proves too eager. */
-export const POLL_IDLE_STOP_MS = 10 * 60 * 1000;
+export const POLL_IDLE_STOP_MS = 5 * 60 * 1000;

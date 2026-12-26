@@ -1,6 +1,7 @@
 "use client";
 
 import { Button, Card, Group, Text, Title } from '@mantine/core';
+import { useOrgTime } from '@/components/TimezoneProvider';
 import { RosterGrid } from './RosterGrid';
 import type { EventData, RosterMember, Visit } from './eventDetail';
 
@@ -11,6 +12,7 @@ export function AttendanceCard({ eventData, actionLoading, onConfirm, canManageA
   canManageAttendance: boolean;
   onManualEdit: (member: RosterMember, visit: Visit | undefined) => void;
 }) {
+  const { formatDate } = useOrgTime();
   return (
     <Card withBorder radius="md" padding="lg" mb="lg">
       <Group justify="space-between" align="center" wrap="wrap">
@@ -21,7 +23,7 @@ export function AttendanceCard({ eventData, actionLoading, onConfirm, canManageA
         {eventData.attendanceConfirmedAt ? (
           <Group align="center" gap="md">
             <Text size="sm" c="dimmed" ta="right">
-              Confirmed on {new Date(eventData.attendanceConfirmedAt).toLocaleDateString()}
+              Confirmed on {formatDate(eventData.attendanceConfirmedAt)}
               <br />by {eventData.attendanceConfirmedBy?.name || 'Unknown'}
             </Text>
             <Button variant="default" onClick={onConfirm} disabled={actionLoading}>Re-confirm</Button>

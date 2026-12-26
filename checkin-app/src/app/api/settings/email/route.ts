@@ -85,7 +85,8 @@ export const GET = handler('GET /api/settings/email', async () => {
  * "info@example.org, ops@example.org") — replies can fan out to more than one inbox.
  * The five group and contact addresses are each one bare address. taxIdNumber is the org's EIN,
  * nine digits stored as `NN-NNNNNNN`; no donor letter is sent while it is unset. donorLetterOrgName is
- * the organization's name in that letter; while it is unset the letter states Org.name. The ACK
+ * the organization's name in that letter and on program store items; while it is unset both state
+ * Org.name. The ACK
  * subject/bodies are plain text (HTML-escaped when sent, not interpreted as markup) capped at
  * ACK_BODY_MAX_LEN chars. A malformed value rejects the whole update (400) so the
  * previous value survives. Blank/empty clears back to null (env default From; no

@@ -439,6 +439,15 @@ describe("budgets approvers owner", () => {
     expect(await within(dialog).findByRole("button", { name: "Save" })).toBeDisabled();
   });
 
+  it("names a saved owner the options leave out", async () => {
+    mockServer(ok, { approvers: withOwner, approverOptions: async () => jsonResponse(200, [{ id: 9, name: "Tess Treasurer" }]) });
+    renderWithProviders(<BudgetsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Approvers" }));
+    const dialog = await screen.findByRole("dialog");
+
+    await waitFor(() => expect(within(dialog).getByRole("textbox", { name: "Owner" })).toHaveValue("Olive Owner"));
+  });
+
   it("saves the picked owner with one PUT and shows the saved owner", async () => {
     mockServer(async () => jsonResponse(200, [
       { budgetOwnerId: 7, personId: 11, name: "Olive Owner", role: "OWNER" },

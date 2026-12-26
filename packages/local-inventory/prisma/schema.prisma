@@ -81,12 +81,18 @@ model InventoryLog {
   // Quantity provenance for applied deltas: the live OrgItem stores only the
   // total, so raw receipt qty + the conversion factor + the derived units that
   // were added are recorded here (null for manual edits with no conversion).
+  // A part-unit quantity (2.5) is in receiptQuantity, with rawQuantity null.
   /// @sensitivity:public
   rawQuantity       Int? @map("raw_quantity")
+  /// @sensitivity:public
+  receiptQuantity   Float? @map("receipt_quantity")
   /// @sensitivity:public
   conversionFactor  Int? @map("conversion_factor")
   /// @sensitivity:public
   conversionVersion Int? @map("conversion_version")
+  // The count a person chose for the line, added in place of quantity × factor.
+  /// @sensitivity:public
+  stockCount        Int? @map("stock_count")
 
   @@map("inventory_log")
 }
@@ -98,14 +104,22 @@ model ReceiveQueue {
   orgId       String    @map("org_id")
   /// @sensitivity:public
   gtin13      String
-  // RAW receipt quantity; multiplied by conversionFactor when fulfilled so the
-  // queued unit definition is preserved until it actually lands in inventory.
+  // Fulfilling adds quantity × conversionFactor. For most lines these are the receipt's own
+  // quantity and factor. A line with a part-unit quantity or a chosen count holds its stock units
+  // here at factor 1, and the receipt's quantity and factor in receiptQuantity and receiptFactor.
   /// @sensitivity:public
   quantity    Int
   /// @sensitivity:public
   conversionFactor  Int @default(1) @map("conversion_factor")
   /// @sensitivity:public
   conversionVersion Int @default(1) @map("conversion_version")
+  /// @sensitivity:public
+  receiptQuantity   Float? @map("receipt_quantity")
+  /// @sensitivity:public
+  receiptFactor     Int?   @map("receipt_factor")
+  // The count a person chose for the line, when there is one.
+  /// @sensitivity:public
+  stockCount        Int?   @map("stock_count")
   /// @sensitivity:public
   retailer    String    @default("")
   /// @sensitivity:internal

@@ -15,7 +15,8 @@
 import { setZohoEnvelope, findProcessByEnvelope, getOrCreateContractSigningUrl, advanceExternalIfComplete, closeEndedPersonAgreement, markContractSigned, pickUpMissedSignature, raiseDeniedClosedSignature, resetSigning, ExternalError } from '@/lib/membership/external';
 import { createHash } from 'node:crypto';
 import { SIGN_FIELDS } from '@/lib/membership/contract/signFields';
-import { agreementBaselineVersion, agreementMinimum, currentAgreementVersion as currentAgreementVersionFn } from '@/lib/membership/agreementVersions';
+import { openProcess } from '@/lib/membership/lifecycle';
+import { agreementBaselineVersion, agreementMinimum, currentAgreementVersion as currentAgreementVersionFn, lockAgreementMinimum } from '@/lib/membership/agreementVersions';
 
 const currentAgreementVersion = jest.mocked(currentAgreementVersionFn);
 const MEMBERSHIP_8 = {
@@ -43,7 +44,7 @@ jest.mock('@/lib/membership/review', () => ({
     applyVolunteerFamilyStatus: jest.fn().mockResolvedValue(undefined),
 }));
 
-jest.mock('@/lib/membership/agreementVersions', () => ({ agreementMinimum: jest.fn(), agreementBaselineVersion: jest.fn(), currentAgreementVersion: jest.fn() }));
+jest.mock('@/lib/membership/agreementVersions', () => ({ agreementMinimum: jest.fn(), agreementBaselineVersion: jest.fn(), currentAgreementVersion: jest.fn(), lockAgreementMinimum: jest.fn() }));
 jest.mock('@/lib/membership/signingRequestCopy', () => ({ copySigningToRequests: jest.fn() }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn() }));
 jest.mock('@/lib/membership/householdStatus', () => ({ raiseDeniedHouseholdActivity: jest.fn() }));
@@ -99,6 +100,7 @@ const { settleAfterEvent } = require('@/lib/membership/settleHouseholdBg');
 const { raiseDeniedHouseholdActivity } = require('@/lib/membership/householdStatus');
 const minimumMock = jest.mocked(agreementMinimum);
 const baselineMock = jest.mocked(agreementBaselineVersion);
+const lockMock = jest.mocked(lockAgreementMinimum);
 
 // resetAllMocks, NOT clearAllMocks: clear wipes recorded calls but KEEPS
 // implementations, so a `mockResolvedValue` set in one test silently answers every
@@ -493,7 +495,7 @@ describe('getOrCreateContractSigningUrl', () => {
             data: { zohoSignerPersonId: 1, zohoClaimedAt: expect.any(Date) },
         });
         expect(prisma.orgMembershipProcess.updateMany).toHaveBeenNthCalledWith(2, {
-            where: { id: 20, zohoSignerPersonId: 1, zohoClaimedAt: expect.any(Date) },
+            where: { id: 20, zohoSignerPersonId: 1, zohoClaimedAt: expect.any(Date), ...openProcess.where },
             // The mock sends no PDF: the current version, no fingerprint.
             data: { zohoEnvelopeId: 'req-1', zohoActionId: 'act-1', agreementVersion: 8, agreementSha256: null, signatureSource: 'MOCK' },
         });
@@ -846,6 +848,28 @@ describe('getOrCreateContractSigningUrl', () => {
         consoleError.mockRestore();
     });
 
+    it.each([[9, false], [8, true]])('sent at version 8 with the minimum now %i → stored: %s', async (minimum, kept) => {
+        prisma.person.findUnique.mockResolvedValue(leadUser);
+        zohoSign.getAccessToken.mockResolvedValue('token-1');
+        zohoSign.createRequest.mockResolvedValue({ requestId: 'req-1', actionId: 'act-1', documentId: 'doc-1' });
+        zohoSign.getEmbeddedSignUrl.mockResolvedValue('https://sign.example/embed');
+        prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+        minimumMock.mockResolvedValue(minimum);
+
+        const signing = getOrCreateContractSigningUrl(1);
+        if (kept) await expect(signing).resolves.toBe('https://sign.example/embed');
+        else await expect(signing).rejects.toMatchObject({ code: 'wrong_phase', message: expect.stringContaining('Please try again') });
+
+        // The lock comes before the read of the minimum it holds still.
+        expect(lockMock).toHaveBeenCalledWith(prisma, 'MEMBERSHIP');
+        expect(lockMock.mock.invocationCallOrder[0]).toBeLessThan(minimumMock.mock.invocationCallOrder[0]);
+        expect(zohoSign.recallRequest.mock.calls).toEqual(kept ? [] : [['token-1', 'req-1']]);
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(kept ? 1 : 0);
+        expect(prisma.orgMembershipProcess.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            data: kept ? expect.objectContaining({ zohoEnvelopeId: 'req-1', agreementVersion: 8 }) : { zohoSignerPersonId: null },
+        }));
+    });
+
     it('the claim was lost during the create → recalls the new request and embeds nothing', async () => {
         prisma.person.findUnique.mockResolvedValue(leadUser);
         zohoSign.getAccessToken.mockResolvedValue('token-1');
@@ -1051,6 +1075,17 @@ describe('resetSigning', () => {
             where: expect.objectContaining({ id: 20, contractSignedAt: null }),
             data: { contractSignedAt: expect.any(Date) },
         }));
+    });
+
+    it('a refused recall of a request that is still live fails the reset and keeps the request', async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue(open);
+        const refused = new Error('Zoho recallRequest failed (HTTP 400, Zoho code 4003)');
+        zohoSign.recallRequest.mockRejectedValue(refused);
+        zohoSign.getRequestStatus.mockResolvedValue('in_progress');
+
+        await expect(resetSigning(20, 9, 'x')).rejects.toBe(refused);
+
+        expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
     });
 
     it('clears a claim whose create never finished, without calling Zoho', async () => {

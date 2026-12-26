@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Badge, Group, Table, Text, TextInput, Title } from "@mantine/core";
 import { formatGtinDisplay } from "../lib/gtin";
 import { useLoad } from "../components/api";
-import { LoadError } from "@checkin/component-ui";
+import { LoadError, useOrgTimeFormat } from "@checkin/component-ui";
 import { FailedStepNote } from "../components/FailedStepNote";
 
 interface ProvisionalRow {
@@ -26,6 +26,7 @@ const resolvedTo = (i: ProvisionalRow): string =>
  * item, or rejected (local-only parts), and pending ones whose catalog decision could not be applied, with the error.
  */
 export default function ProvisionalItemsPage() {
+  const { formatDateTime } = useOrgTimeFormat();
   const items = useLoad<ProvisionalRow[]>("/provisional-items");
   const [search, setSearch] = useState("");
 
@@ -62,7 +63,7 @@ export default function ProvisionalItemsPage() {
               <Table.Tr key={item.id}>
                 <Table.Td>{item.name}</Table.Td>
                 <Table.Td ff="monospace">{formatGtinDisplay(item.provisionalGtin13)}</Table.Td>
-                <Table.Td>{new Date(item.reconcileFirstFailedAt ?? "").toLocaleString()}</Table.Td>
+                <Table.Td>{formatDateTime(item.reconcileFirstFailedAt ?? "")}</Table.Td>
                 <Table.Td><Text size="sm" c="red">{item.reconcileLastError ?? "—"}</Text></Table.Td>
               </Table.Tr>
             ))}
@@ -87,7 +88,7 @@ export default function ProvisionalItemsPage() {
                   <Table.Td>{item.name}</Table.Td>
                   <Table.Td ff="monospace">{formatGtinDisplay(item.provisionalGtin13)}</Table.Td>
                   <Table.Td ff={item.resolvedToGtin13 ? "monospace" : undefined}>{resolvedTo(item)}</Table.Td>
-                  <Table.Td>{item.reviewedAt ? new Date(item.reviewedAt).toLocaleString() : "—"}</Table.Td>
+                  <Table.Td>{item.reviewedAt ? formatDateTime(item.reviewedAt) : "—"}</Table.Td>
                 </Table.Tr>
               ))}
             </Table.Tbody>

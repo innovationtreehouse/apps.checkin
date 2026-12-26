@@ -64,6 +64,7 @@ describe('expense tiering', () => {
             'Expense.submitterId',
             'ExpenseAuditLog.userId',
             'ExpenseAuditLog.username',
+            'ExpenseDollarEntry.enteredByName',
             'ExpenseFlag.checkedOffByUserId',
             'ExpenseFlag.checkedOffByUsername',
             'ExpenseLineItem.capitalBudgetOwnerId',
@@ -186,6 +187,24 @@ describe('expense stripper', () => {
         });
     });
 
+    describe('who entered the dollar total of a receipt in another currency, on the detail read', () => {
+        const route = getRoute('GET /api/expense/expenses/[id]');
+        const view = (role: string) => route?.orderedView.find(([r]) => r === role)?.[1] ?? [];
+        const entry = { enteredByName: 'Pat Doe' };
+
+        it('is returned by the detail route', () => {
+            expect(route?.returns).toContain('ExpenseDollarEntry');
+        });
+
+        it.each(['isFinance', 'isBoardMember'])('is named to the %s view', (role) => {
+            expect(strip('ExpenseDollarEntry', entry, view(role))).toEqual(entry);
+        });
+
+        it('is stripped from a bucket approver', () => {
+            expect(strip('ExpenseDollarEntry', entry, view('authenticated'))).toEqual({});
+        });
+    });
+
     it('an internal-only view strips who signed, through the line relation too', () => {
         const signoff = { id: 1, expenseId: 'e-1', lineItemId: 3, seat: 'TREASURER', signerUserId: 9, signerUsername: 'jordan' };
         expect(strip('ExpenseLineSignoff', signoff, INTERNAL_ONLY)).toEqual({ id: 1, expenseId: 'e-1', lineItemId: 3, seat: 'TREASURER' });
@@ -255,7 +274,7 @@ describe('expense stripper', () => {
     });
 
     it('a public-only view sees nothing, settings included', () => {
-        const settings = { orgId: 'treehouse', boardReviewTotalCents: 200000, noteInLieuLimitCents: 5000 };
+        const settings = { orgId: 'treehouse', boardReviewTotalCents: 200000 };
         expect(strip('ExpenseOrgSettings', settings, ['public'])).toEqual({});
         expect(strip('ExpenseOrgSettings', settings, INTERNAL_ONLY)).toEqual(settings);
         expect(strip('Expense', expense(), ['public'])).toEqual({});

@@ -117,6 +117,23 @@ describe('DELETE /api/membership-ops/bg-attestations/[id]', () => {
         expect(auditJson(audit.oldData)).toMatchObject({ processId, reviewerId, result: 'APPROVE', note: 'looked fine' });
     });
 
+    it('leaves a clearance the removed approval helped make in place', async () => {
+        const clearedOn = new Date('2026-06-01T00:00:00.000Z');
+        const subject = await fixtureClient.person.create({ data: { name: `Subject ${TAG}`, isHouseholdLead: true, householdId: extraHouseholdIds[0], lastBackgroundCheck: clearedOn } });
+        extraPersonIds.push(subject.id);
+        await fixtureClient.orgMembershipProcess.update({
+            where: { id: processId },
+            data: { subjectPersonId: subject.id, ...applicationTracks('PERSON_BG', 'ACTIVE', { at: clearedOn }) },
+        });
+
+        const res = await DELETE(delReq(attestationId, { reason: 'duplicate identity' }), ctx(attestationId));
+
+        expect(res.status).toBe(200);
+        expect(await prisma.backgroundCheckAttestation.findUnique({ where: { id: attestationId } })).toBeNull();
+        expect(await prisma.orgMembershipProcess.findUnique({ where: { id: processId } })).toMatchObject({ status: 'ACTIVE', bgClearedAt: clearedOn });
+        expect(await prisma.person.findUnique({ where: { id: subject.id } })).toMatchObject({ lastBackgroundCheck: clearedOn });
+    });
+
     // The scenario this endpoint exists for: the merge route
     // refuses when both merge subjects attested the same background check, and
     // deleting one of the two duplicate rows is what turns the refusal into a
