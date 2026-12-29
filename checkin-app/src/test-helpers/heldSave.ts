@@ -35,11 +35,12 @@ export const pastFadeOut = () => act(() => new Promise<void>((resolve) => { setT
 
 /** Tries Escape, a click outside and the header's close button on the open dialog, then waits out a fade. */
 export async function tryToDismiss() {
-    fireEvent.keyDown(window, { key: "Escape" });
+    const dialog = screen.getByRole("dialog");
+    fireEvent.keyDown(dialog, { key: "Escape" });
     const overlay = document.querySelector(".mantine-Modal-overlay");
     if (!overlay) throw new Error("No modal overlay");
     fireEvent.click(overlay);
-    const close = screen.getByRole("dialog").querySelector(".mantine-Modal-close");
+    const close = dialog.querySelector(".mantine-Modal-close");
     if (!close) throw new Error("No close button");
     fireEvent.click(close);
     await pastFadeOut();

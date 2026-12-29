@@ -1,15 +1,15 @@
+type Rtl = typeof import("@/test-helpers/rtl");
+jest.mock("next-auth/react", () => jest.requireActual<Rtl>("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { notifications } from "@mantine/notifications";
-import { ViewerProvider } from "@checkin/component-ui";
 import ExpenseDetailPage from "@checkin/expense/pages/expenseDetail";
 import { QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
 import { mockHeldSave, pastFadeOut, tryToDismiss } from "@/test-helpers/heldSave";
-import { renderWithProviders } from "@/test-helpers/rtl";
+import { renderWithProviders, resetRtl, setSession } from "@/test-helpers/rtl";
 
 const DETAIL = "/api/expense/expenses/e1";
-const finance = { id: 1, ageBand: "adult" as const, isFinance: true, isBoardMember: false, isOperations: false, isInventoryManager: false };
 const expense = {
   id: "e1", vendorName: "Acme", receiptDate: "2026-10-01", receiptTotalCents: 1000, taxCents: 0, shippingCents: 0, discountCents: 0,
   currency: "USD", submittedAt: "2026-10-01T00:00:00Z", state: "qb_pending", needsReimbursement: false, reimburseePersonId: null,
@@ -20,6 +20,8 @@ const unbooked = { code: "QB_UNBOOKED", tab: "qb", actionable: true, amountCents
 let detail: () => unknown;
 
 beforeEach(() => {
+  resetRtl();
+  setSession({ id: 1, isFinance: true });
   (notifications.show as jest.Mock).mockClear();
   detail = () => ({ Expense: expense, ExpenseQueueReason: [unbooked], ExpenseExpectedQbEntry: null });
 });
@@ -31,7 +33,7 @@ const openAndSkip = async () => {
     [DETAIL]: () => detail(), [`${DETAIL}/line-item-approvals`]: none, [`${DETAIL}/signoffs`]: none, [`${DETAIL}/qb-candidates`]: none,
     [`${DETAIL}/reimbursee-vendor`]: () => null, "/local-owners": none,
   });
-  renderWithProviders(<ViewerProvider viewer={finance}><ExpenseDetailPage id="e1" /></ViewerProvider>);
+  renderWithProviders(<ExpenseDetailPage id="e1" />);
   fireEvent.click(await screen.findByRole("button", { name: "Skip" }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.click(within(dialog).getByLabelText("Shouldn't be booked"));
