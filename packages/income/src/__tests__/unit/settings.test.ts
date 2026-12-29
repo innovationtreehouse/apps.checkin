@@ -9,25 +9,25 @@ const board = { userId: 2, isFinance: false, isBoard: true };
 
 describe("settingsChanges", () => {
   it("lets finance lower a cap and refuses finance a raise", () => {
-    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { maxCreatesPerRun: 10 }, finance)).toEqual({ maxCreatesPerRun: 10 });
-    expect(() => settingsChanges(DEFAULT_INCOME_SETTINGS, { maxCreateCentsPerRun: 3_000_000 }, finance)).toThrow(/board/);
+    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { maxCreatesPerRun: 10 }, finance)).toEqual({ ok: true, changes: { maxCreatesPerRun: 10 } });
+    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { maxCreateCentsPerRun: 3_000_000 }, finance)).toEqual({ ok: false, status: 403, message: "Raising maxCreateCentsPerRun takes the board" });
   });
 
   it("lets the board raise a cap", () => {
-    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { maxCreateCentsPerRun: 3_000_000 }, board)).toEqual({ maxCreateCentsPerRun: 3_000_000 });
+    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { maxCreateCentsPerRun: 3_000_000 }, board)).toEqual({ ok: true, changes: { maxCreateCentsPerRun: 3_000_000 } });
   });
 
   it("refuses anyone else, unknown keys and values that are not positive whole numbers", () => {
-    expect(() => settingsChanges(DEFAULT_INCOME_SETTINGS, { maxCreatesPerRun: 1 }, { userId: 3, isFinance: false, isBoard: false })).toThrow(/finance or the board/);
-    expect(() => settingsChanges(DEFAULT_INCOME_SETTINGS, { other: 1 }, board)).toThrow(/Unknown/);
+    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { maxCreatesPerRun: 1 }, { userId: 3, isFinance: false, isBoard: false })).toEqual({ ok: false, status: 403, message: "Only finance or the board can change income settings" });
+    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { other: 1 }, board)).toEqual({ ok: false, status: 400, message: 'Unknown setting "other"' });
     for (const bad of [0, -1, 1.5, "5", null]) {
-      expect(() => settingsChanges(DEFAULT_INCOME_SETTINGS, { maxCreatesPerRun: bad }, board)).toThrow(/positive whole/);
+      expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { maxCreatesPerRun: bad }, board)).toEqual({ ok: false, status: 400, message: "maxCreatesPerRun must be a positive whole number" });
     }
   });
 
   it("lets the board set the per-run count up to 100, not above", () => {
-    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { maxCreatesPerRun: 100 }, board)).toEqual({ maxCreatesPerRun: 100 });
-    expect(() => settingsChanges(DEFAULT_INCOME_SETTINGS, { maxCreatesPerRun: 101 }, board)).toThrow(/at most 100/);
+    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { maxCreatesPerRun: 100 }, board)).toEqual({ ok: true, changes: { maxCreatesPerRun: 100 } });
+    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { maxCreatesPerRun: 101 }, board)).toEqual({ ok: false, status: 400, message: "maxCreatesPerRun must be at most 100" });
   });
 
   it("reads a stored per-run count above 100 as 100", async () => {
@@ -37,19 +37,37 @@ describe("settingsChanges", () => {
   });
 
   it("caps Benevity's cents on their own, under the same lower-only rule", () => {
-    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { benevityMaxCreateCentsPerRun: 1_000 }, finance)).toEqual({ benevityMaxCreateCentsPerRun: 1_000 });
-    expect(() => settingsChanges(DEFAULT_INCOME_SETTINGS, { benevityMaxCreateCentsPerRun: 3_000_000 }, finance)).toThrow(/board/);
+    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { benevityMaxCreateCentsPerRun: 1_000 }, finance)).toEqual({ ok: true, changes: { benevityMaxCreateCentsPerRun: 1_000 } });
+    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { benevityMaxCreateCentsPerRun: 3_000_000 }, finance)).toEqual({ ok: false, status: 403, message: "Raising benevityMaxCreateCentsPerRun takes the board" });
   });
 
   it("lets finance move the Benevity window either way, from 1 to 30 days", () => {
-    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { benevityMatchWindowDays: 30 }, finance)).toEqual({ benevityMatchWindowDays: 30 });
-    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { benevityMatchWindowDays: 1 }, finance)).toEqual({ benevityMatchWindowDays: 1 });
-    expect(() => settingsChanges(DEFAULT_INCOME_SETTINGS, { benevityMatchWindowDays: 31 }, board)).toThrow(/at most 30/);
-    expect(() => settingsChanges(DEFAULT_INCOME_SETTINGS, { benevityMatchWindowDays: 0 }, board)).toThrow(/positive whole/);
+    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { benevityMatchWindowDays: 30 }, finance)).toEqual({ ok: true, changes: { benevityMatchWindowDays: 30 } });
+    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { benevityMatchWindowDays: 1 }, finance)).toEqual({ ok: true, changes: { benevityMatchWindowDays: 1 } });
+    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { benevityMatchWindowDays: 31 }, board)).toEqual({ ok: false, status: 400, message: "benevityMatchWindowDays must be at most 30" });
+    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { benevityMatchWindowDays: 0 }, board)).toEqual({ ok: false, status: 400, message: "benevityMatchWindowDays must be a positive whole number" });
   });
 
   it("drops values equal to the current ones", () => {
-    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { maxCreatesPerRun: 25 }, finance)).toEqual({});
+    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { maxCreatesPerRun: 25 }, finance)).toEqual({ ok: true, changes: {} });
+  });
+
+  it("refuses a patch that is not an object, after the role check", () => {
+    for (const bad of [null, "x", 5, [], undefined]) {
+      expect(settingsChanges(DEFAULT_INCOME_SETTINGS, bad, finance)).toEqual({ ok: false, status: 400, message: "Settings must be an object" });
+    }
+    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, null, { userId: 3, isFinance: false, isBoard: false })).toMatchObject({ ok: false, status: 403 });
+  });
+
+  it("refuses for the first key sent when two are wrong", () => {
+    const raise = { ok: false, status: 403, message: "Raising maxCreateCentsPerRun takes the board" };
+    const unknown = { ok: false, status: 400, message: 'Unknown setting "other"' };
+    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { maxCreateCentsPerRun: 3_000_000, other: 1 }, finance)).toEqual(raise);
+    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { other: 1, maxCreateCentsPerRun: 3_000_000 }, finance)).toEqual(unknown);
+  });
+
+  it("refuses finance a count over the ceiling as a bad value, not as a raise", () => {
+    expect(settingsChanges(DEFAULT_INCOME_SETTINGS, { maxCreatesPerRun: 101 }, finance)).toEqual({ ok: false, status: 400, message: "maxCreatesPerRun must be at most 100" });
   });
 });
 

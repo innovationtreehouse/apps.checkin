@@ -31,29 +31,35 @@ export async function readDonationSettings(client: DbOrTx, orgId: string): Promi
 
 const capped = (row: DonationSettings): DonationSettings => ({ ...row, qbMaxCreatesPerRun: Math.min(row.qbMaxCreatesPerRun, MAX_CREATES_PER_RUN_CEILING) });
 
-/** The validated changes in `patch` against `current`; throws a 400 or 403 the route returns as is. */
-export function settingsChanges(current: DonationSettings, patch: unknown, roles: DonationSettingsRoles): Partial<DonationSettings> {
-  if (!roles.isFinance && !roles.isBoard) throw new ServiceError(403, "Only finance or the board can change donation settings");
-  if (typeof patch !== "object" || patch === null || Array.isArray(patch)) throw new ServiceError(400, "Settings must be an object");
+/** The validated changes in `patch` against `current`; a refusal is for the first problem found, in the order the keys were sent. */
+export function settingsChanges(
+  current: DonationSettings,
+  patch: unknown,
+  roles: DonationSettingsRoles,
+): { ok: true; changes: Partial<DonationSettings> } | { ok: false; status: 400 | 403; message: string } {
+  if (!roles.isFinance && !roles.isBoard) return { ok: false, status: 403, message: "Only finance or the board can change donation settings" };
+  if (typeof patch !== "object" || patch === null || Array.isArray(patch)) return { ok: false, status: 400, message: "Settings must be an object" };
   const changes: Partial<DonationSettings> = {};
   for (const [key, value] of Object.entries(patch)) {
-    if (!(key in DEFAULT_DONATION_SETTINGS)) throw new ServiceError(400, `Unknown setting "${key}"`);
+    if (!(key in DEFAULT_DONATION_SETTINGS)) return { ok: false, status: 400, message: `Unknown setting "${key}"` };
     const k = key as keyof DonationSettings;
     const max = k === "qbMatchWindowDays" ? MAX_MATCH_WINDOW_DAYS : MAX_CREATES_PER_RUN_CEILING;
     if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > max) {
-      throw new ServiceError(400, `${key} must be a whole number from 1 to ${max}`);
+      return { ok: false, status: 400, message: `${key} must be a whole number from 1 to ${max}` };
     }
     if (value === current[k]) continue;
-    if (k === "qbMaxCreatesPerRun" && value > current[k] && !roles.isBoard) throw new ServiceError(403, `Raising ${key} takes the board`);
+    if (k === "qbMaxCreatesPerRun" && value > current[k] && !roles.isBoard) return { ok: false, status: 403, message: `Raising ${key} takes the board` };
     changes[k] = value;
   }
-  return changes;
+  return { ok: true, changes };
 }
 
 export async function updateDonationSettings(orgId: string, patch: unknown, roles: DonationSettingsRoles, actor: AuditContext): Promise<DonationSettings> {
   return db.$transaction(async (tx) => {
     const current = await readDonationSettings(tx, orgId);
-    const changes = settingsChanges(current, patch, roles);
+    const result = settingsChanges(current, patch, roles);
+    if (!result.ok) throw new ServiceError(result.status, result.message);
+    const { changes } = result;
     const keys = Object.keys(changes) as (keyof DonationSettings)[];
     if (keys.length === 0) return current;
     const next = await tx.donationOrgSettings.upsert({ where: { orgId }, create: { orgId, ...changes }, update: changes, select: SELECT });
