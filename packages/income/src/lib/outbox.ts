@@ -9,7 +9,7 @@ import { bucketProblems, checkBuckets, type BucketProblem } from "./buckets";
 import { buildDepositLines } from "./deposit-lines";
 import { expectedOf, type ExpectedDeposit } from "./intake";
 import { toQbDeposit } from "./qb-deposits";
-import type { TxClient } from "./audit";
+import type { IncomeAuditAction, TxClient } from "./audit";
 import {
   BANK_ROLE,
   DEPOSIT_SOURCE,
@@ -198,7 +198,7 @@ async function moveRow(
   wait: boolean,
   from: (r: PayoutReconciliation) => boolean,
   data: RowData,
-  action: string,
+  action: IncomeAuditAction,
   actor: RowActor & { reason?: string },
 ): Promise<PayoutReconciliation | null> {
   return db.$transaction(async (tx) => {
@@ -510,7 +510,7 @@ export async function postPayout(
     }
 
     // An outcome that sets a note keeps any warning about another stray app entry on the row.
-    const settle = async (outcome: PostOutcome, action: string, data: RowData, reason?: string) => {
+    const settle = async (outcome: PostOutcome, action: IncomeAuditAction, data: RowData, reason?: string) => {
       const note = data.qbNote === undefined ? {} : { qbNote: nextNote(current.qbNote, data.depositId ?? null, data.qbNote) };
       const transient = outcome === "failed" ? {} : { qbTransientFailures: 0 };
       const saved = await tx.payoutReconciliation.update({ where: { id }, data: { qbFaultText: null, qbFirstFailedAt: null, ...transient, ...data, ...note, postClaimedAt: null } });
