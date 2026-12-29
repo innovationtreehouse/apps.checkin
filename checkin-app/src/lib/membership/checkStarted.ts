@@ -2,13 +2,13 @@ import type { Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
 import { personActor } from "@/lib/auditActor";
-import { type AgeFacts, isYouthPerson } from "@/lib/programAge";
 import { backgroundCheckProvider } from "@/lib/membership/background-check/manual-adapter";
 import { checkValidForApplication, checkValidForLiveYear } from "@/lib/membership/checkStanding";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { advanceExternalIfComplete, ExternalError } from "@/lib/membership/external";
 import { fromWhere, openProcess, personBgOpen } from "@/lib/membership/lifecycle";
 import { notifyReviewers } from "@/lib/membership/review";
+import { checkStartedPlan, isKnownMinor, markRefusal } from "@/lib/membership/rules/checkStarted";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/roleChecks";
@@ -30,13 +30,6 @@ export interface CheckStartedRow {
     state: CheckStartedState;
 }
 
-const notAllowed = () => new ExternalError("not_lead", "Only a household lead can mark another person's check started.");
-
-/** Under 18 by a recorded date of birth, or recorded as a child. A person of unknown age is not a known minor. */
-function isKnownMinor(person: AgeFacts, today: Date): boolean {
-    return !person.isDeclaredAdult && isYouthPerson(person, today);
-}
-
 /**
  * Marks `subjectPersonId`'s check started. The subject themself, a household lead
  * of the subject's household, a sysadmin or a Board member may mark it; no
@@ -55,21 +48,17 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
         prisma.person.findUnique({ where: { id: actorId }, select: { id: true, householdId: true, isHouseholdLead: true, roles: { select: { role: true } } } }),
         prisma.person.findUnique({ where: { id: subjectPersonId }, select: { id: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } }),
     ]);
-    if (!actorRow) throw new ExternalError("not_found", "Person not found.");
-    const actor = { ...actorRow, ...rolesToFlags(actorRow.roles) };
-    const isSysAdminOrBoard = hasAnyRole(actor, SYSADMIN_OR_BOARD);
-    // Only the Board and sysadmins learn whether an id exists; anyone else is told only that they may not mark it.
-    if (!subject) throw isSysAdminOrBoard ? new ExternalError("not_found", "Person not found.") : notAllowed();
-    const leadsSubjectHousehold = actor.isHouseholdLead && actor.householdId !== null && actor.householdId === subject.householdId;
-    if (actor.id !== subject.id && !leadsSubjectHousehold && !isSysAdminOrBoard) throw notAllowed();
+    const actor = actorRow && { ...actorRow, isSysAdminOrBoard: hasAnyRole(rolesToFlags(actorRow.roles), SYSADMIN_OR_BOARD) };
     const now = new Date();
-    if (isKnownMinor(subject, await orgToday(now))) throw new ExternalError("wrong_phase", "A person under 18 is never background-checked.");
+    const refusal = markRefusal(actor, subject, await orgToday(now));
+    if (refusal) throw new ExternalError(refusal.code, refusal.message);
+    const householdId = subject?.householdId ?? null;
 
     const emails: number[] = [];
     const outcome = await prisma.$transaction(async (tx) => {
         // The membership row before the person: the order lib/lockOrder.ts states.
-        if (subject.householdId !== null) {
-            const [membership] = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM "OrgMembership" WHERE "householdId" = ${subject.householdId} FOR UPDATE`;
+        if (householdId !== null) {
+            const [membership] = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM "OrgMembership" WHERE "householdId" = ${householdId} FOR UPDATE`;
             if (membership?.status === "DENIED") throw new ExternalError("wrong_phase", "This household has been denied membership. Restore the household before marking a check started.");
         }
         await tx.$queryRaw`SELECT id FROM "Person" WHERE id = ${subjectPersonId} FOR UPDATE`;
@@ -78,12 +67,12 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
             orderBy: { id: "desc" },
             select: { id: true, status: true, bgConsentAt: true, requestedForHouseholdId: true },
         });
-        if (open.some((r) => r.status === "BLOCKED")) return { processId: open.find((r) => r.status === "BLOCKED")!.id, stamped: false, settles: false };
+        const plan = checkStartedPlan(open, householdId);
+        if (plan.action === "leave") return { processId: plan.reviewId, stamped: false, settles: false };
 
-        const review = open[0];
-        if (!review) {
+        if (plan.action === "create") {
             const created = await tx.orgMembershipProcess.create({
-                data: { kind: "PERSON_BG", status: "PENDING_BG_REVIEW", subjectPersonId, requestedForHouseholdId: subject.householdId, bgConsentAt: now, stageEnteredAt: now },
+                data: { kind: "PERSON_BG", status: "PENDING_BG_REVIEW", subjectPersonId, requestedForHouseholdId: householdId, bgConsentAt: now, stageEnteredAt: now },
             });
             await tx.auditLog.create({
                 data: {
@@ -91,19 +80,19 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
                     action: "CREATE",
                     tableName: "OrgMembershipProcess",
                     affectedEntityId: created.id,
-                    secondaryAffectedEntity: subject.householdId,
-                    newData: { kind: "PERSON_BG", status: "PENDING_BG_REVIEW", subjectPersonId, requestedForHouseholdId: subject.householdId, checkStarted: true },
+                    secondaryAffectedEntity: householdId,
+                    newData: { kind: "PERSON_BG", status: "PENDING_BG_REVIEW", subjectPersonId, requestedForHouseholdId: householdId, checkStarted: true },
                 },
             });
             emails.push(...await notifyReviewers(tx));
-            await refreshCheckGates(tx, [subject.householdId]);
+            await refreshCheckGates(tx, [householdId]);
             return { processId: created.id, stamped: true, settles: true };
         }
 
-        const fillsHousehold = review.requestedForHouseholdId === null && subject.householdId !== null;
+        const { reviewId, fillsHousehold } = plan;
         const { count } = await tx.orgMembershipProcess.updateMany({
-            where: { id: review.id, bgConsentAt: null, ...fromWhere("PENDING_BG_REVIEW") },
-            data: { bgConsentAt: now, ...(fillsHousehold ? { requestedForHouseholdId: subject.householdId } : {}) },
+            where: { id: reviewId, bgConsentAt: null, ...fromWhere("PENDING_BG_REVIEW") },
+            data: { bgConsentAt: now, ...(fillsHousehold ? { requestedForHouseholdId: householdId } : {}) },
         });
         if (count === 1) {
             await tx.auditLog.create({
@@ -111,23 +100,23 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
                     ...personActor(actorId),
                     action: "EDIT",
                     tableName: "OrgMembershipProcess",
-                    affectedEntityId: review.id,
-                    newData: { checkStarted: true, ...(fillsHousehold ? { requestedForHouseholdId: subject.householdId } : {}) },
+                    affectedEntityId: reviewId,
+                    newData: { checkStarted: true, ...(fillsHousehold ? { requestedForHouseholdId: householdId } : {}) },
                 },
             });
             emails.push(...await notifyReviewers(tx));
         } else if (fillsHousehold) {
-            await tx.orgMembershipProcess.updateMany({ where: { id: review.id, requestedForHouseholdId: null }, data: { requestedForHouseholdId: subject.householdId } });
+            await tx.orgMembershipProcess.updateMany({ where: { id: reviewId, requestedForHouseholdId: null }, data: { requestedForHouseholdId: householdId } });
         }
-        await refreshCheckGates(tx, [subject.householdId]);
-        return { processId: review.id, stamped: count === 1, settles: true };
+        await refreshCheckGates(tx, [householdId]);
+        return { processId: reviewId, stamped: count === 1, settles: true };
     });
 
     await deliverOutbox(emails);
-    if (outcome.settles && subject.householdId !== null) {
-        await settleAfterEvent(subject.householdId, "check started", {}, { processId: outcome.processId });
+    if (outcome.settles && householdId !== null) {
+        await settleAfterEvent(householdId, "check started", {}, { processId: outcome.processId });
         const app = await prisma.orgMembershipProcess.findFirst({
-            where: { orgMembership: { householdId: subject.householdId }, kind: { in: ["INITIAL", "RENEWAL"] }, ...openProcess.where },
+            where: { orgMembership: { householdId }, kind: { in: ["INITIAL", "RENEWAL"] }, ...openProcess.where },
             orderBy: { id: "desc" },
             select: { id: true },
         });
