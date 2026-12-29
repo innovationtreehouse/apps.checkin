@@ -15,7 +15,7 @@ import { personActor, recordAudit, type AuditActor } from "@/lib/auditActor";
 import { sharesHousehold } from "@/lib/conflictOfInterest";
 import { type DbClient, type TxClient } from "@/lib/db-client";
 import { awaitingBgReview, fromWhere, personBgOpen } from "@/lib/membership/lifecycle";
-import { reopenRefusal, resetRequestRefusal, resetTarget, undoRefusal } from "@/lib/membership/rules/checkReviewReset";
+import { blockedResetStatus, reopenRefusal, resetRequestRefusal, resetTarget, undoRefusal, type BlockedResetRow } from "@/lib/membership/rules/checkReviewReset";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
 import { householdLeadsWhere } from "@/lib/household/leads";
@@ -26,7 +26,7 @@ import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { rolesToFlags } from "@/lib/roles";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE, type GrantSubject, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 
-export { blockedResetStatus } from "@/lib/membership/rules/checkReviewReset";
+export { blockedResetStatus };
 
 // Loaded on use: settleHouseholdBg imports review.ts, and a static import closes that cycle at load.
 const settleModule = () => import("@/lib/membership/settleHouseholdBg");

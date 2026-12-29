@@ -64,7 +64,7 @@ export function reopenRefusal(laterReviewId: number | null, checkDates: (Date | 
     return null;
 }
 
-type BlockedResetRow = {
+export type BlockedResetRow = {
     kind: string;
     paidAt: Date | null;
     contractSignedAt: Date | null;
