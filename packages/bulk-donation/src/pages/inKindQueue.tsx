@@ -7,7 +7,7 @@ import { formatGtinDisplay } from "@checkin/gtin";
 import { dollarsToCents, formatCents } from "@checkin/money";
 import { freeLines } from "../lib/in-kind-value";
 import { LINE_ACCOUNT_TYPES, QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
-import { HttpError, InactivePickWarning, LoadError, QuickBooksListsRefresh } from "@checkin/component-ui";
+import { HttpError, InactivePickWarning, LoadError, QuickBooksListsRefresh, showSuccess, showWarning } from "@checkin/component-ui";
 import { IN_KIND_STATE as STATE, type InKindSource, type WaitingOn } from "../components/inKindState";
 
 interface QueueLine {
@@ -194,6 +194,12 @@ const QB_HELD = ["UNBOOKED", "NEEDS_FINANCE", "NEEDS_ACCOUNT", "POST_FAILED"];
 const isHeld = (q: QueueItem) => q.qbState !== null && QB_HELD.includes(q.qbState);
 const isDrifted = (q: QueueItem) => q.qbState === "DRIFT";
 
+const NOT_SKIPPED = "The app had already booked this gift; it is now linked to the app's own journal entry and was not skipped";
+/** True whether finance typed the id of the app's own entry or the app linked it in place of finance's pick. */
+const LINKED_OWN_ENTRY = "This gift is linked to the journal entry the app itself created";
+
+type QbAction = Record<string, string | number | boolean | null>;
+
 /**
  * Finance's QuickBooks actions on one gift: book it, skip it with a basis and a reason, or match entries
  * booked by hand by id, while the drain holds it for finance; and clear its note once answered.
@@ -216,20 +222,27 @@ function QbPanel({ item, onDone }: { item: QueueItem; onDone: () => void }) {
   const nameOf = new Map((live.data ?? []).map((a) => [a.id, a.name]));
   const options = (live.data ?? []).filter((a) => a.active && DONATED_TYPES.has(a.accountType)).map((a) => ({ value: a.id, label: `${a.name} (${a.accountType})` }));
 
-  async function post(body: Record<string, string | number | boolean | null>) {
+  async function post(body: QbAction) {
     try {
-      return await api(`/in-kind/${item.source}/${item.id}/qb-resolve`, { method: "POST", body: JSON.stringify(body) });
+      return await api<QueueItem>(`/in-kind/${item.source}/${item.id}/qb-resolve`, { method: "POST", body: JSON.stringify(body) });
     } catch (e) {
       if (e instanceof HttpError && e.code === QUICKBOOKS_UNSURE) setUnsure(true);
       throw e;
     }
   }
 
-  async function send(body: Record<string, string | number | boolean | null>, label: string) {
+  async function send(body: QbAction, ok: string | ((saved: QueueItem) => void)) {
     setBusy(true);
-    await act(() => post(body), label, onDone);
+    await act(() => post(body), ok, onDone);
     setBusy(false);
   }
+
+  /** Skip or match. A CREATED answer means the gift is linked to the app's own journal entry. */
+  const settle = (body: QbAction, label: string, linkedOwn: string) =>
+    send(body, (saved) => {
+      if (saved.qbState === "CREATED") showWarning(linkedOwn, { key: `in-kind-linked-${item.source}-${item.id}` });
+      else showSuccess(label);
+    });
 
   return (
     <Paper withBorder p="md" radius="md">
@@ -288,7 +301,7 @@ function QbPanel({ item, onDone }: { item: QueueItem; onDone: () => void }) {
               <Button
                 variant="light"
                 color="gray"
-                onClick={() => send({ action: "skip", basis, reason, ...(checkedQuickBooks && { checkedQuickBooks }) }, "Skipped")}
+                onClick={() => settle({ action: "skip", basis, reason, ...(checkedQuickBooks && { checkedQuickBooks }) }, "Skipped", NOT_SKIPPED)}
                 disabled={!basis || !reason.trim()}
                 loading={busy}
               >
@@ -297,14 +310,14 @@ function QbPanel({ item, onDone }: { item: QueueItem; onDone: () => void }) {
             </Group>
             <Group align="end">
               <TextInput label="Journal entry id" value={journalEntryId} onChange={(e) => setJournalEntryId(e.currentTarget.value)} w={160} />
-              <Button variant="light" onClick={() => send({ action: "match", journalEntryId: journalEntryId.trim() }, "Matched")} disabled={!journalEntryId.trim()} loading={busy}>Match</Button>
+              <Button variant="light" onClick={() => settle({ action: "match", journalEntryId: journalEntryId.trim() }, "Matched", LINKED_OWN_ENTRY)} disabled={!journalEntryId.trim()} loading={busy}>Match</Button>
             </Group>
             <Group align="end">
               <TextInput label="Deposit id" value={depositId} onChange={(e) => setDepositId(e.currentTarget.value)} w={160} />
               <TextInput label="Purchase id" value={purchaseId} onChange={(e) => setPurchaseId(e.currentTarget.value)} w={160} />
               <Button
                 variant="light"
-                onClick={() => send({ action: "match", depositId: depositId.trim(), purchaseId: purchaseId.trim() }, "Matched")}
+                onClick={() => settle({ action: "match", depositId: depositId.trim(), purchaseId: purchaseId.trim() }, "Matched", LINKED_OWN_ENTRY)}
                 disabled={!depositId.trim() || !purchaseId.trim()}
                 loading={busy}
               >

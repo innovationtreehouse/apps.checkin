@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import { HttpError } from "@checkin/component-ui";
 import { QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
 import InKindQueuePage from "@checkin/bulk-donation/pages/inKindQueue";
@@ -184,6 +185,50 @@ describe("in-kind queue: finance's QuickBooks actions", () => {
     mockUser = { id: 1, isBoardMember: true };
     wrap();
     expect(screen.queryByRole("button", { name: "QuickBooks" })).toBeNull();
+  });
+});
+
+describe("in-kind queue: what a skip or match saved", () => {
+  const NOT_SKIPPED = "The app had already booked this gift; it is now linked to the app's own journal entry and was not skipped";
+  const LINKED_OWN_ENTRY = "This gift is linked to the journal entry the app itself created";
+
+  beforeEach(() => {
+    jest.mocked(notifications.show).mockClear();
+    mockReload.mockClear();
+  });
+
+  const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const skip = () => {
+    fireEvent.click(screen.getByLabelText("Booked by hand in QuickBooks"));
+    type("Reason", "Entered on Monday");
+    press("Skip");
+  };
+  const matchEntry = () => {
+    type("Journal entry id", "9100");
+    press("Match");
+  };
+  const matchPair = () => {
+    type("Deposit id", "51");
+    type("Purchase id", "52");
+    press("Match pair");
+  };
+
+  it.each([
+    ["skip", "DISMISSED", skip, { message: "Skipped", color: "green" }],
+    ["match", "MATCHED", matchEntry, { message: "Matched", color: "green" }],
+    ["pair match", "MATCHED", matchPair, { message: "Matched", color: "green" }],
+    ["skip", "CREATED", skip, { message: NOT_SKIPPED, color: "yellow", autoClose: false }],
+    ["match", "CREATED", matchEntry, { message: LINKED_OWN_ENTRY, color: "yellow", autoClose: false }],
+    ["pair match", "CREATED", matchPair, { message: LINKED_OWN_ENTRY, color: "yellow", autoClose: false }],
+  ])("a %s answering %s shows one message saying so, and reloads the queue", async (_name, qbState, act, shown) => {
+    mockApi.mockResolvedValue({ ...unbooked, qbState });
+    wrap();
+    press("QuickBooks");
+    act();
+    await waitFor(() => expect(mockReload).toHaveBeenCalled());
+    expect(notifications.show).toHaveBeenCalledTimes(1);
+    expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining(shown));
   });
 });
 
