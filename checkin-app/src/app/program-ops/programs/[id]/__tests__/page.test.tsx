@@ -221,7 +221,7 @@ describe("ProgramDetailsPage", () => {
 
     expect(await screen.findByText("Forbidden: Not authorized to manage this program.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(router.push).toHaveBeenCalledWith("/program-ops/programs");
+    expect(router.push).toHaveBeenCalledWith("/programs");
   });
 
   it("edits general-tab fields and saves settings successfully", async () => {
