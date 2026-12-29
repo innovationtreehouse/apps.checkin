@@ -127,8 +127,8 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
         }
 
         // Every participant must belong to a household, so resolve it before
-        // creating: parent's household > explicitly provided household > a new
-        // household of their own.
+        // creating: the parent's household, the household given, or a new household
+        // of their own. A parent and a household given together must agree.
         let householdIdToAssign: number | null = null;
         // Set when the person joins a household that already existed before this request.
         let joinsExistingHousehold = false;
@@ -142,6 +142,13 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
             let parent = await prisma.person.findUnique({
                 where: { email: normalizeEmail(parentEmail) }
             });
+
+            if (householdId && parent?.householdId !== Number(householdId)) {
+                const reason = parent
+                    ? "The parent with this email is in a different household from the one chosen."
+                    : "No one on file has this parent's email, so they aren't in the household chosen.";
+                return NextResponse.json({ error: `${reason} Clear the parent's email or the household, then try again.`, fields: ["parentEmail"] }, { status: 409 });
+            }
 
             if (!parent) {
                 // Validate before the transaction opens — a 400 must not

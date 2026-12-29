@@ -48,6 +48,19 @@ function post(body: Record<string, unknown>) {
     return POST(new Request("http://localhost/api/membership-ops/people", { method: "POST", body: JSON.stringify(body) }) as unknown as NextRequest);
 }
 
+/** Sends a complete new parent with household 99, so only the disagreement can refuse it. */
+async function expectParentRefusal(reason: RegExp) {
+    const res = await post({ name: "Kid", dob: "2015-01-01", parentEmail: "parent@example.com", parentName: "Parent", parentOver25: true, householdId: 99 });
+
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.fields).toEqual(["parentEmail"]);
+    expect(body.error).toMatch(reason);
+    expect(body.error).toContain("Clear the parent's email or the household");
+    expect(body.error).not.toMatch(/\d/);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+}
+
 beforeEach(() => {
     jest.clearAllMocks();
     (getServerSession as jest.Mock).mockResolvedValue({ user: { id: 3, isBoardMember: true } });
@@ -87,15 +100,30 @@ describe("POST /api/membership-ops/people — joining an existing household", ()
         expect(reconcile).toHaveBeenCalledWith(tx, 70);
     });
 
-    it("puts the person in the parent's household when the add also names another household", async () => {
+    it.each([
+        ["the household alone", { householdId: 70 }],
+        ["the parent's email alone", { parentEmail: "parent@example.com" }],
+        ["a parent and the household they are in", { parentEmail: "parent@example.com", householdId: 70 }],
+        ["a parent and their household's id as text", { parentEmail: "parent@example.com", householdId: "70" }],
+    ])("puts the person in the household given by %s", async (_given, joins) => {
         (prisma.person.findUnique as jest.Mock).mockResolvedValue({ id: 7, householdId: 70 });
         reconcile.mockResolvedValue(null);
 
-        const res = await post({ name: "Kid", dob: "2015-01-01", parentEmail: "parent@example.com", householdId: 99 });
+        const res = await post({ name: "Kid", dob: "2015-01-01", ...joins });
 
         expect(res.status).toBe(200);
         expect(tx.person.create).toHaveBeenCalledTimes(1);
         expect(tx.person.create.mock.calls[0][0].data).toMatchObject({ name: "Kid", householdId: 70 });
+    });
+
+    it("refuses a parent on file who is in a different household from the one given, and creates nobody", async () => {
+        (prisma.person.findUnique as jest.Mock).mockResolvedValue({ id: 7, householdId: 70 });
+
+        await expectParentRefusal(/different household/);
+    });
+
+    it("refuses a parent's email no one has when a household is given, and creates nobody", async () => {
+        await expectParentRefusal(/No one on file/);
     });
 
     it("runs no contact re-check when the add is refused", async () => {
