@@ -4,9 +4,11 @@ import { InventoryProvisionalItemStatus, InventoryReceivedOrgEventStatus, Receiv
 import { retryOrgEvent, retryProvisionalReconcile } from "./lib/services/orgEventConsumer";
 import { getOrgId, getServices } from "./runtime";
 
-const DELTA = "inventory delta";
-const CATALOG_EVENT = "catalog event";
-const PROVISIONAL = "provisional item";
+const DELTA = "inventory delta" as const;
+const CATALOG_EVENT = "catalog event" as const;
+const PROVISIONAL = "provisional item" as const;
+/** Every step `stuckItems` reports. */
+export type InventoryStuckStep = typeof DELTA | typeof CATALOG_EVENT | typeof PROVISIONAL;
 const DONATION_KEY = /^donation:(\d+)$/;
 
 /** The manual in-kind gift's page, for goods given without a receipt (`donation:<id>`). */
@@ -20,7 +22,7 @@ function deltaHref(sourceKey: string): string | null {
  * to apply, each timed by its first failure. A receipt's failed delta is left out: receiving lists,
  * retries and closes out the receipt.
  */
-export async function stuckItems(): Promise<StuckItem[]> {
+export async function stuckItems(): Promise<StuckItem<InventoryStuckStep>[]> {
   const orgId = await getOrgId();
   const [deltas, events, provisionals] = await Promise.all([
     db.receivedInventoryDelta.findMany({ where: { orgId, status: ReceivedInventoryDeltaStatus.failed, receiptId: null }, select: { sourceKey: true, receivedAt: true, firstFailedAt: true } }),

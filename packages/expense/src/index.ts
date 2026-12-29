@@ -47,4 +47,4 @@ export * from "./services/sweeps";
 
 export * as routes from "./routes";
 
-export { retryStuckItem, stuckItems } from "./stuckItems";
+export { retryStuckItem, stuckItems, type ExpenseStuckStep } from "./stuckItems";

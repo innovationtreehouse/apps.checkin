@@ -32,4 +32,4 @@ export type {
   CatalogEventSource,
 } from "./contract";
 
-export { retryStuckItem, stuckItems } from "./stuckItems";
+export { retryStuckItem, stuckItems, type InventoryStuckStep } from "./stuckItems";
