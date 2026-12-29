@@ -22,7 +22,6 @@ export * from "./lib/account-map-lookup";
 export * from "./lib/csv-parser";
 export * from "./lib/disbursement-processor";
 export * from "./lib/domain-rules";
-export * from "./lib/qb-match";
 export * from "./lib/in-kind-poster";
 export * from "./lib/deposit-handover";
 export { recordEvent, type EntityType, type WorkflowEventInput } from "./repositories/audit";

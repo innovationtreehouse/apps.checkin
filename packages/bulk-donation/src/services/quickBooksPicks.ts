@@ -1,10 +1,7 @@
 import { LINE_ACCOUNT_TYPES, accountTypeRefusal, type QboAccountSummary } from "@checkin/quickbooks";
 import { db } from "../db";
 import { getOrgId } from "../runtime";
-import { QB_MATCH_STATE } from "../lib/qb-match";
-
-/** A gift in one of these is in QuickBooks, or settled outside the app: its lines' accounts aren't re-checked. */
-const BOOKED: readonly string[] = [QB_MATCH_STATE.MATCHED, QB_MATCH_STATE.CREATED, QB_MATCH_STATE.POSTING, QB_MATCH_STATE.DISMISSED];
+import { inKindStatesWhere } from "../lib/in-kind-match-states";
 
 const withPlace = (place: string, refusal: string | null) => refusal && `${place}: ${refusal}`;
 
@@ -24,7 +21,7 @@ export async function misTypedQuickBooksPicks(accounts: readonly QboAccountSumma
     }),
     db.inKindDonationLine.findMany({ where: { ...hasAccount, donation: { orgId } }, select, orderBy: { id: "asc" } }),
     db.manualInKindDonationLine.findMany({ where: { ...hasAccount, donation: { orgId } }, select, orderBy: { id: "asc" } }),
-    db.inKindPosting.findMany({ where: { orgId, matchState: { in: [...BOOKED] } }, select: { source: true, giftId: true } }),
+    db.inKindPosting.findMany({ where: { orgId, matchState: { in: inKindStatesWhere("accountsSettled") } }, select: { source: true, giftId: true } }),
   ]);
   const refusal = (id: string, allowed: readonly string[], what: string) => accountTypeRefusal(accounts, id, allowed, what);
   const out: (string | null)[] = maps.flatMap((m) => {

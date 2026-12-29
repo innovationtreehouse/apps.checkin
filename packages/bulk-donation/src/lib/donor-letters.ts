@@ -12,7 +12,7 @@ import { db, type DbOrTx } from "../db";
 import type { DonorLetter, DonorLetterMail } from "../contract";
 import { getCatalogLookup, getDonorLetterMail, getOrgId } from "../runtime";
 import { recordEvent } from "../repositories/audit";
-import type { InKindSource } from "../services/inKindAcceptService";
+import type { InKindSource } from "../generated/prisma/enums";
 import type { AuditContext } from "../workflows/disbursement.actor";
 
 /** Letters handed over per sweep; the rest wait for the next run. */
@@ -35,10 +35,10 @@ type Counts = { handedOver: number; held: number; failed: number };
 type Gift = { source: InKindSource; giftId: number };
 
 /** The outbox key of one gift's letter. */
-export const letterKey = (source: string, giftId: number): string => `in-kind-letter-${source}-${giftId}`;
+export const letterKey = (source: InKindSource, giftId: number): string => `in-kind-letter-${source}-${giftId}`;
 
 const giftName = (source: string, giftId: number) => `in-kind gift ${source} ${giftId}`;
-const entityOf = async (source: string, giftId: number, handle: DbOrTx = db) =>
+const entityOf = async (source: InKindSource, giftId: number, handle: DbOrTx = db) =>
   source === "receipt"
     ? { entityType: "in_kind" as const, entityId: (await handle.inKindDonation.findUniqueOrThrow({ where: { id: giftId }, select: { receiptId: true } })).receiptId }
     : { entityType: "manual_in_kind" as const, entityId: giftId };
@@ -63,7 +63,7 @@ async function itemName(gtin13: string): Promise<string> {
 }
 
 /** The letter as the gift holds it now: the current address and names, and what was given. */
-async function letterOf(source: string, giftId: number): Promise<DonorLetter> {
+async function letterOf(source: InKindSource, giftId: number): Promise<DonorLetter> {
   const select = { donorFirstName: true, donorLastName: true, donorCompanyName: true, donorEmail: true } as const;
   const lineSelect = { select: { gtin13: true, description: true, quantity: true } } as const;
   const gift =
@@ -77,7 +77,7 @@ async function letterOf(source: string, giftId: number): Promise<DonorLetter> {
     goods.push({ quantity: l.quantity, description: l.description || (l.gtin13 ? await itemName(l.gtin13) : "donated item") });
   }
   return {
-    source: source as InKindSource,
+    source,
     giftId,
     to: gift.donorEmail,
     donorFirstName: gift.donorFirstName,
@@ -146,7 +146,7 @@ export async function sweepDonorLetters(): Promise<Counts> {
 }
 
 /** Letters whose hand-over failed, timed by their first failure. */
-export async function stuckLetters(orgId: string): Promise<{ source: string; giftId: number; failedAt: Date }[]> {
+export async function stuckLetters(orgId: string): Promise<{ source: InKindSource; giftId: number; failedAt: Date }[]> {
   const rows = await db.inKindDonorLetter.findMany({ where: { orgId, ...STUCK }, select: { source: true, giftId: true, firstFailedAt: true } });
   return rows.flatMap((r) => (r.firstFailedAt ? [{ source: r.source, giftId: r.giftId, failedAt: r.firstFailedAt }] : []));
 }
@@ -157,7 +157,10 @@ export async function stuckLetters(orgId: string): Promise<{ source: string; gif
  */
 export async function retryDonorLetter(source: string, giftId: number): Promise<void> {
   const orgId = await getOrgId();
-  const row = Number.isSafeInteger(giftId) ? await db.inKindDonorLetter.findFirst({ where: { orgId, source, giftId, ...STUCK }, select: { id: true } }) : null;
+  const row =
+    (source === "receipt" || source === "manual") && Number.isSafeInteger(giftId)
+      ? await db.inKindDonorLetter.findFirst({ where: { orgId, source, giftId, ...STUCK }, select: { id: true } })
+      : null;
   if (!row) throw new ServiceError(404, `No stuck donor letter for ${giftName(source, giftId)}`);
   const out = getDonorLetterMail();
   if (!out) throw new ServiceError(503, NOT_SET_UP);

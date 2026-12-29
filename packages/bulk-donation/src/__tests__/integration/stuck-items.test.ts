@@ -1,6 +1,7 @@
 /** The Problems list's ports: in-kind gifts whose QuickBooks post failed, timed by their first failure, and their retry. */
 import { beforeEach, expect, it } from "vitest";
 import { db } from "../../db";
+import type { InKindMatchState } from "../../generated/prisma/enums";
 import { retryStuckItem, stuckItems } from "../../stuckItems";
 import { writeSettlement } from "../../lib/in-kind-poster";
 import { describeDb } from "../helpers/db";
@@ -15,7 +16,7 @@ beforeEach(async () => {
   await db.inKindPosting.deleteMany({});
 });
 
-const posting = (giftId: number, data: { matchState: string; qbFirstFailedAt?: Date; qbLastError?: string }, orgId = TEST_ORG_ID) =>
+const posting = (giftId: number, data: { matchState: InKindMatchState; qbFirstFailedAt?: Date; qbLastError?: string }, orgId = TEST_ORG_ID) =>
   db.inKindPosting.create({ data: { orgId, source: "manual", giftId, ...data } });
 
 describeDb("stuckItems", () => {
@@ -50,6 +51,7 @@ describeDb("stuckItems", () => {
     await expect(retryStuckItem({ id: "manual 2", step: "QuickBooks posting" })).rejects.toMatchObject({ status: 404 });
     await expect(retryStuckItem({ id: "manual 9", step: "QuickBooks posting" })).rejects.toMatchObject({ status: 404 });
     await expect(retryStuckItem({ id: "other 3", step: "QuickBooks posting" })).rejects.toMatchObject({ status: 404 });
+    await expect(retryStuckItem({ id: "other 3", step: "donor letter" })).rejects.toMatchObject({ status: 404 });
     await expect(retryStuckItem({ id: "manual 3", step: "nonsense" })).rejects.toMatchObject({ status: 404 });
   });
 });

@@ -1279,8 +1279,8 @@ describeDb("in-kind drain settings", () => {
   it("leaves out gifts the drain will not take: unbooked, held for finance, or stuck after a failed post", async () => {
     await switchOn();
     const waiting = await acceptedGift();
-    const held = { UNBOOKED: await acceptedGift(), NEEDS_FINANCE: await acceptedGift(), POST_FAILED: await acceptedGift() };
-    for (const [matchState, giftId] of Object.entries(held)) {
+    const held = [["UNBOOKED", await acceptedGift()], ["NEEDS_FINANCE", await acceptedGift()], ["POST_FAILED", await acceptedGift()]] as const;
+    for (const [matchState, giftId] of held) {
       const qbFirstFailedAt = matchState === "POST_FAILED" ? new Date() : null;
       await db.inKindPosting.create({ data: { orgId, source: "receipt", giftId, matchState, qbFirstFailedAt } });
     }
