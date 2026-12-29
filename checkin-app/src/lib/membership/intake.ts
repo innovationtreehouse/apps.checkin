@@ -24,6 +24,7 @@ import { ADD_OWN_AGE_TO_APPLY, hasAdultLead, NO_ADULT_LEAD_REFUSAL } from "@/lib
 import { ageBand, hasKnownAge, isYouthPerson } from "@/lib/programAge";
 import { upsertPrimaryContact, reconcileAndWarn, type EmergencyContactWarning } from "@/lib/emergencyContacts/service";
 import { normalizeAddressInput, pickAddress, type StructuredAddress } from "@/lib/address";
+import { intakeRowProblem } from "@/lib/intake/rowProblem";
 import { INTAKE_PROFILES, missingRequiredFields } from "@/lib/intake/profiles";
 import { AGE_REQUIRED_REFUSAL, changesAge, leavesAgeUnknown, normalizeAdultDob, over25Refusal } from "@/lib/person/adultDob";
 import { createPersonInHousehold } from "@/lib/person/householdCommands";
@@ -70,7 +71,7 @@ export class IntakeError extends Error {
  * still goes through — partial saves are fine as long as they're transparent.
  */
 export type IntakeRejection = {
-    section: "primaryParent" | "secondaryParent";
+    section: "primaryParent" | "secondaryParent" | "children";
     code: "lead_limit" | "name_required" | "household_denied" | "youth" | "age_unknown";
     message: string;
 };
@@ -350,6 +351,10 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
     const today = await orgToday();
     const rejections: IntakeRejection[] = [];
     const deniedPromotions: HouseholdLeadDeniedError[] = [];
+    // Several children can share one problem; the form needs its message once.
+    const rejectChildName = (message: string) => {
+        if (!rejections.some((r) => r.message === message)) rejections.push({ section: "children", code: "name_required", message });
+    };
     // A youth's own record is read-only, under whichever section of the form names it.
     // The form resends it on every save, so only a changed value is reported, and once.
     let youthSelfEditReported = false;
@@ -496,7 +501,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                         allergies: sp.allergies ?? null,
                     });
                     await addLead(tx, created.id);
-                } else if (sp.email) {
+                } else if (intakeRowProblem(sp)) {
                     rejections.push({
                         section: "secondaryParent",
                         code: "name_required",
@@ -511,16 +516,15 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                 if (isYouthSelfEdit(child.id, child)) continue;
                 let childName: string | undefined;
                 if (child.id && householdMemberIds.has(child.id)) {
-                    // Same rejection as the primary parent: an existing
-                    // child's name can't be blanked through an update.
-                    if (child.name !== undefined && !nameWrite(child.name)) {
-                        throw new IntakeError("name_required", "A name is required for each child.", ["children"]);
+                    const submittedName = nameWrite(child.name);
+                    if (child.name !== undefined && intakeRowProblem(child)) {
+                        rejectChildName("A name can't be blank, so the name on file was left as it was. The other details were saved.");
                     }
                     const childOnFile = user.household?.householdMembers.find((p) => p.id === child.id);
                     await tx.person.update({
                         where: { id: child.id },
                         data: {
-                            ...(child.name !== undefined && { name: nameWrite(child.name) }),
+                            ...(submittedName !== undefined && { name: submittedName }),
                             ...keepsAgeOnFile(normalizeAdultDob(child.dob, today), childOnFile, "children"),
                             ...(child.allergies !== undefined && { allergies: child.allergies }),
                         },
@@ -536,6 +540,8 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                         ...givesAge(normalizeAdultDob(child.dob, today), "children"),
                         allergies: child.allergies ?? null,
                     });
+                } else if (intakeRowProblem(child)) {
+                    rejectChildName("Anyone listed without a name wasn't saved. Enter their name, then save again.");
                 }
             }
 

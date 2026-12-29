@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { pickAddress, type StructuredAddress } from "@/lib/address";
+import { intakeRowProblem } from "@/lib/intake/rowProblem";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { isValidPhone, PHONE_ERROR } from "@/lib/phone";
 
@@ -85,6 +86,14 @@ export function formFromPrefill(prefill: IntakePrefill): FormValues {
   };
 }
 
+/** A new person's details with no name, which a save leaves out. */
+const isUnsavedRow = (p: PersonFields) => !p.id && intakeRowProblem(p) !== null;
+
+export const unsavedChildren = (v: FormValues) => v.children.filter(isUnsavedRow);
+
+export const hasUnsavedRows = (v: FormValues) =>
+  unsavedChildren(v).length > 0 || (v.hasSecondary && isUnsavedRow(v.secondary));
+
 export const buildIntakePayload = (v: FormValues) => ({
   household: { ...v.address, emergencyContactName: v.emName, emergencyContactPhone: v.emPhone, emergencyContactEmail: v.emEmail },
   primaryParent: { name: v.primary.name, dob: v.primary.over25 ? null : (v.primary.dob || null), over25: v.primary.over25, allergies: v.primary.allergies || null },
@@ -92,11 +101,13 @@ export const buildIntakePayload = (v: FormValues) => ({
     ? { id: v.secondary.id, name: v.secondary.name, email: v.secondary.email || undefined, dob: v.secondary.over25 ? null : (v.secondary.dob || null), over25: v.secondary.over25, allergies: v.secondary.allergies || null }
     : null,
   children: v.children
-    .filter((c) => c.name.trim())
+    .filter((c) => c.name.trim() || intakeRowProblem(c))
     .map((c) => ({ id: c.id, name: c.name, email: c.email || null, dob: c.dob || null, allergies: c.allergies || null })),
 });
 
 const AGE_REQUIRED = "Enter a date of birth, or tick \"Individual is over 25\".";
+const SECONDARY_NAME_REQUIRED = "Enter a name for the second parent / guardian.";
+const CHILD_NAMES_REQUIRED = "Enter a name for each child.";
 const CHILD_AGES_REQUIRED = "Enter a date of birth for each child.";
 
 // Required-field check for submit, mirroring the server's rules so the user
@@ -113,7 +124,9 @@ export function validateIntake(v: FormValues): Record<string, string> {
   if (v.emEmail.trim() && !isValidEmail(v.emEmail)) errs.emEmail = "That email address doesn't look right.";
   if (!v.primary.name.trim()) errs.primaryName = "Your name is required.";
   if (!v.primary.over25 && !v.primary.dob) errs.primaryAge = AGE_REQUIRED;
+  if (v.hasSecondary && intakeRowProblem(v.secondary)) errs.secondaryName = SECONDARY_NAME_REQUIRED;
   if (v.hasSecondary && !v.secondary.over25 && !v.secondary.dob) errs.secondaryAge = AGE_REQUIRED;
+  if (v.children.some(intakeRowProblem)) errs.childNames = CHILD_NAMES_REQUIRED;
   if (v.children.some((c) => c.name.trim() && !c.dob && !c.over25)) errs.childAges = CHILD_AGES_REQUIRED;
   return errs;
 }
@@ -156,7 +169,8 @@ export function useMembershipForm() {
   const [savedForm, setSavedForm] = useState<string | null>(null);
 
   // A loaded prefill without a second guardian leaves the second-guardian fields as they are.
-  const reset = useCallback((prefill: IntakePrefill) => {
+  // `kept` children follow the loaded ones and count as unsaved changes.
+  const reset = useCallback((prefill: IntakePrefill, kept: PersonFields[] = []) => {
     const next = formFromPrefill(prefill);
     setAddress(next.address);
     setEmName(next.emName);
@@ -167,7 +181,7 @@ export function useMembershipForm() {
       setHasSecondary(true);
       setSecondary(next.secondary);
     }
-    setChildren(next.children);
+    setChildren([...next.children, ...kept]);
     setSavedForm(serializeMembershipForm(next));
   }, []);
 

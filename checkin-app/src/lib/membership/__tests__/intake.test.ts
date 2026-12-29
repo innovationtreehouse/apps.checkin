@@ -977,6 +977,22 @@ describe('saveIntake', () => {
         ]);
     });
 
+    it.each([
+        ['an age', { over25: true }],
+        ['allergies', { allergies: 'bees' }],
+    ])('a new secondary parent with only %s is reported, not created', async (_detail, details) => {
+        const result = await saveIntake(1, { secondaryParent: { name: '', ...details } });
+
+        expect(prisma.person.create).not.toHaveBeenCalled();
+        expect(result.rejections).toEqual([expect.objectContaining({ section: 'secondaryParent', code: 'name_required' })]);
+    });
+
+    it('a wholly empty new secondary parent is ignored without a rejection', async () => {
+        const result = await saveIntake(1, { secondaryParent: { name: '', dob: null, over25: false, allergies: null } });
+        expect(prisma.person.create).not.toHaveBeenCalled();
+        expect(result.rejections).toEqual([]);
+    });
+
     it('addHouseholdLead hitting the per-household cap is recorded as a rejection, not thrown', async () => {
         addHouseholdLead.mockRejectedValue(new HouseholdLeadLimitError(7));
 
@@ -1112,11 +1128,36 @@ describe('saveIntake', () => {
         });
     });
 
-    // Same rejection as the primary parent — an
-    // existing child's name can't be blanked through an update.
-    it('rejects blanking an existing child name on update', async () => {
-        await expect(saveIntake(1, { children: [{ id: 4, name: '   ' }] })).rejects.toMatchObject({ code: 'name_required' });
-        expect(prisma.person.update).not.toHaveBeenCalled();
+    it('keeps the stored name of a saved child whose name is blanked, saving the rest', async () => {
+        const result = await saveIntake(1, {
+            household: { city: 'Austin' },
+            children: [{ id: 4, name: '   ', allergies: 'bees' }],
+        });
+
+        expect(prisma.person.update).toHaveBeenCalledWith({ where: { id: 4 }, data: { allergies: 'bees' } });
+        expect(prisma.household.update).toHaveBeenCalled();
+        expect(result.rejections).toEqual([
+            { section: 'children', code: 'name_required', message: expect.stringContaining('left as it was') },
+        ]);
+    });
+
+    it('a saved child sent without a name key is updated with no rejection', async () => {
+        const result = await saveIntake(1, { children: [{ id: 4, allergies: 'bees' }] });
+        expect(prisma.person.update).toHaveBeenCalledWith({ where: { id: 4 }, data: { allergies: 'bees' } });
+        expect(result.rejections).toEqual([]);
+    });
+
+    it('reports nameless new children once, creates none of them and saves the rest', async () => {
+        prisma.person.create.mockResolvedValue({ id: 56 });
+        const result = await saveIntake(1, {
+            children: [{ name: '', dob: '2015-01-01' }, { name: '', allergies: 'bees' }, { name: 'New Kid', dob: '2015-01-01' }],
+        });
+
+        expect(prisma.person.create).toHaveBeenCalledTimes(1);
+        expect(prisma.person.create).toHaveBeenCalledWith({ data: expect.objectContaining({ name: 'New Kid' }) });
+        expect(result.rejections).toEqual([
+            { section: 'children', code: 'name_required', message: expect.stringContaining('without a name') },
+        ]);
     });
 
     // A padded name passes the trimmed gate but must store trimmed — the

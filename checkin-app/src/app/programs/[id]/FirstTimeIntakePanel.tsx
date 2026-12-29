@@ -8,6 +8,7 @@ import { useSeedForm } from "@/hooks/useSeedForm";
 import { mapServerFields, type IntakePrefill, type IntakeSaveAnswer } from "@/app/membership/membershipForm";
 import { pickAddress, type StructuredAddress } from "@/lib/address";
 import { isValidPhone, PHONE_ERROR } from "@/lib/phone";
+import { intakeRowProblem } from "@/lib/intake/rowProblem";
 import { INTAKE_PROFILES, missingRequiredFields, type IntakeSubmitContext } from "@/lib/intake/profiles";
 import AddressForm from "@/components/membership/AddressForm";
 import EmergencyContactForm from "@/components/membership/EmergencyContactForm";
@@ -73,9 +74,14 @@ export default function FirstTimeIntakePanel({ ageGated, onSaved }: { ageGated: 
   });
 
   const addChild = () => setChildren((c) => [...c, { name: "", email: "", dob: "", allergies: "" }]);
-  const updateChild = (i: number, field: keyof ChildForm, value: string) =>
+  const updateChild = (i: number, field: keyof ChildForm, value: string) => {
     setChildren((c) => c.map((child, idx) => (idx === i ? { ...child, [field]: value } : child)));
-  const removeChild = (i: number) => setChildren((c) => c.filter((_, idx) => idx !== i));
+    if (field === "name") clearErr("childName");
+  };
+  const removeChild = (i: number) => {
+    setChildren((c) => c.filter((_, idx) => idx !== i));
+    clearErr("childName");
+  };
 
   const namedChildren = children.filter((c) => c.name.trim());
 
@@ -104,6 +110,7 @@ export default function FirstTimeIntakePanel({ ageGated, onSaved }: { ageGated: 
         errs.emPhone = "Add an emergency contact who isn't in your household.";
       } else if (m.field === "participantDob") errs.childDob = "Enter each participant's date of birth.";
     }
+    if (children.some(intakeRowProblem)) errs.childName = "Enter a name for each household member.";
     // Everyone added needs an age on file, age-gated program or not.
     if (namedChildren.some((c) => !c.id && !c.dob)) errs.childDob = "Enter each participant's date of birth.";
     // Format check mirrors the server guard so a filled-but-invalid number gets
@@ -179,6 +186,7 @@ export default function FirstTimeIntakePanel({ ageGated, onSaved }: { ageGated: 
           itemLabel="Household member"
         />
         {fieldErrors.child && <Text c="red" size="sm" mt="xs">{fieldErrors.child}</Text>}
+        {fieldErrors.childName && <Text c="red" size="sm" mt="xs">{fieldErrors.childName}</Text>}
         {fieldErrors.childDob && <Text c="red" size="sm" mt="xs">{fieldErrors.childDob}</Text>}
       </section>
 
