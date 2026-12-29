@@ -5,7 +5,6 @@ import {
   catalogItemReferenceProposalSchema,
   catalogProvisionalItemProposalSchema,
   catalogReferenceConflictSchema,
-  USAGE_BEHAVIORS,
 } from "@checkin/receipt-types";
 import { z } from "zod";
 import { activeCatalogItemSchema, createdIdSchema, gtin13Schema, orgProvisionalItemSchema, orgProvisionalPartsSchema, refCheckResultSchema, type OrgProvisionalPart } from "../contract";

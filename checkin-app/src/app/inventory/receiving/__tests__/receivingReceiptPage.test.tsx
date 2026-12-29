@@ -55,6 +55,7 @@ beforeAll(() => {
     unobserve() {}
     disconnect() {}
   } as unknown as typeof ResizeObserver;
+  Element.prototype.scrollIntoView ||= () => {};
 });
 
 beforeEach(() => {
