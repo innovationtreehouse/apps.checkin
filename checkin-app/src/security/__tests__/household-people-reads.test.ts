@@ -236,6 +236,7 @@ describe(SEARCH, () => {
     const person = {
         ...contactsView,
         dateOfBirth: '1980-01-01T00:00:00.000Z',
+        ageToCome: 'ADULT',
         isDeclaredAdult: false,
         lastBackgroundCheck: '2025-06-01T00:00:00.000Z',
         leaderIneligibility: null,
@@ -257,7 +258,7 @@ describe(SEARCH, () => {
         const [seen] = (await res.json()).people;
         expect(seen).toEqual(contactsView);
         expect(seen).toMatchObject(flags);
-        for (const field of ['dateOfBirth', 'isDeclaredAdult', 'lastBackgroundCheck', 'leaderIneligibility']) {
+        for (const field of ['dateOfBirth', 'ageToCome', 'isDeclaredAdult', 'lastBackgroundCheck', 'leaderIneligibility']) {
             expect(seen).not.toHaveProperty(field);
         }
     });
@@ -327,7 +328,7 @@ describe(SEARCH, () => {
     });
 
     it('keeps each mirrored field at its source tier', () => {
-        for (const field of ['id', 'name', 'nickname', 'email', 'phone', 'dateOfBirth', 'isDeclaredAdult', 'lastBackgroundCheck']) {
+        for (const field of ['id', 'name', 'nickname', 'email', 'phone', 'dateOfBirth', 'ageToCome', 'isDeclaredAdult', 'lastBackgroundCheck']) {
             expect([field, tierOf('PeopleSearchPerson', field)]).toEqual([field, tierOf('Person', field)]);
         }
         expect(tierOf('PeopleSearchPerson', 'isMember')).toBe(tierOf('OrgMembership', 'status'));
