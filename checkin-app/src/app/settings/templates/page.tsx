@@ -4,11 +4,13 @@ import { useState } from "react";
 import { Badge, Button, Card, Center, Code, Group, Loader, Select, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { modals } from "@mantine/modals";
 import { errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
+import { LengthCount } from "@/components/ui/LengthCount";
 import { useConfirmNav, useUnsavedGuard } from "@/components/UnsavedChangesProvider";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { api, useLoad } from "@/lib/api";
 import { SETTINGS_ADMIN_ROLES } from "@/lib/nav/sections/settings";
 import { REGISTRY, type TemplateKey } from "@/lib/email-templates/registry";
+import { EMAIL_TEXT_MAX_LEN } from "@/lib/email-templates/textLimit";
 import { findUnknownTokens, renderTemplate, withDefaults } from "@/lib/email-templates/tokens";
 
 interface SavedTemplate {
@@ -182,18 +184,23 @@ function TemplateEditor({
       <Stack gap="sm">
         <TextInput
           label="Subject"
+          maxLength={EMAIL_TEXT_MAX_LEN}
           value={draft.subject}
           error={subjectError}
           onChange={(e) => onChange({ ...draft, subject: e.currentTarget.value })}
         />
-        <Textarea
-          label="Body"
-          minRows={6}
-          autosize
-          value={draft.body}
-          error={bodyError}
-          onChange={(e) => onChange({ ...draft, body: e.currentTarget.value })}
-        />
+        <div>
+          <Textarea
+            label="Body"
+            maxLength={EMAIL_TEXT_MAX_LEN}
+            minRows={6}
+            autosize
+            value={draft.body}
+            error={bodyError}
+            onChange={(e) => onChange({ ...draft, body: e.currentTarget.value })}
+          />
+          <LengthCount value={draft.body} max={EMAIL_TEXT_MAX_LEN} />
+        </div>
       </Stack>
 
       <Card mt="md" withBorder padding="sm" radius="sm">

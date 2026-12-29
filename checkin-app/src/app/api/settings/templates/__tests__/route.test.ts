@@ -156,6 +156,19 @@ describe('PUT /api/settings/templates/[key]', () => {
         expect(audit).not.toHaveBeenCalled();
     });
 
+    it('accepts a subject and a body of exactly 5,000 characters', async () => {
+        as({ isBoardMember: true });
+        const text = 'x'.repeat(5000);
+        expect((await call(PUT, 'PUT', 'enrollment.confirm', { subject: text, body: text })).status).toBe(200);
+        expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ update: { subject: text, body: text, updatedBy: 7 } }));
+    });
+
+    it('measures the text untrimmed', async () => {
+        as({ isBoardMember: true });
+        expect((await call(PUT, 'PUT', 'enrollment.confirm', { subject: 'Hi', body: `${'x'.repeat(5000)} ` })).status).toBe(400);
+        expect(upsert).not.toHaveBeenCalled();
+    });
+
     it('404s a key the registry does not have', async () => {
         as({ isBoardMember: true });
         expect((await call(PUT, 'PUT', 'no.such', { subject: 'a', body: 'b' })).status).toBe(404);

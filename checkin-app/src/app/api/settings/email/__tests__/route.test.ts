@@ -172,3 +172,32 @@ describe('PUT /api/settings/email — the organization name for donor letters', 
         expect(upsert).not.toHaveBeenCalled();
     });
 });
+
+describe('PUT /api/settings/email — the scholarship email text', () => {
+    let saveTemplate: jest.Mock;
+    beforeEach(() => {
+        saveTemplate = jest.fn().mockResolvedValue({});
+        prisma.emailTemplate.findUnique = jest.fn().mockResolvedValue(null);
+        prisma.emailTemplate.upsert = saveTemplate;
+    });
+
+    const FIELDS = [
+        ['scholarshipAckSubject', 'subject'],
+        ['scholarshipAckMembershipBody', 'body'],
+        ['scholarshipAckProgramBody', 'body'],
+    ];
+
+    it.each(FIELDS)('accepts a %s of exactly 5,000 characters, measured after trimming', async (field, part) => {
+        const text = 'x'.repeat(5000);
+        expect((await put({ [field]: `  ${text}  ` })).status).toBe(200);
+        expect(saveTemplate).toHaveBeenCalledWith(expect.objectContaining({ update: expect.objectContaining({ [part]: text }) }));
+    });
+
+    it.each(FIELDS)('refuses a %s of 5,001 characters and writes nothing', async (field) => {
+        const res = await put({ [field]: 'x'.repeat(5001) });
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe(`${field} must be 5000 characters or fewer`);
+        expect(saveTemplate).not.toHaveBeenCalled();
+        expect(upsert).not.toHaveBeenCalled();
+    });
+});
