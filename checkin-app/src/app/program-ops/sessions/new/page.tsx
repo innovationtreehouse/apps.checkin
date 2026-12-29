@@ -3,11 +3,12 @@
 import { useState, useEffect, useRef, Suspense } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Button, Card, Checkbox, Container, Group, Input, Select, SimpleGrid, Stack, Textarea, TextInput } from '@mantine/core';
+import { Button, Card, Checkbox, Container, Group, Input, Select, SimpleGrid, Stack, Text, Textarea, TextInput } from '@mantine/core';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { useUnsavedGuard, shallowEqual } from '@/components/UnsavedChangesProvider';
 import { errorMessage, LoadError, showError } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
+import { expandRecurrence } from '@/lib/programs/rules/eventSchedule';
 
 import { PageLoader } from "@/components/ui/PageLoader";
 const DAYS_MAP = [
@@ -44,7 +45,8 @@ export function NewEventForm() {
 
   const [saving, setSaving] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const [recurrenceErrors, setRecurrenceErrors] = useState<{ days?: string; until?: string }>({});
+  const [recurrenceChecked, setRecurrenceChecked] = useState(false);
+  const startDateRef = useRef<HTMLInputElement>(null);
   const firstDayRef = useRef<HTMLButtonElement>(null);
   const untilRef = useRef<HTMLInputElement>(null);
 
@@ -79,38 +81,21 @@ export function NewEventForm() {
     return end <= start;
   })();
 
-  // What is wrong with the recurrence, field by field; empty when it can be sent.
-  const checkRecurrence = (): { days?: string; until?: string } => {
-    if (!repeats) return {};
-    const errors = {
-      days: daysOfWeek.length === 0 ? "Pick at least one day of the week." : undefined,
-      until: until ? undefined : "Pick an end date for recurring events.",
-    };
-    if (errors.days || errors.until) return errors;
-    // Parse as local dates (YYYY-MM-DD as local midnight) so getDay() matches the picker.
-    const start = new Date(`${startDate}T00:00:00`);
-    const end = new Date(`${until}T00:00:00`);
-    if (end < start) return { until: "The end date must be on or after the start date." };
-    // A window of 7 or more days always covers every weekday; only short ranges need scanning.
-    const spanDays = Math.round((end.getTime() - start.getTime()) / 86400000);
-    if (spanDays < 7) {
-      for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-        if (daysOfWeek.includes(d.getDay())) return {};
-      }
-      return { until: "The selected day(s) don't fall within the start–end date range. Pick a wider range or different days." };
-    }
-    return {};
-  };
+  const series = repeats ? expandRecurrence({ startDate, until, daysOfWeek }) : null;
+  // Reasons stay hidden until the first try to save, then follow each edit.
+  const recurrenceErrors = recurrenceChecked && series && !series.ok ? series.errors : {};
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (timeError) return; // fields are already highlighted; skip the doomed server round-trip
 
-    const errors = checkRecurrence();
-    setRecurrenceErrors(errors);
-    if (errors.days) { firstDayRef.current?.focus(); return; }
-    if (errors.until) { untilRef.current?.focus(); return; }
+    if (series && !series.ok) {
+      setRecurrenceChecked(true);
+      const { start, days } = series.errors;
+      (start ? startDateRef : days ? firstDayRef : untilRef).current?.focus();
+      return;
+    }
 
     setSaving(true);
     try {
@@ -188,7 +173,7 @@ export function NewEventForm() {
           />
 
           <SimpleGrid cols={{ base: 1, sm: 3 }}>
-            <TextInput type="date" label={repeats ? 'Start Date' : 'Date'} required value={startDate} onChange={(e) => setStartDate(e.currentTarget.value)} />
+            <TextInput ref={startDateRef} type="date" error={recurrenceErrors.start} label={repeats ? 'Start Date' : 'Date'} required value={startDate} onChange={(e) => setStartDate(e.currentTarget.value)} />
             <TextInput type="time" label="Start Time" required value={startTime} onChange={(e) => setStartTime(e.currentTarget.value)} error={timeError} styles={timeError ? { input: { color: 'var(--mantine-color-red-6)' } } : undefined} />
             <TextInput type="time" label="End Time" required value={endTime} onChange={(e) => setEndTime(e.currentTarget.value)} error={timeError ? 'End time must be after start time' : undefined} styles={timeError ? { input: { color: 'var(--mantine-color-red-6)' } } : undefined} />
           </SimpleGrid>
@@ -210,7 +195,7 @@ export function NewEventForm() {
                         ref={i === 0 ? firstDayRef : undefined}
                         type="button"
                         variant={daysOfWeek.includes(day.value) ? 'filled' : 'default'}
-                        onClick={() => { toggleDay(day.value); setRecurrenceErrors((r) => ({ ...r, days: undefined })); }}
+                        onClick={() => toggleDay(day.value)}
                       >
                         {day.label}
                       </Button>
@@ -224,10 +209,13 @@ export function NewEventForm() {
                   required={repeats}
                   value={until}
                   error={recurrenceErrors.until}
-                  onChange={(e) => { setUntil(e.currentTarget.value); setRecurrenceErrors((r) => ({ ...r, until: undefined })); }}
+                  onChange={(e) => setUntil(e.currentTarget.value)}
                   description="Events will be generated individually up to this date."
                   maw={300}
                 />
+                <Text size="sm" role="status">
+                  {series?.ok && `This will create ${series.days.length} event${series.days.length === 1 ? '' : 's'}.`}
+                </Text>
               </Stack>
             )}
           </Card>

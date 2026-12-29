@@ -8,11 +8,11 @@ import prisma from "@/lib/prisma";
 import { POST } from "@/app/api/events/route";
 import { PATCH } from "@/app/api/events/[id]/route";
 
-const mockCreateMany = jest.fn(async () => ({ count: 1 }));
+const mockCreateMany = jest.fn(async (args: { data: { recurringGroupId?: string }[] }) => ({ count: args.data.length }));
 
 jest.mock("@/lib/prisma", () => {
     const db = {
-        event: { findUnique: jest.fn(), update: jest.fn(), createMany: () => mockCreateMany() },
+        event: { findUnique: jest.fn(), update: jest.fn(), createMany: (args: { data: { recurringGroupId?: string }[] }) => mockCreateMany(args) },
         person: { findFirst: jest.fn(async () => ({ householdId: 9 })) },
         auditLog: { create: jest.fn() },
         $transaction: (fn: (tx: unknown) => unknown) => fn(db),
@@ -24,8 +24,8 @@ jest.mock("@/lib/appSettings", () => ({
     getAppSettings: jest.fn(async () => ({ timezone: "America/Chicago" })),
 }));
 
-const post = (startDate: string) => POST(
-    new Request("http://localhost/api/events", { method: "POST", body: JSON.stringify({ name: "Session", startDate, startTime: "15:00", endTime: "17:00" }) }) as never,
+const post = (startDate: string, recurrence?: unknown) => POST(
+    new Request("http://localhost/api/events", { method: "POST", body: JSON.stringify({ name: "Session", startDate, startTime: "15:00", endTime: "17:00", recurrence }) }) as never,
 );
 const patch = (startAt?: string, endAt?: string) => PATCH(
     new Request("http://localhost/api/events/200", { method: "PATCH", body: JSON.stringify({ action: "editTime", startAt, endAt }) }) as never,
@@ -56,6 +56,37 @@ describe("POST /api/events", () => {
         }) as never);
         expect(res.status).toBe(400);
         expect(mockCreateMany).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["over 365 days", { daysOfWeek: [1], until: "2028-01-31" }, "at most 365 days"],
+        ["no weekday", { until: "2027-02-01" }, "Pick at least one day of the week."],
+        ["an empty weekday list", { daysOfWeek: [], until: "2027-02-01" }, "Pick at least one day of the week."],
+        ["no end date", { daysOfWeek: [1] }, "Pick an end date for recurring events."],
+        ["an end date that isn't text", { daysOfWeek: [1], until: 20270201 }, "Pick an end date for recurring events."],
+        ["neither", {}, "Pick at least one day of the week. Pick an end date for recurring events."],
+    ])("refuses a series with %s, creating nothing", async (_label, recurrence, message) => {
+        const res = await post("2027-01-04", recurrence);
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toContain(message);
+        expect(mockCreateMany).not.toHaveBeenCalled();
+        expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it("creates one event, in no series, when recurrence is null", async () => {
+        expect((await post("2027-01-04", null)).status).toBe(200);
+        const { data } = mockCreateMany.mock.calls[0][0];
+        expect(data).toHaveLength(1);
+        expect(data[0]).not.toHaveProperty("recurringGroupId");
+    });
+
+    it("creates a whole 365-day series under one group and one audit row", async () => {
+        expect((await post("2027-01-04", { daysOfWeek: [1], until: "2028-01-03" })).status).toBe(200);
+        const { data } = mockCreateMany.mock.calls[0][0];
+        expect(data).toHaveLength(53);
+        expect(data[0].recurringGroupId).toBeTruthy();
+        expect(new Set(data.map((e) => e.recurringGroupId)).size).toBe(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
     });
 
     it("creates on a valid date", async () => {

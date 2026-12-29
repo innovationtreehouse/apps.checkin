@@ -157,4 +157,32 @@ describe("NewEventPage", () => {
     expect(fetchMock).not.toHaveBeenCalledWith("/api/events", expect.anything());
     expect(router.push).not.toHaveBeenCalled();
   });
+
+  it("counts the events a recurrence will create, and refuses one over the limit under Ends On", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const fetchMock = mockFetchJson({ "/api/programs": programs, "/api/events": { id: 103 } });
+    renderWithProviders(<NewEventPage />);
+    await screen.findByText("Schedule Event");
+
+    fireEvent.change(screen.getByLabelText("Event Name", { exact: false }), { target: { value: "Session 1" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Generate Recurring Events" }));
+    fireEvent.change(screen.getByLabelText("Start Date", { exact: false }), { target: { value: "2027-01-04" } });
+    fireEvent.change(screen.getByLabelText("Start Time", { exact: false }), { target: { value: "18:00" } });
+    fireEvent.change(screen.getByLabelText("End Time", { exact: false }), { target: { value: "20:00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Mon" }));
+    const until = screen.getByLabelText("Ends On", { exact: false });
+    fireEvent.change(until, { target: { value: "2028-01-31" } });
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    fireEvent.click(screen.getByRole("button", { name: "Create Event(s)" }));
+
+    expect(until).toHaveFocus();
+    expect(until).toHaveAccessibleDescription(expect.stringContaining("at most 365 days"));
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/events", expect.anything());
+
+    fireEvent.change(until, { target: { value: "2028-01-03" } });
+    expect(until).not.toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("status")).toHaveTextContent("This will create 53 events.");
+    fireEvent.click(screen.getByRole("button", { name: "Create Event(s)" }));
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/program-ops/events"));
+  });
 });
