@@ -13,7 +13,7 @@ import { isYouthPerson } from "@/lib/programAge";
 import { calendarDayIn } from "@/lib/time";
 
 /**
- * Two-deep over a past stretch of time, for corrections. A person's age, clearance
+ * Two-deep at a past time, for corrections and late kiosk scans. A person's age, clearance
  * and membership are read as they are now, and a program seat as it stands now;
  * the record holds no history of them.
  */
@@ -67,15 +67,20 @@ async function readRoom(db: DbClient, span: Span): Promise<Room> {
     return { visits, settings, timeZone };
 }
 
-/** The room at `t` holds a youth no adult of their own household covers, with fewer than two supervising households. */
-function shortAt(room: Room, t: Date): boolean {
+/**
+ * The room at `t` holds a youth no adult of their own household covers, with fewer than two supervising households.
+ * With `youthVisitId`, only when that visit is itself such a youth's.
+ */
+function shortAt(room: Room, t: Date, youthVisitId?: number): boolean {
     const today = calendarDayIn(t, room.timeZone);
     const present = room.visits.filter(v => v.arrivedAt <= t && (v.departedAt === null || v.departedAt > t));
     const rows = present.map(v => ({
+        id: v.id,
         householdId: v.person.householdId,
         youth: !v.person.isDeclaredAdult && isYouthPerson(v.person, today, { unknownIs: "youth" }),
     }));
-    if (uncoveredYouth(rows).length === 0) return false;
+    const uncovered = uncoveredYouth(rows);
+    if (!uncovered.some(v => youthVisitId === undefined || v.id === youthVisitId)) return false;
     const supervising = new Set(present
         .filter(v => isSupervisingAdult(v.person, room.settings, today, () => v.meetings.some(m => m.from <= t && m.to >= t)))
         .map(v => v.person.householdId));
@@ -103,6 +108,21 @@ export async function twoDeepProbe(db: DbClient, span: Span): Promise<{ after: (
             return at ? { twoDeepShortAt: at.toISOString() } : {};
         },
     };
+}
+
+/** The visits around the instant `t`, one that ended at it included. */
+const readRoomAround = (db: DbClient, t: Date) => readRoom(db, { from: new Date(t.getTime() - 1), to: new Date(t.getTime() + 1) });
+
+/** Whether this visit's youth arrived uncovered into a room short of supervising adults, read at the arrival time. */
+export async function arrivalWasShort(db: DbClient, visit: { id: number; arrivedAt: Date }): Promise<boolean> {
+    return shortAt(await readRoomAround(db, visit.arrivedAt), visit.arrivedAt, visit.id);
+}
+
+/** Whether a departure already written left the room short at its time, where the person staying would not have. */
+export async function departureLeftShort(db: DbClient, visit: { id: number; departedAt: Date }): Promise<boolean> {
+    const after = await readRoomAround(db, visit.departedAt);
+    const stayed = { ...after, visits: after.visits.map(v => (v.id === visit.id ? { ...v, departedAt: null } : v)) };
+    return shortAt(after, visit.departedAt) && !shortAt(stayed, visit.departedAt);
 }
 
 /** The stretch a correction from `old` to `next` can change: both versions' spans, an open end read as `now`. */

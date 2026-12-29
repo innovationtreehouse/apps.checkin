@@ -13,7 +13,8 @@
 import type { Person } from "@/generated/prisma/client";
 import type { DbClient } from "@/lib/db-client";
 import { processVisitCheckout } from "@/lib/attendanceTransitions";
-import { SHORT_DEPARTURE_TABLE, processCheckin, processCheckout, type ScanOutcome } from "@/lib/attendance/scan";
+import { logger } from "@/lib/logger";
+import { SHORT_ARRIVAL_TABLE, SHORT_DEPARTURE_TABLE, processCheckin, processCheckout, type ScanOutcome } from "@/lib/attendance/scan";
 import { toResponse } from "@/app/api/scan/scanResponse";
 
 const today = new Date("2026-10-12T00:00:00.000Z");
@@ -82,7 +83,7 @@ function fakeDb(
                     ? openVisits(householdIds)
                     : [...openVisits(householdIds), ...youthRows]),
             findUnique: jest.fn().mockResolvedValue({ supervisionWarnedAt: warnedAt, personId: adult.id }),
-            create: jest.fn().mockResolvedValue({ id: 500 }),
+            create: jest.fn().mockImplementation(async ({ data }) => ({ id: ARRIVING_VISIT, ...data })),
             update,
         },
         auditLog: { create: jest.fn().mockResolvedValue({}) },
@@ -136,6 +137,7 @@ describe("rung 2 — the next supervising adult leaves", () => {
 
         expect(res.status).toBe(200);
         expect(body.type).toBe("checkout");
+        expect(auditCreate).toHaveBeenCalledTimes(1);
         expect(auditCreate).toHaveBeenCalledWith({ data: expect.objectContaining({
             actorId: adult.id,
             tableName: SHORT_DEPARTURE_TABLE,
@@ -309,24 +311,46 @@ describe("a departure by someone who is not a supervising adult", () => {
 });
 
 describe("youth check-in below two supervising adults", () => {
-    it("warns but is never blocked", async () => {
-        const { db } = fakeDb([10]);
+    it("warns, records the arrival once, and is never blocked", async () => {
+        const { db, auditCreate } = fakeDb([10]);
         const res = await wire(processCheckin(youth, today, db));
         const body = await res.json();
 
         expect(res.status).toBe(200);
         expect(body.type).toBe("checkin");
         expect(body.warning).toMatch(/fewer than 2 supervising adults/i);
+        expect(auditCreate).toHaveBeenCalledTimes(1);
+        expect(auditCreate).toHaveBeenCalledWith({ data: expect.objectContaining({
+            tableName: SHORT_ARRIVAL_TABLE,
+            affectedEntityId: ARRIVING_VISIT,
+            secondaryAffectedEntity: youth.id,
+            newData: { arrivedAt: expect.any(String) },
+        }) });
     });
 
-    it("says nothing when the room is two deep", async () => {
-        const { db } = fakeDb([10, 20]);
-        expect((await (await wire(processCheckin(youth, today, db))).json()).warning).toBeUndefined();
+    it("still checks the youth in when the record cannot be written", async () => {
+        const logged = jest.spyOn(logger, "error").mockImplementation(() => {});
+        const { db, auditCreate } = fakeDb([10]);
+        auditCreate.mockRejectedValue(new Error("audit write failed"));
+
+        const body = await (await wire(processCheckin(youth, today, db))).json();
+
+        expect(body.type).toBe("checkin");
+        expect(body.warning).toMatch(/fewer than 2 supervising adults/i);
+        expect(logged).toHaveBeenCalledTimes(1);
+        logged.mockRestore();
     });
 
-    it("says nothing when an adult of the youth's own household is inside", async () => {
-        const { db } = fakeDb([10], null, false, [youthVisit(ARRIVING_VISIT, 10)]);
+    it("says and records nothing when the room is two deep", async () => {
+        const { db, auditCreate } = fakeDb([10, 20]);
         expect((await (await wire(processCheckin(youth, today, db))).json()).warning).toBeUndefined();
+        expect(auditCreate).not.toHaveBeenCalled();
+    });
+
+    it("says and records nothing when an adult of the youth's own household is inside", async () => {
+        const { db, auditCreate } = fakeDb([10], null, false, [youthVisit(ARRIVING_VISIT, 10)]);
+        expect((await (await wire(processCheckin(youth, today, db))).json()).warning).toBeUndefined();
+        expect(auditCreate).not.toHaveBeenCalled();
     });
 
     it("warns a youth whose household has no adult inside, though another's does", async () => {
