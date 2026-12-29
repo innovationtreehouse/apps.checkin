@@ -6,7 +6,7 @@ import { MAX_KEY_SENT, QboRequestError, QboThrottledError, QuickBooksClient, WRI
 import { FaultText } from "../faultText";
 import { TRANSIENT_RETRIES, createVendor, faultTextColumn, findOrCreate, findOrCreateInKindJournal, postFailure, postFailureError, retryNextRun, type FindOrCreateRequest, type InKindJournalRequest } from "../write";
 import type { AccessTokenSource, QboDeposit } from "../types";
-import { CREATE } from "../internal";
+import { CREATE, CREATE_JOURNAL } from "../internal";
 import * as pkg from "../index";
 import * as accountTypes from "../accountTypes";
 
@@ -650,6 +650,13 @@ describe("findOrCreateInKindJournal", () => {
   it("refuses an unbalanced entry, before reading QuickBooks", async () => {
     const lines = jreq().lines.map((l) => (l.accountId === "150" ? { ...l, amountCents: 99_99 } : l));
     await expect(findOrCreateInKindJournal(client(), jreq({ lines }))).resolves.toMatchObject({ kind: "failed", error: expect.stringMatching(/not balanced/) });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([0, -50_00, 50.5])("the client's journal create refuses a line amount of %s cents before any request", async (amountCents) => {
+    const { txnDate, memo, lines } = jreq();
+    const bad = lines.map((l) => (l.accountId === "600" ? { ...l, amountCents } : l));
+    await expect(client()[CREATE_JOURNAL]({ txnDate, memo, lines: bad }, IN_KIND_KEY)).rejects.toThrow("QBO journal line amounts must be positive whole cents");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

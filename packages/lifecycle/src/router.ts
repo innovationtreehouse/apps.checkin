@@ -44,7 +44,7 @@ export function defineRouter<S extends string, E extends string, const G extends
     return { ...router, to };
 }
 
-/** The event `router` picks for a row in `state` with `context`: the first route whose guard holds. */
+/** The event `router` picks for a row in `state` with `context`: the first route whose guard holds. Throws unless `state` is one the router leaves from. */
 export function route<S extends string, E extends string, G extends string, Ctx>(router: Router<S, E, G, Ctx>, state: S, context: Ctx): E {
     if (!router.from.includes(state)) throw new Error(`Router ${router.name} does not leave from ${state}.`);
     const picked = router.routes.find((r) => r.when === undefined || router.guards[r.when](context));
