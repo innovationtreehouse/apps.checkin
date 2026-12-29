@@ -2,9 +2,9 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { Stack } from '@mantine/core';
-import { useDisclosure } from '@mantine/hooks';
 import { clearError, errorMessage, HttpError, showError, showSuccess } from '@checkin/component-ui';
 import { api } from '@/lib/api';
+import { useCloseIfGone } from '@/hooks/useCloseIfGone';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { hasAnyRole } from '@/lib/nav/gates';
 import { PAYMENT_PROBLEM_ROLES } from '@/lib/nav/sections/revenueOps';
@@ -60,8 +60,13 @@ export default function PaymentProblemsPage() {
   const [loading, setLoading] = useState(true);
   // The latest rows load's failure; while set, it shows in place of the table.
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [resolveOpened, { open: openResolve, close: closeResolve }] = useDisclosure(false);
+  // The problem the resolve dialog is open for.
   const [pendingResolve, setPendingResolve] = useState<PaymentException | null>(null);
+  const [resolving, setResolving] = useState(false);
+  const closeResolveIfGone = useCloseIfGone(
+    (id) => rows.some((row) => row.id === id),
+    (id) => setPendingResolve((open) => (open?.id === id ? null : open)),
+  );
   const [disputeWon, setDisputeWon] = useState(false);
   const [note, setNote] = useState("");
   const [syncing, setSyncing] = useState(false);
@@ -129,15 +134,20 @@ export default function PaymentProblemsPage() {
     }
   }, [ready, fetchRows, fetchSyncStatus]);
 
-  const patch = async (id: number, action: keyof typeof DONE_MESSAGES, noteText?: string) => {
+  const patch = async (id: number, action: keyof typeof DONE_MESSAGES, noteText?: string): Promise<boolean> => {
     setBusyId(id);
     try {
       await api(`/api/finance-ops/payments/${id}`, { method: 'PATCH', body: JSON.stringify({ action, note: noteText }) });
       await fetchRows();
       showSuccess(DONE_MESSAGES[action]);
+      return true;
     } catch (e) {
       showError(errorMessage(e));
-      if (e instanceof HttpError && e.status === 409) fetchRows();
+      if (e instanceof HttpError && e.status === 409) {
+        await fetchRows();
+        closeResolveIfGone(id);
+      }
+      return false;
     } finally {
       setBusyId(null);
     }
@@ -247,15 +257,16 @@ export default function PaymentProblemsPage() {
     setPendingResolve(row);
     setDisputeWon(won);
     setNote("");
-    openResolve();
   };
 
   const confirmResolve = async () => {
     if (!pendingResolve) return;
-    closeResolve();
-    const { id } = pendingResolve;
-    setPendingResolve(null);
-    await patch(id, disputeWon ? 'dispute_won' : 'resolve', note);
+    setResolving(true);
+    try {
+      if (await patch(pendingResolve.id, disputeWon ? 'dispute_won' : 'resolve', note)) setPendingResolve(null);
+    } finally {
+      setResolving(false);
+    }
   };
 
   if (authLoading || loading) {
@@ -288,8 +299,9 @@ export default function PaymentProblemsPage() {
           <MatchAuditPanel />
 
           <ResolveProblemModal
-            opened={resolveOpened}
-            onClose={closeResolve}
+            opened={pendingResolve !== null}
+            onClose={() => setPendingResolve(null)}
+            saving={resolving}
             problemKind={pendingResolve?.kind}
             disputeWon={disputeWon}
             note={note}

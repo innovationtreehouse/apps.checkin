@@ -7,6 +7,7 @@ import { useDisclosure } from '@mantine/hooks';
 import { modals } from '@mantine/modals';
 import { errorMessage, HttpError, showError, showWarning } from '@checkin/component-ui';
 import { api } from '@/lib/api';
+import { useCloseIfGone } from '@/hooks/useCloseIfGone';
 import { EntityPicker } from '@/components/admin/EntityPicker';
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { formatPhone } from '@/lib/phone';
@@ -93,10 +94,17 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
   const [orderId, setOrderId] = useState("");
   const [enrollNote, setEnrollNote] = useState("");
   const [limitQuestion, setLimitQuestion] = useState<LimitQuestion | null>(null);
-  const [confirmRemovePartOpened, { open: openConfirmRemovePart, close: closeConfirmRemovePart }] = useDisclosure(false);
+  // The place the remove dialog is open for.
   const [pendingRemovePart, setPendingRemovePart] = useState<Participant | null>(null);
   const [pendingRemoveNeedsReason, setPendingRemoveNeedsReason] = useState(false);
   const [removeReason, setRemoveReason] = useState("");
+  // Which of the dialog's two choices is being saved.
+  const [removing, setRemoving] = useState<'remove' | 'withdraw' | null>(null);
+  // A place that became reserved offers no Remove, so it counts as gone.
+  const closeRemoveIfGone = useCloseIfGone(
+    (personId) => program.participants.some(p => p.personId === personId && p.status !== 'RESERVED'),
+    (personId) => setPendingRemovePart((open) => (open?.personId === personId ? null : open)),
+  );
 
   const lapsed = lapsedCheckIds(program);
   const sortedVolunteers = program.volunteers ? [...program.volunteers].sort((a, b) => (b.isCore ? 1 : 0) - (a.isCore ? 1 : 0)) : [];
@@ -112,11 +120,13 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
   const mayRemoveActive = (p: Participant) => !isPriced || (isBoardMember && outsideOwnHousehold(p));
 
   // A rejected roster change must say so: otherwise the row just stays put, as if it worked.
-  const mutate = async (path: string, init: RequestInit): Promise<{ data: ApiFeedback } | null> => {
+  // `onConflict` runs on a 409, where the roster shown is out of date.
+  const mutate = async (path: string, init: RequestInit, onConflict?: () => Promise<void>): Promise<{ data: ApiFeedback } | null> => {
     try {
       return { data: await api<ApiFeedback>(path, init) };
     } catch (e) {
       showError(errorMessage(e));
+      if (e instanceof HttpError && e.status === 409) await onConflict?.();
       return null;
     }
   };
@@ -251,24 +261,33 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
     setPendingRemovePart(p);
     setPendingRemoveNeedsReason(needsReason);
     setRemoveReason("");
-    openConfirmRemovePart();
   };
 
   // "remove" deletes a place nobody took up; "withdraw" keeps it as history.
   const confirmRemoveParticipant = async (mode: 'remove' | 'withdraw') => {
     if (pendingRemovePart === null) return;
-    closeConfirmRemovePart();
     const personId = pendingRemovePart.personId;
     const reason = removeReason.trim();
-    setPendingRemovePart(null);
     const body = pendingRemoveNeedsReason ? { personId, mode, reason } : { personId, mode };
-    const result = await mutate(`/api/programs/${programId}/participants`, { method: 'DELETE', body: JSON.stringify(body) });
-    if (result) {
-      if (result.data?.notice) showWarning(result.data.notice);
-      if (result.data?.warning) showWarning(result.data.warning);
-      await fetchProgram();
+    setRemoving(mode);
+    try {
+      const result = await mutate(
+        `/api/programs/${programId}/participants`,
+        { method: 'DELETE', body: JSON.stringify(body) },
+        async () => { await fetchProgram(); closeRemoveIfGone(personId); },
+      );
+      if (result) {
+        if (result.data?.notice) showWarning(result.data.notice);
+        if (result.data?.warning) showWarning(result.data.warning);
+        await fetchProgram();
+        setPendingRemovePart(null);
+      }
+    } finally {
+      setRemoving(null);
     }
   };
+
+  const cancelRemoveParticipant = () => { if (!removing) setPendingRemovePart(null); };
 
   return (
     <Stack gap="xl">
@@ -479,7 +498,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
         </Group>
       </Modal>
 
-      <Modal opened={confirmRemovePartOpened} onClose={closeConfirmRemovePart} title={<Text span fw={700} fz="lg">Remove Participant</Text>} centered>
+      <Modal opened={pendingRemovePart !== null} onClose={cancelRemoveParticipant} title={<Text span fw={700} fz="lg">Remove Participant</Text>} centered>
         <Text mb="lg">Did this participant take part? A withdrawal keeps their enrollment as history; removing deletes it as if they never enrolled.</Text>
         {pendingRemoveNeedsReason && (
           <Textarea
@@ -492,9 +511,9 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
           />
         )}
         <Group justify="flex-end">
-          <Button variant="default" onClick={closeConfirmRemovePart}>Cancel</Button>
-          <Button color="red" variant={pendingRemovePart?.status === 'ACTIVE' ? 'light' : 'filled'} disabled={pendingRemoveNeedsReason && !removeReason.trim()} onClick={() => confirmRemoveParticipant('remove')}>Never took part: remove</Button>
-          <Button color="red" variant={pendingRemovePart?.status === 'ACTIVE' ? 'filled' : 'light'} disabled={pendingRemoveNeedsReason && !removeReason.trim()} onClick={() => confirmRemoveParticipant('withdraw')}>Withdrew: keep history</Button>
+          <Button variant="default" disabled={removing !== null} onClick={cancelRemoveParticipant}>Cancel</Button>
+          <Button color="red" variant={pendingRemovePart?.status === 'ACTIVE' ? 'light' : 'filled'} loading={removing === 'remove'} disabled={removing !== null || (pendingRemoveNeedsReason && !removeReason.trim())} onClick={() => confirmRemoveParticipant('remove')}>Never took part: remove</Button>
+          <Button color="red" variant={pendingRemovePart?.status === 'ACTIVE' ? 'filled' : 'light'} loading={removing === 'withdraw'} disabled={removing !== null || (pendingRemoveNeedsReason && !removeReason.trim())} onClick={() => confirmRemoveParticipant('withdraw')}>Withdrew: keep history</Button>
         </Group>
       </Modal>
     </Stack>

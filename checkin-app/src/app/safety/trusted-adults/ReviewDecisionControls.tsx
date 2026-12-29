@@ -19,7 +19,7 @@ export function ReviewDecisionControls({
     busyId: number | null;
     setShared: Dispatch<SetStateAction<Record<number, string>>>;
     setNoteChoice: Dispatch<SetStateAction<Record<number, "reuse" | "new">>>;
-    decide: (reviewId: number, decision: string, extra?: Record<string, unknown>) => Promise<void>;
+    decide: (reviewId: number, decision: string, extra?: Record<string, unknown>) => Promise<boolean>;
     openPrompt: (cfg: NotePrompt) => void;
 }) {
     return (
@@ -94,6 +94,7 @@ export function ReviewDecisionControls({
                         disabled={isSelf || unchecked}
                         onClick={() => openPrompt({
                             title: "What information do you need from the family?",
+                            reviewId: latest.id,
                             onSubmit: (note) => decide(latest.id, "REQUEST_INFO", { note }),
                         })}
                     >

@@ -14,6 +14,7 @@ function Harness({ onConfirm, disputeWon }: { onConfirm: () => void; disputeWon:
             note={note}
             onNoteChange={setNote}
             onConfirm={onConfirm}
+            saving={false}
         />
     );
 }
