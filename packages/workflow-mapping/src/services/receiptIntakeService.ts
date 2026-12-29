@@ -3,7 +3,7 @@ import { create } from "@checkin/lifecycle";
 import { CompletedReceiptSchema, type CompletedReceiptLineItem } from "@checkin/receipt-types";
 import type { z } from "zod";
 import { db, isUniqueConstraintError } from "../db";
-import type { MatchingPendingReason, ReceivedReceipt, ReceivedReceiptState } from "../db/schema";
+import { RecognitionStatus, type MatchingPendingReason, type ReceivedReceipt, type ReceivedReceiptState } from "../db/schema";
 import { executePushAndSettle } from "../lib/apply-receipt";
 import { insertAuditEvent } from "../lib/audit";
 import { lineQuantities } from "../lib/stock-count";
@@ -94,7 +94,7 @@ export async function ingestReceipt(input: z.input<typeof CompletedReceiptSchema
     const resolved = newlyRecognized.get(li.receiptLineItemId);
     return {
       receiptLineItemId: li.receiptLineItemId,
-      recognitionStatus: nonInventory ? "non_inventory" : resolved ? "recognized" : "unrecognized",
+      recognitionStatus: nonInventory ? RecognitionStatus.non_inventory : resolved ? RecognitionStatus.recognized : RecognitionStatus.unrecognized,
       assignedGtin13: resolved?.gtin13 ?? null,
       provisionalItemGtin13: null,
       conversionFactor: resolved?.conversionFactor ?? 1,

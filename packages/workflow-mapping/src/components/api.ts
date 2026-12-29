@@ -1,5 +1,6 @@
 "use client";
 import { createClient, useViewer } from "@checkin/component-ui";
+import type { RecognitionStatus } from "../db/schema";
 
 export { errorMessage, type Loaded } from "@checkin/component-ui";
 
@@ -38,14 +39,14 @@ export function stateColor(state: string, openBackorders: number): string {
 }
 
 /** A line's mapping decision, in plain words. */
-export const LINE_STATUS_LABEL: Record<string, string> = {
+export const LINE_STATUS_LABEL: Record<RecognitionStatus, string> = {
   unrecognized: "Unrecognized",
   recognized: "Recognized",
   provisional: "Provisional",
   non_inventory: "Not inventory",
 };
 
-export const LINE_STATUS_COLOR: Record<string, string> = {
+export const LINE_STATUS_COLOR: Record<RecognitionStatus, string> = {
   unrecognized: "yellow",
   recognized: "green",
   provisional: "violet",

@@ -17,7 +17,7 @@ import { fieldErrors } from "../lib/field-errors";
 import { needsStockCount } from "../lib/stock-count";
 import { lineLockReason } from "../lib/line-lock";
 import { vendorKeyOf } from "../lib/vendor-key";
-import { MATCHING_PENDING_REASON } from "../db/schema";
+import { MATCHING_PENDING_REASON, type RecognitionStatus } from "../db/schema";
 import { CLOSE_OUT_DISPOSITIONS, CloseOutBodySchema, DISPOSITION_LABEL, LEG_LABEL, receiptLegs, type ApplyLeg, type CloseOutBody, type CloseOutDisposition } from "../lib/legs";
 
 interface Receipt {
@@ -66,7 +66,7 @@ interface ParsedReceipt {
 interface LineStatus {
   id: number;
   receiptLineItemId: number;
-  recognitionStatus: string;
+  recognitionStatus: RecognitionStatus;
   assignedGtin13: string | null;
   provisionalItemGtin13: string | null;
   proposedName: string | null;
@@ -357,8 +357,8 @@ export default function ReceiptPage({ backHref = "/inventory/receiving" }: { bac
                   <Table.Td ta="right" ff="monospace" style={{ whiteSpace: "nowrap" }}>{formatCents(li?.unitPriceCents, parsed.currency)}</Table.Td>
                   <Table.Td ta="right" ff="monospace" style={{ whiteSpace: "nowrap" }}>{formatCents(li?.totalPriceCents, parsed.currency)}</Table.Td>
                   <Table.Td>
-                    <Badge size="sm" variant="light" color={LINE_STATUS_COLOR[ls.recognitionStatus] ?? "gray"}>
-                      {LINE_STATUS_LABEL[ls.recognitionStatus] ?? ls.recognitionStatus}
+                    <Badge size="sm" variant="light" color={LINE_STATUS_COLOR[ls.recognitionStatus]}>
+                      {LINE_STATUS_LABEL[ls.recognitionStatus]}
                     </Badge>
                     {mappedGtin && (
                       <Text size="xs" ff="monospace" c="dimmed">

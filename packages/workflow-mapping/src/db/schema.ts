@@ -1,3 +1,7 @@
+import type { Equal, Expect } from "@checkin/lifecycle";
+import type { RecognitionStatus as SharedRecognitionStatus } from "@checkin/receipt-types";
+import { RecognitionStatus } from "../generated/prisma/enums";
+
 export type {
   ReceivedReceipt,
   ReceivedReceiptLineStatus as ReceivedReceiptLineStatusRow,
@@ -23,13 +27,9 @@ export const EDITABLE_RECEIPT_WHERE = { state: { in: EDITABLE_RECEIPT_STATES } }
 /** The apply-failed queue: receipts that need a person. `applying` is listed apart, as in progress. */
 export const APPLY_FAILED_QUEUE_STATES: ReceivedReceiptState[] = ["apply_failed"];
 
-export const receivedReceiptLineStatusEnum = [
-  "unrecognized",
-  "recognized",
-  "provisional",
-  "non_inventory",
-] as const;
-export type ReceivedReceiptLineStatus = (typeof receivedReceiptLineStatusEnum)[number];
+export { RecognitionStatus };
+/** `@checkin/receipt-types` names the same values as the column. */
+export type _RecognitionStatusesMatch = Expect<Equal<SharedRecognitionStatus, RecognitionStatus>>;
 
 /** Why matching couldn't run, as the receipt page says it. */
 export const MATCHING_PENDING_REASON = {
