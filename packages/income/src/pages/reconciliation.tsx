@@ -3,7 +3,7 @@ import { Fragment, useState } from "react";
 import { Anchor, Badge, Button, Checkbox, Code, Group, Radio, Table, Text, TextInput, Title } from "@mantine/core";
 import { api, errorMessage, useIsFinance, useLoad } from "../components/api";
 import { formatCents } from "@checkin/money";
-import { HttpError, LoadError, showError, showSuccess } from "@checkin/component-ui";
+import { HttpError, LoadError, showError, showSuccess, showWarning } from "@checkin/component-ui";
 import { QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
 
 interface ReconRow {
@@ -48,6 +48,8 @@ const KIND_HELP: Record<string, string> = {
   NEEDS_MAPPING: "Held for the reason below. Books itself on the next run once items are decided on the Items page, buckets are fixed and order lines arrive. A transaction with no order, or an order whose lines never arrive, stays held: book it by hand, then match it, or skip it with a reason",
 };
 
+const LINKED_OWN_DEPOSIT = "The app had already booked this payout; it is linked to the app's own deposit and your action was not applied";
+
 async function post<T>(path: string, body: unknown): Promise<T> {
   return api<T>(path, { method: "POST", body: JSON.stringify(body) });
 }
@@ -64,11 +66,12 @@ function RowActions({ row, onDone }: { row: ReconRow; onDone: () => void }) {
   const [checkedQuickBooks, setCheckedQuickBooks] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  async function act(fn: () => Promise<unknown>, message: string) {
+  async function act<T>(fn: () => Promise<T>, announce: string | ((answer: T) => void)) {
     setBusy(true);
     try {
-      await fn();
-      showSuccess(message);
+      const answer = await fn();
+      if (typeof announce === "string") showSuccess(announce);
+      else announce(answer);
       onDone();
     } catch (err) {
       if (err instanceof HttpError && err.code === QUICKBOOKS_UNSURE) setUnsure(true);
@@ -79,6 +82,12 @@ function RowActions({ row, onDone }: { row: ReconRow; onDone: () => void }) {
   }
 
   const resolve = (body: unknown, message: string) => act(() => post(`/reconciliation/${row.id}/resolve`, body), message);
+  /** Match or skip. A POSTED answer means the app linked its own deposit to the payout instead. */
+  const settle = (body: unknown, message: string) =>
+    act(() => post<ReconRow>(`/reconciliation/${row.id}/resolve`, body), (saved) => {
+      if (saved.status === "POSTED") showWarning(saved.qbNote || LINKED_OWN_DEPOSIT);
+      else showSuccess(message);
+    });
   const needReason = () => {
     if (!reason.trim()) showError("Enter a reason first");
     return !!reason.trim();
@@ -112,7 +121,7 @@ function RowActions({ row, onDone }: { row: ReconRow; onDone: () => void }) {
                   <Table.Td><Code>{d.id}</Code></Table.Td>
                   <Table.Td>
                     <Group gap="xs">
-                      <Button size="xs" disabled={busy} onClick={() => resolve({ action: "match", depositId: d.id, ...(reason.trim() ? { reason } : {}) }, "Matched")}>Match</Button>
+                      <Button size="xs" disabled={busy} onClick={() => settle({ action: "match", depositId: d.id, ...(reason.trim() ? { reason } : {}) }, "Matched")}>Match</Button>
                       <Button
                         size="xs"
                         variant="light"
@@ -144,7 +153,7 @@ function RowActions({ row, onDone }: { row: ReconRow; onDone: () => void }) {
           size="xs"
           variant="default"
           disabled={busy || !basis || !reason.trim()}
-          onClick={() => resolve({ action: "dismiss", basis, reason, ...(checkedQuickBooks && { checkedQuickBooks }) }, "Skipped")}
+          onClick={() => settle({ action: "dismiss", basis, reason, ...(checkedQuickBooks && { checkedQuickBooks }) }, "Skipped")}
         >
           Skip
         </Button>
