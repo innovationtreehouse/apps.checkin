@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { MantineProvider } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import ExpenseDetailPage from "@checkin/expense/pages/expenseDetail";
 import { QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
 
@@ -18,6 +19,8 @@ jest.mock("@checkin/expense/components/api", () => ({
   api: (path: string) => mockApi(path),
   goTo: (href: string) => mockGoTo(href),
 }));
+
+jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn() } }));
 
 beforeAll(() => {
   // Mantine's Select measures itself; jsdom has no ResizeObserver.
@@ -343,6 +346,25 @@ describe("a refused QuickBooks action", () => {
     wrap(<ExpenseDetailPage id="e1" queueHref="/finance/review?queue=qb" />);
     fireEvent.click(screen.getByRole("button", { name: button }));
     await waitFor(() => expect(mockReload).toHaveBeenCalledWith("/expenses/e1"));
+    expect(mockGoTo).not.toHaveBeenCalled();
+  });
+
+  it("shows why a Pick was refused, never says Matched, and rereads the expense", async () => {
+    const refusal = "Not matched: the app had already booked this expense as QuickBooks Purchase 5000, and it is now linked to that entry";
+    const { send } = jest.requireActual<typeof import("@checkin/expense/components/api")>("@checkin/expense/components/api");
+    mockSend.mockImplementation(send);
+    const show = jest.mocked(notifications.show).mockClear();
+    const fetching = jest.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ error: refusal }), { status: 409 }));
+    load(expense({ qbMatchState: "AMBIGUOUS" }), [reason("QB_AWAITING_MATCH", { tab: "qb" })], {
+      "/expenses/e1/qb-candidates": [{ id: "77", txnDate: "2026-10-02", totalCents: 234_000, accountRef: "Card", vendorRef: null }],
+    });
+    wrap(<ExpenseDetailPage id="e1" queueHref="/finance/review?queue=qb" />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Pick" }));
+    await waitFor(() => expect(mockReload).toHaveBeenCalledWith("/expenses/e1"));
+    fetching.mockRestore();
+
+    expect(show.mock.calls.map(([shown]) => shown)).toEqual([expect.objectContaining({ color: "red", message: refusal })]);
     expect(mockGoTo).not.toHaveBeenCalled();
   });
 });
