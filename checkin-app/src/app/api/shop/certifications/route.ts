@@ -16,6 +16,7 @@ import { LAST_CERTIFIER_CODE } from "@/lib/shop/lastCertifierCode";
 import { assertMayTakePosition } from "@/lib/person/positionEligibility";
 import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+import { hasKnownAge } from "@/lib/programAge";
 import { calculateAge } from "@/lib/time";
 
 const CERTIFIER_LEVEL = ToolLevel.MAY_CERTIFY_OTHERS;
@@ -83,11 +84,13 @@ async function toolHasWorkingCertifier(tx: SealedTx, toolId: number): Promise<bo
 
 const CERTIFIER_MIN_AGE = 21;
 const UNDER_CERTIFIER_AGE_MESSAGE = `A certifier must be at least ${CERTIFIER_MIN_AGE}, so this person can't be made one.`;
+const CERTIFIER_AGE_NEEDED_MESSAGE = "This person needs a birth date on file before they can be made a certifier. A lead of their household can add it, or mark them over 25 if they are.";
 
-/** Refuses anyone whose date of birth puts them under the certifier age on `today`, an org calendar day; no date of birth on file passes. */
+/** Refuses anyone not known to be of certifier age on `today`, an org calendar day. An over-25 declaration counts; a date of birth on file outranks it. */
 async function assertCertifierAge(tx: SealedTx, personId: number, today: Date): Promise<void> {
-    const person = await tx.person.findUnique({ where: { id: personId }, select: { dateOfBirth: true } });
-    if (person?.dateOfBirth && calculateAge(person.dateOfBirth, today) < CERTIFIER_MIN_AGE) {
+    const person = await tx.person.findUnique({ where: { id: personId }, select: { dateOfBirth: true, isDeclaredAdult: true } });
+    if (!person || !hasKnownAge(person)) throw new ServiceError(409, CERTIFIER_AGE_NEEDED_MESSAGE);
+    if (person.dateOfBirth && calculateAge(person.dateOfBirth, today) < CERTIFIER_MIN_AGE) {
         throw new ServiceError(409, UNDER_CERTIFIER_AGE_MESSAGE);
     }
 }
