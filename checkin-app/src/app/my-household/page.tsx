@@ -120,7 +120,7 @@ export default function HouseholdPage() {
           {renewalError && <LoadError what="your renewal status" message={renewalError} onRetry={reloadRenewal} />}
 
           {household && (
-            <MembershipStatusAlert orgMembership={household.orgMembership} renewalDue={renewalDue} validUntil={validUntil} viewerIsLead={viewerIsLead} />
+            <MembershipStatusAlert orgMembership={household.orgMembership} renewalDue={renewalDue} validUntil={validUntil} viewerIsLead={viewerIsLead} viewerIsStaff={isOrgAccount({ email: sessionUser?.email })} />
           )}
 
           {viewerIsLead && household?.orgMembership?.status === 'ACTIVE' && (

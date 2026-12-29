@@ -20,6 +20,7 @@ import { invalidateLoads, NETWORK_FAILURE_TEXT, ViewerProvider } from "@checkin/
 import { viewerFromSession } from "@/components/AuthProvider";
 import TodoCard from "@/components/TodoCard";
 import { settleAfter } from "@/test-helpers/settle";
+import { ORG_DOMAIN } from "@/lib/config";
 import MembershipPage from "../page";
 
 beforeEach(() => { resetRtl(); sessionStorage.clear(); (notifications.show as jest.Mock).mockClear(); });
@@ -88,6 +89,15 @@ describe("membership page", () => {
     renderWithProviders(<MembershipPage />);
 
     expect(await screen.findByText("A parent or other adult needs to sign up and add you before your household can apply.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start application" })).not.toBeInTheDocument();
+  });
+
+  it("tells a staff account to use a personal email, in place of Start", async () => {
+    setSession({ id: 1, email: `front-desk@${ORG_DOMAIN}` });
+    mockFetchJson({ "/api/membership": state({}) });
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByText(/This is a staff account/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start application" })).not.toBeInTheDocument();
   });
 

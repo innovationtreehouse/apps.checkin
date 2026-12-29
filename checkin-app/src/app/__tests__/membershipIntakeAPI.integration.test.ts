@@ -11,6 +11,7 @@ import { PATCH } from '@/app/api/membership/intake/route';
 import { POST as SUBMIT } from '@/app/api/membership/intake/submit/route';
 import { createRenewalProcess, beginRenewal } from '@/lib/membership/renewal';
 import prisma from '@/lib/prisma';
+import { ORG_DOMAIN } from '@/lib/config';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
@@ -113,6 +114,20 @@ describe('Membership Intake API', () => {
 
         const membership = await prisma.orgMembership.findUnique({ where: { householdId: leadHouseholdId } });
         expect(membership?.status).toBe('NONE');
+    });
+
+    it('POST refuses a staff account with 409, creating no membership or application', async () => {
+        const staff = await fixtureClient.person.create({
+            data: { email: `staff-${TAG}@${ORG_DOMAIN}`, name: 'Staff', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: 'Staff Flow HH' } } },
+        });
+        asUser(staff.id);
+        const res = await POST(req() as never);
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({
+            error: "This is a staff account, so it can't apply for a family membership. Sign in with your personal email to apply.",
+            code: 'treehouse_account',
+        });
+        expect(await prisma.orgMembership.count({ where: { householdId: staff.householdId } })).toBe(0);
     });
 
     it('POST is idempotent — resumes the existing in-flight process', async () => {

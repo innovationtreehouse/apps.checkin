@@ -15,6 +15,7 @@ import { renewalOffer } from '@/lib/membership/leadRenewal';
 import { membershipValidThrough } from '@/lib/orgMembership';
 import { ArchivedHouseholdError, lockLiveHouseholds } from '@/lib/household/archiveGuard';
 import { Prisma } from '@/generated/prisma/client';
+import { ORG_DOMAIN } from '@/lib/config';
 import { logger, logBackendError } from '@/lib/logger';
 
 const txMembershipProcess = { findMany: jest.fn(), create: jest.fn() };
@@ -271,6 +272,40 @@ describe('startIntake race guard', () => {
 
         await expect(startIntake(1)).rejects.toMatchObject({ code: 'renewal_open' });
         expect(txMembershipProcess.create).not.toHaveBeenCalled();
+    });
+
+    describe('a staff account opens no family application', () => {
+        const staff = { email: `front-desk@${ORG_DOMAIN}`, dateOfBirth: null, isDeclaredAdult: true };
+        const refusal = {
+            code: 'treehouse_account',
+            message: "This is a staff account, so it can't apply for a family membership. Sign in with your personal email to apply.",
+        };
+
+        it('is refused before a membership row is created', async () => {
+            prisma.person.findUnique.mockResolvedValue({ ...user, ...staff, household: { orgMembership: null, householdMembers: [staff] } });
+
+            await expect(startIntake(1)).rejects.toMatchObject(refusal);
+            expect(ensureHouseholdMembership).not.toHaveBeenCalled();
+            expect(prisma.$transaction).not.toHaveBeenCalled();
+        });
+
+        it('is refused under the lock when the household already has a membership row', async () => {
+            underLock('NONE', []);
+            prisma.person.findUnique.mockResolvedValue({ ...user, ...staff, household: { orgMembership: { id: 42 }, householdMembers: [staff] } });
+            mockPerson.findMany.mockResolvedValue([staff]);
+
+            await expect(startIntake(1)).rejects.toMatchObject(refusal);
+            expect(txMembershipProcess.create).not.toHaveBeenCalled();
+        });
+
+        it('continues an application already open', async () => {
+            const existing = { id: 98, kind: 'INITIAL', status: 'INTAKE' };
+            underLock('NONE', [existing]);
+            prisma.person.findUnique.mockResolvedValue({ ...user, ...staff, household: { orgMembership: { id: 42 }, householdMembers: [staff] } });
+            mockPerson.findMany.mockResolvedValue([staff]);
+
+            await expect(startIntake(1)).resolves.toBe(existing);
+        });
     });
 
     it('archived: an archived household starts no application', async () => {

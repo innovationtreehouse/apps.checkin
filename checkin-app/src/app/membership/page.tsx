@@ -16,6 +16,8 @@ import PaymentPanel from "./PaymentPanel";
 import KeyVolunteerAgreementPanel from "./KeyVolunteerAgreementPanel";
 import BackgroundChecksPanel from "./BackgroundChecksPanel";
 import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
+import { STAFF_APPLICATION_REFUSAL } from "@/lib/household/treehouseAccount";
+import { isOrgAccount } from "@/lib/orgAccount";
 
 export default function MembershipPage() {
   const {
@@ -155,7 +157,9 @@ export default function MembershipPage() {
               family, then walk you through signing a contract, a background check, and payment. You
               can stop and resume anytime.
             </Text>
-            {state?.hasAdultLead === false && !ownAgeUnknown ? (
+            {isOrgAccount({ email: session.user.email }) ? (
+              <Text c="dimmed">{STAFF_APPLICATION_REFUSAL}</Text>
+            ) : state?.hasAdultLead === false && !ownAgeUnknown ? (
               <Text c="dimmed">{NO_ADULT_LEAD_REFUSAL}</Text>
             ) : state?.isLead ? (
               <Button disabled={saving} loading={saving} onClick={startApplication}>Start application</Button>

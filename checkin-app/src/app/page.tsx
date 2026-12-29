@@ -30,6 +30,7 @@ import { PageLoader } from '@/components/ui/PageLoader';
 import { BuildingUnconfirmedAlert } from '@/components/BuildingUnconfirmedAlert';
 import { LoadError } from '@checkin/component-ui';
 import { useLoad } from '@/lib/api';
+import { isOrgAccount } from '@/lib/orgAccount';
 import { useFreshRead } from '@/hooks/useFreshRead';
 
 type AttendanceAnswer = {
@@ -107,7 +108,8 @@ export default function Home() {
               {membership.error && (
                 <LoadError what="your membership status" message={membership.error} onRetry={membership.reload} />
               )}
-              {membership.data && membership.data.membershipStatus !== 'ACTIVE' && (
+              {/* A staff account can't apply, so it sees only an application already open. */}
+              {membership.data && membership.data.membershipStatus !== 'ACTIVE' && (membership.data.process || !isOrgAccount({ email: user?.email })) && (
                 <JoinTreehouseBanner processStatus={membership.data.process?.status ?? null} />
               )}
 

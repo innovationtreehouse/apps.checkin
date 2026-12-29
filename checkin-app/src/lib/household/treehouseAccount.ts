@@ -4,6 +4,9 @@ import { isOrgAccount } from "@/lib/orgAccount";
 export const TREEHOUSE_HOUSEHOLD_REFUSAL =
     "This household belongs to a Treehouse account, which is not a Treehouse Member household. Nobody can be added, moved or merged into it.";
 
+export const STAFF_APPLICATION_REFUSAL =
+    "This is a staff account, so it can't apply for a family membership. Sign in with your personal email to apply.";
+
 export const TREEHOUSE_SIGN_IN_REFUSAL =
     "A staff member uses a separate Treehouse account, so an address on the Treehouse domain can't be given to someone in a family's household.";
 
