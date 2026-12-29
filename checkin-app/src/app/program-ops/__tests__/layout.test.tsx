@@ -33,20 +33,30 @@ beforeEach(() => {
   push.mockClear();
 });
 
-describe("ProgramOpsLayout row-aware gate", () => {
+describe("ProgramOpsLayout gate", () => {
   it("admits a lead mentor to a program they lead (chrome-less, no redirect)", () => {
     renderLayout("/program-ops/programs/1", leadOfProgram1);
     expect(screen.getByText(CHILD)).toBeInTheDocument();
     expect(push).not.toHaveBeenCalled();
   });
 
-  it("redirects a lead mentor away from a program they do NOT lead", () => {
+  it("leaves a program the caller does not lead to the page's own check, without tabs", () => {
     renderLayout("/program-ops/programs/2", leadOfProgram1);
-    expect(screen.queryByText(CHILD)).not.toBeInTheDocument();
-    expect(push).toHaveBeenCalledWith("/");
+    expect(screen.getByText(CHILD)).toBeInTheDocument();
+    expect(screen.queryByText("All Programs")).not.toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
   });
 
-  it("admits a global admin to any program (row gate is admin-bypassed)", () => {
+  it.each(["/program-ops/programs", "/program-ops/new", "/program-ops/events", "/program-ops/sessions"])(
+    "redirects a leader away from %s",
+    (pathname) => {
+      renderLayout(pathname, leadOfProgram1);
+      expect(screen.queryByText(CHILD)).not.toBeInTheDocument();
+      expect(push).toHaveBeenCalledWith("/");
+    },
+  );
+
+  it("admits a global admin to any program", () => {
     renderLayout("/program-ops/programs/2", {
       data: { user: { id: 1, isSysadmin: true, programsLed: [] } },
       status: "authenticated",
@@ -75,6 +85,7 @@ describe("ProgramOpsLayout row-aware gate", () => {
 
   it("redirects unauthenticated callers", () => {
     renderLayout("/program-ops/programs/1", { data: null, status: "unauthenticated" });
+    expect(screen.queryByText(CHILD)).not.toBeInTheDocument();
     expect(push).toHaveBeenCalledWith("/");
   });
 });

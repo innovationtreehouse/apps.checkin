@@ -12,6 +12,7 @@ import { ReservationPanel } from './ReservationPanel';
 import { fullPriceToShow } from '@/lib/programCheckout';
 import { NO_ADULT_LEAD_REFUSAL } from '@/lib/household/adultLead';
 import { ASK_LEAD_FOR_OWN_AGE } from '@/lib/person/adultDob';
+import { mayManageProgram } from '@/lib/programs/rules/programAccess';
 
 export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -44,7 +45,7 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
   );
 
   const user = session?.user;
-  const canManage = !!(session && (user?.isSysadmin || user?.isBoardMember || user?.isFinance || user?.id === program.leadMentorId || program.viewerAdministers));
+  const canManage = mayManageProgram(user, program);
 
   // My household's already-enrolled members — shown so a returning parent doesn't
   // re-attempt an enrollment that would 409. name/householdId are public tier, so

@@ -11,17 +11,11 @@ import { PROGRAM_OPS } from "@/lib/nav/sections/programOps";
 import { useTodoCounts } from "@/hooks/useTodoCounts";
 import { badgeText, programsMisconfigBadge } from "@/components/navBadges";
 
-// A program-edit URL (/program-ops/programs/[id]) carries a PROGRAM id, so the
-// layout can gate it precisely against the caller's led-program set. Session URLs
-// (/program-ops/sessions/[id|new]) carry an EVENT id (or none), which the layout
-// can't resolve to a program without a fetch — those keep a chrome-less admit for
-// any authenticated caller and the page enforces (Event->program 403 in the API).
-const programEditId = (pathname: string | null): number | null => {
-  const m = pathname?.match(/^\/program-ops\/programs\/(\d+)/);
-  return m ? parseInt(m[1], 10) : null;
-};
-const isSessionFlowPath = (pathname: string | null) =>
-  !!pathname?.match(/^\/program-ops\/sessions\/(\d+|new)/);
+// One program's page and the session screens each check their own access, because the
+// session can't say who administers a program or which program an event belongs to.
+// Any signed-in caller reaches them here, without the section tabs.
+const pageChecksAccess = (pathname: string | null) =>
+  !!pathname?.match(/^\/program-ops\/(programs\/\d+|sessions\/(\d+|new))/);
 
 export default function ProgramOpsLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -42,18 +36,8 @@ export default function ProgramOpsLayout({ children }: { children: React.ReactNo
     ) : undefined;
   };
 
-  // Row-aware: a lead mentor reaches program-edit only for the programs they lead.
-  const editProgramId = programEditId(pathname);
-  const leadsThisProgram =
-    editProgramId !== null && !!user?.programsLed?.includes(editProgramId);
-  const isSessionFlow = isSessionFlowPath(pathname);
-
-  // Chrome-less (no section tabs) for the lead-mentor edit screens, as under /admin.
-  const isChromeless = editProgramId !== null || isSessionFlow;
-  // Finance reaches a program's roster only, to enroll places paid outside the store.
-  const financeRoster = editProgramId !== null && !!user?.isFinance;
-  const authorized =
-    isGlobalAdmin || leadsThisProgram || financeRoster || (isSessionFlow && status === "authenticated");
+  const isChromeless = pageChecksAccess(pathname);
+  const authorized = isGlobalAdmin || (isChromeless && status === "authenticated");
 
   useEffect(() => {
     if (status === "unauthenticated") {

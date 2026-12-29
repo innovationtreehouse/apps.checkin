@@ -32,8 +32,8 @@ declare module "next-auth" {
       // the routes are
       // the boundary.
       ageBand?: AgeBand;
-      // Program ids this user is the lead mentor of. Client-side row gate only
-      // (the API is the real boundary); mirrors access-resolvers' programsLed.
+      // Program ids this user is the lead mentor of, for lib/volunteer.ts;
+      // mirrors access-resolvers' programsLed.
       programsLed?: number[];
       toolStatuses?: { toolId: number; level: string }[];
       // Inert impersonation provenance — display/audit only, never read by authz.

@@ -17,6 +17,7 @@ import { useProgramStoreClosed } from '../../useProgramStoreClosed';
 import { PageLoader } from "@/components/ui/PageLoader";
 import { useMembershipYearBoundary } from '../../ProgramYearField';
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+import { mayManageProgram } from "@/lib/programs/rules/programAccess";
 export type ProgramDetail = {
   id: number;
   name: string;
@@ -119,13 +120,12 @@ export default function ProgramDetailsPage({ params }: { params: Promise<{ id: s
     );
   }
 
-  // Ownership gate stays inline — it needs the loaded program (lead-mentor id)
-  // to decide, which useRequireRole (a static role gate) can't express.
+  // The layout admits any signed-in caller, so this check is what refuses a stranger.
+  // It needs the loaded program, which useRequireRole can't see.
   const user = sessionUser as unknown as { id: number; isSysadmin?: boolean; isBoardMember?: boolean; isFinance?: boolean };
   const isLeader = program.leadMentorId === user?.id;
-  const isAuthorized = isLeader || user?.isSysadmin || user?.isBoardMember || user?.isFinance || program.viewerAdministers;
 
-  if (!isAuthorized) {
+  if (!mayManageProgram(user, program)) {
     return (
       <Container size="sm" py="xl">
         <Card withBorder radius="md" padding="xl" ta="center">

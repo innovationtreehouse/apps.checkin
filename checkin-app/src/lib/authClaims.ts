@@ -26,7 +26,7 @@ export type ClaimSourceParticipant = {
     isDeclaredAdult: boolean;
     ageToCome: AgeToCome | null;
     // Programs this participant is the lead mentor of (Program.leadMentorId === id).
-    // Drives the client-side program-ops row gate; mirrors access-resolvers' programsLed.
+    // Makes the person a volunteer (lib/volunteer.ts); mirrors access-resolvers' programsLed.
     programsLed?: { id: number }[];
     // Any ProgramVolunteer row on an unfinished program makes this person a Program Volunteer; one is enough.
     programVolunteers?: unknown[];
