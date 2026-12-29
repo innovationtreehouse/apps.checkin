@@ -19,8 +19,8 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { grantableYears, liveMembershipYear } from '@/lib/membership/renewal';
 import { membershipYearLabel, membershipYearOf } from '@/lib/programYear';
 import { getServerSession } from 'next-auth/next';
-import { config } from '@/lib/config';
-import { HOUSEHOLD_CHANGED, HOUSEHOLD_DENIED, openingYearChangedMessage } from '@/lib/membership/grantRefusals';
+import { config, ORG_DOMAIN } from '@/lib/config';
+import { HOUSEHOLD_CHANGED, HOUSEHOLD_DENIED, openingYearChangedMessage, STAFF_HOUSEHOLD } from '@/lib/membership/grantRefusals';
 import { lastRevokes, reactivationYears } from '@/lib/membership/reactivate';
 import { GRANT_NEEDS_LEAD_EMAIL } from '@/lib/household/leads';
 import { recordReversal } from '@/lib/finance/reconcile/exceptions';
@@ -91,6 +91,12 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
             data: { email: `${label}-${TAG}@example.com`, name: label, isHouseholdLead: true, household: { create: { name: `${label} ${TAG}` } } },
         });
         return person.householdId;
+    }
+
+    async function makeStaffHousehold(label: string) {
+        const householdId = await makeHousehold(label);
+        await fixtureClient.person.updateMany({ where: { householdId }, data: { email: `${label}-${TAG}@${ORG_DOMAIN}` } });
+        return householdId;
     }
 
     async function setLead(householdId: number, lastBackgroundCheck: Date | null) {
@@ -673,6 +679,18 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
             }
         });
 
+        it("refuses a staff account's household", async () => {
+            const m = await revoked('reactivatestaff');
+            await fixtureClient.person.updateMany({ where: { householdId: m.householdId }, data: { email: `reactivatestaff-${TAG}@${ORG_DOMAIN}` } });
+            const before = await applications(m.id);
+
+            const res = await reactivate(m.householdId);
+            expect(res.status).toBe(409);
+            expect((await res.json()).error).toBe(STAFF_HOUSEHOLD);
+            expect(await statusOf(m.householdId)).toBe('REVOKED');
+            expect(await applications(m.id)).toEqual(before);
+        });
+
         it('needs a reason', async () => {
             const m = await revoked('reactivatenoreason');
             expect((await post({ householdId: m.householdId, year: YEAR, reactivate: true, expectedStatus: 'REVOKED', reason: ' ' })).status).toBe(400);
@@ -855,6 +873,25 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         expect(audit!.actorId).toBe(boardId);
         expect((audit!.oldData as { status: string }).status).toBe('ACTIVE');
         expect(audit!.newData).toMatchObject({ status: 'REVOKED', reason: 'payment lapsed' });
+    });
+
+    it("refuses a staff account's household a grant, and still revokes or denies its membership", async () => {
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+
+        const unjoined = await makeStaffHousehold('staffnone');
+        const refused = await grant({ householdId: unjoined, year: YEAR, reason: 'Paid by check' });
+        expect(refused.status).toBe(409);
+        expect((await refused.json()).error).toBe(STAFF_HOUSEHOLD);
+        expect(await prisma.orgMembership.count({ where: { householdId: unjoined } })).toBe(0);
+
+        const active = await makeStaffHousehold('staffactive');
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date('2026-01-01'), householdId: active, status: 'ACTIVE' } });
+        const statusOf = async () => (await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: active } })).status;
+        expect((await grant({ householdId: active, year: YEAR, reason: 'Paid by check' })).status).toBe(409);
+        expect((await post({ householdId: active, active: false, reason: 'staff account' })).status).toBe(200);
+        expect(await statusOf()).toBe('REVOKED');
+        expect((await post({ householdId: active, deny: true, reason: 'staff account' })).status).toBe(200);
+        expect(await statusOf()).toBe('DENIED');
     });
 
     it('two Board members revoking at once: one revoke applies, the other changes nothing, one audit row', async () => {
