@@ -282,8 +282,8 @@ Every run, full reset or not, ends with the dev-data check in strict mode
 
 Every dev row and the `DevLedger` history are lost. Start it while no
 Deploy dev run is deploying: one that is already running is not stopped and can
-migrate mid-rebuild. No new deploy starts until the rebuild ends, and the next
-scheduled one ships `main`.
+migrate mid-rebuild. No new deploy starts until the rebuild ends. Anything held
+back ships when the next [timer](#deploys) ends, within 30 minutes.
 
 ### Full reset
 
