@@ -8,7 +8,7 @@ import { MEMBERSHIP_OPS_ADMIN_ROLES } from "@/lib/nav/sections/membershipOps";
 import { PageLoader } from "@/components/ui/PageLoader";
 import { api, useLoad } from "@/lib/api";
 import { errorMessage, HttpError, LoadError, showError } from "@checkin/component-ui";
-import { activityScore, CONFLICT_FIELDS, emptiedHousehold, hasIdentity, type ConflictField, type MergeAnalysis, type PersonMergeView } from "./mergeView";
+import { activityScore, CONFLICT_FIELDS, emptiedHousehold, hasIdentity, leadsOthers, type ConflictField, type MergeAnalysis, type PersonMergeView } from "./mergeView";
 import { PersonPicker, usePeopleSearch } from "./PersonPicker";
 import { PersonStatsCard } from "./PersonStatsCard";
 import { ConflictResolver } from "./ConflictResolver";
@@ -68,7 +68,8 @@ export default function MergeParticipants() {
   const keeperIsA = keepId === analyzedA?.id;
   const membershipBlockReason = (keeperIsA ? membershipBlock?.aAsKeeper : membershipBlock?.bAsKeeper) ?? null;
   const swapDirectionBlock = (keeperIsA ? membershipBlock?.bAsKeeper : membershipBlock?.aAsKeeper) ?? null;
-  const swapClearsMembershipBlock = !!membershipBlockReason && !swapDirectionBlock;
+  const swapClearsMembershipBlock = !!membershipBlockReason && !swapDirectionBlock
+    && !!keepParticipant && !leadsOthers(keepParticipant);
 
   // The background-check date the survivor would adopt.
   const bgNotice = (keeperIsA ? bgNotices?.aAsKeeper : bgNotices?.bAsKeeper) ?? null;
@@ -153,12 +154,7 @@ export default function MergeParticipants() {
     );
   }
 
-  let isLeadWithOthers = false;
-  if (mergeParticipant && !previewMode) {
-    const isLead = (mergeParticipant.household?.householdMembers as { id: number, isHouseholdLead?: boolean }[] | undefined)?.find((m) => m.id === mergeParticipant.id)?.isHouseholdLead;
-    const othersCount = (mergeParticipant.household?.householdMembers as { id: number }[] | undefined)?.filter((p) => p.id !== mergeParticipant.id).length || 0;
-    isLeadWithOthers = !!isLead && othersCount > 0;
-  }
+  const isLeadWithOthers = !!mergeParticipant && !previewMode && leadsOthers(mergeParticipant);
   // The server refuses each of these, so nobody is asked to choose fields for a merge that can't happen.
   const isBlocked = isLeadWithOthers || !!membershipBlockReason || collisions.length > 0;
 
