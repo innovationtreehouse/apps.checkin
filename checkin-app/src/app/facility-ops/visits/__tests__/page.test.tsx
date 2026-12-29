@@ -329,6 +329,61 @@ describe("facility-ops/visits page", () => {
     expect(screen.queryByText("Departure time must be after arrival time")).not.toBeInTheDocument();
   });
 
+  it("flags a cleared arrival on the edited row and does not save", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const fetchMock = mockFetchJson({ "/api/facility/visits": { visits } });
+    renderWithProviders(<AdminVisitsPage />);
+    await screen.findByText("Val Volunteer");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Edit Past Visit Record" })).getByRole("button", { name: "Continue" }));
+
+    const arrived = screen.getByLabelText("Arrived");
+    fireEvent.change(arrived, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(arrived).toHaveAttribute("aria-invalid", "true");
+    expect(arrived).toHaveFocus();
+    expect(screen.getByText("Arrival time is required")).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/facility/visits", expect.objectContaining({ method: "PATCH" }));
+  });
+
+  it.each([
+    ["unchanged, for the server to answer", null, "2026-01-01T15:00:10.000Z"],
+    ["with a new arrival", "2026-01-01T08:30", "2026-01-01T14:30:00.000Z"],
+  ])("saves a visit under a minute long %s", async (_case, typed, arrivedAt) => {
+    setSession({ id: 1, isSysadmin: true });
+    const short = { ...visits[0], arrivedAt: "2026-01-01T15:00:10.000Z", departedAt: "2026-01-01T15:00:50.000Z" };
+    const fetchMock = mockFetchJson({ "/api/facility/visits": { visits: [short] } });
+    renderWithProviders(<AdminVisitsPage />);
+    await screen.findByText("Val Volunteer");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Edit Past Visit Record" })).getByRole("button", { name: "Continue" }));
+
+    if (typed) fireEvent.change(screen.getByLabelText("Arrived"), { target: { value: typed } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/facility/visits", expect.objectContaining({
+      method: "PATCH", body: JSON.stringify({ visitId: 1, arrivedAt, departedAt: short.departedAt }),
+    })));
+  });
+
+  it("flags times in the future in Add Past Visit and does not post", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const fetchMock = mockFetchJson({ "/api/facility/visits": { visits }, "/api/people/search": { people: [] } });
+    renderWithProviders(<AdminVisitsPage />);
+    await screen.findByText("Val Volunteer");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add Visit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add Past Visit" });
+    fireEvent.change(within(dialog).getByLabelText("Arrived"), { target: { value: "2999-01-01T10:00" } });
+    fireEvent.change(within(dialog).getByLabelText("Departed"), { target: { value: "2999-01-01T12:00" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add Visit" }));
+
+    expect(within(dialog).getByText("Arrival time cannot be in the future.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Departure time cannot be in the future.")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/insert"))).toBe(false);
+  });
+
   it("clears Add Past Visit's departure error once the arrival changes", async () => {
     setSession({ id: 1, isSysadmin: true });
     mockFetchJson({ "/api/facility/visits": { visits }, "/api/people/search": { people: [] } });

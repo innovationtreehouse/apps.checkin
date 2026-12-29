@@ -7,8 +7,7 @@ import type { TxClient } from "@/lib/db-client";
 import { findAssociatedEventAt } from "@/lib/attendanceTransitions";
 import { logBackendError } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
-import { parseDateOnly } from "@/lib/time";
-import { visitSpanError } from "@/lib/visitTimes";
+import { recordedVisitTime, SELF_ENTRY_SKEW_MS, visitFormErrors } from "@/lib/visitTimes";
 import { visitSubject } from "@/lib/visit/scope";
 import { appendPresenceEvent, PresenceClass } from "@/lib/presence/events";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
@@ -34,8 +33,10 @@ export const POST = withAuth({}, async (req, auth) => {
         const body = await req.json();
         const { arrivedAt, departedAt, personId } = body;
 
-        if (!arrivedAt) {
-            return apiError("Arrival time is required", 400);
+        const now = new Date();
+        const timeErrors = visitFormErrors(arrivedAt, departedAt, now, { skewMs: SELF_ENTRY_SKEW_MS });
+        if (!arrivedAt && timeErrors.arrivedAt) {
+            return apiError(timeErrors.arrivedAt, 400);
         }
         if (!departedAt) {
             return apiError("Departure time is required. If you are in the building now, badge at the kiosk.", 400);
@@ -47,37 +48,10 @@ export const POST = withAuth({}, async (req, auth) => {
         }
         const subjectId = subject.id;
 
-        const arrivalTime = parseDateOnly(arrivedAt);
-        const departureTime = parseDateOnly(departedAt);
-
-        if (!arrivalTime || isNaN(arrivalTime.getTime())) {
-            return apiError("Invalid arrival time", 400);
-        }
-
-        // No future arrivals or departures. Allow a 5-min skew (clock drift, the
-        // minute it takes to fill the form) and clamp anything inside that window
-        // back to now, so a slightly-future time records as-of-now instead of
-        // being rejected.
-        const now = new Date();
-        const futureSkewMs = 5 * 60 * 1000;
-        if (arrivalTime.getTime() > now.getTime() + futureSkewMs) {
-            return apiError("Arrival time cannot be in the future.", 400);
-        }
-        if (arrivalTime.getTime() > now.getTime()) {
-            arrivalTime.setTime(now.getTime());
-        }
-        if (!departureTime || isNaN(departureTime.getTime())) {
-            return apiError("Invalid departure time", 400);
-        }
-        if (departureTime.getTime() > now.getTime() + futureSkewMs) {
-            return apiError("Departure time cannot be in the future.", 400);
-        }
-        if (departureTime.getTime() > now.getTime()) {
-            departureTime.setTime(now.getTime());
-        }
-
-        const spanError = visitSpanError(arrivalTime, departureTime);
-        if (spanError) return apiError(spanError, 400);
+        const timeError = timeErrors.arrivedAt ?? timeErrors.departedAt;
+        if (timeError) return apiError(timeError, 400);
+        const arrivalTime = recordedVisitTime(arrivedAt, now);
+        const departureTime = recordedVisitTime(departedAt, now);
 
         const eventId = await findAssociatedEventAt(subjectId, arrivalTime);
 

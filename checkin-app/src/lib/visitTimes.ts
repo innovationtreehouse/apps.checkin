@@ -61,6 +61,55 @@ export function departureError(arrivedAt: string, departedAt: string): string | 
   return visitSpanError(arrived, departed);
 }
 
+export type VisitFormErrors = { arrivedAt?: string; departedAt?: string };
+
+/** How far ahead a person's own manual entry may be: clock drift, and the minute it takes to fill in the form. */
+export const SELF_ENTRY_SKEW_MS = 5 * 60_000;
+
+/** The moment a checked visit time is recorded as: one the skew let through counts as now. */
+export function recordedVisitTime(input: string, now: Date): Date {
+  return new Date(Math.min(new Date(input).getTime(), now.getTime()));
+}
+
+/** What is wrong with each time of a visit that must have both, for the forms and the routes that
+ * add one. A time up to `skewMs` ahead of `now` is judged as now; by default none is allowed. */
+export function visitFormErrors(
+  arrivedAt: string | null | undefined,
+  departedAt: string | null | undefined,
+  now: Date,
+  { skewMs = 0 }: { skewMs?: number } = {},
+): VisitFormErrors {
+  const errors: VisitFormErrors = {};
+  const latest = new Date(now.getTime() + skewMs);
+  if (!arrivedAt) {
+    errors.arrivedAt = "Arrival time is required";
+  } else {
+    const arrival = parseVisitTime(arrivedAt, "arrival", latest);
+    if (!arrival.ok) errors.arrivedAt = arrival.error;
+  }
+  if (!departedAt) {
+    errors.departedAt = "Departure time is required.";
+  } else {
+    const departure = parseVisitTime(departedAt, "departure", latest);
+    if (!departure.ok) errors.departedAt = departure.error;
+  }
+  if (arrivedAt && departedAt && !errors.arrivedAt && !errors.departedAt) {
+    errors.departedAt = visitSpanError(recordedVisitTime(arrivedAt, now), recordedVisitTime(departedAt, now));
+  }
+  return errors;
+}
+
+/** `visitFormErrors` for an edit. Nothing while both times are still the stored ones: the server answers that save. */
+export function visitEditErrors(
+  stored: { arrivedAt?: string | null; departedAt?: string | null },
+  arrivedAt: string,
+  departedAt: string,
+  now: Date,
+): VisitFormErrors {
+  if (arrivedAt === stored.arrivedAt && departedAt === stored.departedAt) return {};
+  return visitFormErrors(arrivedAt, departedAt, now);
+}
+
 /** Edit forms use minute-precision datetime-local inputs, so a submitted time
  * inside the stored time's minute is the untouched field echoed back, not an edit. */
 export function isUnchangedTime(submitted: Date, stored: Date | null): boolean {

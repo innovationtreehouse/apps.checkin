@@ -108,3 +108,37 @@ it("flags an entry that overlaps a closed visit for the corrections review", asy
         type: "manual_entry", significance: { score: 0, flagged: true }, overlapsVisitIds: [13],
     });
 });
+
+describe("the times it refuses or records", () => {
+    const NOW = new Date("2026-07-20T18:00:00Z");
+    const ahead = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString();
+    beforeEach(() => { jest.useFakeTimers({ now: NOW, doNotFake: ["nextTick", "setImmediate"] }); });
+    afterEach(() => { jest.useRealTimers(); });
+
+    it.each([
+        ["a missing arrival", "", "", "Arrival time is required"],
+        ["a missing departure ahead of a bad arrival", "nope", "", "Departure time is required. If you are in the building now, badge at the kiosk."],
+        ["a bad arrival ahead of a bad departure", "nope", "nope", "Invalid arrival time"],
+        ["an arrival over five minutes ahead", ahead(6), ahead(7), "Arrival time cannot be in the future."],
+        ["a departure over five minutes ahead", ARRIVED, ahead(6), "Departure time cannot be in the future."],
+        ["two times inside the five minutes", ahead(1), ahead(4), "Departure time must be after arrival time"],
+    ])("refuses %s", async (_case, arrivedAt, departedAt, message) => {
+        const res = await post(departedAt, arrivedAt);
+
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error: message });
+        expect(tx.visit.create).not.toHaveBeenCalled();
+    });
+
+    it("answers whose visit it is before a bad time, and a missing time before that", async () => {
+        jest.mocked(visitSubject).mockResolvedValue(null);
+
+        expect((await post(DEPARTED, "nope")).status).toBe(403);
+        expect((await post("", ARRIVED)).status).toBe(400);
+    });
+
+    it("stores a departure up to five minutes ahead as now", async () => {
+        expect((await post(ahead(4))).status).toBe(201);
+        expect(tx.visit.create.mock.calls[0][0].data).toMatchObject({ arrivedAt: new Date(ARRIVED), departedAt: NOW });
+    });
+});

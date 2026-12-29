@@ -66,6 +66,12 @@ export function useOrgTime() {
             toDatetimeLocal: (date: DateInput) => toDatetimeLocal(date, timeZone),
             /** The UTC ISO instant a `datetime-local` value names in this tree's zone; '' when empty or invalid. */
             fromDatetimeLocal: (value: string | null | undefined) => fromDatetimeLocal(value, timeZone),
+            /**
+             * The instant a visit form's time box stands for: `stored`, seconds included, while the box still
+             * shows it. A value that names no instant comes back as typed, so a check can tell it from a blank.
+             */
+            boxInstant: (value: string, stored?: string | null) =>
+                stored && value === toDatetimeLocal(stored, timeZone) ? stored : fromDatetimeLocal(value, timeZone) || value,
             /** Today's calendar day in this tree's zone, at UTC midnight (the `@db.Date` shape). */
             today: () => calendarDayIn(new Date(), timeZone),
         }),

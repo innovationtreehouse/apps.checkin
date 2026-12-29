@@ -1,3 +1,5 @@
+import type { VisitFormErrors } from '@/lib/visitTimes';
+
 export type VisitSource = 'SCANNER' | 'WEB' | 'TYPED' | 'LEAD_MARKED' | 'FACILITY_CLOSE' | 'AUTO_CLOSE';
 
 export type Visit = {
@@ -25,7 +27,7 @@ export const visitHref = (visitId: number) => `${PATH}?visit=${visitId}&removed=
 /** Visit History on one person's visits of one "yyyy-mm-dd" day. */
 export const personDayHref = (personId: number, day: string) => `${PATH}?person=${personId}&from=${day}&to=${day}`;
 
-export type AddErrors = { personId?: string; arrivedAt?: string; departedAt?: string };
+export type AddErrors = VisitFormErrors & { personId?: string };
 
 export const SORT_KEYS = ['arrivedAt', 'id', 'participant', 'event', 'departedAt', 'deletedAt'] as const;
 export type SortKey = (typeof SORT_KEYS)[number];

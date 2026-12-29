@@ -94,3 +94,25 @@ it('flags an insert that overlaps a closed visit for the corrections review', as
         type: 'staff_entry', significance: { score: 0, flagged: true }, overlapsVisitIds: [13],
     });
 });
+
+describe('the times it refuses', () => {
+    const NOW = new Date('2026-11-01T18:00:00Z');
+    const ahead = new Date(NOW.getTime() + 60_000).toISOString();
+    beforeEach(() => { jest.useFakeTimers({ now: NOW, doNotFake: ['nextTick', 'setImmediate'] }); });
+    afterEach(() => { jest.useRealTimers(); });
+
+    it.each([
+        ['a missing arrival', undefined, undefined, 'Arrival time is required'],
+        ['a missing departure ahead of a bad arrival', 'nope', undefined, 'Departure time is required.'],
+        ['a bad arrival ahead of a bad departure', 'nope', 'nope', 'Invalid arrival time'],
+        ['a bad departure', ARRIVED.toISOString(), 'nope', 'Invalid departure time'],
+        ['an arrival a minute ahead', ahead, ahead, 'Arrival time cannot be in the future.'],
+        ['a departure a minute ahead', ARRIVED.toISOString(), ahead, 'Departure time cannot be in the future.'],
+    ])('refuses %s', async (_case, arrivedAt, departedAt, message) => {
+        const res = await POST(req({ personId: 2, arrivedAt, departedAt }));
+
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error: message });
+        expect(tx.visit.create).not.toHaveBeenCalled();
+    });
+});

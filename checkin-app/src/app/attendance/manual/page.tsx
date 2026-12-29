@@ -6,7 +6,7 @@ import { errorMessage, LoadError, showError, showSuccess } from "@checkin/compon
 import { api, useLoad } from "@/lib/api";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { useRequireRole } from "@/hooks/useRequireRole";
-import { departureError } from "@/lib/visitTimes";
+import { SELF_ENTRY_SKEW_MS, visitFormErrors, type VisitFormErrors } from "@/lib/visitTimes";
 import { useOrgTime } from "@/components/TimezoneProvider";
 import { AttendanceTabs } from "../AttendanceTabs";
 
@@ -14,12 +14,12 @@ import { PageLoader } from "@/components/ui/PageLoader";
 type HouseholdMember = { id: number; name: string | null; email: string };
 
 export default function ManualAttendance() {
-  const { fromDatetimeLocal } = useOrgTime();
+  const { boxInstant } = useOrgTime();
   const { ready, loading: authLoading, user } = useRequireRole([]);
   const [arrivedAt, setArrived] = useState("");
   const [departedAt, setDeparted] = useState("");
   const [loading, setLoading] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<{ arrivedAt?: string; departedAt?: string }>({});
+  const [fieldErrors, setFieldErrors] = useState<VisitFormErrors>({});
   // A household lead records for any member of their household — the only way a
   // minor's visit gets entered at all. Everyone else records for themselves.
   const [personId, setPersonId] = useState<string | null>(null);
@@ -29,25 +29,13 @@ export default function ManualAttendance() {
   const household = useLoad<{ household?: { householdMembers?: HouseholdMember[] } | null }>(ready && isLead ? "/api/household" : null);
   const members = household.data?.household?.householdMembers ?? [];
 
-  const validateTimes = (arrival: string, departure: string) => {
-    const now = Date.now();
-    const fe: { arrivedAt?: string; departedAt?: string } = {};
-    if (!arrivedAt) fe.arrivedAt = "Arrival time is required";
-    else if (!arrival) fe.arrivedAt = "Invalid arrival time";
-    else if (Date.parse(arrival) > now + 5 * 60 * 1000) fe.arrivedAt = "Arrival time cannot be in the future.";
-    if (!departedAt) fe.departedAt = "Departure time is required";
-    else if (!departure) fe.departedAt = "Invalid departure time";
-    else fe.departedAt = departureError(arrival, departure);
-    return fe;
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFieldErrors({});
 
-    const arrival = fromDatetimeLocal(arrivedAt);
-    const departure = fromDatetimeLocal(departedAt);
-    const fe = validateTimes(arrival, departure);
+    const arrival = boxInstant(arrivedAt);
+    const departure = boxInstant(departedAt);
+    const fe = visitFormErrors(arrival, departure, new Date(), { skewMs: SELF_ENTRY_SKEW_MS });
     if (fe.arrivedAt || fe.departedAt) {
       setFieldErrors(fe);
       return;
@@ -109,7 +97,7 @@ export default function ManualAttendance() {
               value={arrivedAt}
               onChange={(e) => {
                 setArrived(e.currentTarget.value);
-                setFieldErrors((f) => ({ ...f, arrivedAt: undefined }));
+                setFieldErrors({});
               }}
               error={fieldErrors.arrivedAt}
               required
