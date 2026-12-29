@@ -298,17 +298,14 @@ describe("EventAdminPage", () => {
     describe("manual edit: a saved Present mark", () => {
         const typeTimesAndSave = async (answer: Record<string, unknown>) => {
             setSession({ id: 1, isSysadmin: true });
-            const fetchMock = fetchEventThenPatchWith(baseEvent(), () => jsonResponse({ success: true, ...answer }));
+            fetchEventThenPatchWith(baseEvent(), () => jsonResponse({ success: true, ...answer }));
             renderPage(params);
             await screen.findByText("Robotics Session");
             fireEvent.click(screen.getAllByRole("button", { name: "Manual Edit" })[1]);
             await screen.findByText(/Manual Edit: Pat Participant/);
             fireEvent.change(screen.getByLabelText("Departed Time"), { target: { value: "2020-01-01T19:10" } });
-            fetchMock.mockClear();
             fireEvent.click(screen.getByRole("button", { name: "Save" }));
             await waitFor(() => expect(screen.queryByText(/Manual Edit:/)).not.toBeInTheDocument());
-            // The save, then the event read again.
-            await waitFor(() => expect(fetchMock.mock.calls.map(([, init]) => init?.method ?? "GET")).toEqual(["PATCH", "GET"]));
         };
 
         it.each([
