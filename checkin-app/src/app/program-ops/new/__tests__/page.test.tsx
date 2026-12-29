@@ -7,6 +7,7 @@ jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), u
 import { screen, fireEvent, waitFor } from "@testing-library/react";
 import { notifications } from "@mantine/notifications";
 import { renderWithProviders, mockFetchJson, setSession, resetRtl, router } from "@/test-helpers/rtl";
+import { PRICE_INVALID } from "@/lib/programs/rules/programPrice";
 import CreateProgramPage from "../page";
 
 beforeEach(() => resetRtl());
@@ -213,6 +214,40 @@ describe("CreateProgramPage", () => {
     await waitFor(() => expect(router.push).toHaveBeenCalledWith("/program-ops/programs/42"));
     const create = fetchMock.mock.calls.find(([url]) => String(url) === "/api/programs");
     expect(JSON.parse(String(create?.[1]?.body))).toMatchObject({ free: false, orgMemberPrice: "0", nonOrgMemberPrice: "50" });
+  });
+
+  it("names a bad price on its own field, keeps it on blur, and sends nothing", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const fetchMock = mockFetchJson({
+      "/api/people/search": { people: [mentor] },
+      "/api/programs": { program: { id: 42 } },
+    });
+    const { container } = renderWithProviders(<CreateProgramPage />);
+    fireEvent.change(await screen.findByLabelText("Program Name", { exact: false }), { target: { value: "FRC Robotics 2026" } });
+    await pickMentor();
+    fireEvent.change(screen.getByLabelText("Start Date", { exact: false }), { target: { value: "2026-01-15" } });
+    fireEvent.change(screen.getByLabelText("End Date", { exact: false }), { target: { value: "2026-06-15" } });
+    fireEvent.click(screen.getByLabelText("This is a free program"));
+
+    const member = screen.getByLabelText("Treehouse Member Price ($)");
+    const full = screen.getByLabelText("Full Price ($)");
+    fireEvent.change(member, { target: { value: "-5" } });
+    fireEvent.blur(member);
+    fireEvent.change(full, { target: { value: "50" } });
+    expect(member).toHaveValue("-5");
+    expect(member).toHaveAccessibleDescription(PRICE_INVALID);
+    expect(full).not.toHaveAccessibleDescription();
+    expect(screen.getByRole("button", { name: "Create Program" })).toBeDisabled();
+
+    fireEvent.submit(container.querySelector("form")!);
+    expect(fetchMock.mock.calls.filter(([url]) => String(url) === "/api/programs")).toHaveLength(0);
+
+    // A members-only program has no full price, so a bad one left in the hidden field doesn't count.
+    fireEvent.change(member, { target: { value: "40" } });
+    fireEvent.change(full, { target: { value: "-5" } });
+    expect(full).toHaveAccessibleDescription(PRICE_INVALID);
+    fireEvent.click(screen.getByLabelText("Treehouse Members-Only Program"));
+    expect(screen.getByRole("button", { name: "Create Program" })).toBeEnabled();
   });
 
   it("reveals 'Show to everyone' only for a members-only program and sends publiclyVisible", async () => {

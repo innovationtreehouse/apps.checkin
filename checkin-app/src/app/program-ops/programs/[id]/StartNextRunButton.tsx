@@ -8,6 +8,7 @@ import { modals } from '@mantine/modals';
 import { errorMessage, HttpError, showError, showSuccess, showWarning } from '@checkin/component-ui';
 import { api } from '@/lib/api';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
+import { parsePrice, PRICE_INVALID, programPriceRefusal, PROGRAM_PRICE_REQUIRED } from '@/lib/programs/rules/programPrice';
 import { ProgramYearField, YearBoundaryError, formYearsTouched, useMembershipYearBoundary } from '../../ProgramYearField';
 import type { ProgramDetail } from './page';
 
@@ -24,6 +25,8 @@ export function StartNextRunButton({ program, isBoardMember }: { program: Progra
   const [free, setFree] = useState(false);
   const [orgMemberPrice, setOrgMemberPrice] = useState('');
   const [nonOrgMemberPrice, setNonOrgMemberPrice] = useState('');
+  // A blank price is named only once a submit finds it; a bad one as it is typed.
+  const [priceTried, setPriceTried] = useState(false);
   const [appliesToYear, setAppliesToYear] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   // Dates that cross the membership year boundary take the year from the budget approval; only the Board states it.
@@ -31,7 +34,17 @@ export function StartNextRunButton({ program, isBoardMember }: { program: Progra
   const years = formYearsTouched(yearBoundary.boundary, startAt, endAt);
   const crossing = years.length > 1;
 
+  const orgMemberCents = free ? null : parsePrice(orgMemberPrice) ?? null;
+  const nonOrgMemberCents = free || program.orgMemberOnly ? null : parsePrice(nonOrgMemberPrice) ?? null;
+  const priceRefusal = programPriceRefusal({ free, orgMemberCents, nonOrgMemberCents, orgMemberOnly: program.orgMemberOnly });
+  const priceError = (cents: number | null) =>
+    Number.isNaN(cents) ? PRICE_INVALID : priceTried && cents === null ? PROGRAM_PRICE_REQUIRED : undefined;
+
   const submit = async (acknowledgeCheck = false) => {
+    if (priceRefusal) {
+      setPriceTried(true);
+      return;
+    }
     setSaving(true);
     try {
       const created = await api<{ programId: number; notice: string | null }>(`/api/programs/${program.id}/next-run`, {
@@ -83,8 +96,8 @@ export function StartNextRunButton({ program, isBoardMember }: { program: Progra
           <Checkbox label="Free" checked={free} onChange={(e) => setFree(e.currentTarget.checked)} />
           {!free && (
             <Group grow>
-              <TextInput label="Treehouse Member price ($)" value={orgMemberPrice} onChange={(e) => setOrgMemberPrice(e.currentTarget.value)} required />
-              {!program.orgMemberOnly && <TextInput label="Full price ($)" value={nonOrgMemberPrice} onChange={(e) => setNonOrgMemberPrice(e.currentTarget.value)} required />}
+              <TextInput label="Treehouse Member price ($)" value={orgMemberPrice} onChange={(e) => setOrgMemberPrice(e.currentTarget.value)} error={priceError(orgMemberCents)} required />
+              {!program.orgMemberOnly && <TextInput label="Full price ($)" value={nonOrgMemberPrice} onChange={(e) => setNonOrgMemberPrice(e.currentTarget.value)} error={priceError(nonOrgMemberCents)} required />}
             </Group>
           )}
           <Group justify="flex-end">

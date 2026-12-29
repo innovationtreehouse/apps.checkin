@@ -11,7 +11,6 @@ import { fullPriceToSave } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { adjustProgramInventory } from "@/lib/shopify/stock";
 import { logBackendError } from "@/lib/logger";
-import { dollarsToCentsOrNull } from "@checkin/money";
 import { apiError } from "@/lib/api-response";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { staleWhileRevalidate } from "@/lib/staleCache";
@@ -33,7 +32,8 @@ import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTri
 import { SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { emailAfterAssignment } from "@/lib/membership/positionCheck";
 import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
-import { programPriceRefusal, copyVolunteers, countLapsedChecks, enqueueCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
+import { parsePrice, programPriceRefusal } from "@/lib/programs/rules/programPrice";
+import { copyVolunteers, countLapsedChecks, enqueueCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 import { parseDateOnly } from "@/lib/time";
 
@@ -241,11 +241,11 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         }
 
         // Client sends a raw dollar string; tolerate a number too. Convert to cents here.
-        const orgMemberCents = dollarsToCentsOrNull(orgMemberPrice != null ? String(orgMemberPrice) : undefined);
+        const orgMemberCents = parsePrice(orgMemberPrice) ?? null;
         const nonOrgMemberCents = fullPriceToSave({
             orgMemberOnly: Boolean(orgMemberOnly),
             orgMemberPriceCents: orgMemberCents,
-            nonOrgMemberPriceCents: dollarsToCentsOrNull(nonOrgMemberPrice != null ? String(nonOrgMemberPrice) : undefined),
+            nonOrgMemberPriceCents: parsePrice(nonOrgMemberPrice) ?? null,
         });
         const priceRefusal = programPriceRefusal({ free: body.free, orgMemberCents, nonOrgMemberCents, orgMemberOnly: Boolean(orgMemberOnly) });
         if (priceRefusal) return apiError(priceRefusal, 400);
