@@ -295,6 +295,37 @@ describe("EventAdminPage", () => {
         expect(body).toMatchObject({ action: "manualEditAttendance", status: "Absent", arrivedAt: null, departedAt: null });
     });
 
+    describe("manual edit: a saved Present mark", () => {
+        const typeTimesAndSave = async (answer: Record<string, unknown>) => {
+            setSession({ id: 1, isSysadmin: true });
+            const fetchMock = fetchEventThenPatchWith(baseEvent(), () => jsonResponse({ success: true, ...answer }));
+            renderPage(params);
+            await screen.findByText("Robotics Session");
+            fireEvent.click(screen.getAllByRole("button", { name: "Manual Edit" })[1]);
+            await screen.findByText(/Manual Edit: Pat Participant/);
+            fireEvent.change(screen.getByLabelText("Departed Time"), { target: { value: "2020-01-01T19:10" } });
+            fetchMock.mockClear();
+            fireEvent.click(screen.getByRole("button", { name: "Save" }));
+            await waitFor(() => expect(screen.queryByText(/Manual Edit:/)).not.toBeInTheDocument());
+            // The save, then the event read again.
+            await waitFor(() => expect(fetchMock.mock.calls.map(([, init]) => init?.method ?? "GET")).toEqual(["PATCH", "GET"]));
+        };
+
+        it.each([
+            ["left_open", "The times you typed for Pat Participant weren't used. They are still checked in, so their visit ends when they check out."],
+            ["linked", "The times you typed for Pat Participant weren't used. A visit of theirs already covers this session, so it was added to the session with its own times."],
+        ])("answered %s says why the typed times weren't used", async (outcome, message) => {
+            await typeTimesAndSave({ outcome });
+            expect(notifications.show).toHaveBeenCalledTimes(1);
+            expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "yellow", message, autoClose: false }));
+        });
+
+        it.each(["created", "corrected"])("answered %s says nothing", async (outcome) => {
+            await typeTimesAndSave({ outcome });
+            expect(notifications.show).not.toHaveBeenCalled();
+        });
+    });
+
     it("manual edit: a Present mark with no departure flags the Departed Time field and does not save", async () => {
         setSession({ id: 1, isSysadmin: true });
         const fetchMock = mockFetchJson({ "/api/events/5": baseEvent() });

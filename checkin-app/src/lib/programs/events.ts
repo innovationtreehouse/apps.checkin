@@ -14,7 +14,7 @@ import type { TxClient } from "@/lib/db-client";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
 import { formatDate, parseDateOnly } from "@/lib/time";
 import { PAST_EVENT_CODE } from "@/lib/programs/eventRefusalCodes";
-import { judgeAbsent, judgePresent } from "@/lib/programs/rules/attendanceMark";
+import { judgeAbsent, judgePresent, type PresentOutcome } from "@/lib/programs/rules/attendanceMark";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/roleChecks";
 
 export interface EventEditor {
@@ -254,12 +254,13 @@ export interface AttendanceCorrection {
 /**
  * A lead's Present/Absent correction of one person's visit to this event. A
  * Present mark records attendance: it links a kiosk visit covering the session,
- * or else writes a closed visit. It never opens a visit or ends one.
+ * or else writes a closed visit. It never opens a visit or ends one. A Present
+ * mark answers with its outcome.
  */
 export async function manualEditAttendance(
     ctx: EventEditContext,
     { personId, status, arrivedAt, departedAt }: AttendanceCorrection,
-): Promise<EventEditResult<Record<string, never>>> {
+): Promise<EventEditResult<{ outcome?: PresentOutcome }>> {
     const { event, actorId: userId } = ctx;
     const eventId = event.id;
     if (!ctx.isSysAdminOrBoard && !ctx.isLeadMentor && !ctx.isCoreVolunteer) {
@@ -320,8 +321,8 @@ export async function manualEditAttendance(
     // and /api/attendance/manual: take the per-person advisory xact lock so a
     // correction can't race a kiosk scan or the facility-close sweep, and
     // re-read the visit state inside the lock. Returns an error message to
-    // surface as a refusal, or null on success.
-    const failure = await prisma.$transaction(async (tx): Promise<string | { openSince: Date } | null> => {
+    // surface as a refusal, the Present mark's outcome, or null for any other success.
+    const result = await prisma.$transaction(async (tx): Promise<string | { openSince: Date } | { outcome: PresentOutcome } | null> => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${targetId})`;
         await lockLiveHouseholdsOf(tx, [targetId]);
 
@@ -397,7 +398,7 @@ export async function manualEditAttendance(
         const visits = await tx.visit.findMany({ where: { personId: targetId, ...LIVE_VISIT } });
         const marked = { arrivedAt: arrival!, departedAt: dep };
         const mark = judgePresent(visits, event, marked);
-        if (mark.outcome === "left_open") return null;
+        if (mark.outcome === "left_open") return { outcome: mark.outcome };
 
         if (mark.outcome === "linked") {
             const covering = mark.visit;
@@ -417,7 +418,7 @@ export async function manualEditAttendance(
                     },
                 }
             });
-            return null;
+            return { outcome: mark.outcome };
         }
 
         const overlaps = await findVisitOverlaps(tx, targetId, marked, mark.outcome === "corrected" ? mark.visit.id : undefined);
@@ -482,13 +483,13 @@ export async function manualEditAttendance(
                 }
             });
         }
-        return null;
+        return { outcome: mark.outcome };
     }, { maxWait: 5000, timeout: 15000 }).catch((e: unknown) => {
         if (e instanceof ServiceError) return e;
         throw e;
     });
-    if (failure instanceof ServiceError) return refuse("conflict", failure.message);
-
-    if (failure) return refuse("invalid", typeof failure === "string" ? failure : await openOverlapRefusal(failure.openSince));
-    return { ok: true, value: {} };
+    if (result instanceof ServiceError) return refuse("conflict", result.message);
+    if (typeof result === "string") return refuse("invalid", result);
+    if (result && "openSince" in result) return refuse("invalid", await openOverlapRefusal(result.openSince));
+    return { ok: true, value: result ?? {} };
 }

@@ -25,6 +25,9 @@ export type PresentMark<V> =
     | { outcome: "corrected"; visit: V; arrivalMoved: boolean }
     | { outcome: "created" };
 
+/** What a saved Present mark did. Only "corrected" and "created" use the typed times. */
+export type PresentOutcome = PresentMark<unknown>["outcome"];
+
 /**
  * What a Present mark does, given all the person's live visits. A visit on the session
  * wins over one that only covers it, and an open one wins over a closed one, because
