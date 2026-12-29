@@ -64,6 +64,69 @@ describe("a deposit handed over before rules named accounts", () => {
   });
 });
 
+describe("the first problem in a deposit, as a 400", () => {
+  const line = { accountId: "60", budgetOwnerId: null, amountCents: 900 };
+  const badDay = "txnDate must be YYYY-MM-DD";
+  const badNet = "netCents must be a positive whole number";
+  const badBudget = "line budgetOwnerId must be a positive integer or null";
+  const refusal = (message: string) => expect.objectContaining({ name: "ServiceError", status: 400, message });
+  const thrownBy = (fn: () => unknown): unknown => {
+    try {
+      fn();
+    } catch (e) {
+      return e;
+    }
+    throw new Error("expected a refusal");
+  };
+
+  // Rows follow the order of the checks; both readers share every one.
+  const problems: [string, object, string][] = [
+    ["a date in another format", { txnDate: "28/06/2026" }, badDay],
+    ["a month that does not exist", { txnDate: "2026-13-01" }, badDay],
+    ["a net of zero", { netCents: 0 }, badNet],
+    ["a net with a fraction", { netCents: 900.5 }, badNet],
+    ["an unknown bank role", { bankRole: "NOPE" }, 'bankRole "NOPE" is not a books-map role'],
+    ["no lines", { lines: [] }, "an expected deposit needs at least one line"],
+    ["an account and a role", { lines: [{ ...line, role: "BENEVITY_FEES" }] }, "a line names an account or a role, not both"],
+    ["an account that is not an id", { lines: [{ ...line, accountId: "Donations" }] }, "line accountId must be a QuickBooks id (digits only)"],
+    ["a role still in use", { lines: [{ role: "SHOPIFY_BANK", budgetOwnerId: null, amountCents: 900 }] }, 'line role "SHOPIFY_BANK" is not a retired books-map role'],
+    ["neither account nor role", { lines: [{ budgetOwnerId: null, amountCents: 900 }] }, "a line needs its QuickBooks account id"],
+    ["a line amount with a fraction", { lines: [{ ...line, amountCents: 900.5 }] }, "line amountCents must be a whole number"],
+    ["a budget bucket of zero", { lines: [{ ...line, budgetOwnerId: 0 }] }, badBudget],
+    ["a budget bucket with a fraction", { lines: [{ ...line, budgetOwnerId: 1.5 }] }, badBudget],
+    ["lines that do not sum to the net", { netCents: 901 }, "lines sum to 900, netCents is 901"],
+    ["a bad date before a bad net", { txnDate: "28/06/2026", netCents: 0 }, badDay],
+    ["a bad line before a wrong sum", { netCents: 901, lines: [{ ...line, budgetOwnerId: 0 }] }, badBudget],
+    ["the first line's problem before the second's", { lines: [{ ...line, budgetOwnerId: 0 }, { ...line, accountId: "Donations" }] }, badBudget],
+  ];
+
+  it.each(problems)("refuses a new hand-over with %s", (_name, patch, message) => {
+    expect(thrownBy(() => parseExpected({ ...deposit, ...patch } as ExpectedDeposit))).toEqual(refusal(message));
+  });
+
+  it.each(problems)("refuses a stored row with %s", (_name, patch, message) => {
+    expect(thrownBy(() => expectedOf({ expected: { ...deposit, ...patch } as never }))).toEqual(refusal(message));
+  });
+
+  it("fails with a TypeError on a stored row that has no lines field", () => {
+    expect(thrownBy(() => expectedOf({ expected: { ...deposit, lines: undefined } as never }))).toBeInstanceOf(TypeError);
+  });
+
+  it("reads no deposit from a row that holds none", () => {
+    expect(expectedOf({ expected: null })).toBeNull();
+  });
+
+  it("rebuilds a stored deposit in one key order, leaving out empty text", () => {
+    const stored = {
+      memo: "June", bankRole: "BENEVITY_BANK", netCents: 900, txnDate: "2026-06-28",
+      lines: [{ description: "Gifts", amountCents: 1000, budgetOwnerId: 7, accountId: "60" }, { description: "", amountCents: -100, budgetOwnerId: null, role: "BENEVITY_FEES" }],
+    };
+    expect(JSON.stringify(expectedOf({ expected: stored as never }))).toBe(
+      '{"txnDate":"2026-06-28","netCents":900,"bankRole":"BENEVITY_BANK","lines":[{"accountId":"60","budgetOwnerId":7,"amountCents":1000,"description":"Gifts"},{"role":"BENEVITY_FEES","budgetOwnerId":null,"amountCents":-100}],"memo":"June"}',
+    );
+  });
+});
+
 const row = (over: Partial<PayoutReconciliation>) => ({ status: "WAITING", kind: null, resolution: null, origin: null, depositId: null, reason: null, qbNote: null, depositTxnDate: null, depositTotalCents: null, ...over }) as PayoutReconciliation;
 
 describe("statusOf", () => {
