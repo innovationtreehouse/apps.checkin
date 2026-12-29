@@ -5,29 +5,15 @@
  * reads the total from `count` below.
  */
 import { httpError, mapServiceErrors, pageParams, parseBody, query } from "@checkin/component-kit";
-import { z } from "zod";
+import { ItemCreateBodySchema, ItemUpdateBodySchema } from "../lib/bodies";
 import type { Prisma } from "../generated/prisma/client";
 import { createCatalogRepository, itemSearch } from "../repositories/catalog";
-import { usageBehaviorEnum } from "../db/schema";
 import { ITEM_NAME_TAKEN, createItem } from "../services/itemService";
 import { conflictOnUniqueRace } from "../db";
 import { getDb, getPrincipal } from "../runtime";
 import type { CatalogRouteHandler } from "../contract";
 
 const repo = () => createCatalogRepository(getDb());
-
-const createSchema = z.object({
-  name: z.string().trim().min(1),
-  categoryId: z.number().int().positive(),
-  subcategoryId: z.number().int().positive(),
-  usageBehavior: z.enum(usageBehaviorEnum),
-});
-const updateSchema = z
-  .object({
-    name: z.string().trim().min(1),
-    usageBehavior: z.enum(usageBehaviorEnum).optional(),
-  })
-  .strict();
 
 /** The item filter shared by the list and its count, so page totals match rows. */
 function itemWhere(sp: URLSearchParams): Prisma.ItemWhereInput {
@@ -73,7 +59,7 @@ export const get: CatalogRouteHandler = async ({ params }) => {
 };
 
 export const create: CatalogRouteHandler = async ({ req }) => {
-  const parsed = await parseBody(req, createSchema);
+  const parsed = await parseBody(req, ItemCreateBodySchema);
   const principal = await getPrincipal();
   const created = await mapServiceErrors(() =>
     createItem({ ...parsed, createdByUserId: principal.id, createdByUsername: principal.name ?? undefined }),
@@ -86,7 +72,7 @@ export const update: CatalogRouteHandler = async ({ req, params }) => {
   const { gtin13 } = params;
   const r = repo();
   if (!(await r.findItemByGtin13(gtin13))) throw httpError(404, "Item not found");
-  const { name, usageBehavior } = await parseBody(req, updateSchema);
+  const { name, usageBehavior } = await parseBody(req, ItemUpdateBodySchema);
   const principal = await getPrincipal();
   await conflictOnUniqueRace(async () => {
     if (await r.findItemByNameExcluding(name, gtin13)) throw httpError(409, ITEM_NAME_TAKEN);

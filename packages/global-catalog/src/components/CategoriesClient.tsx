@@ -6,9 +6,14 @@ import {
 } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { IconArchive, IconArchiveOff, IconEdit, IconPlus } from "@tabler/icons-react";
+import { CategoryBodySchema, SubcategoryCreateBodySchema, SubcategoryUpdateBodySchema } from "../lib/bodies";
 import { api, useCanManage, useLoad } from "./api";
+import { fieldErrors, type FieldErrors } from "./fieldErrors";
 import { errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import type { CategoryRow, SubcategoryRow } from "./viewTypes";
+
+const CATEGORY_WORDS = { name: "Enter a name", letter: "Enter one letter, A to Z" };
+const SUBCATEGORY_WORDS = { name: "Enter a name", number: "Enter a whole number from 1 to 99" };
 
 function ListItem({ label, isArchived, isSelected, canEdit, onSelect, onEdit, onArchive, onUnarchive }: {
   label: string; isArchived?: boolean; isSelected?: boolean; canEdit: boolean;
@@ -49,6 +54,8 @@ export default function CategoriesClient() {
   const [editSub, setEditSub] = useState<SubcategoryRow | null>(null);
   const [catForm, setCatForm] = useState({ name: "", letter: "" });
   const [subForm, setSubForm] = useState({ name: "", number: 0 });
+  const [catErrors, setCatErrors] = useState<FieldErrors>({});
+  const [subErrors, setSubErrors] = useState<FieldErrors>({});
   const [saving, setSaving] = useState(false);
 
   const { data: categories, error: catError, reload: reloadCategories } = useLoad<CategoryRow[]>(`/categories${showArchivedCats ? "?includeArchived=true" : ""}`);
@@ -58,8 +65,24 @@ export default function CategoriesClient() {
   const subcategories = subsLoad.data ?? [];
   const subsLoading = subsLoad.data === null;
 
+  function openCatForm(cat: CategoryRow | null) {
+    setEditCat(cat);
+    setCatForm({ name: cat?.name ?? "", letter: cat?.letter ?? "" });
+    setCatErrors({});
+    openCatModal();
+  }
+
+  function openSubForm(sub: SubcategoryRow | null) {
+    setEditSub(sub);
+    setSubForm({ name: sub?.name ?? "", number: sub?.number ?? 0 });
+    setSubErrors({});
+    openSubModal();
+  }
+
   async function handleCatSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const refused = fieldErrors(CategoryBodySchema, catForm, CATEGORY_WORDS);
+    if (refused) { setCatErrors(refused); return; }
     setSaving(true);
     try {
       if (editCat) {
@@ -79,13 +102,16 @@ export default function CategoriesClient() {
   async function handleSubSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedCat) return;
+    const body = editSub ? { name: subForm.name } : { name: subForm.name, number: subForm.number, categoryId: selectedCat.id };
+    const refused = fieldErrors(editSub ? SubcategoryUpdateBodySchema : SubcategoryCreateBodySchema, body, SUBCATEGORY_WORDS);
+    if (refused) { setSubErrors(refused); return; }
     setSaving(true);
     try {
       if (editSub) {
-        await api<SubcategoryRow>(`/subcategories/${editSub.id}`, { method: "PUT", body: JSON.stringify({ name: subForm.name }) });
+        await api<SubcategoryRow>(`/subcategories/${editSub.id}`, { method: "PUT", body: JSON.stringify(body) });
         showSuccess("Subcategory updated");
       } else {
-        await api<SubcategoryRow>("/subcategories", { method: "POST", body: JSON.stringify({ name: subForm.name, number: subForm.number, categoryId: selectedCat.id }) });
+        await api<SubcategoryRow>("/subcategories", { method: "POST", body: JSON.stringify(body) });
         showSuccess("Subcategory created");
       }
       closeSubModal();
@@ -134,7 +160,7 @@ export default function CategoriesClient() {
               <Text fw={600}>Categories</Text>
               <Group gap="sm">
                 <Checkbox label="Show archived" size="xs" checked={showArchivedCats} onChange={(e) => setShowArchivedCats(e.currentTarget.checked)} />
-                {canEdit && <Button size="xs" leftSection={<IconPlus size={14} />} onClick={() => { setEditCat(null); setCatForm({ name: "", letter: "" }); openCatModal(); }}>Add</Button>}
+                {canEdit && <Button size="xs" leftSection={<IconPlus size={14} />} onClick={() => openCatForm(null)}>Add</Button>}
               </Group>
             </Group>
             <Divider mb="sm" />
@@ -145,7 +171,7 @@ export default function CategoriesClient() {
                 {[...categories].sort((a, b) => a.letter.localeCompare(b.letter)).map((cat) => (
                   <ListItem key={cat.id} label={`${cat.letter} — ${cat.name}`} isArchived={!!cat.archivedAt} isSelected={selectedCat?.id === cat.id} canEdit={canEdit}
                     onSelect={() => setSelectedCat(selectedCat?.id === cat.id ? null : cat)}
-                    onEdit={() => { setEditCat(cat); setCatForm({ name: cat.name, letter: cat.letter }); openCatModal(); }}
+                    onEdit={() => openCatForm(cat)}
                     onArchive={() => handleCatArchive(cat.id)}
                     onUnarchive={() => handleCatUnarchive(cat.id)}
                   />
@@ -160,7 +186,7 @@ export default function CategoriesClient() {
               <Text fw={600} truncate style={{ flex: 1, minWidth: 0 }}>{selectedCat ? `Subcategories — ${selectedCat.name}` : "Subcategories"}</Text>
               <Group gap="sm">
                 <Checkbox label="Show archived" size="xs" checked={showArchivedSubs} onChange={(e) => setShowArchivedSubs(e.currentTarget.checked)} />
-                {canEdit && <Button size="xs" leftSection={<IconPlus size={14} />} onClick={() => { setEditSub(null); setSubForm({ name: "", number: 0 }); openSubModal(); }} disabled={!selectedCat}>Add</Button>}
+                {canEdit && <Button size="xs" leftSection={<IconPlus size={14} />} onClick={() => openSubForm(null)} disabled={!selectedCat}>Add</Button>}
               </Group>
             </Group>
             <Divider mb="sm" />
@@ -172,7 +198,7 @@ export default function CategoriesClient() {
                 <Stack gap={2}>
                   {subcategories.map((sub) => (
                     <ListItem key={sub.id} label={`${String(sub.number).padStart(2, "0")} — ${sub.name}`} isArchived={!!sub.archivedAt} canEdit={canEdit}
-                      onEdit={() => { setEditSub(sub); setSubForm({ name: sub.name, number: sub.number }); openSubModal(); }}
+                      onEdit={() => openSubForm(sub)}
                       onArchive={() => handleSubArchive(sub.id)}
                       onUnarchive={() => handleSubUnarchive(sub.id)}
                     />
@@ -185,8 +211,8 @@ export default function CategoriesClient() {
 
       <Modal opened={catModalOpen} onClose={closeCatModal} title={editCat ? "Edit Category" : "Add Category"} centered>
         <form onSubmit={handleCatSubmit}>
-          <TextInput label="Name" value={catForm.name} onChange={(e) => setCatForm({ ...catForm, name: e.currentTarget.value })} required mb="sm" data-autofocus />
-          <TextInput label="Letter (A–Z)" value={catForm.letter} onChange={(e) => setCatForm({ ...catForm, letter: e.currentTarget.value.toUpperCase().slice(0, 1) })} required maxLength={1} description="Single letter used in item IDs (unique among active categories)" mb="md" />
+          <TextInput label="Name" value={catForm.name} error={catErrors.name} onChange={(e) => { setCatForm({ ...catForm, name: e.currentTarget.value }); setCatErrors({ ...catErrors, name: undefined }); }} required mb="sm" data-autofocus />
+          <TextInput label="Letter (A–Z)" value={catForm.letter} error={catErrors.letter} onChange={(e) => { setCatForm({ ...catForm, letter: e.currentTarget.value.toUpperCase().slice(0, 1) }); setCatErrors({ ...catErrors, letter: undefined }); }} required maxLength={1} description="Single letter used in item IDs (unique among active categories)" mb="md" />
           <Group justify="flex-end">
             <Button variant="default" onClick={closeCatModal}>Cancel</Button>
             <Button type="submit" loading={saving}>{editCat ? "Save" : "Create"}</Button>
@@ -196,8 +222,8 @@ export default function CategoriesClient() {
 
       <Modal opened={subModalOpen} onClose={closeSubModal} title={editSub ? "Edit Subcategory" : `Add Subcategory to ${selectedCat?.name}`} centered>
         <form onSubmit={handleSubSubmit}>
-          <TextInput label="Name" value={subForm.name} onChange={(e) => setSubForm({ ...subForm, name: e.currentTarget.value })} required data-autofocus mb="sm" />
-          <NumberInput label="Number (1–99)" value={subForm.number || ""} onChange={(v) => setSubForm({ ...subForm, number: Number(v) })} min={1} max={99} required disabled={!!editSub} description={editSub ? "Cannot change — used in item IDs" : "Unique among active subcategories in this category"} mb="md" />
+          <TextInput label="Name" value={subForm.name} error={subErrors.name} onChange={(e) => { setSubForm({ ...subForm, name: e.currentTarget.value }); setSubErrors({ ...subErrors, name: undefined }); }} required data-autofocus mb="sm" />
+          <NumberInput label="Number (1–99)" value={subForm.number || ""} error={subErrors.number} onChange={(v) => { setSubForm({ ...subForm, number: Number(v) }); setSubErrors({ ...subErrors, number: undefined }); }} min={1} max={99} allowDecimal={false} required disabled={!!editSub} description={editSub ? "Cannot change — used in item IDs" : "Unique among active subcategories in this category"} mb="md" />
           <Group justify="flex-end">
             <Button variant="default" onClick={closeSubModal}>Cancel</Button>
             <Button type="submit" loading={saving}>{editSub ? "Save" : "Create"}</Button>

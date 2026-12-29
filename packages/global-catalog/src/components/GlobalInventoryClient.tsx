@@ -7,7 +7,9 @@ import {
 import { useDisclosure, useDebouncedValue } from "@mantine/hooks";
 import { IconArchive, IconArchiveOff, IconEdit, IconLink, IconPlus } from "@tabler/icons-react";
 import { formatGtinDisplay } from "../lib/gtin";
+import { ItemCreateBodySchema, ItemUpdateBodySchema } from "../lib/bodies";
 import { api, lastPage, useCanManage, useLoad } from "./api";
+import { fieldErrors, type FieldErrors } from "./fieldErrors";
 import { errorMessage, LoadError, showError, showSuccess, useSetUrlFilters, useUrlChoice, useUrlFilter, useUrlPage } from "@checkin/component-ui";
 import { USAGE_BEHAVIORS } from "./viewTypes";
 import type { CategoryRow, ItemRow, SubcategoryRow, UsageBehavior } from "./viewTypes";
@@ -23,6 +25,7 @@ const SORT_COLS = ["name", "id", "category"] as const;
 type SortCol = (typeof SORT_COLS)[number];
 const SORT_DIRS = ["asc", "desc"] as const;
 const EMPTY_FORM = { name: "", categoryId: "", subcategoryId: "", usageBehavior: "" as UsageBehavior | "" };
+const ITEM_WORDS = { name: "Enter a name", usageBehavior: "Select a usage behavior", categoryId: "Select a category", subcategoryId: "Select a subcategory" };
 
 export default function GlobalInventoryClient() {
   const canEdit = useCanManage();
@@ -38,6 +41,7 @@ export default function GlobalInventoryClient() {
   const [modalOpen, { open, close }] = useDisclosure(false);
   const [editItem, setEditItem] = useState<ItemRow | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [formErrors, setFormErrors] = useState<FieldErrors>({});
   const [submitting, setSubmitting] = useState(false);
   const [archiveTarget, setArchiveTarget] = useState<ItemRow | null>(null);
   const [archiveOpen, { open: openArchive, close: closeArchive }] = useDisclosure(false);
@@ -68,24 +72,31 @@ export default function GlobalInventoryClient() {
   function openCreate() {
     setEditItem(null);
     setForm(EMPTY_FORM);
+    setFormErrors({});
     open();
   }
 
   function openEdit(item: ItemRow) {
     setEditItem(item);
     setForm({ name: item.name, categoryId: String(item.categoryId), subcategoryId: String(item.subcategoryId), usageBehavior: item.usageBehavior as UsageBehavior });
+    setFormErrors({});
     open();
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const body = editItem
+      ? { name: form.name, usageBehavior: form.usageBehavior || undefined }
+      : { name: form.name, categoryId: parseInt(form.categoryId, 10), subcategoryId: parseInt(form.subcategoryId, 10), usageBehavior: form.usageBehavior };
+    const refused = fieldErrors(editItem ? ItemUpdateBodySchema : ItemCreateBodySchema, body, ITEM_WORDS);
+    if (refused) { setFormErrors(refused); return; }
     setSubmitting(true);
     try {
       if (editItem) {
-        await api(`/items/${editItem.gtin13}`, { method: "PUT", body: JSON.stringify({ name: form.name, usageBehavior: form.usageBehavior || undefined }) });
+        await api(`/items/${editItem.gtin13}`, { method: "PUT", body: JSON.stringify(body) });
         showSuccess("Item updated");
       } else {
-        await api("/items", { method: "POST", body: JSON.stringify({ name: form.name, categoryId: parseInt(form.categoryId, 10), subcategoryId: parseInt(form.subcategoryId, 10), usageBehavior: form.usageBehavior }) });
+        await api("/items", { method: "POST", body: JSON.stringify(body) });
         showSuccess("Item created");
       }
       close();
@@ -184,12 +195,12 @@ export default function GlobalInventoryClient() {
       <Modal opened={modalOpen} onClose={close} title={editItem ? "Edit Item" : "Add Item"} centered>
         <form onSubmit={handleSubmit}>
           {optionsError && <LoadError what="categories" message={optionsError} onRetry={() => { categoriesLoad.reload(); subcategoriesLoad.reload(); }} />}
-          <TextInput label="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.currentTarget.value })} required mb="sm" data-autofocus />
-          <Select label="Usage Behavior" data={usageBehaviorOptions} value={form.usageBehavior || null} onChange={(v) => setForm({ ...form, usageBehavior: (v as UsageBehavior) ?? "" })} placeholder="Select usage behavior" required mb="sm" />
+          <TextInput label="Name" value={form.name} error={formErrors.name} onChange={(e) => { setForm({ ...form, name: e.currentTarget.value }); setFormErrors({ ...formErrors, name: undefined }); }} required mb="sm" data-autofocus />
+          <Select label="Usage Behavior" data={usageBehaviorOptions} value={form.usageBehavior || null} error={formErrors.usageBehavior} onChange={(v) => { setForm({ ...form, usageBehavior: (v as UsageBehavior) ?? "" }); setFormErrors({ ...formErrors, usageBehavior: undefined }); }} placeholder="Select usage behavior" required mb="sm" />
           {!editItem && (
             <>
-              <Select label="Category" data={categoryOptions} value={form.categoryId || null} onChange={(v) => { setForm({ ...form, categoryId: v ?? "", subcategoryId: "" }); }} placeholder="Select category" required mb="sm" nothingFoundMessage="No categories — add them in Categories" />
-              <Select label="Subcategory" data={subcategoryOptions} value={form.subcategoryId || null} onChange={(v) => setForm({ ...form, subcategoryId: v ?? "" })} placeholder={form.categoryId ? "Select subcategory" : "Select a category first"} required disabled={!form.categoryId} mb="md" nothingFoundMessage="No subcategories for this category" />
+              <Select label="Category" data={categoryOptions} value={form.categoryId || null} error={formErrors.categoryId} onChange={(v) => { setForm({ ...form, categoryId: v ?? "", subcategoryId: "" }); setFormErrors({ ...formErrors, categoryId: undefined }); }} placeholder="Select category" required mb="sm" nothingFoundMessage="No categories — add them in Categories" />
+              <Select label="Subcategory" data={subcategoryOptions} value={form.subcategoryId || null} error={formErrors.subcategoryId} onChange={(v) => { setForm({ ...form, subcategoryId: v ?? "" }); setFormErrors({ ...formErrors, subcategoryId: undefined }); }} placeholder={form.categoryId ? "Select subcategory" : "Select a category first"} required disabled={!form.categoryId} mb="md" nothingFoundMessage="No subcategories for this category" />
             </>
           )}
           <Group justify="flex-end">
