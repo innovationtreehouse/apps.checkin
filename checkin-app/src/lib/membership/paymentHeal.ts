@@ -1,17 +1,17 @@
-import type { MembershipPaymentKind, PaymentPlanRequestOutcome, Prisma, RefundSource } from "@/generated/prisma/client";
+import type { MembershipPaymentKind, Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import type { DbClient, TxClient } from "@/lib/db-client";
 import { logger } from "@/lib/logger";
-import { recordAudit, systemActor, type AuditActor } from "@/lib/auditActor";
+import { recordAudit, systemActor } from "@/lib/auditActor";
 import { lockOrderReversal } from "@/lib/finance/reconcile/exceptions";
-import { jsonField } from "@/lib/membership/checkStanding";
 import { healOwners, lockHealOwner, type HealOwner } from "@/lib/membership/healOwners";
-import { scanPaymentDrift, type PaymentFinding, type PaymentRow } from "@/lib/membership/paymentDrift";
+import { scanPaymentDrift, type PaymentFinding } from "@/lib/membership/paymentDrift";
 import { writtenSince } from "@/lib/membership/signingDrift";
 import {
     changePlanRequestKind, closePlanRequest, lockOpenPlanRequests, lockPaymentRows, markPayingRowRefundOwed, openPlanRequest,
     paymentRowForOrder, promoteToPayingRow, recordPayingRow, recordRefundedRow, refundPayingRow,
 } from "@/lib/membership/paymentRows";
+import { historyOf, refundToRecord, requestClosing, sameTime, text, type AuditRow, type Settle } from "@/lib/membership/rules/paymentHeal";
 import { IN_FLIGHT_MS, RECONCILE_ACTOR } from "@/lib/membership/trackDrift";
 import type { PaymentDriftClass } from "@/lib/lifecycleDriftClasses";
 
@@ -29,7 +29,6 @@ import type { PaymentDriftClass } from "@/lib/lifecycleDriftClasses";
  */
 
 const ACTOR = systemActor(RECONCILE_ACTOR);
-const STORE_REFUND_ACTOR = "webhook:shopify-refund";
 
 const HEALED: ReadonlySet<PaymentDriftClass> = new Set(["payment-paid-at", "payment-refund-owed-at", "payment-plan-request"]);
 /** Classes the link of a certified payment to its approved request clears. */
@@ -161,87 +160,6 @@ async function healOwner(owner: HealOwner, held: Set<number>, now: Date): Promis
     });
 }
 
-type AuditRow = { id: number; timestamp: Date; actorId: number; actorSystem: string | null; oldData: Prisma.JsonValue; newData: Prisma.JsonValue };
-
-type Settle = { at: Date; kind: MembershipPaymentKind; actor: AuditActor; year: number | null; note: string | null; approval: boolean };
-
-type RefundRecord = {
-    id: number;
-    at: Date;
-    orderId: string | null;
-    paidAt: Date | null;
-    actor: AuditActor;
-    source: RefundSource;
-    reason: string | null;
-    kind: MembershipPaymentKind;
-    settle: Settle | undefined;
-};
-
-const text = (json: Prisma.JsonValue, key: string) => {
-    const value = jsonField(json, key);
-    return typeof value === "string" ? value : null;
-};
-
-const actorOf = (a: AuditRow): AuditActor => ({ actorId: a.actorId, actorSystem: a.actorSystem });
-
-/** A settle that recorded money: its kind, who recorded it, the year it bought and its note. */
-function settleOf(a: AuditRow): Settle | null {
-    const via = jsonField(a.newData, "via");
-    if ((via !== "payment" && via !== "manual") || jsonField(a.newData, "noMembershipItem") !== undefined) return null;
-    const year = jsonField(a.newData, "appliesToYear");
-    return {
-        at: a.timestamp,
-        kind: via === "payment" ? "STORE_ORDER" : jsonField(a.newData, "grantedYear") !== undefined ? "BOARD_GRANT" : "PLAN_CERTIFIED",
-        actor: actorOf(a),
-        year: typeof year === "number" ? year : null,
-        note: text(a.newData, "certificationNote"),
-        approval: jsonField(a.newData, "paymentPlanApproved") === true,
-    };
-}
-
-/** The application's money history, from its audit rows in order. */
-function historyOf(audits: AuditRow[]) {
-    const settles: Settle[] = [];
-    const refunds: RefundRecord[] = [];
-    for (const a of audits) {
-        const settle = settleOf(a);
-        if (settle) settles.push(settle);
-        if (jsonField(a.newData, "refundRecorded") !== true) continue;
-        const orderId = text(a.oldData, "shopifyOrderId");
-        const paidAt = text(a.oldData, "paidAt");
-        const before = settles.at(-1);
-        refunds.push({
-            id: a.id,
-            at: a.timestamp,
-            orderId,
-            paidAt: paidAt === null ? null : new Date(paidAt),
-            actor: actorOf(a),
-            source: a.actorSystem === STORE_REFUND_ACTOR ? "STORE" : "BOARD",
-            reason: text(a.newData, "reason"),
-            kind: before?.kind ?? (orderId === null ? "PLAN_CERTIFIED" : "STORE_ORDER"),
-            settle: before,
-        });
-    }
-    return { settles, refunds };
-}
-
-const sameTime = (a: Date | null, b: Date | null) => (a?.getTime() ?? null) === (b?.getTime() ?? null);
-
-const iso = (d: Date | null) => d?.toISOString() ?? null;
-
-/** Whether an audit row ended a plan request: a decision, a refund, a cleared flag, or a move off the payment step. */
-function endsRequest(a: AuditRow): boolean {
-    const status = jsonField(a.newData, "status");
-    return jsonField(a.newData, "paymentPlanApproved") === true || jsonField(a.newData, "paymentPlanDenied") === true
-        || jsonField(a.newData, "refundRecorded") === true || jsonField(a.newData, "isPaymentPlanRequested") === false
-        || (typeof status === "string" && status !== "PENDING_PAYMENT");
-}
-
-function outcomeOf(a: AuditRow): PaymentPlanRequestOutcome {
-    if (jsonField(a.newData, "paymentPlanApproved") === true) return "APPROVED";
-    return jsonField(a.newData, "paymentPlanDenied") === true ? "REFUSED" : "WITHDRAWN";
-}
-
 /** Runs the ordered heal over one application and returns what it wrote. */
 async function healApplication(tx: TxClient, id: number, now: Date): Promise<Prisma.InputJsonObject[]> {
     const app = await tx.orgMembershipProcess.findUniqueOrThrow({
@@ -266,12 +184,9 @@ async function healApplication(tx: TxClient, id: number, now: Date): Promise<Pri
 
     // 1. A refund old code recorded on the application alone.
     const paying = await unrefundedPaying();
-    if (paying.length === 1 && !sameTime(paying[0].recordedAt, app.paidAt)) {
-        const row = paying[0];
-        const refund = refunds.find((r) => sameTime(r.paidAt, row.recordedAt) || (row.shopifyOrderId !== null && r.orderId === row.shopifyOrderId));
-        if (refund && await refundPayingRow(tx, id, { refundedAt: refund.at, refundedBy: refund.actor, refundSource: refund.source, refundReason: refund.reason })) {
-            writes.push({ step: "refund-paying-row", payment: row.id, refundedAt: refund.at.toISOString() });
-        }
+    const missed = refundToRecord(paying, app.paidAt, refunds);
+    if (missed && await refundPayingRow(tx, id, { refundedAt: missed.at, refundedBy: missed.actor, refundSource: missed.source, refundReason: missed.reason })) {
+        writes.push({ step: "refund-paying-row", payment: paying[0].id, refundedAt: missed.at.toISOString() });
     }
 
     // 2. The paying row owes back what the open application owes.
@@ -350,18 +265,9 @@ async function healApplication(tx: TxClient, id: number, now: Date): Promise<Pri
     if (!app.isPaymentPlanRequested && open) {
         // A decision an earlier closed request already records is not this request's.
         const lastClosed = await tx.paymentPlanRequest.findFirst({ where: { processId: id, decidedAt: { not: null } }, orderBy: { decidedAt: "desc" }, select: { decidedAt: true } });
-        const after = lastClosed?.decidedAt ?? null;
-        const since = audits.filter((a) => a.timestamp >= open.requestedAt && (after === null || a.timestamp > after));
-        const decision = since.filter((a) => outcomeOf(a) !== "WITHDRAWN").at(-1);
-        const ended = decision ?? since.find(endsRequest);
-        const outcome = decision ? outcomeOf(decision) : "WITHDRAWN";
-        const decidedAt = ended?.timestamp ?? now;
-        await closePlanRequest(tx, id, outcome, {
-            decidedBy: ended ? actorOf(ended) : null,
-            decidedAt,
-            reason: outcome === "APPROVED" && decision ? text(decision.newData, "certificationNote") : null,
-        });
-        writes.push({ step: "close-plan-request", request: open.id, outcome, decidedAt: iso(decidedAt) });
+        const { outcome, ...decision } = requestClosing(audits, open.requestedAt, lastClosed?.decidedAt ?? null, now);
+        await closePlanRequest(tx, id, outcome, decision);
+        writes.push({ step: "close-plan-request", request: open.id, outcome, decidedAt: decision.decidedAt.toISOString() });
     }
 
     // 7. The open request's kind follows the application's.
@@ -370,30 +276,6 @@ async function healApplication(tx: TxClient, id: number, now: Date): Promise<Pri
         writes.push({ step: "plan-request-kind", request: open.id, kind: app.scholarshipRequestKind });
     }
     return writes;
-}
-
-/** A payment row as the link of an unlinked pair reads it. */
-export type LinkablePayment = Pick<PaymentRow, "id" | "kind" | "paying" | "planRequestId" | "refundSource" | "membershipYear">;
-
-/** An approved plan request as the link of an unlinked pair reads it. */
-export type LinkableRequest = { id: number; year: number };
-
-/**
- * The certified payment and approved request to link on one application: its only
- * certified payment with no request, while paying and unrefunded, and its only approved
- * request no payment row names, when the request is for the year the payment bought.
- * Null for any other shape.
- */
-export function unlinkedPair(
-    payments: readonly LinkablePayment[], approved: readonly LinkableRequest[], namedIds: ReadonlySet<number>,
-): { paymentId: number; requestId: number } | null {
-    const certified = payments.filter((p) => p.kind === "PLAN_CERTIFIED" && p.planRequestId === null);
-    const unnamed = approved.filter((r) => !namedIds.has(r.id));
-    if (certified.length !== 1 || unnamed.length !== 1) return null;
-    const [row] = certified;
-    const [request] = unnamed;
-    if (!row.paying || row.refundSource !== null || row.membershipYear !== request.year) return null;
-    return { paymentId: row.id, requestId: request.id };
 }
 
 /** Links the application's unlinked pair, if it has one, and returns what it wrote. */
