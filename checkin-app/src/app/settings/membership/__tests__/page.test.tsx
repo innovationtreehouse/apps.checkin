@@ -110,6 +110,45 @@ describe("MembershipSettingsPage", () => {
     expect(screen.queryByText(/Background-check interval is/)).not.toBeInTheDocument();
   });
 
+  it.each(["abc", "", "-12", "0", "1.5", "36abc"])("refuses a background-check period of %j with a field error and saves nothing", async (typed) => {
+    setSession({ id: 1, isSysadmin: true });
+    const fetchMock = mockFetchJson({ "/api/settings/membership": body() });
+    renderWithProviders(<MembershipSettingsPage />);
+    const period = await screen.findByLabelText("Background check valid for");
+    fireEvent.change(period, { target: { value: typed } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("Enter a whole number of months above 0.")).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/settings/membership", expect.objectContaining({ method: "PUT" }));
+
+    fireEvent.change(period, { target: { value: "36" } });
+    expect(screen.queryByText("Enter a whole number of months above 0.")).not.toBeInTheDocument();
+  });
+
+  it("saves a fee while the background-check period is unset, sending no period", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const fetchMock = mockFetchJson({ "/api/settings/membership": body({ bgRecheckMonths: 0 }) });
+    renderWithProviders(<MembershipSettingsPage />);
+    fireEvent.change(await screen.findByDisplayValue("150.00"), { target: { value: "200.00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/settings/membership", expect.objectContaining({ method: "PUT" })));
+    const [, putOpts] = fetchMock.mock.calls.find(([, opts]) => opts?.method === "PUT")!;
+    const sent = JSON.parse(putOpts!.body as string);
+    expect(sent).toMatchObject({ standardMembershipFeeCents: 20000 });
+    expect(sent).not.toHaveProperty("bgRecheckMonths");
+    expect(screen.getByText("Required — not configured.")).toBeInTheDocument();
+  });
+
+  it("sends a changed background-check period", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const fetchMock = mockFetchJson({ "/api/settings/membership": body() });
+    renderWithProviders(<MembershipSettingsPage />);
+    fireEvent.change(await screen.findByLabelText("Background check valid for"), { target: { value: "36" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/settings/membership", expect.objectContaining({ method: "PUT" })));
+    const [, putOpts] = fetchMock.mock.calls.find(([, opts]) => opts?.method === "PUT")!;
+    expect(JSON.parse(putOpts!.body as string)).toMatchObject({ bgRecheckMonths: 36 });
+  });
+
   it("unlocks and edits the membership-year boundary, which is included on save", async () => {
     jest.useFakeTimers().setSystemTime(new Date("2026-06-30T12:00:00.000Z"));
     setSession({ id: 1, isSysadmin: true });

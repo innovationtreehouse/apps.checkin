@@ -4,6 +4,8 @@
  * Used only by `*.flow.test.ts` against a live server (see AGENTS.md → Flow tests).
  */
 
+import { Client } from "pg";
+
 export const BASE = process.env.FLOW_BASE_URL || "http://localhost:4000";
 
 type Jar = Map<string, string>;
@@ -146,16 +148,24 @@ export async function queuedReviewFor(reviewer: Session, leadId: number): Promis
 /**
  * Sets the background-check validity window (the fresh seed leaves it unset, which
  * counts every check as expired, so no review clears a household). Returns a restore
- * of the previous value.
+ * of the previous value, written to the row because the API refuses an unset window;
+ * the restore needs DATABASE_URL.
  */
 export async function setBgRecheckMonths(board: Session, months: number): Promise<() => Promise<void>> {
     const before = await api<{ settings: { BoardSettings: { bgRecheckMonths: number } } }>(board, "/api/settings/membership");
     if (before.status !== 200) throw new Error(`read membership settings: ${before.status}`);
-    const put = (value: number) => api(board, "/api/settings/membership", { method: "PUT", body: JSON.stringify({ perYearVariantClient: true, bgRecheckMonths: value }) });
-    const saved = await put(months);
+    const saved = await api(board, "/api/settings/membership", { method: "PUT", body: JSON.stringify({ perYearVariantClient: true, bgRecheckMonths: months }) });
     if (saved.status !== 200) throw new Error(`set re-check interval: ${saved.status}`);
     const previous = before.json.settings.BoardSettings.bgRecheckMonths;
-    return async () => { await put(previous); };
+    return async () => {
+        const db = new Client({ connectionString: process.env.DATABASE_URL });
+        await db.connect();
+        try {
+            await db.query(`UPDATE "BoardSettings" SET "bgRecheckMonths" = $1 WHERE id = 1`, [previous]);
+        } finally {
+            await db.end();
+        }
+    };
 }
 
 /** SQL deleting the check reviews requested for the household of the person with email $1, and their decisions. */
