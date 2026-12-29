@@ -12,12 +12,13 @@ import {
 import { USAGE_BEHAVIORS, convertedQuantity } from "@checkin/receipt-types";
 import { LINE_STATUS_COLOR, LINE_STATUS_LABEL, api, stateColor, stateLabel, errorMessage, useCanCloseOut, useCanManage, useLoad } from "../components/api";
 import { formatCents } from "@checkin/money";
-import { type LineFormFields, type LineFormKind, lineFormBody, lineFormStart, lineFormUnchanged, suggestedStockCount } from "../lib/line-form";
+import { type LineFormFields, type LineFormKind, MAX_STOCK_COUNT, lineFormBody, lineFormErrors, lineFormStart, lineFormUnchanged, suggestedStockCount } from "../lib/line-form";
+import { fieldErrors } from "../lib/field-errors";
 import { needsStockCount } from "../lib/stock-count";
 import { lineLockReason } from "../lib/line-lock";
 import { vendorKeyOf } from "../lib/vendor-key";
 import { MATCHING_PENDING_REASON } from "../db/schema";
-import { CLOSE_OUT_DISPOSITIONS, DISPOSITION_LABEL, LEG_LABEL, receiptLegs, type ApplyLeg, type CloseOutDisposition } from "../lib/legs";
+import { CLOSE_OUT_DISPOSITIONS, CloseOutBodySchema, DISPOSITION_LABEL, LEG_LABEL, receiptLegs, type ApplyLeg, type CloseOutBody, type CloseOutDisposition } from "../lib/legs";
 
 interface Receipt {
   id: number;
@@ -420,6 +421,8 @@ export default function ReceiptPage({ backHref = "/inventory/receiving" }: { bac
   );
 }
 
+const CLOSE_OUT_WORDS: Record<keyof CloseOutBody, string> = { note: "Enter a note", legs: "Choose an outcome for each part" };
+
 /**
  * Closes an apply_failed receipt as handled by hand: a disposition for each part that never applied,
  * and a note. Sends only once every part has one and the note is not blank.
@@ -433,6 +436,8 @@ function CloseOutForm({ unapplied, busy, onSubmit }: {
   const [note, setNote] = useState("");
   const [chosen, setChosen] = useState<Partial<Record<ApplyLeg, CloseOutDisposition>>>({});
   const ready = note.trim() !== "" && unapplied.every((leg) => chosen[leg]);
+  const body = { note: note.trim(), legs: chosen };
+  const refused = ready ? fieldErrors(CloseOutBodySchema, body, CLOSE_OUT_WORDS) : null;
   if (!open) {
     return (
       <Group mb="md">
@@ -460,9 +465,10 @@ function CloseOutForm({ unapplied, busy, onSubmit }: {
             </Group>
           </Radio.Group>
         ))}
-        <Textarea label="Note" required value={note} onChange={(e) => setNote(e.currentTarget.value)} autosize minRows={2} />
+        {refused?.legs && <Text size="xs" c="red">{refused.legs}</Text>}
+        <Textarea label="Note" required value={note} onChange={(e) => setNote(e.currentTarget.value)} error={refused?.note} autosize minRows={2} />
         <Group gap="xs">
-          <Button loading={busy} disabled={!ready} onClick={() => onSubmit({ note: note.trim(), legs: chosen })}>Close out</Button>
+          <Button loading={busy} disabled={!ready} onClick={() => { if (!refused) onSubmit(body); }}>Close out</Button>
           <Button variant="subtle" onClick={() => setOpen(false)}>Cancel</Button>
         </Group>
       </Stack>
@@ -571,9 +577,6 @@ function useProvisionalParts(q: string): ProvisionalPart[] {
   return result && result.term === term ? result.parts : [];
 }
 
-/** The largest count the server takes: stock is a 32-bit integer. */
-const MAX_STOCK_COUNT = 2_147_483_647;
-
 function LineForm({ start, quantity, busy, onSubmit, onCancel, onNonInventory }: {
   start: LineFormFields;
   quantity: number;
@@ -613,7 +616,10 @@ function LineForm({ start, quantity, busy, onSubmit, onCancel, onNonInventory }:
     .filter((s) => String(s.categoryId) === categoryId)
     .map((s) => ({ value: String(s.id), label: `${String(s.number).padStart(2, "0")} — ${s.name}` }));
   const fields = { gtin13, name, categoryId, subcategoryId, usage, conversionFactor, stockCount: count === "" ? null : Number(count) };
-  const body = countMissing || lineFormUnchanged(form, start, fields) ? null : lineFormBody(form, fields);
+  // The preview reads a typed 0 as 1; the body carries the 0, for the schema to refuse.
+  const body = lineFormBody(form, { ...fields, conversionFactor: factor === "" ? 1 : Number(factor) });
+  const refused = body && lineFormErrors(form, body);
+  const canSave = body !== null && !countMissing && !lineFormUnchanged(form, start, fields);
 
   return (
     <Stack gap={4}>
@@ -624,7 +630,7 @@ function LineForm({ start, quantity, busy, onSubmit, onCancel, onNonInventory }:
             placeholder="Search the catalog by name, Part ID or category"
             value={search}
             onChange={(e) => setSearch(e.currentTarget.value)}
-            error={found.error && `Couldn't search the catalog: ${found.error}`}
+            error={found.error ? `Couldn't search the catalog: ${found.error}` : refused?.gtin13}
             miw={320}
           />
           {gtin13 && !chosen && !chosenPart && <Text size="xs" c="dimmed">Keeps {formatGtinDisplay(gtin13)} unless you choose another item</Text>}
@@ -657,7 +663,7 @@ function LineForm({ start, quantity, busy, onSubmit, onCancel, onNonInventory }:
       ) : (
         <>
           {start.name && <Text size="xs" c="dimmed">Choose the category, subcategory and usage again</Text>}
-          <TextInput size="xs" placeholder="Proposed name" value={name} onChange={(e) => setName(e.currentTarget.value)} />
+          <TextInput size="xs" placeholder="Proposed name" value={name} onChange={(e) => setName(e.currentTarget.value)} error={refused?.proposedName} />
           <Select
             size="xs"
             placeholder="Category"
@@ -665,7 +671,7 @@ function LineForm({ start, quantity, busy, onSubmit, onCancel, onNonInventory }:
             value={categoryId}
             onChange={(v) => { setCategoryId(v); setSubcategoryId(null); }}
             searchable
-            error={categories.error && `Couldn't load categories: ${categories.error}`}
+            error={categories.error ? `Couldn't load categories: ${categories.error}` : refused?.proposedCategoryId}
             nothingFoundMessage="No categories — add them in Categories"
           />
           <Select
@@ -676,22 +682,33 @@ function LineForm({ start, quantity, busy, onSubmit, onCancel, onNonInventory }:
             onChange={setSubcategoryId}
             disabled={!categoryId}
             searchable
-            error={subcategories.error && `Couldn't load subcategories: ${subcategories.error}`}
+            error={subcategories.error ? `Couldn't load subcategories: ${subcategories.error}` : refused?.proposedSubcategoryId}
             nothingFoundMessage="No subcategories for this category"
           />
-          <Select size="xs" placeholder="Usage behavior" data={[...USAGE_BEHAVIORS]} value={usage} onChange={setUsage} />
+          <Select size="xs" placeholder="Usage behavior" data={[...USAGE_BEHAVIORS]} value={usage} onChange={setUsage} error={refused?.proposedUsageBehavior} />
         </>
       )}
-      <NumberInput size="xs" label="Units per receipt unit" min={1} value={factor} onChange={(v) => { setFactor(v); resetCount(form === "associate" ? gtin13 : null, v); }} />
+      <NumberInput
+        size="xs"
+        label="Units per receipt unit"
+        error={refused?.conversionFactor}
+        min={1}
+        clampBehavior="none"
+        allowDecimal={false}
+        allowNegative={false}
+        value={factor}
+        onChange={(v) => { setFactor(v); resetCount(form === "associate" ? gtin13 : null, v); }}
+      />
       <NumberInput
         size="xs"
         label="Stock count"
         description={whole
           ? `${conversionMath(quantity, conversionFactor)}. Enter a count only to add a different number to stock.`
           : `${conversionMath(quantity, conversionFactor)}, which isn't a whole number. Save adds this count to stock; change it if it's wrong.`}
-        error={countMissing && "Enter a whole number, or mark the line not inventory"}
+        error={countMissing ? "Enter a whole number, or mark the line not inventory" : refused?.stockCount}
         min={1}
         max={MAX_STOCK_COUNT}
+        clampBehavior="none"
         allowDecimal={false}
         allowNegative={false}
         value={count}
@@ -701,8 +718,8 @@ function LineForm({ start, quantity, busy, onSubmit, onCancel, onNonInventory }:
         <Button
           size="xs"
           loading={busy}
-          disabled={!body}
-          onClick={() => { if (body) onSubmit(form, body); }}
+          disabled={!canSave}
+          onClick={() => { if (body && !refused) onSubmit(form, body); }}
         >
           Save
         </Button>

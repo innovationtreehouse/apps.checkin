@@ -1,5 +1,6 @@
 import { USAGE_BEHAVIORS, type UsageBehavior } from "@checkin/receipt-types";
-import type { AssociateBody, ProposeBody } from "../services/lineItemService";
+import { fieldErrors } from "./field-errors";
+import { AssociateBodySchema, ProposeBodySchema, type AssociateBody, type ProposeBody } from "./line-bodies";
 
 export type LineFormKind = "associate" | "propose";
 
@@ -57,6 +58,24 @@ export function lineFormBody(form: LineFormKind, f: LineFormFields): AssociateBo
     conversionFactor: f.conversionFactor,
     ...stockCount,
   };
+}
+
+/** The largest count the server takes: stock is a 32-bit integer. */
+export const MAX_STOCK_COUNT = 2_147_483_647;
+
+const LINE_FIELD_WORDS: Record<keyof AssociateBody | keyof ProposeBody, string> = {
+  gtin13: "Choose an item",
+  proposedName: "Enter a name",
+  proposedCategoryId: "Choose a category",
+  proposedSubcategoryId: "Choose a subcategory",
+  proposedUsageBehavior: "Choose a usage behavior",
+  conversionFactor: "Enter a whole number, 1 or more",
+  stockCount: `Enter a whole number from 1 to ${MAX_STOCK_COUNT.toLocaleString("en-US")}`,
+};
+
+/** What to fix in each field of a body the line's route would refuse, or null when it would accept it. */
+export function lineFormErrors(form: LineFormKind, body: AssociateBody | ProposeBody) {
+  return fieldErrors(form === "associate" ? AssociateBodySchema : ProposeBodySchema, body, LINE_FIELD_WORDS);
 }
 
 /** Whether saving would send the same body as the line's starting fields, so nothing would change. */
