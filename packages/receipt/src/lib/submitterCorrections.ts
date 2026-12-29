@@ -1,4 +1,5 @@
 import { formatCents } from "@checkin/money";
+import type { ReceiptAuditAction } from "./auditActions";
 /**
  * A submitter's tax or date edits, told apart as entered (the field was blank) or changed (it held
  * a value). A plain module, so the server's review reason and the receipt page word them alike.
@@ -18,7 +19,7 @@ export interface SubmitterCorrection {
 }
 
 /** The audit action of a reading that filled in the details and lines no person had set. */
-export const READING_APPLIED = "ocr_complete";
+export const READING_APPLIED = "ocr_complete" satisfies ReceiptAuditAction;
 
 const isBlank = (value: string | null) => value === null || value.trim() === "" || value === "null";
 

@@ -1,6 +1,7 @@
 import { db, type Db, type Tx } from "../db";
 import { Prisma } from "../generated/prisma/client";
 import { ports } from "../runtime";
+import type { ReceiptAuditAction } from "./auditActions";
 import { day, describeKept, describeReceipt, REJECTED_AS_COPY } from "./describeReceipt";
 import { BODY_COPY_DISCARDED } from "./receipt-flow";
 import { STATE_LABELS } from "./stateLabels";
@@ -104,25 +105,26 @@ export async function describeReceipts(client: Client, ids: string[]): Promise<M
 async function labels(client: Client, nodes: Node[]): Promise<Map<string, Omit<DuplicateMember, "id" | "state">>> {
   const ended = nodes.filter((n) => n.state === "rejected" || n.state === "discarded").map((n) => n.id);
   const logs = await client.receiptAuditLog.findMany({
-    where: { receiptId: { in: ended }, action: { in: ["reject_financial", "discarded", BODY_COPY_DISCARDED, "duplicate_pair_copy_of"] } },
+    where: { receiptId: { in: ended }, action: { in: ["reject_financial", "discarded", BODY_COPY_DISCARDED, "duplicate_pair_copy_of"] satisfies ReceiptAuditAction[] } },
     orderBy: [{ changedAt: "asc" }, { id: "asc" }],
   });
   const last = new Map(logs.map((l) => [`${l.receiptId}:${l.action}`, l]));
+  const lastOf = (n: Node, action: ReceiptAuditAction) => last.get(`${n.id}:${action}`);
   const copies = await client.receiptPairDecision.findMany({ where: { kind: "copy_of", copyReceiptId: { in: ended } } });
   const keptOf = new Map(copies.map((p) => [p.copyReceiptId, p.receiptId === p.copyReceiptId ? p.otherReceiptId : p.receiptId]));
   const timeZone = await ports().orgDates.timeZone();
   const text = (n: Node): string => {
     if (n.state === "rejected") {
-      const log = last.get(`${n.id}:reject_financial`);
+      const log = lastOf(n, "reject_financial");
       const keptId = keptOf.get(n.id);
       // A member already rejected when Keep this one recorded it as a copy keeps its own reason.
-      const recorded = last.get(`${n.id}:duplicate_pair_copy_of`);
+      const recorded = lastOf(n, "duplicate_pair_copy_of");
       if (keptId && (!log || !recorded || log.id > recorded.id)) return `${REJECTED_AS_COPY}${describeKept(keptId)}`;
       return log ? `Rejected on ${day(log.changedAt, timeZone)}: ${log.valueAfter ?? ""}` : "Rejected";
     }
     if (n.state === "discarded") {
-      if (last.has(`${n.id}:${BODY_COPY_DISCARDED}`)) return "Discarded at mail intake as a copy of its attachment";
-      const log = last.get(`${n.id}:discarded`);
+      if (lastOf(n, BODY_COPY_DISCARDED)) return "Discarded at mail intake as a copy of its attachment";
+      const log = lastOf(n, "discarded");
       return log ? `Withdrawn by its submitter on ${day(log.changedAt, timeZone)}` : "Withdrawn by its submitter";
     }
     if (n.state === "receipt_finalized") return n.pushedAt ? "Finalized · Sent to expenses" : "Finalized";

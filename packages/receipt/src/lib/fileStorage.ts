@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { ReceiptFileStore } from "../contract";
 import { fileStore } from "../runtime";
+import type { ReceiptAuditAction } from "./auditActions";
 import { byDeadline } from "./deadline";
 
 export const sha256Hex = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
@@ -8,7 +9,7 @@ export const sha256Hex = (bytes: Uint8Array): string => createHash("sha256").upd
 export const receiptFileKey = (receiptId: string): string => `receipts/${receiptId}`;
 
 /** The audit action retention writes when it deletes a receipt's file. */
-export const RETENTION_FILE_DELETED = "file_deleted";
+export const RETENTION_FILE_DELETED = "file_deleted" satisfies ReceiptAuditAction;
 
 /** A mail item's id is assigned at insert, after its object is written, so its key is a fresh UUID. */
 export const newMailItemFileKey = (): string => `mail-items/${randomUUID()}`;

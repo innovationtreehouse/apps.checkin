@@ -16,6 +16,7 @@ import {
   type ReimbursementAsk,
   type ReimburseeOption,
 } from "../contract";
+import type { ReceiptAuditAction } from "../lib/auditActions";
 import { sendDonorSync } from "../lib/donor-sync";
 import { EXPENSE_REJECTED, REJECTED_AS_COPY } from "../lib/describeReceipt";
 import { describeKept, describeReceipts, duplicateGroup as computeGroup, liveGroup, type DuplicateGroup, type DuplicateMember } from "../lib/duplicateGroup";
@@ -44,7 +45,7 @@ import {
   UploadInputSchema,
   type DonorInput,
 } from "../lib/schemas";
-import { audit, ReceiptMoveRefusedError, ReceiptStateConflictError, receiptRepo, stuckSince, stuckUndelivered, type Actor, type ReceiptMove, type ReceiptRow } from "../repositories/receipt";
+import { audit, ReceiptMoveRefusedError, ReceiptStateConflictError, receiptRepo, stuckSince, stuckUndelivered, type Actor, type AuditEntry, type ReceiptMove, type ReceiptRow } from "../repositories/receipt";
 import { getOrgId, limits, ports, requireActor } from "../runtime";
 import { OCR_OFF_NOTE, OCR_PAUSED_NOTE } from "../lib/ocrOff";
 import { DAILY_LIMIT_REACHED, OCR_DELAYED } from "../lib/ocrAllowance";
@@ -191,7 +192,7 @@ async function step(
   event: ReceiptEvent,
   set: Omit<ReceiptMove, "audit">,
   actor: Actor | null,
-  action: string,
+  action: ReceiptAuditAction,
   valueAfter: string | null = null,
   tx?: Tx,
 ): Promise<void> {
@@ -389,15 +390,17 @@ function ocrDetail(data: OcrData) {
 
 type ReadDetail = ReturnType<typeof ocrDetail>;
 
+const FIELD_EDIT = "field_edit" satisfies ReceiptAuditAction;
+
 /** The details and lines a person typed or corrected, from the receipt's audited edits. */
 async function handEdited(tx: Tx, id: string): Promise<{ fields: ReadonlySet<string>; lines: boolean }> {
   const edits = await tx.receiptAuditLog.findMany({
-    where: { receiptId: id, action: { in: ["field_edit", "line_added", "line_deleted"] } },
+    where: { receiptId: id, action: { in: [FIELD_EDIT, "line_added", "line_deleted"] satisfies ReceiptAuditAction[] } },
     select: { action: true, fieldChanged: true, lineItemId: true },
   });
   return {
-    fields: new Set(edits.flatMap((e) => (e.action === "field_edit" && e.lineItemId === null && e.fieldChanged ? [e.fieldChanged] : []))),
-    lines: edits.some((e) => e.lineItemId !== null || e.action !== "field_edit"),
+    fields: new Set(edits.flatMap((e) => (e.action === FIELD_EDIT && e.lineItemId === null && e.fieldChanged ? [e.fieldChanged] : []))),
+    lines: edits.some((e) => e.lineItemId !== null || e.action !== FIELD_EDIT),
   };
 }
 
@@ -421,9 +424,9 @@ const toLine = (li: LineInput): NewLine => ({
   isDelayed: li.isDelayed,
 });
 
-const OCR_CALL = "ocr_call";
-const OCR_CALL_REFUNDED = "ocr_call_refunded";
-const OCR_ALLOWANCE_RESET = "ocr_allowance_reset";
+const OCR_CALL = "ocr_call" satisfies ReceiptAuditAction;
+const OCR_CALL_REFUNDED = "ocr_call_refunded" satisfies ReceiptAuditAction;
+const OCR_ALLOWANCE_RESET = "ocr_allowance_reset" satisfies ReceiptAuditAction;
 
 /**
  * Spends one of the caller's daily model calls, or refuses with 429. Each call is an audit row,
@@ -556,11 +559,11 @@ async function pauseOcr(id: string): Promise<void> {
 }
 
 /** Lands the receipt in `ocr_failed` from `auto_upload`; a reading's failure is audited as `ocr_failed:<kind>`. */
-async function failOcr(id: string, actor: Actor, { notes, action, reason }: { notes: string; action: string; reason: string }): Promise<void> {
+async function failOcr(id: string, actor: Actor, { notes, action, reason }: { notes: string; action: ReceiptAuditAction; reason: string }): Promise<void> {
   await apply(db, receiptMachine, { id, orgId: await getOrgId() }, "ocrFailed", {
     actor,
     with: { validationNotes: notes },
-    record: () => ({ action, valueAfter: reason }),
+    record: (): AuditEntry => ({ action, valueAfter: reason }),
   });
 }
 
@@ -572,7 +575,7 @@ async function delayOcr(id: string, actor: Actor): Promise<void> {
   await apply(db, receiptMachine, { id, orgId: await getOrgId() }, "delayOcr", {
     actor,
     with: { ocrStartedAt: null, validationNotes: ALLOWANCE_USED_NOTE },
-    record: () => ({ action: OCR_DELAYED, valueAfter: DAILY_LIMIT_REACHED }),
+    record: (): AuditEntry => ({ action: OCR_DELAYED, valueAfter: DAILY_LIMIT_REACHED }),
   });
 }
 
@@ -1434,7 +1437,7 @@ export const receiptService = {
       if (current?.stage !== "duplicate_flagged") throw new ServiceError(409, "This receipt has moved on, so the decision stands");
       const decision = await tx.receiptPairDecision.findFirst({ where: { ...pairOf(id, otherId), kind: "different" } });
       if (!decision) throw new ServiceError(409, "That match is not dismissed; the group changed after you opened it");
-      const released = await tx.receiptAuditLog.findFirst({ where: { receiptId: otherId, action: "duplicate_cleared", changedAt: { gte: decision.decidedAt } } });
+      const released = await tx.receiptAuditLog.findFirst({ where: { receiptId: otherId, action: "duplicate_cleared" satisfies ReceiptAuditAction, changedAt: { gte: decision.decidedAt } } });
       if (released) throw new ServiceError(409, "That match left its hold when it was dismissed, so the decision stands");
       await tx.receiptPairDecision.delete({ where: { id: decision.id } });
       await audit(tx, id, actor, { action: "duplicate_pair_undone", valueAfter: otherId });

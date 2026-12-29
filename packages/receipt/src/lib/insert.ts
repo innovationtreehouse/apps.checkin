@@ -5,6 +5,7 @@ import { audit, type Actor } from "../repositories/receipt";
 import { ServiceError } from "@checkin/component-kit";
 import { create } from "@checkin/lifecycle";
 import { receiptMachine, type ReceiptStart } from "../workflows/receipt.machine";
+import type { ReceiptAuditAction } from "./auditActions";
 import type { ReceiptLimits } from "./limits";
 import { deleteStoredFiles, receiptFileKey, sha256Hex } from "./fileStorage";
 import { fileStore } from "../runtime";
@@ -50,7 +51,7 @@ export interface NewReceipt {
   /** The details row; `state` is the machine's create state the receipt starts in. */
   detail: Omit<Prisma.ReceiptDetailUncheckedCreateWithoutReceiptInput, "orgId" | "stage"> & { state: ReceiptStart };
   lines: NewLine[];
-  auditAction: string;
+  auditAction: ReceiptAuditAction;
   /** Enforce the daily upload limits for this insert (every upload; the FINANCE import has its own caps). */
   limits?: ReceiptLimits;
   /** A mailed receipt: the per-person count is of the person's own mailed receipts only, against this limit. */
@@ -149,6 +150,9 @@ async function enforceUploadLimits(
   await checkUploadLimits(tx, orgId, personId, bytes, limits, mailLimit);
 }
 
+/** Marks a mailed receipt finance assigned by hand, which its uploader's mail limit leaves out. */
+const MAIL_ASSIGNED = "mail_assigned" satisfies ReceiptAuditAction;
+
 async function checkUploadLimits(
   client: Tx | Db,
   orgId: string,
@@ -162,7 +166,7 @@ async function checkUploadLimits(
     SELECT count(*) FILTER (
              WHERE uploaded_by_user_id = ${personId}
                AND (NOT ${mailed} OR (intake_source = 'email' AND NOT EXISTS (
-                 SELECT 1 FROM receipt_audit_log a WHERE a.receipt_id = receipts.id AND a.action = 'mail_assigned'))))::int AS "mineCount",
+                 SELECT 1 FROM receipt_audit_log a WHERE a.receipt_id = receipts.id AND a.action = ${MAIL_ASSIGNED}))))::int AS "mineCount",
            coalesce(sum(file_size) FILTER (WHERE uploaded_by_user_id = ${personId}), 0)::float8 AS "mineBytes",
            coalesce(sum(file_size), 0)::float8 AS "allBytes"
     FROM receipts

@@ -16,6 +16,7 @@ import { draftBalance, draftCurrency, draftMath, draftProblem, EMPTY_DRAFT, hasT
 import { returnQueue, reviewDetailHref, reviewHref } from "../components/reviewQueue";
 import { useReceipts } from "../components/useReceipts";
 import { RECEIPT_CONFIRM_NAV } from "../nav";
+import type { ReceiptAuditAction } from "../lib/auditActions";
 import { day, REJECTED_AS_COPY } from "../lib/describeReceipt";
 import type { DuplicateGroup } from "../lib/duplicateGroup";
 import { missingDetails } from "../lib/missingDetails";
@@ -239,7 +240,7 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
   // Finance and the Board read the audit log, so they see whether each correction entered a value or changed one.
   const corrections = audit.data
     ? submitterCorrections(
-        audit.data.filter((a) => a.action === "field_edit" && a.userId === r.uploadedByUserId),
+        audit.data.filter((a) => a.action === ("field_edit" satisfies ReceiptAuditAction) && a.userId === r.uploadedByUserId),
         { taxCents: r.taxCents, receiptDate: r.receiptDate, currency: r.currency },
       )
     : [];

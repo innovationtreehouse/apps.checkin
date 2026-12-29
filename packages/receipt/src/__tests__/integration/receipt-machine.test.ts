@@ -38,7 +38,7 @@ describeDb("receipt machine on the engine", () => {
     const id = await makeReceipt("duplicate_flagged");
     const moved = await apply(db, receiptMachine, { id, orgId: TEST_ORG_ID }, "clearDuplicate", {
       actor: ALICE,
-      record: () => ({ action: "duplicate_cleared" }),
+      record: () => ({ action: "duplicate_cleared" as const }),
     });
     expect(moved).toEqual({ applied: true, moved: true, from: "duplicate_flagged", to: "uploaded" });
     expect(await stageOf(id)).toBe("uploaded");

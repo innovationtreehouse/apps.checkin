@@ -51,10 +51,16 @@ const PIPELINE = ["uploaded", "flow_error"] as const satisfies readonly ReceiptS
 /** The states a new receipt starts in: `uploaded` with its details typed, `ocr_queued` to be read. */
 export type ReceiptStart = Extract<ReceiptState, "uploaded" | "ocr_queued">;
 
+const isReceiptEvent = (event: string): event is ReceiptEvent => event in declaration.events;
+
 /** Writes a move's audit row: the caller's wording, or the event and the states it left and entered. */
 async function writeReceiptAudit(tx: Tx, move: lifecycle.Move<ReceiptEngine>): Promise<void> {
   if (typeof move.entity !== "string") throw new Error(`A receipt is keyed by its string id, not ${move.entity}.`);
-  const entry: AuditEntry = move.record ?? { action: move.event, fieldChanged: "state", valueBefore: move.from, valueAfter: move.to };
+  let entry: AuditEntry | undefined = move.record;
+  if (!entry) {
+    if (!isReceiptEvent(move.event)) throw new Error(`The receipt machine has no event "${move.event}".`);
+    entry = { action: move.event, fieldChanged: "state", valueBefore: move.from, valueAfter: move.to };
+  }
   await tx.receiptAuditLog.create({ data: { receiptId: move.entity, userId: move.actor?.id ?? null, username: move.actor?.name ?? null, ...entry } });
 }
 

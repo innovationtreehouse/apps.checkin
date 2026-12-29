@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { db } from "../db";
+import type { ReceiptAuditAction } from "../lib/auditActions";
 import { getOrgSettings } from "../lib/receipt-flow";
 import { OcrSwitchSchema, OrgSettingsSchema } from "../lib/schemas";
 import { getOrgId, requireActor } from "../runtime";
@@ -27,7 +28,7 @@ async function write(updates: SettingsUpdate) {
           receiptId: null,
           userId: actor.id,
           username: actor.name,
-          action: "settings_updated",
+          action: "settings_updated" satisfies ReceiptAuditAction,
           fieldChanged: field,
           valueBefore: String(before[field]),
           valueAfter: String(after[field]),
