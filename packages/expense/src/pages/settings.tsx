@@ -39,29 +39,32 @@ function reachOf(key: Key, savedCents: number | null, minCents: number): Reach {
 export default function SettingsPage() {
   const settings = useLoad<Record<Key, number | null> & Record<QbKey, number> & { capitalReviewEnabled: boolean }>("/org-settings");
   const { isBoard } = useRoles();
-  // Only the fields the user has edited; the rest show the saved value.
-  const [edits, setEdits] = useState<Partial<Record<Key | QbKey, number | "">>>({});
+  // Only the fields the user has edited, as typed, so an unfinished "0." is kept; the rest show the saved value.
+  const [edits, setEdits] = useState<Partial<Record<Key | QbKey, number | string>>>({});
   const [capitalOn, setCapitalOn] = useState<boolean | null>(null);
   const savedOn = settings.data?.capitalReviewEnabled ?? true;
   const reviewOn = capitalOn ?? savedOn;
-  const dollars = (key: Key): number | "" => {
+  const dollars = (key: Key): number | string => {
     const saved = settings.data?.[key];
     return edits[key] ?? (saved == null ? "" : saved / 100);
   };
   const reach = (key: Key, min: number): Reach =>
     isBoard || !settings.data ? { readOnly: false } : reachOf(key, settings.data[key], dollarsToCents(min));
 
+  /** An edited box as a number; NaN when it is unedited, blank or not a number. */
+  const edited = (key: Key | QbKey): number => (edits[key] === "" ? NaN : Number(edits[key]));
+
   async function save() {
     const patch = Object.fromEntries([
       ...(reviewOn !== savedOn ? [["capitalReviewEnabled", reviewOn]] : []),
       ...FIELDS.flatMap((f) => {
         if (CAPITAL_KEYS.has(f.key) && !reviewOn) return [];
-        const v = edits[f.key];
-        return typeof v === "number" ? [[f.key, dollarsToCents(v)]] : [];
+        const v = edited(f.key);
+        return Number.isNaN(v) ? [] : [[f.key, dollarsToCents(v)]];
       }),
       ...QB_FIELDS.flatMap((f) => {
-        const v = edits[f.key];
-        return typeof v === "number" ? [[f.key, v]] : [];
+        const v = edited(f.key);
+        return Number.isNaN(v) ? [] : [[f.key, v]];
       }),
     ]);
     if (await send("/org-settings", "PUT", patch, "Settings saved")) {
@@ -107,7 +110,7 @@ export default function SettingsPage() {
                 disabled={off}
                 variant={r.readOnly ? "filled" : undefined}
                 value={dollars(f.key)}
-                onChange={(v) => setEdits({ ...edits, [f.key]: typeof v === "number" ? v : "" })}
+                onChange={(v) => setEdits({ ...edits, [f.key]: v })}
               />
             );
           })}
@@ -122,7 +125,7 @@ export default function SettingsPage() {
                 min={1}
                 max={capped && settings.data ? settings.data[f.key] : f.max}
                 value={edits[f.key] ?? settings.data?.[f.key] ?? ""}
-                onChange={(v) => setEdits({ ...edits, [f.key]: typeof v === "number" ? v : "" })}
+                onChange={(v) => setEdits({ ...edits, [f.key]: v })}
               />
             );
           })}

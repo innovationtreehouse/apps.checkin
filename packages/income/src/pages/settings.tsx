@@ -23,10 +23,10 @@ const FIELDS: readonly { key: Key; label: string; cents?: boolean; cap: boolean;
 export default function IncomeSettingsPage() {
   const settings = useLoad<Settings>("/settings");
   const isBoard = useIsBoard();
-  // Only the fields the user has edited, in the units shown; the rest show the saved value.
-  const [edits, setEdits] = useState<Partial<Record<Key, number | "">>>({});
+  // Only the fields the user has edited, in the units shown and as typed, so an unfinished "0." is kept; the rest show the saved value.
+  const [edits, setEdits] = useState<Partial<Record<Key, number | string>>>({});
   const [busy, setBusy] = useState(false);
-  const shown = (f: (typeof FIELDS)[number]): number | "" => {
+  const shown = (f: (typeof FIELDS)[number]): number | string => {
     const saved = settings.data?.[f.key];
     return edits[f.key] ?? (saved === undefined ? "" : f.cents ? saved / 100 : saved);
   };
@@ -34,8 +34,8 @@ export default function IncomeSettingsPage() {
   async function save() {
     const patch = Object.fromEntries(
       FIELDS.flatMap((f) => {
-        const v = edits[f.key];
-        return typeof v === "number" ? [[f.key, f.cents ? Math.round(v * 100) : v]] : [];
+        const v = edits[f.key] === "" ? NaN : Number(edits[f.key]);
+        return Number.isNaN(v) ? [] : [[f.key, f.cents ? Math.round(v * 100) : v]];
       }),
     );
     setBusy(true);
@@ -72,7 +72,7 @@ export default function IncomeSettingsPage() {
                 min={f.cents ? 0.01 : 1}
                 max={lowerOnly && saved !== undefined ? (f.cents ? saved / 100 : saved) : f.max}
                 value={shown(f)}
-                onChange={(v) => setEdits({ ...edits, [f.key]: typeof v === "number" ? v : "" })}
+                onChange={(v) => setEdits({ ...edits, [f.key]: v })}
               />
             );
           })}
