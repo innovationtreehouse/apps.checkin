@@ -1234,6 +1234,8 @@ describe('Individual Program API Integration Tests', () => {
             const data = await res.json();
             expect((await savedProgram(cappedProgramId)).maxParticipants).toBeNull();
             expect(data.warning).toMatch(/capped and uncapped/i);
+            expect(data.warning).toMatch(/stop tracking inventory/);
+            expect(data.warning).not.toMatch(/Sync to Shopify/i);
         });
 
         it('returns 200 with a warning transitioning uncapped -> capped (inventory not auto-adjusted)', async () => {
@@ -1250,6 +1252,8 @@ describe('Individual Program API Integration Tests', () => {
             const data = await res.json();
             expect((await savedProgram(uncappedProgramId)).maxParticipants).toBe(30);
             expect(data.warning).toMatch(/capped and uncapped/i);
+            expect(data.warning).toMatch(/set the stock to the cap less the places already taken/);
+            expect(data.warning).not.toMatch(/Sync to Shopify/i);
         });
 
         it('does not push a capacity change to Shopify once the sale has ended', async () => {

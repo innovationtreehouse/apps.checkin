@@ -284,7 +284,10 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
         }
     } else if (stock?.kind === "tracking-changed") {
         logger.warn(`[SHOPIFY] Program ${updatedProgram.id} maxParticipants transitioned ${before.maxParticipants} -> ${updatedProgram.maxParticipants} (capped/uncapped); inventory not adjusted automatically.`);
-        warning = "Capacity changed between capped and uncapped. Shopify inventory was not updated automatically — run Sync to Shopify or edit inventory directly in Shopify.";
+        const byHand = updatedProgram.maxParticipants === null
+            ? "stop tracking inventory on the public product"
+            : "on the public product, track inventory, stop selling when out of stock, and set the stock to the cap less the places already taken";
+        warning = `Capacity changed between capped and uncapped. Shopify inventory was not updated automatically. Fix it by hand in Shopify: ${byHand}.`;
     }
 
     // Both Shopify variants carry the full price (members pay via a discount code),
