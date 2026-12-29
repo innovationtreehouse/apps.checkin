@@ -7,7 +7,8 @@ import { QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
 
 let mockLoads: Record<string, unknown> = {};
 type OnCode = Record<string, (message: string) => void>;
-const mockSend = jest.fn<Promise<boolean>, [string, string, unknown, string, OnCode?]>();
+type Send = (...args: [string, string, unknown, string, OnCode?]) => Promise<boolean>;
+const mockSend = jest.fn<ReturnType<Send>, Parameters<Send>>();
 const mockApi = jest.fn<Promise<unknown>, [string]>();
 const mockGoTo = jest.fn<void, [string]>();
 const mockReload = jest.fn<void, [string]>();
@@ -351,7 +352,7 @@ describe("a refused QuickBooks action", () => {
 
   it("shows why a Pick was refused, never says Matched, and rereads the expense", async () => {
     const refusal = "Not matched: the app had already booked this expense as QuickBooks Purchase 5000, and it is now linked to that entry";
-    const { send } = jest.requireActual<typeof import("@checkin/expense/components/api")>("@checkin/expense/components/api");
+    const { send } = jest.requireActual<{ send: Send }>("@checkin/expense/components/api");
     mockSend.mockImplementation(send);
     const show = jest.mocked(notifications.show).mockClear();
     const fetching = jest.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ error: refusal }), { status: 409 }));
