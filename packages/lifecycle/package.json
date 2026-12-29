@@ -17,6 +17,7 @@
   },
   "devDependencies": {
     "@prisma/client": "^7.10.1",
+    "@prisma/generator-helper": "7.10.1",
     "typescript": "^6.0.3"
   }
 }

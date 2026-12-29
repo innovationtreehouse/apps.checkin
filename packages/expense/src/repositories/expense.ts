@@ -94,7 +94,7 @@ export function createExpenseRepository(db: Db) {
     updateApproval: (id: number, set: SealedData<"LineItemOwnerApproval", "update">) =>
       db.lineItemOwnerApproval.update({ where: { id }, data: set }),
 
-    updateManyApprovals: (ids: number[], set: Prisma.LineItemOwnerApprovalUpdateInput) =>
+    updateManyApprovals: (ids: number[], set: Prisma.LineItemOwnerApprovalUpdateManyMutationInput) =>
       db.lineItemOwnerApproval.updateMany({ where: { id: { in: ids } }, data: set }),
 
     listUnassignedApprovalExpenseIds: (expenseIds: string[]) =>

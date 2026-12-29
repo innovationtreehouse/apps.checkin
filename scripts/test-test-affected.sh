@@ -107,10 +107,10 @@ expect 1 "a failing .github/scripts test: exit 1"
 # Prisma: a missing client, then a client newer than its schema.
 setup "$CATALOG"
 mkdir -p packages/catalog/prisma
-printf 'generator client {\n  provider = "prisma-client"\n  output = "../src/generated/prisma"\n}\ngenerator security {\n  provider = "node x.js"\n}\n' \
+printf 'generator client {\n  provider = "prisma-client"\n  output = "../src/generated/prisma"\n}\ngenerator strictArgs {\n  provider = "node ../lifecycle/scripts/strict-args-generator.mjs"\n}\ngenerator security {\n  provider = "node x.js"\n}\n' \
   > packages/catalog/prisma/schema.prisma
 expect 0 "a package with a schema and no client plans its prisma generate" --dry-run
-grep -qF 'npx prisma generate --generator client)' <<<"$out" || fail "plan generates the client generator only: $out"
+grep -qF 'npx prisma generate --generator client --generator strictArgs)' <<<"$out" || fail "plan generates the client and strict-args generators only: $out"
 mkdir -p packages/catalog/src/generated/prisma; touch packages/catalog/src/generated/prisma/client.ts
 expect 0 "a client newer than its schema plans no prisma generate" --dry-run
 grep -qF 'prisma generate' <<<"$out" && fail "planned a generate for a fresh client: $out"

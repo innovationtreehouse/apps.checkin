@@ -1,4 +1,4 @@
-import type { PersonRoleKind } from "@/generated/prisma/client";
+import type { PersonRoleKind, Prisma } from "@/generated/prisma/client";
 import { type DbClient, type TxClient, withTx } from "@/lib/db-client";
 import { personActor, systemActor, type SystemActorName } from "@/lib/auditActor";
 import { resolveActorHouseholdId, sharesHousehold } from "@/lib/conflictOfInterest";
@@ -37,12 +37,15 @@ export const KIND_TO_FLAG = Object.fromEntries(
     Object.entries(FLAG_TO_KIND).map(([flag, kind]) => [kind, flag]),
 ) as Record<PersonRoleKind, RoleFlag>;
 
+/** A role flag that is also a column on Person. */
+export type MirrorFlag = Extract<RoleFlag, Prisma.PersonScalarFieldEnum>;
+
 /**
  * Legacy mirror columns on Person, kept in sync by write-through so
  * `where:{isBoardMember:true}`-style readers stay correct.
  * OPERATIONS has no column, so it's table-only.
  */
-export const KIND_TO_MIRROR: Partial<Record<PersonRoleKind, RoleFlag>> = {
+export const KIND_TO_MIRROR: Partial<Record<PersonRoleKind, MirrorFlag>> = {
     SYSADMIN: "isSysadmin",
     BOARD: "isBoardMember",
     KEYHOLDER: "isKeyholder",
@@ -102,7 +105,8 @@ async function applyRoleFlag(
         }
         const mirror = KIND_TO_MIRROR[role];
         if (mirror) {
-            await tx.person.update({ where: { id: personId }, data: { [mirror]: on } });
+            const data: Partial<Record<MirrorFlag, boolean>> = { [mirror]: on };
+            await tx.person.update({ where: { id: personId }, data });
         }
     });
 }

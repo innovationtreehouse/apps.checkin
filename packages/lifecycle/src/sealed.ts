@@ -20,6 +20,7 @@
  * or removed model keeps Prisma's own delegate unchanged.
  */
 import type * as runtime from "@prisma/client/runtime/client";
+import type { StrictArgs } from "./strictArgs";
 
 /** What the seal reads of a generated client's `Prisma.TypeMap`. */
 export type TypeMapShape = {
@@ -148,8 +149,8 @@ type Returning<TM extends TypeMapShape, N extends ModelName<TM>, T, Op extends r
     runtime.Types.Result.GetResult<Payload<TM, N>, T, Op>
 >;
 
-/** Prisma's `SelectSubset`: the keys of `T` that `U` has, refusing `select` beside `include` or `omit`. */
-type SelectSubset<T, U> = { [K in keyof T]: K extends keyof U ? T[K] : never } & (T extends { select: unknown; include: unknown }
+/** Prisma's `SelectSubset`: the keys of `T` that `U` has, at every depth, refusing `select` beside `include` or `omit`. */
+type SelectSubset<T, U> = StrictArgs<T, U> & (T extends { select: unknown; include: unknown }
     ? "Please either choose `select` or `include`."
     : T extends { select: unknown; omit: unknown }
       ? "Please either choose `select` or `omit`."

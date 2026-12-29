@@ -20,10 +20,10 @@
     }
   },
   "scripts": {
-    "postinstall": "prisma generate --generator client --generator checkin_client",
-    "db:generate": "prisma generate --generator client",
-    "db:generate:checkin": "prisma generate --generator checkin_client",
-    "db:migrate": "node --env-file=.env node_modules/.bin/prisma migrate dev && node node_modules/.bin/prisma generate --generator client",
+    "postinstall": "prisma generate --generator client --generator checkin_client --generator strictArgs",
+    "db:generate": "prisma generate --generator client --generator strictArgs",
+    "db:generate:checkin": "prisma generate --generator checkin_client --generator strictArgs",
+    "db:migrate": "node --env-file=.env node_modules/.bin/prisma migrate dev && node node_modules/.bin/prisma generate --generator client --generator strictArgs",
     "db:deploy": "prisma migrate deploy",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
@@ -42,6 +42,7 @@
   },
   "devDependencies": {
     "@checkin/pg-test-harness": "*",
+    "@prisma/generator-helper": "7.10.1",
     "@types/node": "^22.0.0",
     "@types/pg": "^8.16.0",
     "@vitest/coverage-v8": "^4.1.12",

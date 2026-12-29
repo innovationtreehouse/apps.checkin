@@ -235,16 +235,18 @@ add('environment literals', 'node', ['scripts/check-env-literals.mjs'], root);
 for (const t of ghScriptTests) add(`node --test ${t}`, 'node', ['--test', t], root);
 
 // Regenerates each workspace's Prisma clients when missing or older than the schema (CI generates them before tsc).
-// Only the client generators run, so the committed security maps are never rewritten.
+// Only the client generators and the one that edits their output run, so the committed security maps are never rewritten.
 if (reached.size || scanners.length) {
   for (const w of workspaces) {
     const schema = join(root, w.dir, 'prisma/schema.prisma');
     if (!existsSync(schema)) continue;
-    const clients = [...readFileSync(schema, 'utf8').matchAll(/generator\s+(\w+)\s*\{([^}]*)\}/g)]
+    const generators = [...readFileSync(schema, 'utf8').matchAll(/generator\s+(\w+)\s*\{([^}]*)\}/g)];
+    const strict = generators.filter(([, , body]) => /provider\s*=\s*"[^"]*strict-args-generator\.mjs"/.test(body)).map(([, name]) => name);
+    const clients = generators
       .filter(([, , body]) => /provider\s*=\s*"prisma-client(-js)?"/.test(body))
       .map(([, name, body]) => ({ name, out: join(root, w.dir, 'prisma', body.match(/output\s*=\s*"([^"]+)"/)?.[1] ?? '') }));
     const stale = clients.some(({ out }) => !existsSync(join(out, 'client.ts')) || statSync(join(out, 'client.ts')).mtimeMs < statSync(schema).mtimeMs);
-    if (stale) add(`prisma generate ${w.dir}`, 'npx', ['prisma', 'generate', ...clients.flatMap((c) => ['--generator', c.name])], join(root, w.dir));
+    if (stale) add(`prisma generate ${w.dir}`, 'npx', ['prisma', 'generate', ...[...clients.map((c) => c.name), ...strict].flatMap((name) => ['--generator', name])], join(root, w.dir));
   }
 }
 for (const dir of [...reached].sort()) {

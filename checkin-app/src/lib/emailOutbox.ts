@@ -182,7 +182,7 @@ async function writeRow<K extends TemplateKey>(
     idempotencyKey?: string,
 ): Promise<number> {
     const { subject, html } = await renderTemplated(db, key, ctx);
-    const data = { templateKey: key, subject, html, idempotencyKey: idempotencyKey ?? `outbox-${randomUUID()}`, ...fields };
+    const data: Prisma.EmailOutboxUncheckedCreateInput = { templateKey: key, subject, html, idempotencyKey: idempotencyKey ?? `outbox-${randomUUID()}`, ...fields };
     if (!idempotencyKey) return (await db.emailOutbox.create({ data, select: { id: true } })).id;
     await db.emailOutbox.createMany({ data: [data], skipDuplicates: true });
     return (await db.emailOutbox.findUniqueOrThrow({ where: { idempotencyKey }, select: { id: true } })).id;
@@ -400,18 +400,16 @@ export async function postKeyed<K extends TemplateKey>(email: KeyedEmail<K>): Pr
  */
 export async function enqueueKeyed<K extends TemplateKey>(db: DbClient, email: KeyedEmail<K>): Promise<number> {
     const { subject, html } = await renderTemplated(db, email.key, email.ctx, email.appendix);
-    await db.emailOutbox.createMany({
-        data: [{
-            templateKey: email.key,
-            recipient: email.to,
-            about: `${label(email.key)} ${email.about}`,
-            subject,
-            html,
-            ...(email.headers && { headers: email.headers }),
-            idempotencyKey: email.idempotencyKey,
-        }],
-        skipDuplicates: true,
-    });
+    const data: Prisma.EmailOutboxCreateManyInput = {
+        templateKey: email.key,
+        recipient: email.to,
+        about: `${label(email.key)} ${email.about}`,
+        subject,
+        html,
+        ...(email.headers && { headers: email.headers }),
+        idempotencyKey: email.idempotencyKey,
+    };
+    await db.emailOutbox.createMany({ data: [data], skipDuplicates: true });
     const row = await db.emailOutbox.findUniqueOrThrow({ where: { idempotencyKey: email.idempotencyKey }, select: { id: true } });
     return row.id;
 }

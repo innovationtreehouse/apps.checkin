@@ -3,6 +3,11 @@ generator client {
   output   = "../src/generated/prisma"
 }
 
+// Makes the client refuse an unknown key at any depth of a query's arguments.
+generator strictArgs {
+  provider = "node ../packages/lifecycle/scripts/strict-args-generator.mjs"
+}
+
 generator security {
   provider = "node scripts/security-generator.js"
   output   = "../src/security/generated/classifications.ts"

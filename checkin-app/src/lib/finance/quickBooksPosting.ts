@@ -217,7 +217,8 @@ export async function requestPostingRun<L extends PostingLane>(lane: L, actor: n
     }
     try {
         // The asker's own queue row, if any, is this run.
-        await prisma.quickBooksPostingQueue.deleteMany({ where: { orgId, lane } });
+        const ownRow: Prisma.QuickBooksPostingQueueWhereInput = { orgId, lane };
+        await prisma.quickBooksPostingQueue.deleteMany({ where: ownRow });
     } catch (err) {
         await release(orgId, lane, runId, null);
         throw err;

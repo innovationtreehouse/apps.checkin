@@ -9,6 +9,7 @@
 import { POST } from '@/app/api/membership-ops/people/route';
 import { PUT } from '@/app/api/membership-ops/people/[id]/route';
 import prisma from '@/lib/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
@@ -45,7 +46,7 @@ describe('Admin Participants API Integration Tests', () => {
     ];
 
     /** Delete participants matching `filters`, their memberships, then sweep any household left empty. */
-    async function wipe(filters: Array<Record<string, unknown>>) {
+    async function wipe(filters: Prisma.PersonWhereInput[]) {
         const rows = await prisma.person.findMany({ where: { OR: filters }, select: { householdId: true } });
         const householdIds = [...new Set(rows.map((r) => r.householdId).filter((id): id is number => id != null))];
         if (householdIds.length) {

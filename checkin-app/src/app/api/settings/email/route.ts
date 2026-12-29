@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
-import type { BoardSettings } from "@/generated/prisma/client";
+import type { BoardSettings, Prisma } from "@/generated/prisma/client";
 import { apiError } from "@/lib/api-response";
 import { BOARD_SETTINGS_DEFAULTS } from "@/lib/boardSettings";
 import { isValidEmailHeader, parseEmailHeaderList } from "@/lib/emailHeader";
@@ -115,7 +115,10 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
         return apiError("Invalid JSON", 400);
     }
 
-    const data: Record<string, string | null> = {};
+    const data: Pick<
+        Prisma.BoardSettingsUncheckedCreateInput,
+        "emailFromAddress" | "emailReplyToAddress" | (typeof ADDRESS_FIELDS)[number] | "taxIdNumber" | "donorLetterOrgName"
+    > = {};
     if (body.emailFromAddress !== undefined) {
         const from = body.emailFromAddress?.trim();
         if (from && !isValidEmailHeader(from)) return apiError("emailFromAddress must be an email address or \"Name <addr@domain>\"", 400);
