@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
+import { useSession } from "next-auth/react";
 import { useOrgTime } from "@/components/TimezoneProvider";
 import { Alert, Button, Divider, Group, Loader, Modal, SimpleGrid, Stack, Switch, Text, TextInput } from "@mantine/core";
 import { errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { api, useLoad } from "@/lib/api";
 import { useFreshRead } from "@/hooks/useFreshRead";
 import { modals } from "@mantine/modals";
+import { sharesHousehold } from "@/lib/conflictOfInterest";
 import { pickAddress, type StructuredAddress } from "@/lib/address";
 import { isValidPhone, PHONE_ERROR } from "@/lib/phone";
 import { type AgeFacts, isKnownAdult } from "@/lib/programAge";
@@ -28,7 +30,7 @@ export type AdminHousehold = {
   emergencyContactEmail: string | null;
   householdMembers?: Array<{ id: number; name: string | null; email: string | null; dateOfBirth?: string | null; isDeclaredAdult?: boolean; ageToCome?: AgeFacts["ageToCome"] }>;
   householdLeads?: Array<{ personId: number }>;
-  orgMembership?: { memberSince: string | null; isVolunteerFamily?: boolean } | null;
+  orgMembership?: { status?: string; memberSince: string | null; isVolunteerFamily?: boolean } | null;
 } & Partial<StructuredAddress>;
 
 type FormState = {
@@ -84,6 +86,9 @@ export function AdminEditHouseholdModal({
   onSaved?: (household: AdminHousehold) => void;
 }) {
   const today = useOrgTime().today();
+  const me = useSession().data?.user;
+  const leadsRefusalId = useId();
+  const volunteerRefusalId = useId();
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<FormState>(EMPTY);
   const [initial, setInitial] = useState<FormState>(EMPTY);
@@ -101,6 +106,14 @@ export function AdminEditHouseholdModal({
   const members = household?.householdMembers ?? [];
   const leadIds = (household?.householdLeads ?? []).map((l) => l.personId);
   const hasMembership = !!household?.orgMembership;
+  // Mirrors the server's refusals; the disabled state is a convenience, not the gate.
+  const ownHousehold = sharesHousehold(me?.householdId, household?.id);
+  const leadsRefusal = ownHousehold && !me?.householdLead
+    ? "You can't change your own household's leads — one of its leads, or someone outside your household, must."
+    : null;
+  const volunteerRefusal = household?.orgMembership?.status === "DENIED"
+    ? "This household has been denied membership, so this can't change."
+    : ownHousehold ? "You can't change this for your own household — someone outside your household must." : null;
 
   // Each opening and each fresh read of the household resets the form to it.
   const [formFor, setFormFor] = useState<AdminHousehold | null>(null);
@@ -281,14 +294,18 @@ export function AdminEditHouseholdModal({
                   label="Volunteer-only household"
                   description="Reduced-fee volunteer family (no youth enrolled). Editing this is recorded in the audit log."
                   checked={form.isVolunteerFamily}
+                  disabled={volunteerRefusal !== null}
+                  aria-describedby={volunteerRefusal ? volunteerRefusalId : undefined}
                   onChange={(e) => update({ isVolunteerFamily: e.currentTarget.checked })}
                 />
+                {volunteerRefusal && <Text id={volunteerRefusalId} size="xs" c="dimmed">{volunteerRefusal}</Text>}
               </>
             ) : (
               <Text size="sm" c="dimmed">This household isn&apos;t a Treehouse Member — no membership date.</Text>
             )}
             <Divider label="Household Leads" labelPosition="left" mt="sm" />
             <Stack gap="xs">
+              {leadsRefusal && <Text id={leadsRefusalId} size="xs" c="dimmed">{leadsRefusal}</Text>}
               {leadIds.length === 0 && (
                 <Text size="sm" c="dimmed">No leads on this household.</Text>
               )}
@@ -305,7 +322,8 @@ export function AdminEditHouseholdModal({
                       variant="light"
                       color="red"
                       loading={removingLead === m.id}
-                      disabled={leadIds.length <= 1}
+                      disabled={leadsRefusal !== null || leadIds.length <= 1}
+                      aria-describedby={leadsRefusal ? leadsRefusalId : undefined}
                       title={leadIds.length <= 1 ? "Can't remove the last lead" : undefined}
                       onClick={() => handleRemoveLead(m.id)}
                     >
@@ -334,6 +352,8 @@ export function AdminEditHouseholdModal({
                           size="xs"
                           variant="light"
                           loading={promotingLead === m.id}
+                          disabled={leadsRefusal !== null}
+                          aria-describedby={leadsRefusal ? leadsRefusalId : undefined}
                           onClick={() => handleMakeLead(m.id)}
                         >
                           Make lead

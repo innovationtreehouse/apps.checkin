@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useState } from "react";
+import { use, useId, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Alert, Badge, Button, Card, Group, Stack, Text, Title } from "@mantine/core";
@@ -14,6 +14,8 @@ import { isMembershipLapsed } from "@/lib/membership/lapsed";
 import { useOrgTime } from "@/components/TimezoneProvider";
 import { SigningStatusCard, type Signing } from "@/components/membership/SigningStatusCard";
 import { householdLabel } from "@/lib/household/label";
+import { membershipArchiveRefusal, OWN_HOUSEHOLD_ARCHIVE_REFUSAL } from "@/lib/household/archiveRefusals";
+import { sharesHousehold } from "@/lib/conflictOfInterest";
 
 type Enrollment = {
   status: "RESERVED" | "PENDING" | "ACTIVE";
@@ -48,11 +50,16 @@ const fmtDate = (s?: string | null) =>
   s ? formatDateOnly(s, { year: "numeric", month: "short", day: "numeric" }) : "—";
 
 // Board-only "Archive household" / "Unarchive", confirmed before it runs. The server
-// refuses an archive while anything still ties the household to the organisation.
-function ArchiveControl({ household, onDone }: { household: Household; onDone: () => Promise<void> }) {
+// refuses an archive while anything still ties the household to the organisation; the
+// refusals this page has the facts for turn the button off, with the reason below it.
+function ArchiveControl({ household, meHouseholdId, onDone }: { household: Household; meHouseholdId: number | null | undefined; onDone: () => Promise<void> }) {
+  const refusalId = useId();
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
   const archive = !household.archivedAt;
+  const refusal = !archive ? null
+    : sharesHousehold(meHouseholdId, household.id) ? OWN_HOUSEHOLD_ARCHIVE_REFUSAL
+    : membershipArchiveRefusal(household.orgMembership?.status);
 
   const submit = async () => {
     setSaving(true);
@@ -68,6 +75,14 @@ function ArchiveControl({ household, onDone }: { household: Household; onDone: (
     }
   };
 
+  if (refusal) {
+    return (
+      <Stack gap={4}>
+        <Button variant="light" color="red" size="xs" w="fit-content" disabled aria-describedby={refusalId}>Archive household…</Button>
+        <Text id={refusalId} size="sm" c="dimmed">{refusal}</Text>
+      </Stack>
+    );
+  }
   if (!confirming) {
     return (
       <Button variant="light" color={archive ? "red" : undefined} size="xs" w="fit-content" onClick={() => setConfirming(true)}>
@@ -174,9 +189,9 @@ export default function HouseholdDetailPage({ params }: { params: Promise<{ id: 
         </Alert>
       )}
 
-      {user?.isBoardMember && <ArchiveControl household={household} onDone={reload} />}
+      {user?.isBoardMember && <ArchiveControl household={household} meHouseholdId={user.householdId} onDone={reload} />}
 
-      <SigningStatusCard signing={signing} onChange={reload} />
+      <SigningStatusCard householdId={household.id} signing={signing} onChange={reload} />
 
       {members.length === 0 ? (
         <Text c="dimmed" fs="italic">No people in this household.</Text>
