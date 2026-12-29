@@ -5,6 +5,7 @@
  * The two warnings POST /api/shop/certifications answers 409 with until acknowledged,
  * against a real database: naming a certifier whose background check isn't current, and
  * lowering the last certifier who can act on the tool. A warned save changes nothing.
+ * Someone under 21 can't be named at all, and nothing acknowledged changes that.
  */
 import { backendPid, waitersBehind } from '@checkin/pg-test-harness/lockGate';
 import { PrismaPg } from '@prisma/adapter-pg';
@@ -27,6 +28,7 @@ jest.mock('@/lib/email', () => ({ ...jest.requireActual('@/lib/email'), sendEmai
 
 const TAG = 'certifier-warnings';
 const YEAR = 365 * 86_400_000;
+const AGED_20 = new Date(Date.now() - 20.5 * YEAR);
 // The held transaction and the write take both of the app pool's connections, so the gate polls on its own.
 const observer = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
 let restoreBoardSettings: () => Promise<void>;
@@ -117,9 +119,8 @@ describe('naming a certifier', () => {
 
     it.each([
         ['a current check', {}],
-        ['a current check, aged 19', { dateOfBirth: new Date(Date.now() - 19.5 * YEAR) }],
+        ['a current check, aged 21', { dateOfBirth: new Date(Date.now() - 21.5 * YEAR) }],
         ['a current check and an unknown age', { dateOfBirth: null }],
-        ['no check, under 18', { lastBackgroundCheck: null, dateOfBirth: new Date(Date.now() - 12 * YEAR) }],
     ])('saves at once for someone with %s', async (_label, fields) => {
         const target = await person(fields);
         expect((await post(target.id, 'MAY_CERTIFY_OTHERS')).status).toBe(200);
@@ -127,9 +128,41 @@ describe('naming a certifier', () => {
         expect(await acks(target.id)).toHaveLength(0);
         expect(checkEmails()).toHaveLength(0);
     });
+
+    it.each<[string, Fields, boolean]>([
+        ['aged 20, by the Board', { dateOfBirth: AGED_20 }, true],
+        ['aged 20, by a sysadmin', { dateOfBirth: AGED_20 }, false],
+        ['aged 12 with no check, by the Board', { dateOfBirth: new Date(Date.now() - 12.5 * YEAR), lastBackgroundCheck: null }, true],
+    ])('refuses someone %s, whatever is acknowledged, and changes nothing', async (_label, fields, isBoardMember) => {
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember, isSysadmin: !isBoardMember } });
+        const target = await person({ level: 'INSTRUCTOR', ...fields });
+
+        const res = await post(target.id, 'MAY_CERTIFY_OTHERS', { acknowledgeCheck: true, acknowledgeLastCertifier: true });
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({ error: "A certifier must be at least 21, so this person can't be made one." });
+        expect(await levelOf(target.id)).toBe('INSTRUCTOR');
+        expect(await prisma.auditLog.count({ where: { tableName: 'ToolStatus', affectedEntityId: target.id } })).toBe(0);
+        expect(await acks(target.id)).toHaveLength(0);
+        expect(sendEmail).not.toHaveBeenCalled();
+    });
+
+    it('leaves the levels below certifier open to someone aged 20', async () => {
+        const certifier = await person({ level: 'MAY_CERTIFY_OTHERS' });
+        const target = await person({ dateOfBirth: AGED_20 });
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: certifier.id, isBoardMember: false, isSysadmin: false } });
+        expect((await post(target.id, 'INSTRUCTOR')).status).toBe(200);
+        expect(await levelOf(target.id)).toBe('INSTRUCTOR');
+    });
 });
 
 describe('lowering a certifier', () => {
+    it('lowers one aged 20', async () => {
+        const target = await person({ level: 'MAY_CERTIFY_OTHERS', dateOfBirth: AGED_20 });
+        await person({ level: 'MAY_CERTIFY_OTHERS' });
+        expect((await post(target.id, 'BASIC')).status).toBe(200);
+        expect(await levelOf(target.id)).toBe('BASIC');
+    });
+
     it.each<[string, Fields | null]>([
         ['nobody else holds a level', null],
         ['the only other holder is an instructor', { level: 'INSTRUCTOR' }],

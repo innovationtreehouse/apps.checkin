@@ -9,7 +9,8 @@
  * the re-read of the caller's own level inside the write's transaction, and the
  * email to a person who becomes, or stops being, a certifier. The two warnings
  * that wait for an acknowledgement: naming a certifier whose background check isn't
- * current, and lowering the last certifier who can act on the tool.
+ * current, and lowering the last certifier who can act on the tool. The refusal to
+ * make anyone under 21 a certifier.
  */
 import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
@@ -79,6 +80,7 @@ const TARGET_ID = 9;
 const TOOL_ID = 7;
 const CERTIFIER_REFUSAL = 'Forbidden: certifier must belong to an active Treehouse Member household';
 const TARGET_REFUSAL = 'Forbidden: target must belong to an active Treehouse Member household';
+const UNDER_AGE_REFUSAL = "A certifier must be at least 21, so this person can't be made one.";
 
 beforeEach(() => {
     jest.clearAllMocks();
@@ -451,7 +453,8 @@ describe('POST warnings that wait for an acknowledgement', () => {
 
         it.each([
             ['a current check', CURRENT_CHECK],
-            ['an under-18', { dateOfBirth: new Date('2012-01-01T00:00:00Z'), lastBackgroundCheck: null }],
+            ['a current check, 21 today', { ...CURRENT_CHECK, dateOfBirth: new Date('2005-10-27T00:00:00Z') }],
+            ['a current check and no birth date', { ...CURRENT_CHECK, dateOfBirth: null }],
         ])('saves with no warning for %s', async (_label, target) => {
             targetHolds(null);
             tx.person.findUnique.mockResolvedValue(target);
@@ -459,6 +462,36 @@ describe('POST warnings that wait for an acknowledgement', () => {
             expect((await post('MAY_CERTIFY_OTHERS')).status).toBe(200);
             expect(ackRows()).toHaveLength(0);
             expect(emailAfterAssignment).toHaveBeenCalledWith([], CERTIFIER_ID);
+        });
+
+        it.each([
+            ['a first level, for someone 21 tomorrow', null, '2005-10-28'],
+            ['a raise, for a child', 'INSTRUCTOR', '2014-01-01'],
+        ])('refuses %s, whatever is acknowledged', async (_label, from, born) => {
+            targetHolds(from);
+            tx.person.findUnique.mockResolvedValue({ dateOfBirth: new Date(`${born}T00:00:00Z`), lastBackgroundCheck: null });
+
+            const res = await post('MAY_CERTIFY_OTHERS', { acknowledgeCheck: true, acknowledgeLastCertifier: true });
+
+            expect(res.status).toBe(409);
+            expect(await res.json()).toEqual({ error: UNDER_AGE_REFUSAL });
+            // The transaction rejecting is what rolls the write back.
+            await expect(transaction.mock.results[0].value).rejects.toThrow(UNDER_AGE_REFUSAL);
+            expect(ackRows()).toHaveLength(0);
+            expect(enqueueCertifierChange).not.toHaveBeenCalled();
+            expect(deliverOutbox).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['a first level below certifier', null, 'BASIC'],
+            ['a raise below certifier', 'BASIC', 'INSTRUCTOR'],
+            ['a certifier lowered', 'MAY_CERTIFY_OTHERS', 'CERTIFIED'],
+            ['certifier saved over certifier', 'MAY_CERTIFY_OTHERS', 'MAY_CERTIFY_OTHERS'],
+        ])('allows %s for someone under 21', async (_label, from, to) => {
+            targetHolds(from);
+            tx.person.findUnique.mockResolvedValue({ ...CURRENT_CHECK, dateOfBirth: new Date('2006-10-27T00:00:00Z') });
+
+            expect((await post(to)).status).toBe(200);
         });
 
         it.each([

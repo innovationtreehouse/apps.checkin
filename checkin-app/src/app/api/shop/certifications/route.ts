@@ -16,6 +16,7 @@ import { LAST_CERTIFIER_CODE } from "@/lib/shop/lastCertifierCode";
 import { assertMayTakePosition } from "@/lib/person/positionEligibility";
 import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+import { calculateAge } from "@/lib/time";
 
 const CERTIFIER_LEVEL = ToolLevel.MAY_CERTIFY_OTHERS;
 const NOT_A_CERTIFIER_MESSAGE = "Forbidden: You are not authorized to certify users on this tool";
@@ -78,6 +79,17 @@ async function toolHasWorkingCertifier(tx: SealedTx, toolId: number): Promise<bo
         },
     });
     return working > 0;
+}
+
+const CERTIFIER_MIN_AGE = 21;
+const UNDER_CERTIFIER_AGE_MESSAGE = `A certifier must be at least ${CERTIFIER_MIN_AGE}, so this person can't be made one.`;
+
+/** Refuses anyone whose date of birth puts them under the certifier age on `today`, an org calendar day; no date of birth on file passes. */
+async function assertCertifierAge(tx: SealedTx, personId: number, today: Date): Promise<void> {
+    const person = await tx.person.findUnique({ where: { id: personId }, select: { dateOfBirth: true } });
+    if (person?.dateOfBirth && calculateAge(person.dateOfBirth, today) < CERTIFIER_MIN_AGE) {
+        throw new ServiceError(409, UNDER_CERTIFIER_AGE_MESSAGE);
+    }
 }
 
 function isToolLevel(value: unknown): value is ToolLevel {
@@ -255,9 +267,10 @@ export const POST = withAuth({}, async (req, auth) => {
             const isCertifier = level === CERTIFIER_LEVEL;
             if (isCertifier === (currentStatus?.level === CERTIFIER_LEVEL)) return { kind: 'written', cert, emails: [], checkAcknowledgementId: null };
 
-            // Each warning throws until it is acknowledged, which rolls the write back.
+            // A refusal, or a warning not yet acknowledged, throws, which rolls the write back.
             let checkAcknowledgementId: number | null = null;
             if (isCertifier) {
+                await assertCertifierAge(tx, pId, today);
                 await assertMayTakePosition(tx, pId);
                 checkAcknowledgementId = await gatePositionCheck(tx, { personId: pId, position: 'TOOL_CERTIFIER', actorId: currentUserId, acknowledged: acknowledgeCheck === true, today });
             } else if (acknowledgeLastCertifier !== true && !(await toolHasWorkingCertifier(tx, tId))) {
