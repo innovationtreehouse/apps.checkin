@@ -53,6 +53,45 @@ export function paidYearOf(
     return { ok: true, paidYear, appliedForYear, yearMismatch: !opts.requireRequested && paidYear !== appliedForYear };
 }
 
+/** What decides where a payment lands, as read under the locks. `recorded` and `reversed` are about the payment's own order. */
+export type LandingFacts = {
+    process: { id: number; status: string; paidAt: Date | null; shopifyOrderId: string | null };
+    open: boolean;
+    household: HouseholdStatus;
+    recorded: { processId: number; paying: boolean; refundOwedAt: Date | null } | null;
+    reversed: boolean;
+};
+
+/** Where a payment lands. `recordOwed`: the order still needs a row saying it is owed back. */
+export type PaymentLanding =
+    | { outcome: "noop" | "refunded" | "nothing_due" | "blocked" | "settle" }
+    | { outcome: "denied"; recordOwed: boolean }
+    | { outcome: "no_item"; status: "BLOCKED" | "PENDING_PAYMENT" };
+
+/** Where a payment lands, the first match winning. Only `settle` and `blocked` record it as paid. */
+export function paymentLanding({ process, open, household, recorded, reversed }: LandingFacts, opts: SettleOpts): PaymentLanding {
+    const denied = household === "DENIED";
+    // Only an order can repeat or be reversed: a certify has none, and must not match an application with none.
+    if (opts.shopifyOrderId) {
+        if (process.shopifyOrderId === opts.shopifyOrderId) return { outcome: "noop" };
+        if (recorded) {
+            // Money a denied household is owed back goes to the Board again on a retried notice.
+            const owedHere = recorded.processId === process.id && !recorded.paying && recorded.refundOwedAt !== null;
+            return owedHere && denied ? { outcome: "denied", recordOwed: false } : { outcome: "noop" };
+        }
+        if (reversed) return { outcome: "refunded" };
+    }
+    // DENIED before "already paid": any money reaching a denied household goes to the Board as DENIED activity.
+    if (denied) return { outcome: "denied", recordOwed: !!opts.shopifyOrderId && open };
+    if (process.paidAt || process.status === "ACTIVE") return { outcome: "nothing_due" };
+    // A checkout link exists only at PENDING_PAYMENT; money for any other step was not due.
+    if (process.status !== "BLOCKED" && process.status !== "PENDING_PAYMENT") return { outcome: "nothing_due" };
+    // The order must contain the membership product, matched by variant id, not by total. BLOCKED
+    // too: a Board reset of a paid BLOCKED row leads to clearance, which would then activate it.
+    if (opts.via === "payment" && opts.hasMembershipItem === false) return { outcome: "no_item", status: process.status };
+    return { outcome: process.status === "BLOCKED" ? "blocked" : "settle" };
+}
+
 export function paymentKind({ via, grantedYear }: SettleOpts): MembershipPaymentKind {
     if (via === "payment") return "STORE_ORDER";
     return grantedYear !== undefined ? "BOARD_GRANT" : "PLAN_CERTIFIED";
