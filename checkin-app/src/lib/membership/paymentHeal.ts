@@ -11,7 +11,7 @@ import {
     changePlanRequestKind, closePlanRequest, lockOpenPlanRequests, lockPaymentRows, markPayingRowRefundOwed, openPlanRequest,
     paymentRowForOrder, promoteToPayingRow, recordPayingRow, recordRefundedRow, refundPayingRow,
 } from "@/lib/membership/paymentRows";
-import { historyOf, refundToRecord, requestClosing, sameTime, text, type AuditRow, type Settle } from "@/lib/membership/rules/paymentHeal";
+import { historyOf, refundToRecord, requestClosing, sameTime, text, unlinkedPair, type AuditRow, type Settle } from "@/lib/membership/rules/paymentHeal";
 import { IN_FLIGHT_MS, RECONCILE_ACTOR } from "@/lib/membership/trackDrift";
 import type { PaymentDriftClass } from "@/lib/lifecycleDriftClasses";
 
