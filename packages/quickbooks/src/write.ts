@@ -113,11 +113,7 @@ async function matchThenCreate(
   create: () => Promise<{ Id: string }>,
 ): Promise<FindOrCreateResult> {
   const match = findMatch(read, req);
-  if (match.kind === "found") {
-    const hit = read.find((c) => c.id === match.id);
-    if (!hit) throw new Error(`matched entry ${match.id} is not in the read`);
-    return { ...match, txnDate: hit.date };
-  }
+  if (match.kind === "found") return { kind: "found", id: match.entry.id, via: match.via, txnDate: match.entry.date };
   if (match.kind === "ambiguous") return match;
   if (req.date <= req.closedThrough) return { kind: "closed" };
   if (!req.mayCreate) return { kind: "needs-finance" };

@@ -1,5 +1,5 @@
 import type { MatchResult } from "@checkin/quickbooks";
-import type { MirrorSource, QbDeposit } from "../../contract";
+import type { MirrorSource } from "../../contract";
 import type { PayoutReconciliation } from "../../generated/prisma/client";
 import { PayoutReconciliationStatus } from "../../generated/prisma/enums";
 
@@ -82,14 +82,13 @@ export interface PayoutChange {
 /**
  * What a matching run does with one expected deposit, or null to leave its row as it is. `row`
  * is absent on a payout's first run, and otherwise passes `awaitsDeposit` and is not held by a post.
- * `match` is null when the payout's transactions don't sum to its net, which is never matched;
- * `matched` is the deposit it found. `seenAfterOn` payouts wait for the drain to create them.
+ * `match` is null when the payout's transactions don't sum to its net, which is never matched.
+ * `seenAfterOn` payouts wait for the drain to create them.
  */
-export function judgePayout({ fact, row, match, matched, windowElapsed, seenAfterOn }: {
+export function judgePayout({ fact, row, match, windowElapsed, seenAfterOn }: {
   fact: PayoutFact;
   row: PayoutReconciliation | undefined;
   match: MatchResult | null;
-  matched: QbDeposit | undefined;
   windowElapsed: boolean;
   seenAfterOn: boolean;
 }): PayoutChange | null {
@@ -110,7 +109,7 @@ export function judgePayout({ fact, row, match, matched, windowElapsed, seenAfte
         counts: newlyOpened,
       };
     }
-    if (!matched) throw new Error(`matched deposit ${match.id} is not in the read`);
+    const { entry } = match;
     const created = match.via === "key";
     return {
       action: created ? "reconciliation.posted" : "reconciliation.matched",
@@ -119,16 +118,16 @@ export function judgePayout({ fact, row, match, matched, windowElapsed, seenAfte
         kind: null,
         resolution: RECON_RESOLUTION.AUTO,
         origin: created ? RECON_ORIGIN.CREATED : RECON_ORIGIN.MATCHED,
-        depositId: matched.id,
-        depositTxnDate: matched.txnDate,
-        depositTotalCents: matched.totalCents,
+        depositId: entry.id,
+        depositTxnDate: entry.date,
+        depositTotalCents: entry.amountCents,
         payoutNetCents,
         postClaimedAt: null,
         reason: null,
         qbFaultText: null,
         qbFirstFailedAt: null,
         qbTransientFailures: 0,
-        qbNote: nextNote(row?.qbNote ?? null, matched.id, null),
+        qbNote: nextNote(row?.qbNote ?? null, entry.id, null),
       },
       counts: "matched",
     };
