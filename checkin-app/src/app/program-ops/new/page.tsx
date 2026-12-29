@@ -263,7 +263,7 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
 
             {!isFree && (
               <>
-                {/* Trimming leading zeros on blur would blank a typed 0, which is a price; clamping would turn a negative into $0. */}
+                {/* Trimming leading zeros on blur would blank a typed 0, which is a price. */}
                 <SimpleGrid cols={{ base: 1, sm: orgMemberOnly ? 1 : 2 }}>
                   <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} onChange={(v) => setOrgMemberPrice(String(v))} min={0} clampBehavior="none" error={Number.isNaN(orgMemberCents) && PRICE_INVALID} placeholder="0" trimLeadingZeroesOnBlur={false} />
                   {!orgMemberOnly && (
