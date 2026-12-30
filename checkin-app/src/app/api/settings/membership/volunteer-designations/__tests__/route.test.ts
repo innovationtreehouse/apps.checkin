@@ -19,6 +19,7 @@ jest.mock("@/lib/membership/selfGrantGuard", () => ({ refuseSelfGrant: jest.fn()
 
 const designationDelegate = { findMany: jest.fn(), create: jest.fn(), findUnique: jest.fn(), deleteMany: jest.fn() };
 const tx = {
+    $queryRaw: jest.fn().mockResolvedValue([]),
     orgMembership: { update: jest.fn() },
     auditLog: { create: jest.fn() },
     volunteerDesignation: designationDelegate,
