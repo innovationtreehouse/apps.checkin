@@ -252,10 +252,11 @@ export interface FailureReport {
  * One item a library's step left stuck, as its "stuck items" port answers. `href` is the item's own
  * page, null when it has none; `failedAt` is the first failure where the library records one, else
  * the item's last change. No error text: the item's page shows it under its own access rules.
+ * A library passes the union of its own step names as `Step`.
  */
-export interface StuckItem {
+export interface StuckItem<Step extends string = string> {
   id: string;
-  step: string;
+  step: Step;
   href: string | null;
   failedAt: Date;
   /** The item can no longer be retried, so the Problems list offers Dismiss only. */

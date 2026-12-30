@@ -60,5 +60,5 @@ export { sendDisbursementEvent, type AuditContext } from "./workflows/disburseme
 export { WorkflowTransitionError } from "@checkin/workflows";
 export * as routes from "./routes";
 
-export { retryStuckItem, stuckItems } from "./stuckItems";
+export { retryStuckItem, stuckItems, type GiftStuckStep } from "./stuckItems";
 export { letterKey, sweepDonorLetters, type LetterState } from "./lib/donor-letters";

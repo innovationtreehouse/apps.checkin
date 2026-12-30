@@ -10,6 +10,7 @@ export const MAIL_INTAKE_ALERT_STEPS = {
 } as const;
 
 export type MailIntakeAlertKind = keyof typeof MAIL_INTAKE_ALERT_STEPS;
+export type MailIntakeAlertStep = (typeof MAIL_INTAKE_ALERT_STEPS)[MailIntakeAlertKind];
 
 const KINDS = Object.keys(MAIL_INTAKE_ALERT_STEPS) as MailIntakeAlertKind[];
 
@@ -43,7 +44,7 @@ export async function mailIntakeAlertLine(kind: MailIntakeAlertKind, detail: unk
 /** A raised mail intake alert as the Problems list shows it: dismiss-only, timed from when it was raised. */
 export interface MailIntakeAlertItem {
   id: string;
-  step: string;
+  step: MailIntakeAlertStep;
   href: string;
   failedAt: Date;
   alert: true;
