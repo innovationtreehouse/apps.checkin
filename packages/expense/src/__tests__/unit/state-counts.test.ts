@@ -29,8 +29,10 @@ describe("expense state tally", () => {
     ]);
   });
 
-  it("labels a state with no label by its code", () => {
-    expect(tallyExpenseStates([]).find((s) => s.state === "pending")?.label).toBe("pending");
+  it("labels a new expense and a rejected one in plain words", () => {
+    const label = (state: string) => tallyExpenseStates([]).find((s) => s.state === state)?.label;
+    expect(label("pending")).toBe("Processing");
+    expect(label("rejected")).toBe("Rejected");
   });
 
   it("appends a stored state the machine does not define", () => {
