@@ -5,12 +5,13 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { Alert, Button, Card, Container, Group, Text, Title } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
-import { errorMessage, HttpError, LoadError, showError, showSuccess } from '@checkin/component-ui';
+import { errorMessage, HttpError, LoadError, showError, showSuccess, showWarning } from '@checkin/component-ui';
 import { useSeedForm } from '@/hooks/useSeedForm';
 import { api, useLoad } from '@/lib/api';
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { departureError } from '@/lib/visitTimes';
 import { PAST_EVENT_CODE } from '@/lib/programs/eventRefusalCodes';
+import type { PresentOutcome } from '@/lib/programs/rules/attendanceMark';
 
 import { PageLoader } from "@/components/ui/PageLoader";
 import { AttendanceCard } from './AttendanceCard';
@@ -20,6 +21,13 @@ import { ManualAttendanceModal } from './ManualAttendanceModal';
 import { RsvpList } from './RsvpList';
 import type { EventData, RosterMember, Visit } from './eventDetail';
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+
+/** Why a saved Present mark didn't use the typed times, or undefined when it did. */
+function typedTimesUnused(name: string, outcome: PresentOutcome | undefined): string | undefined {
+  if (outcome === 'left_open') return `The times you typed for ${name} weren't used. They are still checked in, so their visit ends when they check out.`;
+  if (outcome === 'linked') return `The times you typed for ${name} weren't used. A visit of theirs already covers this session, so it was added to the session with its own times.`;
+  return undefined;
+}
 
 export default function EventAdminPage({ params }: { params: Promise<{ id: string }> }) {
   const { formatDateTime, toDatetimeLocal, fromDatetimeLocal } = useOrgTime();
@@ -109,7 +117,7 @@ export default function EventAdminPage({ params }: { params: Promise<{ id: strin
     }
     setActionLoading(true);
     try {
-      await api(`/api/events/${id}`, {
+      const saved = await api<{ outcome?: PresentOutcome }>(`/api/events/${id}`, {
         method: 'PATCH',
         body: JSON.stringify({
           action: 'manualEditAttendance',
@@ -121,6 +129,8 @@ export default function EventAdminPage({ params }: { params: Promise<{ id: strin
       });
       // Success closes the modal; the refreshed roster row shows the change.
       setEditingAttendance(null);
+      const unused = typedTimesUnused(editingAttendance.person.name ?? 'this person', saved.outcome);
+      if (unused) showWarning(unused);
       await reload();
     } catch (e) {
       showError(errorMessage(e));
