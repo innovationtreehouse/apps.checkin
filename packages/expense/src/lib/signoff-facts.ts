@@ -9,8 +9,10 @@ import { writeAudit } from "./audit";
 import { advanceWorkflowInTx, type Actor } from "./workflow-engine";
 import { ServiceError } from "@checkin/component-kit";
 import { liveIds } from "./livePeople";
-import { qbStatesWhere } from "./qb-match-states";
 import { taxWaitsOnFinance } from "./reasons";
+import { clearedMatchState, clearPlan, goBackRefusal, type ClearedStep } from "./rules/clearSteps";
+
+export type { ClearedStep };
 
 type SignoffExpense = Pick<
   Expense,
@@ -411,18 +413,6 @@ export async function lockBucketLines(tx: Tx, bucketId: number, mode: "shared" |
   else await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext('expense.bucket'), ${bucketId}::int)`;
 }
 
-/** A step on a line, in the order of its signatures: the submitter seat, the approval, the Treasurer seat. */
-export type ClearedStep = "SUBMITTER" | "APPROVAL" | "TREASURER";
-
-/** Open states past owner approval; an expense in one returns to owner approval when an approval reopens. */
-const PAST_OWNER_APPROVAL = new Set(["capital_review", "set_depreciation_cycle", "qb_pending", "qb_on_hold", "qb_error"]);
-
-/** The capital steps, which never go back: a capital decision is final once its review opens. */
-const CAPITAL_STEPS = new Set(["capital_review", "set_depreciation_cycle"]);
-
-/** QuickBooks match states once the entry is (or is being) booked; nothing before it reopens then. */
-const IN_QUICKBOOKS = new Set(qbStatesWhere("inQuickBooks"));
-
 /**
  * Clears what every step after owner approval decided, so each is done again in order: the
  * QuickBooks step's open holds and its unposted outbox row. Each clearing is audited. An expense
@@ -430,12 +420,9 @@ const IN_QUICKBOOKS = new Set(qbStatesWhere("inQuickBooks"));
  */
 async function clearStepsAfterOwnerApproval(tx: Tx, actor: Actor, expenseId: string, state: string, reason: string): Promise<void> {
   const expense = (await tx.expense.findUnique({ where: { id: expenseId }, select: { qbMatchState: true, qbTxnId: true } }))!;
-  if (IN_QUICKBOOKS.has(expense.qbMatchState) || expense.qbTxnId !== null) {
-    throw new ServiceError(409, "The expense is already in QuickBooks; correct it there");
-  }
-  if (CAPITAL_STEPS.has(state) || (await tx.expenseLineItem.count({ where: { expenseId, isCapital: true } })) > 0) {
-    throw new ServiceError(409, "The expense's capital review has opened; it cannot go back");
-  }
+  const hasCapitalLine = (await tx.expenseLineItem.count({ where: { expenseId, isCapital: true } })) > 0;
+  const refusal = goBackRefusal({ state, ...expense, hasCapitalLine });
+  if (refusal !== null) throw new ServiceError(409, refusal);
 
   const holds = await tx.expenseHold.findMany({ where: { expenseId, status: ExpenseHoldStatus.PENDING }, orderBy: { id: "asc" } });
   await tx.expenseHold.deleteMany({ where: { id: { in: holds.map((h) => h.id) } } });
@@ -445,8 +432,7 @@ async function clearStepsAfterOwnerApproval(tx: Tx, actor: Actor, expenseId: str
 
   const outbox = await tx.expenseEvent.deleteMany({ where: { expenseId } });
   if (outbox.count > 0) {
-    // Finance's skip is final, so going back never makes the expense postable again.
-    const qbMatchState = expense.qbMatchState === "SKIPPED" ? "SKIPPED" : "UNMATCHED";
+    const qbMatchState = clearedMatchState(expense.qbMatchState);
     await tx.expense.update({ where: { id: expenseId }, data: { qbMatchState } });
     await writeAudit(tx, actor, { expenseId, action: "qb_outbox_cleared", fieldChanged: "qbMatchState", valueBefore: expense.qbMatchState, valueAfter: qbMatchState, notes: reason });
   }
@@ -475,17 +461,15 @@ export async function clearFrom(
   const facts = await signoffFactsByLine(tx, expense, { readOnly: true });
   const filled = await filledSeatsByLine(tx, expenseId);
   const targets = lineItemIds ?? [...facts.keys()];
-  const frozen = targets.filter((id) => facts.has(id) && missingSeats(facts.get(id)!, filled.get(id) ?? []).length === 0);
-  const logged = await tx.expenseAuditLog.findMany({ where: { expenseId, action: "signoff_kept_frozen", lineItemId: { in: frozen } }, orderBy: { id: "desc" }, select: { lineItemId: true, valueBefore: true } });
-  for (const lineItemId of frozen) {
-    const kept = (filled.get(lineItemId) ?? []).map((f) => f.seat).sort().join(",");
-    if (logged.find((r) => r.lineItemId === lineItemId)?.valueBefore === kept) continue;
+  const onTargets = { expenseId, lineItemId: { in: targets } };
+  const keptRows = await tx.expenseAuditLog.findMany({ where: { ...onTargets, action: "signoff_kept_frozen" }, orderBy: { id: "desc" }, select: { lineItemId: true, valueBefore: true } });
+  const seats = await tx.expenseLineSignoff.findMany({ where: onTargets, orderBy: { id: "asc" } });
+  const approvals = await tx.lineItemOwnerApproval.findMany({ where: onTargets, orderBy: { id: "asc" } });
+  const { frozenToLog, voided, reopened, goesBack } = clearPlan({ targets, from, state: expense.state, facts, filled, keptRows, seats, approvals });
+
+  for (const { lineItemId, kept } of frozenToLog) {
     await writeAudit(tx, actor, { expenseId, action: "signoff_kept_frozen", lineItemId, fieldChanged: "seat", valueBefore: kept, valueAfter: kept, notes: `the line is fully signed; not cleared: ${reason}` });
   }
-  const lines = { lineItemId: { in: targets.filter((id) => !frozen.includes(id)) } };
-  const seats: Seat[] = from === "SUBMITTER" ? ["SUBMITTER", "TREASURER", "BOARD"] : ["TREASURER", "BOARD"];
-  const voided = await tx.expenseLineSignoff.findMany({ where: { expenseId, seat: { in: seats }, ...lines }, orderBy: { id: "asc" } });
-  const reopened = from === "TREASURER" ? [] : await tx.lineItemOwnerApproval.findMany({ where: { expenseId, status: LineItemOwnerApprovalStatus.approved, ...lines }, orderBy: { id: "asc" } });
   if (voided.length === 0 && reopened.length === 0) return;
 
   await tx.expenseLineSignoff.deleteMany({ where: { id: { in: voided.map((v) => v.id) } } });
@@ -520,7 +504,7 @@ export async function clearFrom(
   }
 
   const { state } = expense;
-  if (reopened.length > 0 && PAST_OWNER_APPROVAL.has(state)) {
+  if (goesBack) {
     await clearStepsAfterOwnerApproval(tx, actor, expenseId, state, reason);
     await advanceWorkflowInTx(tx, { expenseId, orgId: expense.orgId, currentState: state, event: "reopenApproval", actor, action: "state_transition", auditNotes: reason });
   }
