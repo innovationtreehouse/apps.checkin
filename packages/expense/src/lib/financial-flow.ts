@@ -10,7 +10,8 @@ import { logError } from "./logger";
 import { clearFrom, lockBucketLines, lockExpense } from "./signoff-facts";
 import { route } from "@checkin/lifecycle";
 import { allApprovalsTerminal, flowStarted } from "../workflows/expense.routing";
-import { APPROVABLE_STATUSES, CLOSED_STATES, reimburseeUnknown } from "./signoff";
+import { reimburseeUnknown } from "./signoff";
+import { lineOwner, systemApprovalChanges, takesSystemApprovals, type BucketFlip } from "./rules/lineOwner";
 import { writeAudit } from "./audit";
 import { unitCosts, unitsOf } from "./capital-register";
 import { bookedLineCents } from "../qb-write";
@@ -23,12 +24,6 @@ export async function liveBucketIds(): Promise<Set<number>> {
   return new Set((await getExpenseRuntime().budgetOwners.list()).filter((b) => !b.archivedAt).map((b) => b.id));
 }
 
-/** A bucket whose org-level flag is being changed, read as its new value before the change commits. */
-export interface BucketFlip {
-  bucketId: number;
-  orgLevel: boolean;
-}
-
 /**
  * Gives or takes back the system's approval on each card-charge line of the expense, inside a
  * transaction holding its expense lock: a line in an org-level bucket is approved with no approver;
@@ -37,19 +32,16 @@ export interface BucketFlip {
  */
 export async function deriveSystemApprovals(tx: Tx, actor: Actor, expenseId: string, flip?: BucketFlip): Promise<void> {
   const expense = (await tx.expense.findUnique({ where: { id: expenseId }, select: { needsReimbursement: true, backfill: true, state: true } }))!;
-  if (expense.needsReimbursement || expense.backfill || CLOSED_STATES.has(expense.state)) return;
+  if (!takesSystemApprovals(expense)) return;
   const approvals = await tx.lineItemOwnerApproval.findMany({ where: { expenseId, budgetOwnerId: { not: null } }, orderBy: { id: "asc" } });
-  const orgLevel = async (bucketId: number) =>
-    flip?.bucketId === bucketId ? flip.orgLevel : (await getExpenseRuntime().signoff.bucketApprovers(bucketId)).orgLevel;
-  const reopen: number[] = [];
-  for (const a of approvals) {
-    const org = await orgLevel(a.budgetOwnerId!);
-    if (org && APPROVABLE_STATUSES.has(a.status)) {
-      await tx.lineItemOwnerApproval.update({ where: { id: a.id }, data: { status: LineItemOwnerApprovalStatus.approved, decidedAt: new Date(), decidedByUserId: null, notes: null } });
-      await writeAudit(tx, actor, { expenseId, action: "line_item_approved_org_level", lineItemId: a.lineItemId, valueBefore: a.status, valueAfter: LineItemOwnerApprovalStatus.approved });
-    } else if (!org && a.status === LineItemOwnerApprovalStatus.approved && a.decidedByUserId === null) {
-      reopen.push(a.lineItemId);
-    }
+  const orgLevelBuckets = new Set<number>();
+  for (const bucketId of new Set(approvals.map((a) => a.budgetOwnerId!))) {
+    if (bucketId !== flip?.bucketId && (await getExpenseRuntime().signoff.bucketApprovers(bucketId)).orgLevel) orgLevelBuckets.add(bucketId);
+  }
+  const { approve, reopen } = systemApprovalChanges(expense, approvals, orgLevelBuckets, flip);
+  for (const a of approve) {
+    await tx.lineItemOwnerApproval.update({ where: { id: a.id }, data: { status: LineItemOwnerApprovalStatus.approved, decidedAt: new Date(), decidedByUserId: null, notes: null } });
+    await writeAudit(tx, actor, { expenseId, action: "line_item_approved_org_level", lineItemId: a.lineItemId, valueBefore: a.status, valueAfter: LineItemOwnerApprovalStatus.approved });
   }
   if (reopen.length > 0) await clearFrom(tx, actor, expenseId, reopen, "APPROVAL", "the line's bucket is a program bucket; its approver approves it");
 }
@@ -65,7 +57,7 @@ export async function initFinancialFlow(expenseId: string, orgId: string, backfi
   const live = await liveBucketIds();
   for (const li of lineItems) {
     const mapped = li.gtin13 && !li.nonInventory ? await partOwners.resolveItemOwner(orgId, li.gtin13) : null;
-    resolvedOwners.set(li.id, mapped !== null && (backfill || live.has(mapped)) ? mapped : null);
+    resolvedOwners.set(li.id, lineOwner(mapped, backfill, live));
   }
 
   // Backfill: owner re-signoff is skipped (already approved historically) — treat owners as resolved
