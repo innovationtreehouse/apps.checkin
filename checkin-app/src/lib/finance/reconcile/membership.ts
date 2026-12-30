@@ -15,11 +15,11 @@ import { lockProcessRows } from "@/lib/lockOrder";
 import { recordNonPayingRow } from "@/lib/membership/paymentRows";
 import { householdYear } from "@/lib/membership/lifecycle";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
-import { isPaid, isReversed } from "./orderStatus";
+import { isPaid } from "./orderStatus";
 import { explain, type Cause } from "./reasons";
 import {
-    DUPLICATE_MEMBERSHIP_EVIDENCE, DUPLICATE_MEMBERSHIP_WORDING, findMembershipLine, NO_MEMBERSHIP_ITEM, REVERSED_BEFORE_MEMBERSHIP,
-    settledByFrom, usesVolunteerCodeUnentitled, VOLUNTEER_CODE_UNENTITLED, type SettledBy,
+    DUPLICATE_MEMBERSHIP_EVIDENCE, DUPLICATE_MEMBERSHIP_WORDING, findMembershipLine, judgeMembershipOrder, NO_MEMBERSHIP_ITEM,
+    REVERSED_BEFORE_MEMBERSHIP, settledByFrom, usesVolunteerCodeUnentitled, VOLUNTEER_CODE_UNENTITLED, type SettledBy,
 } from "./rules/membership";
 
 export {
@@ -231,33 +231,34 @@ export async function reconcileForwardMembership(order: MirrorOrder): Promise<bo
     // Refunded off this process? A re-payment overwrites its shopifyOrderId, so the refund's audit row is the record.
     if (order.legacyId && (await refundRecordedOn(proc.id, order.legacyId))) return true;
 
-    if (!proc.awaiting) {
-        if (!isPaid(order)) return true;
+    // The household's status decides only a paid order on an application not awaiting payment, so no other order reads it.
+    const household = !proc.awaiting && isPaid(order) && proc.orgMembershipId
+        ? await prisma.orgMembership.findUnique({ where: { id: proc.orgMembershipId }, select: { status: true, householdId: true } })
+        : null;
+    const verdict = judgeMembershipOrder(order, proc.awaiting, household);
+    // Unpaid, or reversed with nothing awaiting it: nothing to do, but it IS this family's order.
+    if (verdict.outcome === "ignore") return true;
+    if (verdict.outcome === "denied") {
         // Parity with settle(): money reaching a DENIED household goes to the Board as DENIED activity.
-        const membership = proc.orgMembershipId
-            ? await prisma.orgMembership.findUnique({ where: { id: proc.orgMembershipId }, select: { status: true, householdId: true } })
-            : null;
-        if (membership?.status === "DENIED") {
-            if (order.legacyId) await recordDeniedHouseholdOrder(proc.id, order.legacyId);
-            await raiseDeniedHouseholdActivity({
-                householdId: membership.householdId,
-                processId: proc.id,
-                shopifyOrderId: order.legacyId || null,
-                what: `Shopify membership payment (order ${order.legacyId || "?"}) on application #${proc.id}, found by the nightly reconcile`,
-            });
-        } else {
-            await raiseMembershipPaymentOutcome("nothing_due", { shopifyOrderId: order.legacyId, processId: proc.id });
-        }
+        if (order.legacyId) await recordDeniedHouseholdOrder(proc.id, order.legacyId);
+        await raiseDeniedHouseholdActivity({
+            householdId: verdict.householdId,
+            processId: proc.id,
+            shopifyOrderId: order.legacyId || null,
+            what: `Shopify membership payment (order ${order.legacyId || "?"}) on application #${proc.id}, found by the nightly reconcile`,
+        });
         return true;
     }
-
+    if (verdict.outcome === "nothing_due") {
+        await raiseMembershipPaymentOutcome("nothing_due", { shopifyOrderId: order.legacyId, processId: proc.id });
+        return true;
+    }
     // Paid then reversed before we ever activated — keep it PENDING, tell the board.
-    if (isReversed(order)) {
+    if (verdict.outcome === "reversed") {
         if (order.legacyId) await recordReversal(order.legacyId, "REVERSED_BEFORE_ACTIVATION");
         await raisePaymentException("REVERSED_BEFORE_ACTIVATION", { shopifyOrderId: order.legacyId, processId: proc.id, severity: "CRITICAL", reason: REVERSED_BEFORE_MEMBERSHIP });
         return true;
     }
-    if (!isPaid(order)) return true; // pending/authorized/etc — nothing to do yet, but it IS this family's order.
 
     // Membership-item gate, parity with the orders/paid webhook: recover only if the
     // order actually CONTAINS a membership product (its variant id), the same

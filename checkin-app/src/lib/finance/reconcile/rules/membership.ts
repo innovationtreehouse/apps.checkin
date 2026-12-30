@@ -1,5 +1,6 @@
 import type { MembershipLine } from "@/lib/membership/payment";
 import type { MirrorOrder } from "@/lib/shopifyRead/client";
+import { isPaid, isReversed } from "../orderStatus";
 
 export const NO_MEMBERSHIP_ITEM = "The order is tied to a membership application but carries no membership product.";
 export const REVERSED_BEFORE_MEMBERSHIP = "The order was refunded, cancelled or disputed before the membership activated.";
@@ -63,4 +64,27 @@ export function usesVolunteerCodeUnentitled(order: MirrorOrder, volunteerCode: s
     const vc = volunteerCode.trim().toUpperCase();
     if (!vc) return false;
     return order.discountCodes.some((c) => c.trim().toUpperCase() === vc);
+}
+
+export type MembershipOrderVerdict =
+    | { outcome: "ignore" | "nothing_due" | "reversed" | "check_item" }
+    | { outcome: "denied"; householdId: number };
+
+/**
+ * What a store order does to the application it is matched to. `awaiting` is whether
+ * the application still takes a payment. `household` is its membership, which only a
+ * paid order on an application not awaiting payment is judged on.
+ */
+export function judgeMembershipOrder(
+    order: MirrorOrder,
+    awaiting: boolean,
+    household: { status: string; householdId: number } | null,
+): MembershipOrderVerdict {
+    if (!awaiting) {
+        if (!isPaid(order)) return { outcome: "ignore" };
+        if (household?.status === "DENIED") return { outcome: "denied", householdId: household.householdId };
+        return { outcome: "nothing_due" };
+    }
+    if (isReversed(order)) return { outcome: "reversed" };
+    return { outcome: isPaid(order) ? "check_item" : "ignore" };
 }
