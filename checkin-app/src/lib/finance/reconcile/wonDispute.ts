@@ -6,9 +6,14 @@ import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 import { orderDisputesReturned } from "@/lib/shopifyRead/client";
 import { readLiveReversal } from "./liveOrder";
 import { REVERSAL_KINDS, lockOrderReversal, paidOnOrder, type PaymentExceptionKind } from "./exceptions";
+import { NO_OPEN_PROBLEM, disputeRefusal, ledgerRefusal, reclears, storeRefusal, type WonDisputeRefusal } from "./rules/wonDispute";
 
 /** The order's reversal problems a won dispute settles: the chargeback itself and what it held back. */
 const CLEARED_WITH: PaymentExceptionKind[] = ["CHARGEBACK", "REVERSED_BEFORE_ACTIVATION"];
+
+function throwIfRefused(refusal: WonDisputeRefusal | null): void {
+    if (refusal) throw new ServiceError(refusal.status, refusal.message);
+}
 
 /**
  * The Board's "Record dispute won" on an open CHARGEBACK problem: the money stayed with us,
@@ -25,16 +30,12 @@ const CLEARED_WITH: PaymentExceptionKind[] = ["CHARGEBACK", "REVERSED_BEFORE_ACT
  */
 export async function clearWonDispute(exceptionId: number, actorId: number, note: string): Promise<number[]> {
     const exception = await prisma.paymentException.findUnique({ where: { id: exceptionId }, select: { kind: true, status: true, shopifyOrderId: true } });
-    if (!exception || exception.status === "RESOLVED") throw new ServiceError(409, "No open payment exception with that ID");
-    const order = exception.shopifyOrderId;
-    if (exception.kind !== "CHARGEBACK" || !order) throw new ServiceError(409, "Only a chargeback on a store order can be cleared as a won dispute.");
+    throwIfRefused(disputeRefusal(exception));
+    const order = exception!.shopifyOrderId!;
     const returned = await orderDisputesReturned(`gid://shopify/Order/${order}`);
-    if (returned === null) throw new ServiceError(503, "The store's payment records are not connected, so the dispute's outcome cannot be checked.");
-    if (!returned) throw new ServiceError(409, "The store's payment records do not show this dispute's money returned yet. Wait for the next sync, or check the dispute in Shopify.");
-    const live = await readLiveReversal(order).catch(() => {
-        throw new ServiceError(503, "The store could not be asked about this order. Try again shortly.");
-    });
-    if (live) throw new ServiceError(409, "The store shows this order refunded or cancelled, so the dispute's win does not release it. Record the refund instead.");
+    throwIfRefused(storeRefusal({ returned }));
+    const live = await readLiveReversal(order).catch(() => "UNREADABLE" as const);
+    throwIfRefused(storeRefusal({ returned, live }));
     const actor = personActor(actorId);
 
     const { unmarked, held } = await prisma.$transaction(async (tx) => {
@@ -43,20 +44,17 @@ export async function clearWonDispute(exceptionId: number, actorId: number, note
         await lockOrgMembershipRows(tx, paid.map((p) => p.orgMembershipId));
         await lockProcessRows(tx, ids);
         await lockOrderReversal(tx, order);
-        if (await tx.orgMembershipProcess.count({ where: { ...paidOnOrder(order), id: { notIn: ids } } })) {
-            throw new ServiceError(409, "A payment on this order was recorded while you were looking. Reload and try again.");
-        }
+        const paidSince = await tx.orgMembershipProcess.count({ where: { ...paidOnOrder(order), id: { notIn: ids } } });
         const ledger = await tx.orderReversal.findUnique({ where: { shopifyOrderId: order }, select: { kind: true, clearedAt: true } });
-        if (ledger && ledger.kind !== "CHARGEBACK") throw new ServiceError(409, "This order was refunded or cancelled; only a dispute can be cleared.");
-        const others = await tx.paymentException.count({
+        const otherProblems = await tx.paymentException.count({
             where: { shopifyOrderId: order, kind: { in: REVERSAL_KINDS.filter((k) => !CLEARED_WITH.includes(k)) }, status: { not: "RESOLVED" } },
         });
-        if (others) throw new ServiceError(409, "This order has an open refund or cancellation problem. Settle that one first.");
+        throwIfRefused(ledgerRefusal({ paidSince, ledger, otherProblems }));
 
         const now = new Date();
         const resolution = { status: "RESOLVED" as const, resolvedById: actorId, resolvedAt: now, resolutionNote: note };
         const { count } = await tx.paymentException.updateMany({ where: { id: exceptionId, status: { in: ["OPEN", "ACKNOWLEDGED"] } }, data: resolution });
-        if (!count) throw new ServiceError(409, "No open payment exception with that ID");
+        if (!count) throwIfRefused(NO_OPEN_PROBLEM);
         const raisedByDispute = await tx.paymentException.findMany({
             where: { shopifyOrderId: order, kind: { in: CLEARED_WITH }, status: { not: "RESOLVED" } },
             select: { id: true },
@@ -75,8 +73,7 @@ export async function clearWonDispute(exceptionId: number, actorId: number, note
         });
         const held: number[] = [];
         for (const row of marked) {
-            // A held row's clearance stamp is taken off so its settle judges the check again.
-            const reclear = row.status === "PENDING_BG_CLEARANCE" && row.bgClearedAt !== null;
+            const reclear = reclears(row);
             await tx.orgMembershipProcess.update({ where: { id: row.id }, data: { paymentReversedAt: null, ...(reclear ? { bgClearedAt: null } : {}) } });
             await recordAudit(tx, actor, {
                 action: "EDIT",
