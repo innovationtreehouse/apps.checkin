@@ -11,7 +11,7 @@ import { systemActor, personOrSystemActor } from "@/lib/auditActor";
 import { asHouseholdProcess, fromWhere, householdYear, openProcess } from "@/lib/membership/lifecycle";
 import { variantSaleState, type VariantSaleState } from "@/lib/shopify/products";
 import { HOUSEHOLD, raiseDeniedHouseholdActivity, stampMemberSinceOnJoin, type HouseholdStatus } from "@/lib/membership/householdStatus";
-import { certificationNoteOf, membershipPrice, paidYearOf, paymentKind, settledAudit, settledStep, type SettleOpts } from "@/lib/membership/rules/settlePayment";
+import { certificationNoteOf, membershipPrice, paidYearOf, paymentKind, paymentLanding, settledAudit, settledStep, type SettleOpts } from "@/lib/membership/rules/settlePayment";
 import { apply } from "@/lib/lifecycle/machine";
 import { isOrderReversed, lockOrderReversal, orderReversalRecordedAt } from "@/lib/finance/reconcile/exceptions";
 import { recordUnreportedReversal } from "@/lib/finance/reconcile/liveOrder";
@@ -251,7 +251,7 @@ async function settle(
             : [];
         await lockProcessRows(tx, [processId]);
         await lockOpenPlanRequests(tx, processId);
-        // The order's lock before the late-notice guard: one order named by two applications is recorded once.
+        // The order's lock before its payment row and reversal are read: one order named by two applications is recorded once.
         if (opts.shopifyOrderId) await lockOrderReversal(tx, opts.shopifyOrderId);
         const found = await tx.orgMembershipProcess.findUnique({ where: { id: processId } });
         if (!found) throw new PaymentError("not_found", "Application not found.");
@@ -263,26 +263,21 @@ async function settle(
         if (!year.ok) throw new PaymentError("wrong_phase", year.message);
         const { paidYear } = year;
 
-        // The late-notice guard reads both the application's order and the payment rows.
-        if (opts.shopifyOrderId && process.shopifyOrderId === opts.shopifyOrderId) return { outcome: "noop" as const };
         const recorded = opts.shopifyOrderId ? await paymentRowForOrder(tx, opts.shopifyOrderId) : null;
-        if (recorded) {
-            // Money a denied household is owed back goes to the Board again on a retried notice.
-            const owedHere = recorded.processId === processId && !recorded.paying && recorded.refundOwedAt !== null;
-            return owedHere && membership.status === "DENIED"
-                ? { outcome: "denied" as const, householdId: membership.householdId }
-                : { outcome: "noop" as const };
-        }
-        if (opts.shopifyOrderId && (await isOrderReversed(tx, opts.shopifyOrderId))) return { outcome: "refunded" as const };
+        const reversed = !!opts.shopifyOrderId && (await isOrderReversed(tx, opts.shopifyOrderId));
+        const landing = paymentLanding({ process, open: openProcess.has(process), household: membership.status, recorded, reversed }, opts);
         const now = new Date();
-        // DENIED before "already paid": any money reaching a denied household goes to the Board as DENIED activity.
-        if (membership.status === "DENIED") {
-            if (opts.shopifyOrderId && openProcess.has(process)) {
+        if (landing.outcome === "denied") {
+            if (opts.shopifyOrderId && landing.recordOwed) {
                 await recordNonPayingRow(tx, { processId, shopifyOrderId: opts.shopifyOrderId, membershipYear: paidYear, recordedAt: now, refundOwedAt: now });
             }
             return { outcome: "denied" as const, householdId: membership.householdId };
         }
-        if (process.paidAt || process.status === "ACTIVE") return { outcome: "nothing_due" as const };
+        if (landing.outcome === "no_item") {
+            await auditNoItem(tx, processId, landing.status, opts.shopifyOrderId);
+            return { outcome: "no_item" as const };
+        }
+        if (landing.outcome !== "blocked" && landing.outcome !== "settle") return { outcome: landing.outcome };
 
         const certificationNote = certificationNoteOf(opts);
         const payMeta = {
@@ -291,7 +286,6 @@ async function settle(
             ...(certificationNote ? { certificationNote } : {}),
         };
         const actor = personOrSystemActor(opts.actorId, "webhook:shopify-order");
-        const missingItem = opts.via === "payment" && opts.hasMembershipItem === false;
         const closesRequest = opts.via === "manual" && opts.requireRequested === true;
         const payingRow = {
             processId,
@@ -305,13 +299,7 @@ async function settle(
         // The order the application is paid on after this write, and whether the reversal ledger holds it.
         const paymentReversedAt = await orderReversalRecordedAt(tx, opts.shopifyOrderId ?? process.shopifyOrderId);
 
-        if (process.status === "BLOCKED") {
-            // Checked before stamping paidAt: a board reset of a paid BLOCKED row
-            // goes to PENDING_BG_CLEARANCE, and clearance would then activate it.
-            if (missingItem) {
-                await auditNoItem(tx, processId, "BLOCKED", opts.shopifyOrderId);
-                return { outcome: "no_item" as const };
-            }
+        if (landing.outcome === "blocked") {
             await refreshCheckGates(tx, [membership.householdId], { processId, appliesToYear: paidYear });
             // Stays BLOCKED (stageEnteredAt untouched); refund needed.
             const { count } = await tx.orgMembershipProcess.updateMany({
@@ -334,16 +322,6 @@ async function settle(
             return { outcome: "paid_while_blocked" as const };
         }
 
-        // A checkout link exists only at PENDING_PAYMENT; money for any other step was not due.
-        if (process.status !== "PENDING_PAYMENT") return { outcome: "nothing_due" as const };
-
-        // The order must contain the membership product, checked by variant id
-        // (stable; the id the checkout link is built from), not by total. A board
-        // certify has no order and is exempt.
-        if (missingItem) {
-            await auditNoItem(tx, processId, "PENDING_PAYMENT", opts.shopifyOrderId);
-            return { outcome: "no_item" as const };
-        }
         // The gate is judged against the year this payment records, before the status is written.
         await refreshCheckGates(tx, [membership.householdId], { processId, appliesToYear: paidYear });
 

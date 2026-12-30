@@ -1,4 +1,4 @@
-import { certificationNoteOf, membershipPrice, paidYearOf, paymentKind, settledAudit, settledStep, type SettleOpts } from "@/lib/membership/rules/settlePayment";
+import { certificationNoteOf, membershipPrice, paidYearOf, paymentKind, paymentLanding, settledAudit, settledStep, type LandingFacts, type PaymentLanding, type SettleOpts } from "@/lib/membership/rules/settlePayment";
 import { HOUSEHOLD_CHANGED } from "@/lib/membership/grantRefusals";
 
 const today = new Date("2099-03-01T00:00:00Z");
@@ -59,6 +59,49 @@ describe("paidYearOf", () => {
         expect(paidYearOf(wrong, 2099, "DENIED", acknowledged, today)).toMatchObject({ message: "This application is already paid." });
         expect(paidYearOf({ ...wrong, paidAt: null }, 2099, "DENIED", acknowledged, today)).toMatchObject({ message: "This application is not awaiting payment." });
         expect(paidYearOf(waiting, 2099, "DENIED", acknowledged, today)).toMatchObject({ message: "This household is denied. Restore it before recording a payment." });
+    });
+});
+
+describe("paymentLanding", () => {
+    const store: SettleOpts = { via: "payment", shopifyOrderId: "order-1", hasMembershipItem: true };
+    const noItem = { ...store, hasMembershipItem: false };
+    const application = { id: 7, status: "PENDING_PAYMENT", paidAt: null, shopifyOrderId: null };
+    const facts: LandingFacts = { process: application, open: true, household: "NONE", recorded: null, reversed: false };
+    const owedHere = { processId: 7, paying: false, refundOwedAt: today };
+    const at = (process: Partial<LandingFacts["process"]>, rest: Partial<LandingFacts> = {}): LandingFacts => ({ ...facts, ...rest, process: { ...application, ...process } });
+
+    it.each<[string, LandingFacts, SettleOpts, PaymentLanding]>([
+        ["the application's own order again", at({ shopifyOrderId: "order-1" }), store, { outcome: "noop" }],
+        ["its own order on a denied household, reversed since", at({ shopifyOrderId: "order-1" }, { household: "DENIED", recorded: owedHere, reversed: true }), store, { outcome: "noop" }],
+        ["an order recorded on another application", at({}, { recorded: { ...owedHere, processId: 8 } }), store, { outcome: "noop" }],
+        ["an order recorded on another application, household denied", at({}, { household: "DENIED", recorded: { ...owedHere, processId: 8 } }), store, { outcome: "noop" }],
+        ["an order already owed back to a denied household", at({}, { household: "DENIED", recorded: owedHere }), store, { outcome: "denied", recordOwed: false }],
+        ["an order already owed back to a denied household, reversed since", at({}, { household: "DENIED", recorded: owedHere, reversed: true }), store, { outcome: "denied", recordOwed: false }],
+        ["an order owed back to a household no longer denied", at({}, { recorded: owedHere }), store, { outcome: "noop" }],
+        ["a recorded order that pays, household denied", at({}, { household: "DENIED", recorded: { ...owedHere, paying: true } }), store, { outcome: "noop" }],
+        ["a recorded order with no refund owed, household denied", at({}, { household: "DENIED", recorded: { ...owedHere, refundOwedAt: null } }), store, { outcome: "noop" }],
+        ["a reversed order", at({}, { reversed: true }), store, { outcome: "refunded" }],
+        ["a reversed order on a denied household", at({}, { household: "DENIED", reversed: true }), store, { outcome: "refunded" }],
+        ["a reversed order on a paid application", at({ paidAt: today }, { reversed: true }), store, { outcome: "refunded" }],
+        ["a new order on a denied household", at({}, { household: "DENIED" }), store, { outcome: "denied", recordOwed: true }],
+        ["a new order without the item on a denied household", at({}, { household: "DENIED" }), noItem, { outcome: "denied", recordOwed: true }],
+        ["a new order on a denied household already paid", at({ status: "PENDING_BG_CLEARANCE", paidAt: today, shopifyOrderId: "order-0" }, { household: "DENIED" }), store, { outcome: "denied", recordOwed: true }],
+        ["a new order on a denied household's closed application", at({ status: "ARCHIVED" }, { household: "DENIED", open: false }), store, { outcome: "denied", recordOwed: false }],
+        ["a payment with no order on a denied household", at({}, { household: "DENIED" }), { via: "payment" }, { outcome: "denied", recordOwed: false }],
+        ["a second order on a paid application", at({ status: "PENDING_BG_CLEARANCE", paidAt: today, shopifyOrderId: "order-0" }), store, { outcome: "nothing_due" }],
+        ["a second order on a paid, blocked application", at({ status: "BLOCKED", paidAt: today }), noItem, { outcome: "nothing_due" }],
+        ["an order on an active application with no paid date", at({ status: "ACTIVE" }), store, { outcome: "nothing_due" }],
+        ["an order on a blocked application", at({ status: "BLOCKED" }), store, { outcome: "blocked" }],
+        ["an order without the item on a blocked application", at({ status: "BLOCKED" }), noItem, { outcome: "no_item", status: "BLOCKED" }],
+        ["an order before payment is due", at({ status: "PENDING_EXTERNAL_ACTION" }), store, { outcome: "nothing_due" }],
+        ["an order without the item before payment is due", at({ status: "PENDING_EXTERNAL_ACTION" }), noItem, { outcome: "nothing_due" }],
+        ["an order without the item", facts, noItem, { outcome: "no_item", status: "PENDING_PAYMENT" }],
+        ["an order whose items weren't checked", facts, { ...store, hasMembershipItem: undefined }, { outcome: "settle" }],
+        ["an order for an application awaiting payment", facts, store, { outcome: "settle" }],
+        ["a certify, neither side having an order", facts, manual, { outcome: "settle" }],
+        ["a certify, which needs no item", facts, { ...manual, hasMembershipItem: false }, { outcome: "settle" }],
+    ])("lands %s", (_label, given, opts, landing) => {
+        expect(paymentLanding(given, opts)).toEqual(landing);
     });
 });
 
