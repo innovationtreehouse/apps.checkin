@@ -921,7 +921,7 @@ export async function runExpirySweep(now: Date) {
         try {
             // The stamp and the email commit together; a send that fails is the outbox's stuck item.
             const emails = await prisma.$transaction(async (tx) => {
-                const { count } = await tx.trustedAdultReview.updateMany({ where: { id: r.id, expiryWarningSentAt: null }, data: { expiryWarningSentAt: now } });
+                const { count } = await tx.trustedAdultReview.updateMany({ where: { id: r.id, status: "APPROVED", expiryWarningSentAt: null }, data: { expiryWarningSentAt: now } });
                 if (count === 0) return null;
                 return notifyHouseholdFamily(tx, r.householdId, "trustedAdult.expiring", { deadline: due, actionLink: trustedAdultsUrl() });
             });
