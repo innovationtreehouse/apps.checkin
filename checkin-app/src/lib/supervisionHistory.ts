@@ -67,11 +67,8 @@ async function readRoom(db: DbClient, span: Span): Promise<Room> {
     return { visits, settings, timeZone };
 }
 
-/**
- * The room at `t` holds a youth no adult of their own household covers, with fewer than two supervising households.
- * With `youthVisitId`, only when that visit is itself such a youth's.
- */
-function shortAt(room: Room, t: Date, youthVisitId?: number): boolean {
+/** At `t`: the visits of youth no adult of their own household covers, and how many supervising households are inside. */
+function coverAt(room: Room, t: Date): { uncovered: number[]; supervising: number } {
     const today = calendarDayIn(t, room.timeZone);
     const present = room.visits.filter(v => v.arrivedAt <= t && (v.departedAt === null || v.departedAt > t));
     const rows = present.map(v => ({
@@ -79,12 +76,19 @@ function shortAt(room: Room, t: Date, youthVisitId?: number): boolean {
         householdId: v.person.householdId,
         youth: !v.person.isDeclaredAdult && isYouthPerson(v.person, today, { unknownIs: "youth" }),
     }));
-    const uncovered = uncoveredYouth(rows);
-    if (!uncovered.some(v => youthVisitId === undefined || v.id === youthVisitId)) return false;
     const supervising = new Set(present
         .filter(v => isSupervisingAdult(v.person, room.settings, today, () => v.meetings.some(m => m.from <= t && m.to >= t)))
         .map(v => v.person.householdId));
-    return supervising.size < MIN_SUPERVISING_ADULTS;
+    return { uncovered: uncoveredYouth(rows).map(v => v.id), supervising: supervising.size };
+}
+
+/**
+ * The room at `t` holds an uncovered youth, with fewer than two supervising households.
+ * With `youthVisitId`, only when that visit is itself such a youth's.
+ */
+function shortAt(room: Room, t: Date, youthVisitId?: number): boolean {
+    const { uncovered, supervising } = coverAt(room, t);
+    return supervising < MIN_SUPERVISING_ADULTS && uncovered.some(id => youthVisitId === undefined || id === youthVisitId);
 }
 
 /** The earliest moment in `span` at which `after` is short of two-deep and `before` is not. */
@@ -118,11 +122,16 @@ export async function arrivalWasShort(db: DbClient, visit: { id: number; arrived
     return shortAt(await readRoomAround(db, visit.arrivedAt), visit.arrivedAt, visit.id);
 }
 
-/** Whether a departure already written left the room short at its time, where the person staying would not have. */
+/**
+ * Whether a departure already written left the room short at its time, and took away a
+ * supervising household or a youth's own household adult: the departures the kiosk stops live.
+ */
 export async function departureLeftShort(db: DbClient, visit: { id: number; departedAt: Date }): Promise<boolean> {
-    const after = await readRoomAround(db, visit.departedAt);
-    const stayed = { ...after, visits: after.visits.map(v => (v.id === visit.id ? { ...v, departedAt: null } : v)) };
-    return shortAt(after, visit.departedAt) && !shortAt(stayed, visit.departedAt);
+    const room = await readRoomAround(db, visit.departedAt);
+    if (!shortAt(room, visit.departedAt)) return false;
+    const after = coverAt(room, visit.departedAt);
+    const stayed = coverAt({ ...room, visits: room.visits.map(v => (v.id === visit.id ? { ...v, departedAt: null } : v)) }, visit.departedAt);
+    return after.supervising < stayed.supervising || after.uncovered.some(id => !stayed.uncovered.includes(id));
 }
 
 /** The stretch a correction from `old` to `next` can change: both versions' spans, an open end read as `now`. */

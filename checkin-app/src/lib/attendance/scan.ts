@@ -107,8 +107,8 @@ function recordShortArrival(db: DbClient, visit: Visit, liveShort?: boolean): Pr
 }
 
 /**
- * Records a replayed departure, once written, that newly left a youth short at
- * its own time, for the Board's monthly report. Nobody is warned: the person has gone.
+ * Records a replayed departure, once written, that left a youth short at its own
+ * time by the live rule ({@link supervisionInterrupt}), for the Board's monthly report. Nobody is warned: the person has gone.
  */
 export function recordReplayedShortDeparture(db: DbClient, visit: Visit): Promise<void> {
     return recordQuietly(db, async (tx) => {

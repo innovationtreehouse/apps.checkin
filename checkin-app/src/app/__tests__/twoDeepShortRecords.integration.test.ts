@@ -32,7 +32,7 @@ const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000);
 
 describe('queued scans that show the room short of two-deep (real DB)', () => {
     const householdIds: number[] = [];
-    let first: number, second: number, youth: number, parent: number;
+    let first: number, second: number, youth: number, parent: number, uncleared: number;
     let everyone: number[];
     let restoreBoardSettings: () => Promise<void>;
 
@@ -61,7 +61,10 @@ describe('queued scans that show the room short of two-deep (real DB)', () => {
         youth = (await fixtureClient.person.create({
             data: { name: `youth ${TAG}`, email: `youth-${TAG}@example.com`, dateOfBirth: new Date('2015-01-01'), householdId },
         })).id;
-        everyone = [first, second, youth, parent];
+        const unrelatedHouseholdId = await householdWithLead(fixtureClient, { name: `uncleared ${TAG}` });
+        householdIds.push(unrelatedHouseholdId);
+        uncleared = (await prisma.person.findFirstOrThrow({ where: { householdId: unrelatedHouseholdId }, select: { id: true } })).id;
+        everyone = [first, second, youth, parent, uncleared];
     });
 
     // A close fences a replayed IN scanned before it, so other suites' recent closes move out of the way.
@@ -105,6 +108,8 @@ describe('queued scans that show the room short of two-deep (real DB)', () => {
         orderBy: { id: 'asc' },
         select: { tableName: true, secondaryAffectedEntity: true, newData: true },
     });
+    const departureRow = (personId: number, departedAt: Date) => (
+        { tableName: SHORT_DEPARTURE_TABLE, secondaryAffectedEntity: personId, newData: { replayed: true, departedAt: departedAt.toISOString() } });
     const reported = async (line: string) => (await monthLines(minutesAgo(5), minutesAgo(-5), TZ)).filter(l => l === line).length;
     const at = (d: Date) => formatDateTime(d, { timeZone: TZ, dateStyle: 'medium', timeStyle: 'short' });
 
@@ -131,7 +136,7 @@ describe('queued scans that show the room short of two-deep (real DB)', () => {
         expect(await records()).toEqual([]);
     });
 
-    it('applies a queued departure that leaves a youth short without a warning, and records only the one that caused it', async () => {
+    it('applies queued departures that leave a youth short without a warning, and records each adult leaving in turn', async () => {
         const left = minutesAgo(30);
         const leftAfter = minutesAgo(25);
         await inside([first, second, youth], minutesAgo(60));
@@ -140,14 +145,34 @@ describe('queued scans that show the room short of two-deep (real DB)', () => {
         expect(answer.type).toBe('checkout');
         expect(answer.warning).toBeUndefined();
         expect((await replay(second, 'OUT', left)).type).toBe('duplicate_ignored');
-        // The room is already short when the last adult leaves.
         expect((await replay(first, 'OUT', leftAfter)).type).toBe('checkout');
 
         for (const [personId, departedAt] of [[second, left], [first, leftAfter]] as const) {
             expect(await prisma.visit.findFirstOrThrow({ where: { personId } })).toMatchObject({ departedAt, departedVia: 'SCANNER' });
         }
-        expect(await records()).toEqual([{ tableName: SHORT_DEPARTURE_TABLE, secondaryAffectedEntity: second, newData: { replayed: true, departedAt: left.toISOString() } }]);
+        expect(await records()).toEqual([departureRow(second, left), departureRow(first, leftAfter)]);
         expect(await reported(`Left a youth without two-deep cover: second ${TAG} checked out ${at(left)}, while the kiosk was offline`)).toBe(1);
+        expect(await reported(`Left a youth without two-deep cover: first ${TAG} checked out ${at(leftAfter)}, while the kiosk was offline`)).toBe(1);
+    });
+
+    it.each([
+        ['a lone supervising adult leaves an unrelated youth', () => [first, youth], () => first],
+        ["an uncleared parent leaves their youth in a room already short", () => [first, youth, parent], () => parent],
+    ])('records a queued departure when %s', async (_label, present, leaver) => {
+        const left = minutesAgo(30);
+        await inside(present(), minutesAgo(60));
+
+        expect((await replay(leaver(), 'OUT', left)).type).toBe('checkout');
+
+        expect(await records()).toEqual([departureRow(leaver(), left)]);
+    });
+
+    it('records nothing when an unrelated adult who is not supervising leaves a room already short', async () => {
+        await inside([first, youth, uncleared], minutesAgo(60));
+
+        expect((await replay(uncleared, 'OUT', minutesAgo(30))).type).toBe('checkout');
+
+        expect(await records()).toEqual([]);
     });
 
     it('records a queued departure delivered after the nightly run closed everyone', async () => {
@@ -157,7 +182,7 @@ describe('queued scans that show the room short of two-deep (real DB)', () => {
         await replay(second, 'OUT', left);
 
         expect(await prisma.visit.findFirstOrThrow({ where: { personId: second } })).toMatchObject({ departedAt: left, departedVia: 'SCANNER' });
-        expect(await records()).toEqual([{ tableName: SHORT_DEPARTURE_TABLE, secondaryAffectedEntity: second, newData: { replayed: true, departedAt: left.toISOString() } }]);
+        expect(await records()).toEqual([departureRow(second, left)]);
     });
 
     it('records no departure that leaves the youth with their own household adult', async () => {
