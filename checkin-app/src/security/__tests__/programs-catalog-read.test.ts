@@ -5,8 +5,8 @@
  * GET /api/programs, the public program catalog (registry.ts). Requests go
  * through handler() with the real authenticateRequest; only next-auth's
  * getServerSession is stubbed (jest.setup.js mocks it). Every caller, signed in
- * or not, gets the Program columns of tier `public` and `enrollmentClosedBy`,
- * as ProgramCatalogRow, and nothing else.
+ * or not, gets the Program columns of tier `public`, `enrollmentClosedBy` and
+ * `viewerAdministers`, as ProgramCatalogRow, and nothing else.
  */
 import type { NextRequest as NextRequestType } from 'next/server';
 import { getServerSession } from 'next-auth/next';
@@ -29,9 +29,9 @@ const CATALOG_FIELDS = [
     'previousRunId', 'ongoing', 'reservationsEnabled', 'confirmationDeadline', 'confirmationReminderDays',
 ];
 
-const ROW_FIELDS = [...CATALOG_FIELDS, 'enrollmentClosedBy'];
+const ROW_FIELDS = [...CATALOG_FIELDS, 'enrollmentClosedBy', 'viewerAdministers'];
 
-// A program row carrying a value for every classified column, the closure reason and the counts the route sends.
+// A program row carrying a value for every classified column, the computed fields, the counts, and an unclassified `administratorIds`.
 function fullRow(): Record<string, unknown> {
     const row: Record<string, unknown> = {};
     for (const field of Object.keys(classifications.Program)) row[field] = `${field}-value`;
@@ -39,6 +39,8 @@ function fullRow(): Record<string, unknown> {
     row.leadMentorId = 5;
     row.leadMentorNotificationSettings = { emailOnEnroll: true };
     row.enrollmentClosedBy = 'FULL';
+    row.viewerAdministers = true;
+    row.administratorIds = [5, 9];
     row._count = { participants: 3, volunteers: 2, events: 4 };
     return row;
 }
@@ -108,13 +110,14 @@ describe(`${ENDPOINT} entry`, () => {
         expect(publicFields.sort()).toEqual([...CATALOG_FIELDS].sort());
     });
 
-    it('ProgramCatalogRow is the catalog columns at their Program tiers, plus a public enrollmentClosedBy', () => {
+    it('ProgramCatalogRow is the catalog columns at their Program tiers, plus a public enrollmentClosedBy and viewerAdministers', () => {
         const row = classifications.ProgramCatalogRow as Record<string, unknown>;
         expect(Object.keys(row).sort()).toEqual([...ROW_FIELDS].sort());
         for (const field of CATALOG_FIELDS) {
             expect(row[field]).toBe((classifications.Program as Record<string, unknown>)[field]);
         }
         expect(row.enrollmentClosedBy).toBe('public');
+        expect(row.viewerAdministers).toBe('public');
     });
 });
 
@@ -124,15 +127,17 @@ describe.each([
     ['a board member', { isBoardMember: true }],
     ['a sysadmin', { isSysadmin: true }],
 ] as const)('%s', (_label, claims) => {
-    it('gets the catalog columns, enrollmentClosedBy and counts, and no personal or internal column', async () => {
+    it('gets the catalog columns, enrollmentClosedBy, viewerAdministers and counts, and no personal, internal or unclassified field', async () => {
         const { res, impl } = await call(claims);
         expect(res.status).toBe(200);
         expect(impl).toHaveBeenCalledTimes(1);
         const [program] = (await res.json()) as Record<string, unknown>[];
         expect(Object.keys(program).sort()).toEqual([...ROW_FIELDS, '_count'].sort());
         expect(program.enrollmentClosedBy).toBe('FULL');
+        expect(program.viewerAdministers).toBe(true);
         expect(program._count).toEqual({ participants: 3, volunteers: 2, events: 4 });
         expect(program).not.toHaveProperty('leadMentorNotificationSettings');
+        expect(program).not.toHaveProperty('administratorIds');
     });
 });
 
