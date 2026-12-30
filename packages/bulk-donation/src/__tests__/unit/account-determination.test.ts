@@ -87,7 +87,13 @@ describe("giftItems", () => {
 });
 
 describe("depositLines", () => {
-  const bucket = (id: string) => (id === "T2" ? null : 1);
+  const gifts = new Map(
+    [
+      { transactionId: "T1", budgetOwnerId: 1, isOrganizationalLevel: false },
+      { transactionId: "T2", budgetOwnerId: null, isOrganizationalLevel: true },
+      { transactionId: "T3", budgetOwnerId: 1, isOrganizationalLevel: false },
+    ].map((g) => [g.transactionId, g]),
+  );
 
   it("groups lines by kind, account and bucket, each on its rule's account", () => {
     const items = [
@@ -96,11 +102,14 @@ describe("depositLines", () => {
       { type: "donation" as const, account: "", accountId: "60", amountCents: 200, transactionId: "T3" },
       { type: "match" as const, account: "", accountId: "61", amountCents: 500, transactionId: "T2" },
     ];
-    expect(depositLines(items, bucket)).toEqual([
-      { accountId: "60", budgetOwnerId: 1, amountCents: 1200, description: "Benevity donations" },
-      { accountId: "70", budgetOwnerId: 1, amountCents: 300, description: "Benevity donations" },
-      { accountId: "61", budgetOwnerId: null, amountCents: 500, description: "Benevity matches" },
-    ]);
+    expect(depositLines(items, gifts)).toEqual({
+      ok: true,
+      lines: [
+        { accountId: "60", budgetOwnerId: 1, amountCents: 1200, description: "Benevity donations" },
+        { accountId: "70", budgetOwnerId: 1, amountCents: 300, description: "Benevity donations" },
+        { accountId: "61", budgetOwnerId: null, amountCents: 500, description: "Benevity matches" },
+      ],
+    });
   });
 
   it("refuses a batch finished before fees reduced income", () => {
@@ -108,12 +117,13 @@ describe("depositLines", () => {
       { type: "donation" as const, account: "", accountId: "60", amountCents: 1000, transactionId: "T1" },
       { type: "fees" as const, account: "6000-Fees", amountCents: 40, transactionId: "T1" },
     ];
-    expect(() => depositLines(items, bucket)).toThrow(/finished before fees came out of income/);
+    expect(depositLines(items, gifts)).toEqual({ ok: false, reason: expect.stringMatching(/finished before fees came out of income/) });
   });
 
   it("refuses a batch finished before its rules named accounts", () => {
-    expect(() => depositLines([{ type: "donation", account: "4000-Donations", amountCents: 1000, transactionId: "T1" }], bucket)).toThrow(
-      /finished before its account rules named QuickBooks accounts/,
-    );
+    expect(depositLines([{ type: "donation", account: "4000-Donations", amountCents: 1000, transactionId: "T1" }], gifts)).toEqual({
+      ok: false,
+      reason: expect.stringMatching(/finished before its account rules named QuickBooks accounts/),
+    });
   });
 });
