@@ -49,27 +49,34 @@ const QB_ID = /^\d+$/;
 
 /** The expected deposit, checked; throws a 400 naming the first problem. */
 export function parseExpected(raw: ExpectedDeposit): ExpectedDeposit {
-  return checkExpected(raw, true);
+  return depositOr400(checkExpected(raw, true));
 }
 
-/** `fresh` is a new hand-over; a stored row may carry a retired-role line from before lanes named accounts. */
-function checkExpected(raw: ExpectedDeposit, fresh: boolean): ExpectedDeposit {
-  const bad = (msg: string) => new ServiceError(400, msg);
-  if (!DAY.test(raw.txnDate) || Number.isNaN(Date.parse(`${raw.txnDate}T00:00:00Z`))) throw bad("txnDate must be YYYY-MM-DD");
-  if (!Number.isInteger(raw.netCents) || raw.netCents <= 0) throw bad("netCents must be a positive whole number");
-  if (!isBooksMapRole(raw.bankRole)) throw bad(`bankRole "${raw.bankRole}" is not a books-map role`);
-  if (!raw.lines.length) throw bad("an expected deposit needs at least one line");
+type ExpectedCheck = { ok: true; deposit: ExpectedDeposit } | { ok: false; problem: string };
+
+function depositOr400(check: ExpectedCheck): ExpectedDeposit {
+  if (!check.ok) throw new ServiceError(400, check.problem);
+  return check.deposit;
+}
+
+/** The deposit rebuilt in one key order, or its first problem. `fresh` is a new hand-over; a stored row may carry a retired-role line from before lanes named accounts. */
+function checkExpected(raw: ExpectedDeposit, fresh: boolean): ExpectedCheck {
+  const bad = (problem: string): ExpectedCheck => ({ ok: false, problem });
+  if (!DAY.test(raw.txnDate) || Number.isNaN(Date.parse(`${raw.txnDate}T00:00:00Z`))) return bad("txnDate must be YYYY-MM-DD");
+  if (!Number.isInteger(raw.netCents) || raw.netCents <= 0) return bad("netCents must be a positive whole number");
+  if (!isBooksMapRole(raw.bankRole)) return bad(`bankRole "${raw.bankRole}" is not a books-map role`);
+  if (!raw.lines.length) return bad("an expected deposit needs at least one line");
   for (const l of raw.lines) {
-    if (l.accountId !== undefined && l.role !== undefined) throw bad("a line names an account or a role, not both");
-    if (l.accountId !== undefined && !QB_ID.test(l.accountId)) throw bad("line accountId must be a QuickBooks id (digits only)");
-    if (l.role !== undefined && !isRetiredBooksMapRole(l.role)) throw bad(`line role "${l.role}" is not a retired books-map role`);
-    if (l.accountId === undefined && (fresh || l.role === undefined)) throw bad("a line needs its QuickBooks account id");
-    if (!Number.isInteger(l.amountCents)) throw bad("line amountCents must be a whole number");
-    if (l.budgetOwnerId !== null && (!Number.isInteger(l.budgetOwnerId) || l.budgetOwnerId <= 0)) throw bad("line budgetOwnerId must be a positive integer or null");
+    if (l.accountId !== undefined && l.role !== undefined) return bad("a line names an account or a role, not both");
+    if (l.accountId !== undefined && !QB_ID.test(l.accountId)) return bad("line accountId must be a QuickBooks id (digits only)");
+    if (l.role !== undefined && !isRetiredBooksMapRole(l.role)) return bad(`line role "${l.role}" is not a retired books-map role`);
+    if (l.accountId === undefined && (fresh || l.role === undefined)) return bad("a line needs its QuickBooks account id");
+    if (!Number.isInteger(l.amountCents)) return bad("line amountCents must be a whole number");
+    if (l.budgetOwnerId !== null && (!Number.isInteger(l.budgetOwnerId) || l.budgetOwnerId <= 0)) return bad("line budgetOwnerId must be a positive integer or null");
   }
   const sum = raw.lines.reduce((s, l) => s + l.amountCents, 0);
-  if (sum !== raw.netCents) throw bad(`lines sum to ${sum}, netCents is ${raw.netCents}`);
-  return {
+  if (sum !== raw.netCents) return bad(`lines sum to ${sum}, netCents is ${raw.netCents}`);
+  const deposit: ExpectedDeposit = {
     txnDate: raw.txnDate,
     netCents: raw.netCents,
     bankRole: raw.bankRole,
@@ -81,11 +88,12 @@ function checkExpected(raw: ExpectedDeposit, fresh: boolean): ExpectedDeposit {
     })),
     ...(raw.memo ? { memo: raw.memo } : {}),
   };
+  return { ok: true, deposit };
 }
 
 /** A row's expected deposit, rebuilt in parseExpected's key order (JSONB keeps its own). Null on a Shopify row. */
 export function expectedOf(row: Pick<PayoutReconciliation, "expected">): ExpectedDeposit | null {
-  return row.expected === null ? null : checkExpected(row.expected as ExpectedDeposit, false);
+  return row.expected === null ? null : depositOr400(checkExpected(row.expected as ExpectedDeposit, false));
 }
 
 /** Whether nothing in QuickBooks can yet depend on the row: no deposit held, no create attempted, no post running, not settled. */
