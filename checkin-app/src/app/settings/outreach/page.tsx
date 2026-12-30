@@ -5,7 +5,7 @@ import {
   Alert, Anchor, Button, Card, Center, Group, Loader, Modal, Progress, Stack, Text, Textarea, TextInput, Title,
 } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
-import { errorMessage, HttpError, invalidateLoads, LoadError, showError, showSuccess } from "@checkin/component-ui";
+import { errorMessage, HttpError, invalidateLoads, LoadError, showError, showSuccess, showWarning } from "@checkin/component-ui";
 import { api, useLoad } from "@/lib/api";
 import { useFreshRead } from "@/hooks/useFreshRead";
 import { useRequireRole } from "@/hooks/useRequireRole";
@@ -44,6 +44,11 @@ interface BulkSendSummary {
   startedAt: string;
   completedAt: string | null;
   counts: Counts;
+}
+
+interface RecipientCounts {
+  queued: number;
+  leadsWithoutEmail: number;
 }
 
 const SAMPLE_NAME = "Jordan Rivera";
@@ -250,9 +255,10 @@ function SendPanel({ deadlineSet }: { deadlineSet: boolean }) {
   const inFlight = status?.inFlight ?? null;
   const lastCompleted = status?.lastCompleted ?? null;
   const [draining, setDraining] = useState(false);
-  const [confirm, setConfirm] = useState<{ emailType: TemplateKey; bulkSendId: number; counts: { queued: number; leadsWithoutEmail: number } } | null>(null);
+  const [confirm, setConfirm] = useState<{ emailType: TemplateKey; counts: RecipientCounts } | null>(null);
   const [confirmOpened, { open: openConfirm, close: closeConfirm }] = useDisclosure(false);
   const [starting, setStarting] = useState<TemplateKey | null>(null);
+  const [creating, setCreating] = useState(false);
 
   const drain = async (bulkSendId: number) => {
     setDraining(true);
@@ -274,22 +280,18 @@ function SendPanel({ deadlineSet }: { deadlineSet: boolean }) {
     }
   };
 
-  const startSend = async (emailType: TemplateKey) => {
+  const previewSend = async (emailType: TemplateKey) => {
     setStarting(emailType);
     try {
-      const data = await api<{
-        bulkSend: { id: number };
-        counts: { queued: number; leadsWithoutEmail: number };
-      }>("/api/outreach/send", { method: "POST", body: JSON.stringify({ emailType }) });
-      setConfirm({
-        emailType,
-        bulkSendId: data.bulkSend.id,
-        counts: { queued: data.counts.queued, leadsWithoutEmail: data.counts.leadsWithoutEmail },
+      const { counts } = await api<{ counts: RecipientCounts }>("/api/outreach/send", {
+        method: "POST",
+        body: JSON.stringify({ emailType, preview: true }),
+        invalidate: false,
       });
+      setConfirm({ emailType, counts });
       openConfirm();
     } catch (e) {
       showError(errorMessage(e));
-      if (e instanceof HttpError && e.status === 409) await refreshStatus();
     } finally {
       setStarting(null);
     }
@@ -297,10 +299,27 @@ function SendPanel({ deadlineSet }: { deadlineSet: boolean }) {
 
   const confirmSend = async () => {
     if (!confirm) return;
+    setCreating(true);
+    let created: { bulkSend: { id: number }; counts: RecipientCounts };
+    try {
+      created = await api("/api/outreach/send", { method: "POST", body: JSON.stringify({ emailType: confirm.emailType }) });
+    } catch (e) {
+      showError(errorMessage(e));
+      if (e instanceof HttpError && e.status === 409) {
+        closeConfirm();
+        await refreshStatus();
+      }
+      return;
+    } finally {
+      setCreating(false);
+    }
     closeConfirm();
-    const id = confirm.bulkSendId;
     setConfirm(null);
-    await drain(id);
+    if (created.counts.queued !== confirm.counts.queued) {
+      showWarning(`The recipients changed since the count was shown. This send goes to ${created.counts.queued} recipient(s), not ${confirm.counts.queued}.`);
+    }
+    // An empty send is already complete, so there is nothing to drain.
+    if (created.counts.queued > 0) await drain(created.bulkSend.id);
   };
 
   const retryFailed = async (bulkSendId: number) => {
@@ -349,10 +368,10 @@ function SendPanel({ deadlineSet }: { deadlineSet: boolean }) {
       ) : (
         <Stack>
           <Group>
-            <Button disabled={!deadlineSet} loading={starting === "opening"} onClick={() => startSend("opening")}>
+            <Button disabled={!deadlineSet || starting !== null} loading={starting === "opening"} onClick={() => previewSend("opening")}>
               Send Opening-of-renewals campaign
             </Button>
-            <Button disabled={!deadlineSet} loading={starting === "reminder"} onClick={() => startSend("reminder")}>
+            <Button disabled={!deadlineSet || starting !== null} loading={starting === "reminder"} onClick={() => previewSend("reminder")}>
               Send Reminder campaign
             </Button>
           </Group>
@@ -382,16 +401,19 @@ function SendPanel({ deadlineSet }: { deadlineSet: boolean }) {
       )}
 
 
-      <Modal opened={confirmOpened} onClose={closeConfirm} title="Confirm send" centered>
+      {/* Once the create is posted, closing the window would not stop it. */}
+      <Modal opened={confirmOpened} onClose={() => { if (!creating) closeConfirm(); }} title="Confirm send" centered>
         {confirm && (
           <Stack>
             <Text>
-              This will send to <strong>{confirm.counts.queued}</strong> recipient(s).{" "}
+              {confirm.counts.queued === 0
+                ? "There is nobody to send to."
+                : <>This will send to <strong>{confirm.counts.queued}</strong> recipient(s).</>}{" "}
               {confirm.counts.leadsWithoutEmail > 0 && <>{confirm.counts.leadsWithoutEmail} household lead(s) have no email on file and are not counted.</>}
             </Text>
             <Group justify="flex-end">
-              <Button variant="default" onClick={closeConfirm}>Cancel</Button>
-              <Button onClick={confirmSend}>Send now</Button>
+              <Button variant="default" disabled={creating} onClick={closeConfirm}>{confirm.counts.queued === 0 ? "Close" : "Cancel"}</Button>
+              {confirm.counts.queued > 0 && <Button loading={creating} onClick={confirmSend}>Send now</Button>}
             </Group>
           </Stack>
         )}
