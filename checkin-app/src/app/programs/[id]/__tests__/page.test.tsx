@@ -347,6 +347,46 @@ describe("ProgramEnrollmentPage", () => {
         );
     });
 
+    it("refuses to save household setup while a member with details has no name, and ignores an empty row", async () => {
+        setSession({ id: 500, ageBand: 'unknown', householdLead: true });
+        const intakeState = {
+            hasEmergencyContact: true,
+            household: { emergencyContactName: "Aunt May", emergencyContactPhone: "5125550000", emergencyContactEmail: null, line1: null },
+            primaryParent: { id: 500, name: "New Parent", email: null, dob: null, over25: true, allergies: null },
+            secondaryParent: null,
+            children: [],
+        };
+        const posts: { children: unknown[] }[] = [];
+        global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = String(input);
+            if (url.includes("/api/household/intake")) {
+                if (init?.method !== "POST") return res(intakeState);
+                posts.push(JSON.parse(String(init.body)));
+                return res({ state: intakeState, rejections: [] });
+            }
+            if (url.includes("/api/household")) return res({ household: { householdMembers: [{ id: 500, name: "New Parent", dateOfBirth: null, isHouseholdLead: true }] } });
+            if (url.includes("/api/programs/10")) return res(baseProgram({ participants: [] }));
+            return res({}, 404);
+        });
+        renderPage();
+
+        await screen.findByText("Robotics Club");
+        fireEvent.click(screen.getByRole("button", { name: "Add your date of birth to continue" }));
+        await screen.findByText("Finish setting up your household");
+        fireEvent.click(screen.getByRole("button", { name: "+ Add household member" }));
+        fireEvent.click(screen.getByRole("button", { name: "+ Add household member" }));
+        fireEvent.change(screen.getAllByLabelText("Date of birth")[0], { target: { value: "2015-01-01" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save & continue to enroll" }));
+
+        expect(await screen.findByText("Enter a name for each household member.")).toBeInTheDocument();
+        expect(posts).toHaveLength(0);
+
+        fireEvent.change(screen.getAllByLabelText("Full name")[0], { target: { value: "New Kid" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save & continue to enroll" }));
+        await waitFor(() => expect(posts).toHaveLength(1));
+        expect(posts[0].children).toEqual([expect.objectContaining({ name: "New Kid", dob: "2015-01-01" })]);
+    });
+
     it("keeps the setup panel open on its contact fields when the save flags the only emergency contact", async () => {
         setSession({ id: 500, ageBand: 'unknown', householdLead: true });
         const message = "Your emergency contact is now a household member, so your household has no valid emergency contact. Please add one.";

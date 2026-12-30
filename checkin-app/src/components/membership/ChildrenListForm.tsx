@@ -1,6 +1,7 @@
 "use client";
 
 import { Button, Card, Group, SimpleGrid, Stack, Text, TextInput, Title } from "@mantine/core";
+import IntakeEmailInput from "./IntakeEmailInput";
 
 interface ChildForm {
   id?: number;
@@ -55,7 +56,7 @@ export default function ChildrenListForm({
             ) : (
               <SimpleGrid cols={{ base: 1, sm: 2 }} mt="sm">
                 <TextInput type="date" label="Date of birth" value={child.dob} onChange={(e) => onUpdate(i, "dob", e.currentTarget.value)} />
-                <TextInput type="email" label="Email (optional)" value={child.email} onChange={(e) => onUpdate(i, "email", e.currentTarget.value)} />
+                <IntakeEmailInput saved={!!child.id} value={child.email} onChange={(email) => onUpdate(i, "email", email)} />
               </SimpleGrid>
             )}
             <TextInput mt="sm" label="Allergies (optional)" value={child.allergies} onChange={(e) => onUpdate(i, "allergies", e.currentTarget.value)} />

@@ -5,6 +5,7 @@ import type { AlertTone } from "@/components/admin/AlertBanner";
 import AddressForm from "@/components/membership/AddressForm";
 import EmergencyContactForm from "@/components/membership/EmergencyContactForm";
 import ChildrenListForm from "@/components/membership/ChildrenListForm";
+import IntakeEmailInput from "@/components/membership/IntakeEmailInput";
 import { blankPerson, type MembershipForm, type PersonFields } from "./membershipForm";
 
 type ChildField = Exclude<keyof PersonFields, "over25">;
@@ -24,9 +25,14 @@ export default function IntakePanel({ form, fieldErrors, clearErr, message, savi
   const { setAddress, setEmName, setEmPhone, setEmEmail, setPrimary, setHasSecondary, setSecondary, setChildren } = form;
 
   const addChild = () => setChildren((c) => [...c, { ...blankPerson }]);
-  const updateChild = (i: number, field: ChildField, value: string) =>
+  const updateChild = (i: number, field: ChildField, value: string) => {
     setChildren((c) => c.map((child, idx) => (idx === i ? { ...child, [field]: value } : child)));
-  const removeChild = (i: number) => setChildren((c) => c.filter((_, idx) => idx !== i));
+    if (field === "name") clearErr("childNames");
+  };
+  const removeChild = (i: number) => {
+    setChildren((c) => c.filter((_, idx) => idx !== i));
+    clearErr("childNames");
+  };
 
   return (
     <Card withBorder radius="md" padding="lg">
@@ -73,14 +79,14 @@ export default function IntakePanel({ form, fieldErrors, clearErr, message, savi
           />
           {hasSecondary && (
             <Stack mt="sm">
-              <TextInput label="Full name" description="Printed on name badges exactly as typed — please double-check the spelling." value={secondary.name} onChange={(e) => { const name = e.currentTarget.value; setSecondary((p) => ({ ...p, name })); }} />
+              <TextInput label="Full name" description="Printed on name badges exactly as typed — please double-check the spelling." value={secondary.name} error={fieldErrors.secondaryName} onChange={(e) => { const name = e.currentTarget.value; setSecondary((p) => ({ ...p, name })); clearErr("secondaryName"); }} />
               <Checkbox
                 label="Individual is over 25"
                 checked={secondary.over25}
                 onChange={(e) => { const over25 = e.currentTarget.checked; setSecondary((p) => ({ ...p, over25, dob: over25 ? "" : p.dob })); clearErr("secondaryAge"); }}
               />
               <SimpleGrid cols={{ base: 1, sm: 2 }}>
-                <TextInput type="email" label="Email (optional)" value={secondary.email} onChange={(e) => { const email = e.currentTarget.value; setSecondary((p) => ({ ...p, email })); }} />
+                <IntakeEmailInput saved={!!secondary.id} value={secondary.email} onChange={(email) => setSecondary((p) => ({ ...p, email }))} />
                 {!secondary.over25 && (
                   <TextInput type="date" label="Date of birth" value={secondary.dob} error={fieldErrors.secondaryAge} onChange={(e) => { const dob = e.currentTarget.value; setSecondary((p) => ({ ...p, dob })); clearErr("secondaryAge"); }} />
                 )}
@@ -91,6 +97,7 @@ export default function IntakePanel({ form, fieldErrors, clearErr, message, savi
         </section>
 
         <ChildrenListForm items={children} onAdd={addChild} onUpdate={updateChild} onRemove={removeChild} />
+        {fieldErrors.childNames && <Text c="red" size="sm">{fieldErrors.childNames}</Text>}
         {fieldErrors.childAges && <Text c="red" size="sm">{fieldErrors.childAges}</Text>}
 
 
