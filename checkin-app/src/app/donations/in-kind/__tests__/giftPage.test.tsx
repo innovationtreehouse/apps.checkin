@@ -112,6 +112,20 @@ describe("in-kind gift page", () => {
     expect(screen.getByText("Ready to book")).toBeInTheDocument();
   });
 
+  it("labels a QuickBooks event in the history, and shows the code of an event it doesn't know", () => {
+    mockGift = {
+      ...manual,
+      events: [
+        { id: 3, eventType: "IN_KIND_QB_DRIFT", actorUsername: null, occurredAt: "2026-10-04T12:00:00.000Z", payload: "{}" },
+        { id: 4, eventType: "SOMETHING_ELSE", actorUsername: null, occurredAt: "2026-10-05T12:00:00.000Z", payload: null },
+      ],
+    };
+    wrap(<ManualGiftPage />);
+    expect(screen.getByText(/system · Changed in QuickBooks since booking$/)).toBeInTheDocument();
+    expect(screen.queryByText(/IN_KIND_QB_DRIFT/)).not.toBeInTheDocument();
+    expect(screen.getByText(/system · SOMETHING_ELSE$/)).toBeInTheDocument();
+  });
+
   it("names a failed inventory load and lets finance load it again", async () => {
     mockGift = { ...manual, inventoryLoadedAt: null };
     wrap(<ManualGiftPage />);
