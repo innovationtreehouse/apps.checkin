@@ -36,10 +36,9 @@ export function isProvisionalGtin13(gtin13: string): boolean {
   return gtin13.startsWith("0200") && gtin13.substring(6, 8) === "27";
 }
 
-export function parseProvisionalSequence(gtin13: string): number {
-  if (!isProvisionalGtin13(gtin13)) {
-    throw new Error("Not a provisional GTIN13");
-  }
+/** The sequence in a provisional GTIN-13: null when it isn't provisional, NaN when the sequence doesn't start with a digit. */
+export function parseProvisionalSequence(gtin13: string): number | null {
+  if (!isProvisionalGtin13(gtin13)) return null;
   const prefix = gtin13.substring(4, 6);
   const suffix = gtin13.substring(8, 12);
   return parseInt(prefix + suffix, 10);
@@ -47,6 +46,7 @@ export function parseProvisionalSequence(gtin13: string): number {
 
 export function formatProvisionalDisplay(gtin13: string): string {
   const sequence = parseProvisionalSequence(gtin13);
+  if (sequence === null) throw new Error("Not a provisional GTIN13");
   return "P" + String(sequence).padStart(6, "0");
 }
 

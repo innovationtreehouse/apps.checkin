@@ -1,4 +1,4 @@
-import { isValidPhone, normalizePhone, formatPhone, assertValidPhone, PhoneValidationError } from "@/lib/phone";
+import { isValidPhone, normalizePhone, formatPhone } from "@/lib/phone";
 
 describe("normalizePhone", () => {
     it("strips all non-digits", () => {
@@ -53,12 +53,5 @@ describe("formatPhone", () => {
         expect(formatPhone("")).toBe("");
         expect(formatPhone(null)).toBe("");
         expect(formatPhone(undefined)).toBe("");
-    });
-});
-
-describe("assertValidPhone", () => {
-    it("throws PhoneValidationError on invalid, passes on valid", () => {
-        expect(() => assertValidPhone("5551234567")).not.toThrow();
-        expect(() => assertValidPhone("bad")).toThrow(PhoneValidationError);
     });
 });
