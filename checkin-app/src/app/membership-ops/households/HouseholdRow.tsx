@@ -7,7 +7,7 @@ import { isOrgAccount } from '@/lib/orgAccount';
 import { formatDateOnly } from '@/lib/time';
 import { membershipYearLabel } from '@/lib/programYear';
 import { isMembershipLapsed } from '@/lib/membership/lapsed';
-import { applicationStepRefusal, renewalProductMissingMessage } from '@/lib/membership/grantRefusals';
+import { applicationStepRefusal, renewalProductMissingMessage, STAFF_HOUSEHOLD } from '@/lib/membership/grantRefusals';
 import { EFFECT_VERB, householdName, type GrantEffect, type GrantYear, type Household, type PendingGrant } from './households';
 
 const effectFor = (awaitingPayment: boolean, status?: string): GrantEffect =>
@@ -207,7 +207,7 @@ export function HouseholdRow({
                 disabled={ownHouseholdConflict || isStaffHousehold || inProgressRefusal !== null}
                 title={
                   isStaffHousehold
-                    ? "Staff households can't be granted membership."
+                    ? STAFF_HOUSEHOLD
                     : ownHouseholdConflict
                       ? ownHouseholdTitle
                       : inProgressRefusal ?? undefined

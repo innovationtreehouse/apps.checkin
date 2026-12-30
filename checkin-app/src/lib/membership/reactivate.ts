@@ -6,11 +6,12 @@ import { isOrderReversed } from "@/lib/finance/reconcile/exceptions";
 import { recordUnreportedReversalOnProcess } from "@/lib/finance/reconcile/liveOrder";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { GRANT_NEEDS_LEAD_EMAIL, hasLeadWithEmail } from "@/lib/household/leads";
+import { isTreehouseHousehold } from "@/lib/household/treehouseAccount";
 import { apply } from "@/lib/lifecycle/machine";
 import { lockProcessRows } from "@/lib/lockOrder";
 import { checkValidFor, householdCheckStandings, householdQualifies, jsonField } from "@/lib/membership/checkStanding";
 import { grantInFlightWhere } from "@/lib/membership/grant";
-import { applicationStepRefusal, BLOCKED_APPLICATION, HOUSEHOLD_CHANGED, HOUSEHOLD_DENIED, notReactivatableMessage } from "@/lib/membership/grantRefusals";
+import { applicationStepRefusal, BLOCKED_APPLICATION, HOUSEHOLD_CHANGED, HOUSEHOLD_DENIED, notReactivatableMessage, STAFF_HOUSEHOLD } from "@/lib/membership/grantRefusals";
 import { HOUSEHOLD, type HouseholdStatus } from "@/lib/membership/householdStatus";
 import { PaymentError } from "@/lib/membership/payment";
 import { householdApplicationOpenOrBlockedWhere } from "@/lib/membership/renewal";
@@ -102,7 +103,7 @@ export async function lastRevokes(membershipIds: number[]): Promise<Map<number, 
  * at once, with no application and no payment. Everything is judged under the membership
  * row lock, so of two Board members the second is told the household changed.
  *
- * Refused, changing nothing: a caller who is not on the Board; a DENIED household; one no
+ * Refused, changing nothing: a caller who is not on the Board; a staff account's household; a DENIED household; one no
  * longer REVOKED; one with no lead who has an email; a year not paid, refunded, or whose
  * check no longer stands; a BLOCKED application; and an open application that
  * `stopsReactivation`. Any other open application is left as it is.
@@ -110,6 +111,7 @@ export async function lastRevokes(membershipIds: number[]): Promise<Map<number, 
 export async function reactivateMembership(householdId: number, actor: { actorId: number; reason: string }, year: number): Promise<void> {
     const person = await prisma.person.findUnique({ where: { id: actor.actorId }, select: { isBoardMember: true } });
     if (!person?.isBoardMember) throw new PaymentError("forbidden", "Only a Board member can reactivate a membership.");
+    if (await isTreehouseHousehold(prisma, householdId)) throw new PaymentError("wrong_phase", STAFF_HOUSEHOLD);
 
     // Before the transaction, since it waits on the store.
     const completed = await prisma.orgMembershipProcess.findMany({ where: { orgMembership: { householdId }, ...completedWhere([year]) }, select: { id: true } });

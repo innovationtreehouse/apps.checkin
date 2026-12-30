@@ -3,10 +3,11 @@ import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import type { Prisma, OrgMembershipProcess } from "@/generated/prisma/client";
 import { certifyPaymentPlan, yearVariantId, PaymentError } from "@/lib/membership/payment";
-import { applicationStepRefusal, BLOCKED_APPLICATION, HOUSEHOLD_CHANGED, HOUSEHOLD_DENIED, openingYearChangedMessage, renewalProductMissingMessage } from "@/lib/membership/grantRefusals";
+import { applicationStepRefusal, BLOCKED_APPLICATION, HOUSEHOLD_CHANGED, HOUSEHOLD_DENIED, openingYearChangedMessage, renewalProductMissingMessage, STAFF_HOUSEHOLD } from "@/lib/membership/grantRefusals";
 import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL, settledThisCycleWhere } from "@/lib/membership/lifecycle";
 import type { DbClient } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { isTreehouseHousehold } from "@/lib/household/treehouseAccount";
 import { ensureHouseholdMembership, type HouseholdStatus } from "@/lib/membership/householdStatus";
 import { householdApplicationOpenOrBlockedWhere, createRenewalProcess, liveMembershipYear } from "@/lib/membership/renewal";
 import { orgToday } from "@/lib/appSettings";
@@ -34,6 +35,7 @@ import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
  *   inside the renewal window; asked for any other `year`, it is refused.
  * - A BLOCKED application: refused. Only a board reset or override moves it on.
  * - DENIED: refused.
+ * - A staff account's household: refused, whatever application it has.
  * - No lead of the household has an email on file: refused.
  * - No membership-year boundary set: opening is refused, since an application
  *   never opens without its year.
@@ -83,6 +85,7 @@ export async function grantMembership(
     const current = await prisma.orgMembership.findUnique({ where: { householdId }, select: { status: true } });
     if (current?.status === "DENIED") refuseDenied();
     if ((current?.status ?? "NONE") !== expectedStatus) refuseChanged();
+    if (await isTreehouseHousehold(prisma, householdId)) throw new PaymentError("wrong_phase", STAFF_HOUSEHOLD);
     const existing = await prisma.orgMembershipProcess.findFirst({
         where: { orgMembership: { householdId }, ...grantInFlightWhere },
         orderBy: { id: "desc" },

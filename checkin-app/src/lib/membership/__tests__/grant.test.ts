@@ -3,7 +3,8 @@
  */
 import prisma from '@/lib/prisma';
 import { grantMembership, grantMessage, type GrantResult } from '@/lib/membership/grant';
-import { HOUSEHOLD_CHANGED, openingYearChangedMessage } from '@/lib/membership/grantRefusals';
+import { ORG_DOMAIN } from '@/lib/config';
+import { HOUSEHOLD_CHANGED, openingYearChangedMessage, STAFF_HOUSEHOLD } from '@/lib/membership/grantRefusals';
 import { raiseDeniedHouseholdActivity } from '@/lib/membership/householdStatus';
 import { createRenewalProcess } from '@/lib/membership/renewal';
 import { certifyPaymentPlan, PaymentError, yearVariantId } from '@/lib/membership/payment';
@@ -14,6 +15,7 @@ jest.mock('@/lib/prisma', () => {
     const db = {
         orgMembership: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), createMany: jest.fn() },
         orgMembershipProcess: { findFirst: jest.fn(), findMany: jest.fn(), findUniqueOrThrow: jest.fn(), create: jest.fn() },
+        person: { findMany: jest.fn().mockResolvedValue([]) },
         boardSettings: { findUnique: jest.fn().mockResolvedValue({ orgMembershipYearBoundary: new Date(Date.UTC(2000, 7, 1)) }) },
         auditLog: { create: jest.fn() },
         $queryRaw: jest.fn(),
@@ -71,6 +73,27 @@ describe('grantMembership before it reads any application', () => {
         expect(prisma.orgMembershipProcess.create).not.toHaveBeenCalled();
         expect(prisma.orgMembership.createMany).not.toHaveBeenCalled();
         expect(certifyPaymentPlan).not.toHaveBeenCalled();
+    });
+});
+
+describe("grantMembership on a staff account's household", () => {
+    beforeEach(() => jest.clearAllMocks());
+
+    it.each([
+        ['no membership', null, null],
+        ['an application waiting for payment', 'NONE', { id: 40, kind: 'INITIAL', status: 'PENDING_PAYMENT' }],
+        ['an active membership', 'ACTIVE', null],
+    ] as const)('refuses one with %s, writing nothing', async (_label, status, application) => {
+        findUnique.mockResolvedValue(status && ({ status } as Membership));
+        jest.mocked(prisma.orgMembershipProcess.findFirst).mockResolvedValue(application as Awaited<ReturnType<typeof prisma.orgMembershipProcess.findFirst>>);
+        jest.mocked(prisma.person.findMany).mockResolvedValueOnce([{ email: `front-desk@${ORG_DOMAIN}` }] as Awaited<ReturnType<typeof prisma.person.findMany>>);
+
+        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, LIVE_YEAR, status ?? 'NONE')).rejects.toMatchObject({ code: 'wrong_phase', message: STAFF_HOUSEHOLD });
+        expect(prisma.orgMembership.createMany).not.toHaveBeenCalled();
+        expect(prisma.orgMembershipProcess.create).not.toHaveBeenCalled();
+        expect(createRenewalProcess).not.toHaveBeenCalled();
+        expect(certifyPaymentPlan).not.toHaveBeenCalled();
+        expect(prisma.auditLog.create).not.toHaveBeenCalled();
     });
 });
 

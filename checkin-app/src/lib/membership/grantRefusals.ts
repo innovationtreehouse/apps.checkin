@@ -9,6 +9,9 @@ export const HOUSEHOLD_CHANGED = "This household changed while you were deciding
 
 export const HOUSEHOLD_DENIED = "This household is denied. Restore it before granting membership.";
 
+/** A household holding a staff account is not a member family. */
+export const STAFF_HOUSEHOLD = "Staff households can't be granted membership.";
+
 export const BLOCKED_APPLICATION = "This household has a blocked application. Reset or override it before granting membership.";
 
 /** The page asked to open an application or renewal for a year other than the one that opens now. */
