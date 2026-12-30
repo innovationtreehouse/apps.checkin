@@ -16,7 +16,7 @@ import { POST } from '@/app/api/programs/route';
 import { getServerSession } from 'next-auth/next';
 import { formatDateOnly } from '@/lib/time';
 import prisma from '@/lib/prisma';
-import { PROGRAM_FREE_WITH_PRICE, PROGRAM_PRICE_REQUIRED } from '@/lib/programs/copy';
+import { PRICE_INVALID, PROGRAM_FREE_WITH_PRICE, PROGRAM_PRICE_REQUIRED } from '@/lib/programs/rules/programPrice';
 import { LEADER_NEEDS_EMAIL } from '@/lib/programs/leaderEligibility';
 import { ArchivedHouseholdError, lockLiveHouseholdsOf } from '@/lib/household/archiveGuard';
 
@@ -259,6 +259,10 @@ describe('POST /api/programs — name', () => {
         ['free with a price', { free: true, orgMemberPrice: '40' }, PROGRAM_FREE_WITH_PRICE],
         ['unpriced with no Free choice', { free: undefined }, PROGRAM_PRICE_REQUIRED],
         ['half priced with no Free choice', { free: undefined, orgMemberPrice: '40' }, PROGRAM_PRICE_REQUIRED],
+        ['open to everyone with a negative member price', { free: false, orgMemberPrice: '-5', nonOrgMemberPrice: '50' }, PRICE_INVALID],
+        ['open to everyone with a negative full price', { free: false, orgMemberPrice: '40', nonOrgMemberPrice: -5 }, PRICE_INVALID],
+        ['members-only with a negative member price', { free: false, orgMemberOnly: true, orgMemberPrice: '-5' }, PRICE_INVALID],
+        ['priced with text', { free: false, orgMemberPrice: 'abc', nonOrgMemberPrice: '50' }, PRICE_INVALID],
     ])('refuses a program that is %s, creating nothing', async (_label, body, message) => {
         const res = await post('Woodshop', body);
         expect(res.status).toBe(400);

@@ -1,5 +1,5 @@
-import { dollarsToCentsOrNull } from "@checkin/money";
 import { isFreeProgram } from "@/lib/programs/freePlace";
+import { parsePrice, PRICE_INVALID } from "@/lib/programs/rules/programPrice";
 
 type Prices = { orgMemberPriceCents: number | null; nonOrgMemberPriceCents: number | null };
 type Priced = Prices & { orgMemberOnly: boolean };
@@ -21,17 +21,8 @@ export type PriceEditResult =
 export const PRICES_BOARD_ONLY = "Forbidden: Only administrators can change program prices";
 export const OPENING_BOARD_ONLY = "Only the Board can open a paid members-only program to everyone, because that needs a full price.";
 export const OPENING_NEEDS_FULL_PRICE = "Enter a full price to open this program to everyone. Without one, non-members would pay the Treehouse Member price.";
-export const PRICE_INVALID = "A price must be a dollar amount of $0 or more.";
 export const priceLockedMessage = (held: number) =>
     `The price can't change because ${held} ${held === 1 ? "person already holds a place" : "people already hold places"} in this program, and every family pays the same price.`;
-
-/** Cents for a sent price: undefined when not sent, null when cleared, NaN when it is not a price. */
-function parsePrice(sent: unknown): number | null | undefined {
-    if (sent === undefined) return undefined;
-    if (sent === null || sent === "") return null;
-    const cents = dollarsToCentsOrNull(String(sent));
-    return cents === null || cents < 0 ? NaN : cents;
-}
 
 /**
  * The prices a save leaves, and what kind of change it is. A value equal to the

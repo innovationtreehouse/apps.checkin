@@ -1,7 +1,8 @@
 /** @jest-environment node */
 import {
-    heldPlacesLock, judgePriceEdit, OPENING_BOARD_ONLY, OPENING_NEEDS_FULL_PRICE, PRICE_INVALID, PRICES_BOARD_ONLY,
+    heldPlacesLock, judgePriceEdit, OPENING_BOARD_ONLY, OPENING_NEEDS_FULL_PRICE, PRICES_BOARD_ONLY,
 } from '../priceEdit';
+import { PRICE_INVALID } from '../rules/programPrice';
 
 const open = { orgMemberOnly: false, orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 5000 };
 const membersOnly = { orgMemberOnly: true, orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 4000 };
