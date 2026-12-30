@@ -465,6 +465,33 @@ describeDb("racing decisions", () => {
     expect((await approval(approvalId))!.budgetOwnerId).toBe(first.status === "fulfilled" ? 100 : 101);
     expect((await db.expenseLineSignoff.findMany({ where: { lineItemId: li } })).map((s) => s.seat)).toEqual(["SUBMITTER"]);
   });
+
+  // The line stays approved in its bucket, so clearing it first would reopen it and let the move through.
+  it("a move of a system-approved line gets 409 when a person's approval replaces the system's while it waits, and that approval stays", async () => {
+    bindPorts({ signoff: directory({ orgLevel: [7], approvers: { 100: [2] }, finance: [3] }) });
+    const { id, approvalId } = await lineInApproval(7, "approved");
+
+    let commit!: () => void;
+    const gate = new Promise<void>((r) => (commit = r));
+    let approved!: (pid: number) => void;
+    const rowHeld = new Promise<number>((r) => (approved = r));
+    const rival = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM expenses WHERE id = ${id} FOR UPDATE`;
+      await tx.lineItemOwnerApproval.update({ where: { id: approvalId }, data: { decidedByUserId: 2 } });
+      approved(await backendPid(tx));
+      await gate;
+    }, { timeout: 20_000 });
+    const holderPid = await rowHeld;
+
+    const outcome = financeAssign(FINANCE, id, approvalId, 100).then(() => "committed", (err: unknown) => err);
+    await waitersBehind(db, holderPid);
+    commit();
+    await rival;
+
+    expect(await outcome).toMatchObject({ status: 409, message: "This line changed; reload" });
+    expect(await approval(approvalId)).toMatchObject({ status: "approved", budgetOwnerId: 7, decidedByUserId: 2 });
+    expect(await db.expenseAuditLog.count({ where: { expenseId: id } })).toBe(0);
+  });
 });
 
 describeDb("the submitter's and reimbursee's households approve, raise and reject on none of their lines", () => {
