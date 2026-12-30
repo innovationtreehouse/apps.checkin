@@ -4,9 +4,10 @@ import { logger } from "@/lib/logger";
 import { orgToday } from "@/lib/appSettings";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { personOrSystemActor, systemActor } from "@/lib/auditActor";
-import { isAdultAsOf, isMinorAsOf } from "@/lib/household/secondLead";
+import { isMinorAsOf } from "@/lib/household/secondLead";
 import { fromWhere, membershipFeeSettledAwaitingBg } from "@/lib/membership/lifecycle";
 import { membershipResignNowFloor } from "@/lib/membership/agreementVersions";
+import { owesAgreement } from "@/lib/membership/rules/personAgreement";
 import { membershipYearEnded, membershipYearLabel } from "@/lib/programYear";
 import type { DbClient, TxClient } from "@/lib/db-client";
 import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
@@ -148,8 +149,7 @@ export async function openPersonAgreement(
                 household: { select: { orgMembership: { select: { status: true } } } },
             },
         });
-        if (!person || person.isHouseholdLead) return null;
-        if (manual ? isMinorAsOf(person, today) : !(isAdultAsOf(person, today) && person.household.orgMembership?.status === "ACTIVE")) return null;
+        if (!owesAgreement(person, today, manual)) return null;
 
         const handled = await tx.orgMembershipProcess.findFirst({
             where: agreementHandledForYearWhere(personId, year, await membershipResignNowFloor(tx)),

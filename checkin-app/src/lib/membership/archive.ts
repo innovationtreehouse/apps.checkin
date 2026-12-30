@@ -13,7 +13,7 @@ import { lockProcessRows } from "@/lib/lockOrder";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
-import { membershipYearEnded, membershipYearLabel, reopenYearRefusal } from "@/lib/programYear";
+import { reopenBar } from "@/lib/membership/rules/reopenApplication";
 import { orgToday } from "@/lib/appSettings";
 import { closePlanRequest, lockPaymentRows, markPayingRowRefundOwed } from "@/lib/membership/paymentRows";
 
@@ -222,23 +222,9 @@ export async function closeHouseholdApplications(
     }
 }
 
-/**
- * Why reopening would break a household rule, or null. A DENIED household starts
- * nothing; a household has one open application at a time (BLOCKED counts as open:
- * the board must resolve it first); an ACTIVE household gets renewals, never a
- * second joining application; a household application is reopened only within its
- * own membership year. Person-scoped kinds allow one open item per subject.
- */
+/** Reads the household's standing and any other open application, then asks {@link reopenBar}. Runs under the reopen's locks. */
 async function reopenRefusal(tx: TxClient, process: OrgMembershipProcess, householdId: number | null, boundary: Date | null | undefined, today: Date): Promise<string | null> {
-    const yearRefusal = process.kind === "PERSON_AGREEMENT"
-        ? agreementYearRefusal(process.membershipYear, boundary, today)
-        : reopenYearRefusal(process.kind, process.membershipYear, boundary, today);
-    if (yearRefusal) return yearRefusal;
-
     const membership = householdId == null ? null : await tx.orgMembership.findUnique({ where: { householdId }, select: { status: true } });
-    if (membership?.status === "DENIED") return "This household has been denied membership. Restore the household before reopening its application.";
-    if (process.kind === "INITIAL" && membership?.status === "ACTIVE") return "This household is already an active Treehouse Member, so its joining application cannot be reopened.";
-
     const sibling = await tx.orgMembershipProcess.findFirst({
         where: {
             id: { not: process.id },
@@ -251,14 +237,14 @@ async function reopenRefusal(tx: TxClient, process: OrgMembershipProcess, househ
         },
         select: { id: true },
     });
-    if (sibling) return `Another application (#${sibling.id}) is already open for this household. Resolve or close it first.`;
-    return null;
-}
-
-/** Why an agreement for `year` can't be reopened, or null: its year has ended. */
-function agreementYearRefusal(year: number | null, boundary: Date | null | undefined, today: Date): string | null {
-    if (year == null || !boundary || !membershipYearEnded(year, boundary, today)) return null;
-    return `This agreement is for ${membershipYearLabel(year)}, which has ended, so it can't be reopened.`;
+    return reopenBar({
+        kind: process.kind,
+        membershipYear: process.membershipYear,
+        boundary,
+        today,
+        membershipStatus: membership?.status ?? null,
+        siblingId: sibling?.id ?? null,
+    });
 }
 
 /**
