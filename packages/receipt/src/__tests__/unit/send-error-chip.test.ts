@@ -1,14 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const show = vi.hoisted(() => vi.fn());
-vi.mock("@mantine/notifications", () => ({ notifications: { show, update: vi.fn() } }));
+const { show, hide } = vi.hoisted(() => ({ show: vi.fn(), hide: vi.fn() }));
+vi.mock("@mantine/notifications", () => ({ notifications: { show, hide, update: vi.fn() } }));
 
-const { FLOW_FAILED_MESSAGE, send } = await import("../../components/api");
+const { FLOW_FAILED_MESSAGE, NOT_DELIVERED_MESSAGE, send } = await import("../../components/api");
 
 const respond = (status: number, body: string) => vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status })));
 
 beforeEach(() => {
   show.mockClear();
+  hide.mockClear();
   vi.stubGlobal("window", new EventTarget());
 });
 
@@ -58,5 +59,29 @@ describe("send()", () => {
     respond(200, JSON.stringify({ id: "r1", state: "flow_error" }));
     await send("/r1/notes", "POST", {}, "Note added", "Couldn't add the note");
     expect(show).toHaveBeenCalledWith(expect.objectContaining({ message: "Note added", color: "green" }));
+  });
+
+  it("raises a red chip that stays when the receipt was not delivered, and returns true so the page reloads", async () => {
+    respond(200, JSON.stringify({ pushed: false }));
+    expect(await send("/r1/push-to-inventory", "POST", {}, "Sent", "Couldn't send this receipt downstream")).toBe(true);
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(show).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Couldn't send this receipt downstream",
+      message: NOT_DELIVERED_MESSAGE,
+      color: "red",
+      autoClose: false,
+    }));
+  });
+
+  it("clears that receipt's red chip once it is delivered", async () => {
+    respond(200, JSON.stringify({ pushed: false }));
+    await send("/r1/push-to-inventory", "POST", {}, "Sent", "Couldn't send this receipt downstream");
+    const { id } = show.mock.calls[0][0];
+    show.mockClear();
+    respond(200, JSON.stringify({ pushed: true }));
+    expect(await send("/r1/push-to-inventory", "POST", {}, "Sent", "Couldn't send this receipt downstream")).toBe(true);
+    expect(hide).toHaveBeenCalledWith(id);
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(show).toHaveBeenCalledWith(expect.objectContaining({ message: "Sent", color: "green" }));
   });
 });
