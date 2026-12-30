@@ -97,6 +97,7 @@ const rows = [
         createdAt: "2026-01-01T00:00:00.000Z",
         zohoEnvelopeId: "env-1",
         contractSignedAt: "2026-01-02T00:00:00.000Z",
+        boardRecordedSignature: true,
         bgConsentAt: "2026-01-02T00:00:00.000Z",
         bgClearedAt: null,
         paidAt: null,
@@ -679,6 +680,14 @@ describe("AdminMembershipPage", () => {
             ),
         );
         await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Signature cancelled. The household can sign again." })));
+    });
+
+    it("offers no signature cancel on an e-signed application", async () => {
+        setSession({ id: 99, householdId: 99, isBoardMember: true });
+        mockFetchJson({ "/api/membership-ops/applications": { processes: rows.map((r) => ({ ...r, boardRecordedSignature: false })) } });
+        renderPage();
+        await screen.findByText("Payment Family");
+        expect(screen.queryByRole("button", { name: "Cancel recorded signature" })).toBeNull();
     });
 
     it("offers no signature cancel to a sysadmin off the board, and disables it for the actor's own household", async () => {
