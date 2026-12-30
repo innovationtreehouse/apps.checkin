@@ -89,10 +89,11 @@ export function formFromPrefill(prefill: IntakePrefill): FormValues {
 /** A new person's details with no name, which a save leaves out. */
 const isUnsavedRow = (p: PersonFields) => !p.id && intakeRowProblem(p) !== null;
 
-export const unsavedChildren = (v: FormValues) => v.children.filter(isUnsavedRow);
+const unsavedChildren = (v: FormValues) => v.children.filter(isUnsavedRow);
 
-export const hasUnsavedRows = (v: FormValues) =>
-  unsavedChildren(v).length > 0 || (v.hasSecondary && isUnsavedRow(v.secondary));
+const hasUnsavedSecondary = (v: FormValues) => v.hasSecondary && isUnsavedRow(v.secondary);
+
+export const hasUnsavedRows = (v: FormValues) => unsavedChildren(v).length > 0 || hasUnsavedSecondary(v);
 
 export const buildIntakePayload = (v: FormValues) => ({
   household: { ...v.address, emergencyContactName: v.emName, emergencyContactPhone: v.emPhone, emergencyContactEmail: v.emEmail },
@@ -168,20 +169,21 @@ export function useMembershipForm() {
   // Serialized form as last loaded/saved; isDirty compares it to current state.
   const [savedForm, setSavedForm] = useState<string | null>(null);
 
-  // A loaded prefill without a second guardian leaves the second-guardian fields as they are.
-  // `kept` children follow the loaded ones and count as unsaved changes.
-  const reset = useCallback((prefill: IntakePrefill, kept: PersonFields[] = []) => {
+  // Rows of `before` that a save leaves out stay in the form and count as unsaved changes: children
+  // after the loaded ones, and a second guardian unless one is loaded. A new second guardian who
+  // can't be a lead is saved, and loads among the children.
+  const reset = useCallback((prefill: IntakePrefill, before?: FormValues) => {
     const next = formFromPrefill(prefill);
     setAddress(next.address);
     setEmName(next.emName);
     setEmPhone(next.emPhone);
     setEmEmail(next.emEmail);
     setPrimary(next.primary);
-    if (next.hasSecondary) {
-      setHasSecondary(true);
+    if (next.hasSecondary || !before || !hasUnsavedSecondary(before)) {
+      setHasSecondary(next.hasSecondary);
       setSecondary(next.secondary);
     }
-    setChildren([...next.children, ...kept]);
+    setChildren([...next.children, ...(before ? unsavedChildren(before) : [])]);
     setSavedForm(serializeMembershipForm(next));
   }, []);
 
