@@ -105,4 +105,29 @@ describe("EmailTemplatesPage", () => {
     expect(fetchMock.mock.calls.some(([, opts]) => opts?.method === "PUT")).toBe(false);
     expect(screen.getByLabelText("Subject")).toHaveValue(SAVED.subject);
   });
+
+  it("limits the subject and the body to 5,000 characters", async () => {
+    await open("enrollment.confirm");
+    expect(screen.getByLabelText("Subject")).toHaveAttribute("maxlength", "5000");
+    expect(screen.getByLabelText("Body")).toHaveAttribute("maxlength", "5000");
+  });
+
+  it("counts the body against the limit only once it is near it", async () => {
+    await open("enrollment.confirm");
+    const type = (length: number) => fireEvent.change(screen.getByLabelText("Body"), { target: { value: "x".repeat(length) } });
+    expect(screen.queryByText(/of 5,000 characters/)).not.toBeInTheDocument();
+    type(4499);
+    expect(screen.queryByText(/of 5,000 characters/)).not.toBeInTheDocument();
+    type(4500);
+    expect(screen.getByText("4,500 of 5,000 characters")).toBeInTheDocument();
+    type(5000);
+    expect(screen.getByText("5,000 of 5,000 characters")).toBeInTheDocument();
+  });
+
+  it("opens saved wording over the limit whole, with its count", async () => {
+    const body = "x".repeat(6000);
+    await open("enrollment.confirm", [{ ...SAVED, body }]);
+    expect(screen.getByLabelText("Body")).toHaveValue(body);
+    expect(screen.getByText("6,000 of 5,000 characters")).toBeInTheDocument();
+  });
 });

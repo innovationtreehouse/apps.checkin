@@ -388,4 +388,34 @@ describe("EmailSettingsPage", () => {
       expect(await putBody(fetchMock)).toMatchObject({ donorLetterOrgName: null });
     });
   });
+
+  describe("the scholarship text limit", () => {
+    const load = async (templates: unknown[] = []) => {
+      setSession({ id: 1, isBoardMember: true });
+      mockFetchJson({ "/api/settings/templates": { templates }, "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null } } });
+      renderWithProviders(<EmailSettingsPage />);
+      await screen.findByLabelText(/Scholarship ACK subject/i);
+    };
+    const BODIES = [[/Scholarship ACK body — membership fee request/i], [/Scholarship ACK body — program request/i]];
+
+    it.each([[/Scholarship ACK subject/i], ...BODIES])("limits %s to 5,000 characters", async (label) => {
+      await load();
+      expect(screen.getByLabelText(label)).toHaveAttribute("maxlength", "5000");
+    });
+
+    it.each(BODIES)("counts %s against the limit only once it is near it", async (label) => {
+      await load();
+      const type = (length: number) => fireEvent.change(screen.getByLabelText(label), { target: { value: "x".repeat(length) } });
+      type(4499);
+      expect(screen.queryByText(/of 5,000 characters/)).not.toBeInTheDocument();
+      type(5000);
+      expect(screen.getByText("5,000 of 5,000 characters")).toBeInTheDocument();
+    });
+
+    it("loads saved text over the limit whole", async () => {
+      const body = "x".repeat(6000);
+      await load([{ key: "scholarship.ackProgram", subject: "", body }]);
+      expect(screen.getByLabelText(BODIES[1][0])).toHaveValue(body);
+    });
+  });
 });
