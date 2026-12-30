@@ -6,6 +6,7 @@ import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { isRootClient, type DbClient, type TxClient } from "@/lib/db-client";
 import { lockOrgMembershipRows, lockProcessRows } from "@/lib/lockOrder";
 import { recordAudit, type AuditActor } from "@/lib/auditActor";
+import { judgeRaise, type RaiseDetails, type Severity } from "./rules/exceptions";
 
 export type PaymentExceptionKind =
     | "PAID_WHILE_BLOCKED"
@@ -27,22 +28,14 @@ export type PaymentExceptionKind =
     | "CHECK_FAILED"
     | "CHECK_STOPPED";
 
-type Severity = "WARN" | "CRITICAL";
-
 const CRITICAL_KINDS = new Set<PaymentExceptionKind>(["CHARGEBACK", "CHECK_STOPPED"]);
 
-interface ExceptionRef {
+interface ExceptionRef extends RaiseDetails {
     shopifyOrderId?: string | null;
     processId?: number | null;
     programId?: number | null;
     personId?: number | null;
     severity?: Severity;
-    /** What the raiser sees on the order now; a resolved row reopens when it differs from what was stored. */
-    evidence?: string;
-    /** A person asked for this row to be tracked: reopen it even with no new evidence. */
-    reopen?: boolean;
-    /** Why the problem was raised, for the Board. Stored as given; it never decides a reopen. */
-    reason?: string;
 }
 
 /** The board escalation a recorded exception owes, sent once its row has committed. */
@@ -77,29 +70,29 @@ export async function recordPaymentException(db: DbClient, kind: PaymentExceptio
               where: { kind, shopifyOrderId: null, processId: ref.processId ?? null, programId: ref.programId ?? null, personId: ref.personId ?? null },
           });
 
-    if (existing) {
-        const evidence = ref.evidence ?? existing.evidence;
-        const reason = ref.reason ?? existing.reason;
-        if (existing.status === "RESOLVED") {
-            const changed = !!ref.evidence && !!existing.evidence && isNewEvidence(existing.evidence, ref.evidence);
-            if (orderId && !changed && !ref.reopen) {
-                // ponytail: a row with no stored evidence adopts the first it sees, so a further
-                // refund between its resolution and the next daily pass does not reopen it.
-                if (evidence !== existing.evidence) await db.paymentException.update({ where: { id: existing.id }, data: { evidence } });
+    const decision = judgeRaise(existing, ref, severity, !!orderId);
+    if (existing && decision.action !== "create") {
+        switch (decision.action) {
+            case "leave":
                 return null;
+            case "adoptEvidence":
+                await db.paymentException.update({ where: { id: existing.id }, data: { evidence: decision.evidence } });
+                return null;
+            case "reopen": {
+                // Conditional, so of two concurrent raises only one reopens and notifies.
+                const { count } = await db.paymentException.updateMany({
+                    where: { id: existing.id, status: "RESOLVED", evidence: existing.evidence },
+                    data: { status: "OPEN", severity, evidence: decision.evidence, reason: decision.reason, claimedById: null, claimedAt: null, resolvedAt: null, resolvedById: null, resolutionNote: null, detectedAt: new Date() },
+                });
+                return count > 0 ? { kind, severity, exceptionId: existing.id } : null;
             }
-            // Conditional, so of two concurrent raises only one reopens and notifies.
-            const { count } = await db.paymentException.updateMany({
-                where: { id: existing.id, status: "RESOLVED", evidence: existing.evidence },
-                data: { status: "OPEN", severity, evidence, reason, claimedById: null, claimedAt: null, resolvedAt: null, resolvedById: null, resolutionNote: null, detectedAt: new Date() },
-            });
-            return count > 0 ? { kind, severity, exceptionId: existing.id } : null;
+            case "update":
+                await db.paymentException.update({
+                    where: { id: existing.id },
+                    data: { evidence: decision.evidence, reason: decision.reason, ...(decision.escalated ? { severity } : {}) },
+                });
+                return decision.escalated ? { kind, severity, exceptionId: existing.id } : null;
         }
-        const escalated = severity === "CRITICAL" && existing.severity !== "CRITICAL";
-        if (escalated || evidence !== existing.evidence || reason !== existing.reason) {
-            await db.paymentException.update({ where: { id: existing.id }, data: { evidence, reason, ...(escalated ? { severity } : {}) } });
-        }
-        return escalated ? { kind, severity, exceptionId: existing.id } : null;
     }
 
     try {
@@ -122,14 +115,6 @@ export async function recordPaymentException(db: DbClient, kind: PaymentExceptio
         if (isPrismaError(e, "P2002") && isRootClient(db)) return null;
         throw e;
     }
-}
-
-const disputeCount = (evidence: string) => Number(/;disputes=(\d+)/.exec(evidence)?.[1] ?? 0);
-
-/** Evidence differs in more than a fall in its dispute count: a won dispute is not a new event. */
-function isNewEvidence(stored: string, next: string): boolean {
-    const rest = (evidence: string) => evidence.replace(/;disputes=\d+/, "");
-    return rest(stored) !== rest(next) || disputeCount(next) > disputeCount(stored);
 }
 
 const lockOrderlessException =(tx: TxClient, kind: PaymentExceptionKind, ref: ExceptionRef) =>

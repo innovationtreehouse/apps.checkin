@@ -21,7 +21,7 @@ const RULES = [
   [/^lib\/shop\//, 'shop'],
 
   [/^lib\/(shopify\/(client|products|placeNotice|accessScopes|accountIds|productSlug)\.ts$|shopifyRead\/|shopifyWebhookReceipt\.ts$)/, 'store'],
-  [/^lib\/finance\/reconcile\/(exceptions|liveOrder|orderStatus|reasons)\.ts$/, 'payment-ledger'],
+  [/^lib\/finance\/reconcile\/((rules\/)?exceptions|liveOrder|orderStatus|reasons)\.ts$/, 'payment-ledger'],
   [/^lib\/finance\/(reconcile\/|(rules\/)?matchAudit\.ts$|paymentPlanHistory)/, 'payments'],
   [/^lib\/(programs?\/|shopify\/(stock|discounts)\.ts$|programAnnounce\.ts$|programCheckout\.ts$|scholarship)/, 'programs'],
 
