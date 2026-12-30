@@ -10,7 +10,8 @@ import { rerunMatching } from "./services/pendingMatching";
 import { assertEditable, loadReceipt } from "./services/receiptLookup";
 import { receiptService } from "./services/receiptService";
 import { CloseOutBodySchema } from "./lib/legs";
-import { AssociateBodySchema, ProposeBodySchema, lineItemService } from "./services/lineItemService";
+import { AssociateBodySchema, ProposeBodySchema } from "./lib/line-bodies";
+import { lineItemService } from "./services/lineItemService";
 import { nonInventoryVendorService } from "./services/nonInventoryVendorService";
 
 export interface WorkflowRouteCtx {

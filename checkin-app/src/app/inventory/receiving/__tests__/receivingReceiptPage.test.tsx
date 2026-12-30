@@ -55,6 +55,7 @@ beforeAll(() => {
     unobserve() {}
     disconnect() {}
   } as unknown as typeof ResizeObserver;
+  Element.prototype.scrollIntoView ||= () => {};
 });
 
 beforeEach(() => {
@@ -448,6 +449,44 @@ describe("the receiving page for one receipt", () => {
       fireEvent.click(form().getByRole("button", { name: "Save" }));
       await saved({ gtin13: PART, conversionFactor: 36 });
     });
+
+    it.each([
+      ["Units per receipt unit", "0", "Enter a whole number, 1 or more", "6", { conversionFactor: 6 }],
+      ["Stock count", "0", "Enter a whole number from 1 to 2,147,483,647", "5", { conversionFactor: 3, stockCount: 5 }],
+      ["Stock count", "2147483648", "Enter a whole number from 1 to 2,147,483,647", "5", { conversionFactor: 3, stockCount: 5 }],
+    ])("keeps a refused %s of %s, says what to fix and sends only the corrected one", async (label, refused, problem, corrected, body) => {
+      linked(2, { conversionFactor: 3, stockCount: 9 });
+      open("Change");
+      const box = form().getByLabelText(label);
+      fireEvent.change(box, { target: { value: refused } });
+      fireEvent.blur(box);
+      fireEvent.click(form().getByRole("button", { name: "Save" }));
+      await act(async () => {});
+      expect(form().getByText(problem)).toBeInTheDocument();
+      expect(box).toHaveValue(refused);
+      expect(mockApi).not.toHaveBeenCalledWith("/receipts/7/lines/11/associate", expect.anything());
+
+      fireEvent.change(box, { target: { value: corrected } });
+      expect(form().queryByText(problem)).not.toBeInTheDocument();
+      fireEvent.click(form().getByRole("button", { name: "Save" }));
+      await saved({ gtin13: PART, ...body });
+    });
+
+    it("does not take a decimal number of units", async () => {
+      linked(2, { conversionFactor: 3, stockCount: null });
+      open("Change");
+      fireEvent.change(form().getByLabelText("Units per receipt unit"), { target: { value: "2.5" } });
+      expect(form().getByLabelText("Units per receipt unit")).not.toHaveValue("2.5");
+      await act(async () => {});
+    });
+
+    it("sends 1 for an empty units box", async () => {
+      linked(2, { conversionFactor: 3, stockCount: null });
+      open("Change");
+      fireEvent.change(form().getByLabelText("Units per receipt unit"), { target: { value: "" } });
+      fireEvent.click(form().getByRole("button", { name: "Save" }));
+      await saved({ gtin13: PART, conversionFactor: 1 });
+    });
   });
 
   describe("the org's local-only and pending parts in the associate search", () => {
@@ -579,6 +618,18 @@ describe("the receiving page for one receipt", () => {
       await waitFor(() => expect(mockApi).toHaveBeenCalledWith("/receipts/7/lines/11/propose", expect.objectContaining({
         body: JSON.stringify({ proposedName: "Hide glue", proposedCategoryId: 2, proposedSubcategoryId: 20, proposedUsageBehavior: "Durable", conversionFactor: 1 }),
       })));
+    });
+
+    it("sends no proposal with 0 units, and keeps what was entered", async () => {
+      openPropose();
+      pick("Category", "H — Hardware");
+      pick("Subcategory", "01 — Bolts");
+      fireEvent.change(screen.getByLabelText("Units per receipt unit"), { target: { value: "0" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await act(async () => {});
+      expect(screen.getByText("Enter a whole number, 1 or more")).toBeInTheDocument();
+      expect(screen.getByPlaceholderText("Proposed name")).toHaveValue("Hide glue");
+      expect(mockApi).not.toHaveBeenCalledWith("/receipts/7/lines/11/propose", expect.anything());
     });
 
     it("says on each list when it couldn't be loaded", () => {
