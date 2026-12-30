@@ -78,5 +78,11 @@ describe("intake profiles registry", () => {
                 participants: [{ ageGated: false, dob: null }],
             }),
         ).toEqual([]);
+        expect(
+            missingRequiredFields(INTAKE_PROFILES["program-first-time"], {
+                ...ctx,
+                participants: [{ ageGated: true, dob: null, over25: true }],
+            }),
+        ).toEqual([]);
     });
 });
