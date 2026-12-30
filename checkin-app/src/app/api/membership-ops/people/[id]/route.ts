@@ -2,11 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { orgToday } from "@/lib/appSettings";
 import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
+import type { AgeToCome } from "@/generated/prisma/client";
 import { withAuth } from "@/lib/auth";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { nameWrite, nicknameWrite, isNicknameWrite } from "@/lib/person/name";
 import { apiError } from "@/lib/api-response";
-import { AGE_REQUIRED_REFUSAL, changesAge, leavesAgeUnknown } from "@/lib/person/adultDob";
+import { acceptedAgeToCome, AGE_GROUP_BOARD_ONLY_REFUSAL, AGE_GROUP_CHOICE_REFUSAL, AGE_REQUIRED_REFUSAL, ageGroupRefusal, changesAge, leavesAgeUnknown } from "@/lib/person/adultDob";
 import { OWN_HOUSEHOLD_EMAIL_CHANGE_REFUSAL, refuseSelfGrant } from "@/lib/membership/selfGrantGuard";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 import { EMAIL_CHANGE_IN_USE_REFUSAL, isBadEmailChange, isEmailInUseError } from "@/lib/household/emailInUse";
@@ -19,6 +20,11 @@ import { HouseholdLeadEmailError, refuseLeavingNoLeadWithEmail } from "@/lib/hou
 import { TreehouseSignInError, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { leaderEmailClearRefusal } from "@/lib/programs/leaderEligibility";
+
+/** The age group can't be recorded for this person, found under the household's lock. */
+class AgeGroupRefusedError extends Error {
+    readonly status = 409;
+}
 
 export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
     { roles: ['isSysadmin', 'isBoardMember'] },
@@ -59,6 +65,15 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
             updateData.phone = body.phone === "" || body.phone === null ? null : formatPhone(body.phone);
         }
         if (body.isDeclaredAdult !== undefined) updateData.isDeclaredAdult = Boolean(body.isDeclaredAdult);
+        let ageToCome: AgeToCome | null = null;
+        if (body.ageToCome !== undefined) {
+            if (!auth.user.isBoardMember) return apiError(AGE_GROUP_BOARD_ONLY_REFUSAL, 403);
+            ageToCome = acceptedAgeToCome(body.ageToCome, ["ADULT", "CHILD"]);
+            if (!ageToCome) return apiError(AGE_GROUP_CHOICE_REFUSAL, 400);
+            // An over-25 declaration in the same save is the age itself, so no group is recorded.
+            if (updateData.isDeclaredAdult === true) ageToCome = null;
+            else updateData.ageToCome = ageToCome;
+        }
 
         if (Object.keys(updateData).length === 0) {
             return apiError("No fields to update provided", 400);
@@ -95,6 +110,11 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
         }
         // An over-25 declaration is the age that was owed.
         if (updateData.isDeclaredAdult === true) updateData.ageToCome = null;
+        const afterSave = {
+            ...existing,
+            ...(typeof updateData.isDeclaredAdult === "boolean" && { isDeclaredAdult: updateData.isDeclaredAdult }),
+            ...(ageToCome && { ageToCome }),
+        };
 
         // A linked Google account signs in as whoever holds it, so a changed address
         // ends every existing link; the next sign-in must come from the new address.
@@ -125,12 +145,21 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
 
         // A new address gets its own first sign-in, and a youth stays where they were added:
         // a Board edit closes a household question that the record's youth cannot answer.
-        if (emailChanged || (auth.user.isBoardMember && isYouthPerson(existing, await orgToday()))) {
+        if (emailChanged || (auth.user.isBoardMember && isYouthPerson(afterSave, await orgToday()))) {
             updateData.householdJoinPending = false;
         }
 
         const updatedParticipant = await prisma.$transaction(async (tx) => {
             await lockLiveHouseholds(tx, [householdId]);
+            if (ageToCome) {
+                // Read under the Household lock, the one a lead promotion takes.
+                const onFile = await tx.person.findUniqueOrThrow({
+                    where: { id },
+                    select: { dateOfBirth: true, isDeclaredAdult: true, isHouseholdLead: true },
+                });
+                const refusal = ageGroupRefusal(ageToCome, onFile);
+                if (refusal) throw new AgeGroupRefusedError(refusal);
+            }
             if (emailChanged) await refuseLeavingNoLeadWithEmail(tx, householdId, id, { email: updateData.email });
             if (emailChanged && await refusesTreehouseSignIn(tx, { id, householdId }, updateData.email)) throw new TreehouseSignInError();
             if (emailChanged && body.email) await removeAliasesForSignInEmail(tx, body.email, personActor(auth.user.id), "board_email_change");
@@ -145,6 +174,9 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
             if (emailChanged) await readdressUnsentEmails(tx, prior.email, updated.email);
             // The new name, phone or email may match an emergency contact, or stop matching one.
             await reconcileHouseholdConflicts(tx, updated.householdId);
+            // The audit row says that an age group was recorded, never which one. Closing the
+            // household question on the same save would tell, so it is left out too.
+            const { ageToCome: _group, householdJoinPending, ...audited } = updateData;
             await tx.auditLog.create({
                 data: {
                     actorId: auth.user.id,
@@ -153,7 +185,9 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
                     affectedEntityId: id,
                     oldData: prior,
                     newData: {
-                        ...updateData,
+                        ...audited,
+                        ...(householdJoinPending !== undefined && (emailChanged || !ageToCome) && { householdJoinPending }),
+                        ...(ageToCome && { ageGroupRecorded: true }),
                         ...(emailChangeReason && { emailChangeReason }),
                     },
                 },
@@ -189,7 +223,7 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
 
         return NextResponse.json({ participant: formatted });
     } catch (error) {
-        if (error instanceof ArchivedHouseholdError || error instanceof TreehouseSignInError || error instanceof HouseholdLeadEmailError) return apiError(error.message, error.status);
+        if (error instanceof AgeGroupRefusedError || error instanceof ArchivedHouseholdError || error instanceof TreehouseSignInError || error instanceof HouseholdLeadEmailError) return apiError(error.message, error.status);
         if (isEmailInUseError(error, requestedEmail)) {
             return apiError(EMAIL_CHANGE_IN_USE_REFUSAL, 400);
         }

@@ -43,7 +43,8 @@ function PeopleDirectory() {
   const isSysAdminOrBoard = hasAnyRole(me, SYSADMIN_OR_BOARD);
   const canAddContact = !!me?.isBoardMember || !!me?.isOperations;
   // The email decides who signs in as a person, so only the board changes it (with a reason).
-  const canEditEmail = !!me?.isBoardMember;
+  // Only the board records an age group too.
+  const isBoard = !!me?.isBoardMember;
 
   // Operations never sees an age, so the filter is not theirs; the route refuses it too.
   const noAgeOnly = noAgeChecked && isSysAdminOrBoard;
@@ -80,7 +81,7 @@ function PeopleDirectory() {
   // Edit Participant State
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editingParticipant, setEditingParticipant] = useState<PersonRow | null>(null);
-  const [editForm, setEditForm] = useState<EditForm>({ name: "", email: "", phone: "", isDeclaredAdult: false, emailChangeReason: "" });
+  const [editForm, setEditForm] = useState<EditForm>({ name: "", email: "", phone: "", isDeclaredAdult: false, ageToCome: null, emailChangeReason: "" });
   const [openingAgreement, setOpeningAgreement] = useState(false);
   const [savingDetails, setSavingDetails] = useState(false);
 
@@ -150,10 +151,12 @@ function PeopleDirectory() {
     if (!editingParticipant) return;
     setSavingDetails(true);
     clearError("save-person");
+    const { ageToCome, ...details } = editForm;
+    const picksNewGroup = !!ageToCome && ageToCome !== editingParticipant.ageToCome;
     try {
       await api(`/api/membership-ops/people/${editingParticipant.id}`, {
         method: 'PUT',
-        body: JSON.stringify(editForm)
+        body: JSON.stringify({ ...details, ...(picksNewGroup && { ageToCome }) })
       });
       setEditModalOpen(false);
       setEditingParticipant(null);
@@ -256,12 +259,12 @@ function PeopleDirectory() {
               sortDir={sortDir}
               onToggleSort={toggleSort}
               isSysAdminOrBoard={isSysAdminOrBoard}
-              showLeads={noAgeOnly}
+              noAgeOnly={noAgeOnly}
               onEditHousehold={setEditHouseholdId}
               onAssign={(p) => { setSelectedParticipant(p); setAssignModalOpen(true); }}
               onDetails={(p) => {
                 setEditingParticipant(p);
-                setEditForm({ name: p.name || "", email: p.email || "", phone: p.phone || "", isDeclaredAdult: !!p.isDeclaredAdult, emailChangeReason: "" });
+                setEditForm({ name: p.name || "", email: p.email || "", phone: p.phone || "", isDeclaredAdult: !!p.isDeclaredAdult, ageToCome: p.ageToCome ?? null, emailChangeReason: "" });
                 setEditModalOpen(true);
               }}
             />
@@ -316,7 +319,7 @@ function PeopleDirectory() {
         person={editingParticipant}
         form={editForm}
         setForm={setEditForm}
-        canEditEmail={canEditEmail}
+        isBoard={isBoard}
         isSysAdminOrBoard={isSysAdminOrBoard}
         saving={savingDetails}
         onSubmit={handleEditParticipant}

@@ -169,6 +169,7 @@ export const GET = handler(
                     email: true,
                     phone: true,
                     dateOfBirth: true,
+                    ageToCome: true,
                     isDeclaredAdult: true,
                     lastBackgroundCheck: true,
                     ...POSITION_ELIGIBILITY_SELECT,
@@ -194,7 +195,7 @@ export const GET = handler(
 
             // Operations holds the Participants directory (contacts) view: the registry
             // entry grants it names, contact details, role pills and household standing,
-            // and strips date of birth, the age declaration and the background-check date.
+            // and strips date of birth, the recorded age group, the age declaration and the background-check date.
             // See membership-ops/layout.tsx's Participants-only nav gate for ops.
             const formatted = people.map(p => ({
                 id: p.id,
@@ -203,6 +204,7 @@ export const GET = handler(
                 email: p.email,
                 phone: p.phone,
                 dateOfBirth: p.dateOfBirth,
+                ageToCome: p.ageToCome,
                 isDeclaredAdult: p.isDeclaredAdult,
                 lastBackgroundCheck: p.lastBackgroundCheck,
                 isMember: personRecordIsActiveOrgMember(p),
