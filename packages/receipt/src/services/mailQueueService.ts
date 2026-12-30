@@ -10,6 +10,7 @@ import { getOrgId, ports, rawMailRetentionDays, requireActor } from "../runtime"
 import { copyExpired, intakeDeferred, isRefusalNote, MAIL_CATCH_UP_BUDGET_MS, MAIL_CATCH_UP_CAP, mailRunState, processCapturedMessage, startMailRun, STORED_STATUSES, type CapturedOutcome, type DmarcVerdict } from "./mailIntake";
 import { intakeMailedReceipt, readInBackground, settleLogged } from "./receiptService";
 import { deleteStoredFiles, readStoredFile } from "../lib/fileStorage";
+import type { ReceiptAuditAction } from "../lib/auditActions";
 import { DAY_MS } from "../lib/limits";
 import { MAIL_WARNING_MS } from "../lib/mailWarnings";
 import { ServiceError } from "@checkin/component-kit";
@@ -38,13 +39,13 @@ export const NO_CLAIM = "Nobody is waiting for this address to be confirmed as t
 type Client = Tx | Db;
 
 /** One audit row about a mail item; it belongs to no receipt, so the item id rides in valueBefore. A null actor is a system step. */
-export const auditItem = (tx: Client, actor: ReceiptPrincipal | null, itemId: number, action: string, valueAfter: string | null = null) =>
+export const auditItem = (tx: Client, actor: ReceiptPrincipal | null, itemId: number, action: ReceiptAuditAction, valueAfter: string | null = null) =>
   tx.receiptAuditLog.create({
     data: { receiptId: null, userId: actor?.id ?? null, username: actor?.name ?? null, action, fieldChanged: "mail_item", valueBefore: String(itemId), valueAfter },
   });
 
 /** One audit row about the ignore list; it belongs to no receipt, so no receipt's audit view returns it. */
-const auditIgnored = (tx: Client, actor: ReceiptPrincipal, action: string, fieldChanged: string, valueBefore: string, valueAfter: string) =>
+const auditIgnored = (tx: Client, actor: ReceiptPrincipal, action: ReceiptAuditAction, fieldChanged: string, valueBefore: string, valueAfter: string) =>
   tx.receiptAuditLog.create({ data: { receiptId: null, userId: actor.id, username: actor.name, action, fieldChanged, valueBefore, valueAfter } });
 
 /** Lists the file unless it already is; a new entry is audited against its source, `kind` and `sourceId`. */
@@ -104,7 +105,7 @@ export const mailQueueService = {
           receiptId: null,
           userId: actor.id,
           username: actor.name,
-          action: "mail_item_viewed",
+          action: "mail_item_viewed" satisfies ReceiptAuditAction,
           fieldChanged: "mail_item",
           valueBefore: String(i.id),
         })),
@@ -154,7 +155,7 @@ export const mailQueueService = {
     }
     const auditClaim = (tx: Tx, newId: string) =>
       tx.receiptAuditLog.create({
-        data: { receiptId: newId, userId: actor.id, username: actor.name, action: release ? "mail_released" : "mail_assigned", fieldChanged: "mail_item", valueBefore: String(id) },
+        data: { receiptId: newId, userId: actor.id, username: actor.name, action: (release ? "mail_released" : "mail_assigned") satisfies ReceiptAuditAction, fieldChanged: "mail_item", valueBefore: String(id) },
       });
     const { fileBlob: _file, fileKey: _key, ...shown } = item;
     if (release) {
@@ -297,7 +298,7 @@ export const mailQueueService = {
       budgetMs: MAIL_CATCH_UP_BUDGET_MS,
       beforeRun: () =>
         db.receiptAuditLog.create({
-          data: { receiptId: null, userId: actor.id, username: actor.name, action: "mail_catch_up_started", fieldChanged: "mail_intake", valueAfter: `cap ${MAIL_CATCH_UP_CAP}` },
+          data: { receiptId: null, userId: actor.id, username: actor.name, action: "mail_catch_up_started" satisfies ReceiptAuditAction, fieldChanged: "mail_intake", valueAfter: `cap ${MAIL_CATCH_UP_CAP}` },
         }),
     });
     if (run.status === "unbound") throw new ServiceError(409, "No receipt mailbox is set up.");

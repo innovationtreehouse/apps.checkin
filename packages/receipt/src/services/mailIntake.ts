@@ -10,6 +10,7 @@ import { isNoticeMessageId, MailMessageGone, type MailboxReader, type MailHistor
 import type { Prisma } from "../generated/prisma/client";
 import { ReceiptMailItemStatus } from "../generated/prisma/enums";
 import type { ReceiptState } from "@checkin/receipt-types";
+import type { ReceiptAuditAction } from "../lib/auditActions";
 import { ACCEPTED_TYPES, checkReceiptFile, MAX_FILE_BYTES } from "../lib/file-type";
 import { deleteStoredFiles, newMailItemFileKey, newRawMailKey, readStoredFile, sha256Hex } from "../lib/fileStorage";
 import { parseRawMail } from "../lib/rawMail";
@@ -1004,7 +1005,7 @@ export async function processCapturedMessage(id: number, askedBy: Actor | null =
   const reader = mailbox();
   if (!reader) throw new ServiceError(409, "The receipt mailbox is not set up.");
   await db.receiptAuditLog.create({
-    data: { receiptId: null, userId: askedBy?.id ?? null, username: askedBy?.name ?? null, action: "mail_replayed", fieldChanged: "mail_message", valueBefore: String(id) },
+    data: { receiptId: null, userId: askedBy?.id ?? null, username: askedBy?.name ?? null, action: "mail_replayed" satisfies ReceiptAuditAction, fieldChanged: "mail_message", valueBefore: String(id) },
   });
   const deadline = Date.now() + REPLAY_BUDGET_MS;
   return processCaptured(row, await createPass(orgId, MAIL_CAP, { read: deadline, end: deadline }, reader.address, deadline));

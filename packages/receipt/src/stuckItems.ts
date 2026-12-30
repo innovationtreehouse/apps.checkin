@@ -1,6 +1,7 @@
 import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import type { Prisma } from "./generated/prisma/client";
 import { db } from "./db";
+import { OCR_FAILED_PREFIX } from "./lib/auditActions";
 import { sendDonorSync } from "./lib/donor-sync";
 import { getOrgSettings, pushReceipt, runFullFlow } from "./lib/receipt-flow";
 import { DAY_MS } from "./lib/limits";
@@ -135,7 +136,7 @@ export async function problemNotices(now = new Date()): Promise<string[]> {
   const { ocrEnabled } = await getOrgSettings(orgId);
   const [failed, waiting] = await Promise.all([
     db.receiptAuditLog.count({
-      where: { action: { startsWith: "ocr_failed:" }, changedAt: { gt: new Date(now.getTime() - DAY_MS) }, receipt: { orgId } },
+      where: { action: { startsWith: OCR_FAILED_PREFIX }, changedAt: { gt: new Date(now.getTime() - DAY_MS) }, receipt: { orgId } },
     }),
     db.receiptDetail.aggregate({
       where: { orgId, stage: "ocr_queued", ocrQueuedAt: { lt: new Date(now.getTime() - WAITING_NOTICE_MS) } },
