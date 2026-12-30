@@ -2,8 +2,8 @@
  * Shared phone-number normalization + validation. One source of truth for every
  * surface that captures a phone (household members, emergency contacts, user
  * profile, public registration). Client forms use {@link isValidPhone} for inline
- * feedback; API/service write boundaries call {@link assertValidPhone} so an
- * invalid number can never be persisted regardless of the client.
+ * feedback; API/service write boundaries call it too, so they refuse an invalid
+ * number regardless of the client.
  */
 
 /** Strip everything but digits. `"(555) 010-0"` -> `"5550100"`. */
@@ -40,15 +40,3 @@ export function formatPhone(phone: string | null | undefined): string {
 }
 
 export const PHONE_ERROR = "Enter a valid 10-digit US phone number.";
-
-/** Throw if invalid; for server-side trust boundaries. */
-export function assertValidPhone(phone: string | null | undefined): void {
-    if (!isValidPhone(phone)) throw new PhoneValidationError();
-}
-
-export class PhoneValidationError extends Error {
-    constructor(message: string = PHONE_ERROR) {
-        super(message);
-        this.name = "PhoneValidationError";
-    }
-}

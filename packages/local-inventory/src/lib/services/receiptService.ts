@@ -61,12 +61,10 @@ function lineUnits(li: Pick<ApplyLineItem, "quantityDelta" | "conversionFactor" 
  * A backordered line's queue columns. A part-unit quantity or a chosen count is queued as its stock
  * units at factor 1, so quantity × factor is always the stock to add.
  */
-function queuedQuantity(li: ApplyLineItem) {
+function queuedQuantity(li: ApplyLineItem & { units: number }) {
   const conversionFactor = li.conversionFactor ?? 1;
   if (li.stockCount === undefined && Number.isInteger(li.quantityDelta)) return { quantity: li.quantityDelta, conversionFactor };
-  const units = lineUnits(li);
-  if (units === null) throw new ServiceError(400, NEEDS_STOCK_COUNT);
-  return { quantity: units, conversionFactor: 1, receiptQuantity: li.quantityDelta, receiptFactor: conversionFactor, stockCount: li.stockCount ?? null };
+  return { quantity: li.units, conversionFactor: 1, receiptQuantity: li.quantityDelta, receiptFactor: conversionFactor, stockCount: li.stockCount ?? null };
 }
 
 const positiveInt = z.number().int().positive();
@@ -89,7 +87,14 @@ const applyInputSchema = z.object({
       conversionFactor: positiveInt.optional(),
       conversionVersion: positiveInt.optional(),
       stockCount: stockCountSchema.optional(),
-    }).refine((li) => lineUnits(li) !== null, { path: ["quantityDelta"], error: NEEDS_STOCK_COUNT }),
+    }).transform((li, ctx) => {
+      const units = lineUnits(li);
+      if (units === null) {
+        ctx.addIssue({ code: "custom", path: ["quantityDelta"], message: NEEDS_STOCK_COUNT });
+        return z.NEVER;
+      }
+      return { ...li, units };
+    }),
   ),
 });
 
