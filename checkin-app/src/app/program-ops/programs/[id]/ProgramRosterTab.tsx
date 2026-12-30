@@ -72,6 +72,8 @@ type ProgramRosterTabProps = {
   programId: string;
   program: Pick<ProgramDetail, 'volunteers' | 'staffChecks' | 'participants' | 'startAt' | 'minAge' | 'maxAge' | 'orgMemberPriceCents' | 'nonOrgMemberPriceCents'>;
   isSysAdminOrBoard: boolean;
+  /** The leader, the Board or a sysadmin: whose volunteer changes and removals the server accepts. */
+  canManageRoster: boolean;
   isBoardMember: boolean;
   /** Board or Finance: enrolls without a store payment, never in their own household. */
   canEnrollByHand: boolean;
@@ -79,7 +81,7 @@ type ProgramRosterTabProps = {
   fetchProgram: () => Promise<void>;
 };
 
-export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoardMember, canEnrollByHand, viewerHouseholdId, fetchProgram }: ProgramRosterTabProps) {
+export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canManageRoster, isBoardMember, canEnrollByHand, viewerHouseholdId, fetchProgram }: ProgramRosterTabProps) {
   const { formatDateTime } = useOrgTime();
   const [saving, setSaving] = useState(false);
   const [newVolId, setNewVolId] = useState("");
@@ -109,7 +111,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
   const isPriced = (program.orgMemberPriceCents ?? 0) > 0 || (program.nonOrgMemberPriceCents ?? 0) > 0;
   // Only a Board member outside the household removes a paid place; nobody else is offered it.
   const outsideOwnHousehold = (p: Participant) => viewerHouseholdId == null || p.person.householdId !== viewerHouseholdId;
-  const mayRemoveActive = (p: Participant) => !isPriced || (isBoardMember && outsideOwnHousehold(p));
+  const mayRemoveActive = (p: Participant) => canManageRoster && (!isPriced || (isBoardMember && outsideOwnHousehold(p)));
 
   // A rejected roster change must say so: otherwise the row just stays put, as if it worked.
   const mutate = async (path: string, init: RequestInit): Promise<{ data: ApiFeedback } | null> => {
@@ -275,35 +277,39 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
       {/* Volunteers */}
       <Card withBorder radius="md" padding="lg">
         <Title order={4} mb="md">Volunteers ({program.volunteers.length})</Title>
-        <form onSubmit={handleAddVolunteer}>
-          <Group align="flex-end" gap="md" mb="lg" wrap="wrap">
-            <Box style={{ flex: 1, minWidth: 200 }}>
-              <EntityPicker<EligibleOption>
-                label="Assign Volunteer"
-                placeholder="Start typing to search..."
-                selectedId={newVolId || null}
-                selectedLabel={volLabel}
-                search={searchEligible}
-                getOptionLabel={(p) => p.name || 'Unnamed'}
-                onSelect={(p) => { setNewVolId(p.id.toString()); setVolLabel(p.name || 'Unnamed'); }}
-                onClear={() => { setNewVolId(""); setVolLabel(""); }}
-              />
-            </Box>
-            <Button type="submit" disabled={saving || !newVolId}>Add</Button>
-          </Group>
-        </form>
+        {canManageRoster && (
+          <form onSubmit={handleAddVolunteer}>
+            <Group align="flex-end" gap="md" mb="lg" wrap="wrap">
+              <Box style={{ flex: 1, minWidth: 200 }}>
+                <EntityPicker<EligibleOption>
+                  label="Assign Volunteer"
+                  placeholder="Start typing to search..."
+                  selectedId={newVolId || null}
+                  selectedLabel={volLabel}
+                  search={searchEligible}
+                  getOptionLabel={(p) => p.name || 'Unnamed'}
+                  onSelect={(p) => { setNewVolId(p.id.toString()); setVolLabel(p.name || 'Unnamed'); }}
+                  onClear={() => { setNewVolId(""); setVolLabel(""); }}
+                />
+              </Box>
+              <Button type="submit" disabled={saving || !newVolId}>Add</Button>
+            </Group>
+          </form>
+        )}
 
         {program.volunteers.length === 0 ? <Text c="dimmed">No volunteers assigned.</Text> : (
           <Stack gap="xs">
             {sortedVolunteers.map(v => (
               <Group key={v.personId} justify="space-between" p="sm" style={{ borderRadius: 6, background: 'var(--mantine-color-default-hover)' }}>
                 <Group gap="md" wrap="wrap">
-                  <Text fw={500}>{v.person.name || 'Unnamed'} <Text component="span" c="dimmed" size="sm">({v.person.email})</Text></Text>
-                  <Checkbox size="xs" checked={v.isCore} disabled={saving} onChange={e => handleToggleCore(v.personId, e.currentTarget.checked, v.person.name || 'This person')}
-                    label={<Text size="sm" c={v.isCore ? 'yellow' : undefined}>Core Volunteer</Text>} />
+                  <Text fw={500}>{v.person.name || 'Unnamed'}{v.person.email && <Text component="span" c="dimmed" size="sm"> ({v.person.email})</Text>}</Text>
+                  {canManageRoster ? (
+                    <Checkbox size="xs" checked={!!v.isCore} disabled={saving} onChange={e => handleToggleCore(v.personId, e.currentTarget.checked, v.person.name || 'This person')}
+                      label={<Text size="sm" c={v.isCore ? 'yellow' : undefined}>Core Volunteer</Text>} />
+                  ) : v.isCore && <Text size="sm" c="yellow">Core Volunteer</Text>}
                   {lapsed.has(v.personId) && <CheckLapsedBadge />}
                 </Group>
-                <Button size="compact-xs" variant="subtle" color="red" onClick={() => handleRemoveVolunteer(v.personId)}>Remove</Button>
+                {canManageRoster && <Button size="compact-xs" variant="subtle" color="red" onClick={() => handleRemoveVolunteer(v.personId)}>Remove</Button>}
               </Group>
             ))}
           </Stack>
@@ -350,6 +356,8 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
           <Stack gap="xs">
             {activeParticipants.map(p => {
               const parents = parentsOf(p);
+              // A viewer not granted emergency contacts still receives the rows, without a name or phone.
+              const contacts = p.person.household?.emergencyContacts ?? [];
               return (
               <Card key={p.personId} withBorder radius="sm" padding="sm">
                 <Group justify="space-between">
@@ -357,7 +365,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
                   {mayRemoveActive(p) && <RowActions name={p.person.name || 'Unnamed'} onRemove={() => handleRemoveParticipant(p, isBoardMember)} />}
                 </Group>
                 <SimpleGrid cols={{ base: 1, sm: 2 }} mt="xs" spacing="xs">
-                  <Text size="sm" c="dimmed"><strong>Email:</strong> {p.person.email}</Text>
+                  {p.person.email && <Text size="sm" c="dimmed"><strong>Email:</strong> {p.person.email}</Text>}
                   {p.person.phone && <Text size="sm" c="dimmed"><strong>Phone:</strong> {formatPhone(p.person.phone)}</Text>}
                   {p.person.household && (
                     <>
@@ -365,12 +373,12 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
                         <strong>Parent/Guardian:</strong>{' '}
                         {parents.length > 0 ? parents.map(formatParent).join('; ') : 'N/A'}
                       </Text>
-                      <Text size="sm" c="dimmed" style={{ gridColumn: '1 / -1' }}>
-                        <strong>Emergency Contact{(p.person.household.emergencyContacts?.length ?? 0) > 1 ? 's' : ''}:</strong>{' '}
-                        {p.person.household.emergencyContacts && p.person.household.emergencyContacts.length > 0
-                          ? p.person.household.emergencyContacts.map((c) => `${c.name} - ${formatPhone(c.phone)}`).join('; ')
-                          : 'N/A'}
-                      </Text>
+                      {contacts.every(c => c.name) && (
+                        <Text size="sm" c="dimmed" style={{ gridColumn: '1 / -1' }}>
+                          <strong>Emergency Contact{contacts.length > 1 ? 's' : ''}:</strong>{' '}
+                          {contacts.length > 0 ? contacts.map((c) => `${c.name} - ${formatPhone(c.phone)}`).join('; ') : 'N/A'}
+                        </Text>
+                      )}
                     </>
                   )}
                 </SimpleGrid>
@@ -394,12 +402,12 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
                     name={p.person.name || 'Unnamed'}
                     onEnroll={canEnrollByHand && outsideOwnHousehold(p) ? () => openEnroll({ personId: p.personId, name: p.person.name || 'Unnamed' }) : undefined}
                     // Finance enrolls here but does not remove places.
-                    onRemove={canEnrollByHand && !isSysAdminOrBoard ? undefined : () => handleRemoveParticipant(p)}
+                    onRemove={!canManageRoster || (canEnrollByHand && !isSysAdminOrBoard) ? undefined : () => handleRemoveParticipant(p)}
                   />
                 </Group>
                 <SimpleGrid cols={{ base: 1, sm: 2 }} mt="xs" spacing="xs">
-                  <Text size="sm" c="dimmed"><strong>Email:</strong> {p.person.email}</Text>
-                  <Text size="sm" c="dimmed"><strong>Pending Since:</strong> {p.pendingSince ? formatDateTime(p.pendingSince) : 'Unknown'}</Text>
+                  {p.person.email && <Text size="sm" c="dimmed"><strong>Email:</strong> {p.person.email}</Text>}
+                  {p.pendingSince !== undefined && <Text size="sm" c="dimmed"><strong>Pending Since:</strong> {p.pendingSince ? formatDateTime(p.pendingSince) : 'Unknown'}</Text>}
                 </SimpleGrid>
               </Card>
             ))}
@@ -418,7 +426,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
                   <Text fw={700} c="dimmed">{p.person.name || 'Unnamed'}{p.age !== undefined && <Text component="span" c="dimmed" size="sm"> ({ageLabel(p.age)})</Text>}</Text>
                   <Badge color="gray" variant="light">Reserved</Badge>
                 </Group>
-                <Text size="sm" c="dimmed" mt="xs"><strong>Email:</strong> {p.person.email}</Text>
+                {p.person.email && <Text size="sm" c="dimmed" mt="xs"><strong>Email:</strong> {p.person.email}</Text>}
               </Card>
             ))}
           </Stack>

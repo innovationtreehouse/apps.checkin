@@ -1,7 +1,7 @@
 jest.mock("next/navigation", () => jest.requireActual("@/test-helpers/rtl").navMock());
 jest.mock("next-auth/react", () => jest.requireActual("@/test-helpers/rtl").authMock());
 
-import { act, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { mockFetchJson, renderWithProviders, resetRtl, resolvedParams, router, setPathname, setSession } from "@/test-helpers/rtl";
 import ProgramOpsLayout from "../../../layout";
 import ProgramDetailsPage from "../page";
@@ -75,5 +75,54 @@ describe("who may open a program's page", () => {
     await act(async () => {});
     expect(router.push).toHaveBeenCalledWith("/");
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("the roster an administrator receives", () => {
+  // What the server's administrator view leaves of each row: household leads keep their contact details, nobody else does.
+  const household = {
+    householdMembers: [{ id: 90, name: "Pat Parent", email: "pat@example.com" }],
+    emergencyContacts: [{ id: 70, householdId: 20 }],
+  };
+  const stripped = {
+    ...program,
+    viewerAdministers: true,
+    participants: [
+      { personId: 11, status: "ACTIVE", person: { id: 11, name: "Alice Kid", householdId: 20, household } },
+      { personId: 12, status: "PENDING", person: { id: 12, name: "Charlie Kid", householdId: 20, household } },
+    ],
+    volunteers: [{ personId: 21, person: { id: 21, name: "Vera Volunteer" } }],
+  };
+  const full = { ...stripped, volunteers: [{ personId: 21, isCore: true, person: { id: 21, name: "Vera Volunteer", email: "vera@example.com" } }] };
+
+  it("leaves out the details the response withholds", async () => {
+    openAs({ id: 7 }, stripped);
+    expect(await screen.findByText("Alice Kid")).toBeInTheDocument();
+    expect(screen.getByText(/Pat Parent - pat@example.com/)).toBeInTheDocument();
+    expect(screen.getByText("Vera Volunteer")).toHaveTextContent(/^Vera Volunteer$/);
+    expect(screen.queryByText(/undefined|Emergency Contact|Core Volunteer|Pending Since|Email:/)).not.toBeInTheDocument();
+  });
+
+  it("offers no volunteer change and no removal, which the server refuses an administrator", async () => {
+    openAs({ id: 7 }, stripped);
+    await screen.findByText("Vera Volunteer");
+    expect(screen.queryByLabelText("Assign Volunteer")).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Actions for/ })).not.toBeInTheDocument();
+  });
+
+  it("shows Finance who is core, with nothing to change it", async () => {
+    openAs({ id: 8, isFinance: true }, full);
+    expect(await screen.findByText("Core Volunteer")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
+  it("keeps the volunteer controls for the leader", async () => {
+    openAs({ id: 5 }, full);
+    fireEvent.click(await screen.findByRole("tab", { name: "Roster" }));
+    expect(await screen.findByLabelText("Assign Volunteer")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Core Volunteer" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
   });
 });
