@@ -17,6 +17,8 @@ import { useProgramStoreClosed } from '../../useProgramStoreClosed';
 import { PageLoader } from "@/components/ui/PageLoader";
 import { useMembershipYearBoundary } from '../../ProgramYearField';
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+import { mayManageProgram } from "@/lib/programs/rules/programAccess";
+// Optional fields include those the response stripper drops for a viewer without the grant.
 export type ProgramDetail = {
   id: number;
   name: string;
@@ -36,25 +38,23 @@ export type ProgramDetail = {
   participants: {
     personId: number;
     status: string;
-    pendingSince: string | null;
+    pendingSince?: string | null;
     // Age in whole years at the program's start; null when the date of birth is unknown.
     age?: number | null;
     person: {
       name: string | null;
-      email: string;
+      email?: string;
       // Present for an adult participant only, and only to a viewer granted it.
       phone?: string | null;
       householdId: number;
-      // householdMembers is the household's leads (the parents) only. Contact
-      // fields are optional because the response stripper drops them for a
-      // viewer without the grant.
+      // householdMembers is the household's leads (the parents) only.
       household?: {
         householdMembers?: { id: number; name: string | null; email?: string | null; phone?: string | null }[];
-        emergencyContacts: { id: number; name: string; phone: string; relationship: string | null }[];
+        emergencyContacts: { id: number; name?: string; phone?: string; relationship?: string | null }[];
       } | null;
     };
   }[];
-  volunteers: { personId: number; isCore: boolean; person: { name: string | null; email: string } }[];
+  volunteers: { personId: number; isCore?: boolean; person: { name: string | null; email?: string } }[];
   events: { id: number; name: string; startAt: string; endAt: string; attendanceConfirmedAt: string | null }[];
   leadMentor: { name: string | null; email: string } | null;
   orgMemberPriceCents: number | null;
@@ -121,13 +121,12 @@ export default function ProgramDetailsPage({ params }: { params: Promise<{ id: s
     );
   }
 
-  // Ownership gate stays inline — it needs the loaded program (lead-mentor id)
-  // to decide, which useRequireRole (a static role gate) can't express.
+  // The layout admits any signed-in caller, so this check is what refuses a stranger.
+  // It needs the loaded program, which useRequireRole can't see.
   const user = sessionUser as unknown as { id: number; isSysadmin?: boolean; isBoardMember?: boolean; isFinance?: boolean };
   const isLeader = program.leadMentorId === user?.id;
-  const isAuthorized = isLeader || user?.isSysadmin || user?.isBoardMember || user?.isFinance || program.viewerAdministers;
 
-  if (!isAuthorized) {
+  if (!mayManageProgram(user, program)) {
     return (
       <Container size="sm" py="xl">
         <Card withBorder radius="md" padding="xl" ta="center">
@@ -197,6 +196,7 @@ export default function ProgramDetailsPage({ params }: { params: Promise<{ id: s
               programId={id}
               program={program}
               isSysAdminOrBoard={!!isSysAdminOrBoard}
+              canManageRoster={!!isSysAdminOrBoard || isLeader}
               isBoardMember={!!user?.isBoardMember}
               canEnrollByHand={!!(user?.isBoardMember || user?.isFinance)}
               viewerHouseholdId={sessionUser?.householdId ?? null}

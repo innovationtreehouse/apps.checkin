@@ -1,7 +1,7 @@
 /**
  * The Program Ops tools (program-ops/layout.tsx); /program-ops redirects to the
- * first tab. Sysadmin or board; the layout also admits a program leader to the
- * edit screens of the programs they lead.
+ * first tab. Sysadmin or board; one program's page and the session screens check
+ * their own access.
  */
 import type { NavSection } from "@/lib/nav/types";
 import { SYSADMIN_OR_BOARD, anyRole } from "@/lib/nav/gates";
