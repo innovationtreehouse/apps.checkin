@@ -39,6 +39,12 @@ beforeEach(() => {
 
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label, { exact: false }), { target: { value } });
 
+/** Types one key at a time, so the box shows each unfinished amount, like "0.", on the way. */
+function typeKeys(input: HTMLElement, text: string) {
+  fireEvent.change(input, { target: { value: "" } });
+  for (const key of text) fireEvent.change(input, { target: { value: (input as HTMLInputElement).value + key } });
+}
+
 /** Opens the typed-details form with a file, and with the retailer, date and total filled unless `fillRequired` is false. */
 function renderManual(fillRequired = true) {
   const { container } = render(<MantineProvider><UploadPage /></MantineProvider>);
@@ -153,6 +159,60 @@ describe("Required details", () => {
     type("Total", "0");
     const data = await submittedData();
     expect(data.details).toMatchObject({ receiptTotal: "0" });
+  });
+});
+
+describe("Amounts typed key by key", () => {
+  const box = (label: string) => screen.getByLabelText(label, { exact: false });
+  const HEADER = { Total: "receiptTotal", Tax: "tax", Shipping: "shipping", Tip: "tip", Fee: "fee", Discount: "discount" };
+
+  it.each([
+    ["0.50", 0.5],
+    ["0.37", 0.37],
+    ["0.05", 0.05],
+    ["0.00", 0],
+    ["0", 0],
+    ["05", 5],
+  ])("sends %s as typed in every amount box", async (text, amount) => {
+    uploadMock.mockResolvedValue({ id: "r1" });
+    renderManual();
+    for (const label of [...Object.keys(HEADER), "Item 1 unit price"]) {
+      typeKeys(box(label), text);
+      expect(box(label)).toHaveValue(`$${text}`);
+    }
+    const { details } = (await submittedData()) as { details: Record<string, unknown> };
+    for (const field of Object.values(HEADER)) expect(details[field]).toBe(String(amount));
+    expect(details.lineItems).toEqual([expect.objectContaining({ unitPrice: amount })]);
+  });
+
+  it.each([
+    ["0.50", 0.5],
+    ["0.05", 0.05],
+    ["0", 1],
+    ["", 1],
+    [".", 1],
+  ])("sends a quantity typed as '%s' as %d", async (text, quantity) => {
+    uploadMock.mockResolvedValue({ id: "r1" });
+    renderManual();
+    typeKeys(box("Item 1 quantity"), text);
+    expect(await submittedData()).toMatchObject({ details: { lineItems: [{ quantity }] } });
+  });
+
+  it.each(["", "."])("sends '%s' in an optional amount box as zero", async (text) => {
+    uploadMock.mockResolvedValue({ id: "r1" });
+    renderManual();
+    for (const label of ["Tax", "Shipping", "Tip", "Fee", "Discount", "Item 1 unit price"]) typeKeys(box(label), text);
+    expect(await submittedData()).toMatchObject({
+      details: { tax: "0", shipping: "0", tip: "0", fee: "0", discount: "0", lineItems: [{ unitPrice: 0 }] },
+    });
+  });
+
+  it.each(["", "."])("counts a total of '%s' as missing", (text) => {
+    renderManual();
+    typeKeys(box("Total"), text);
+    fireEvent.click(screen.getByRole("button", { name: "Upload" }));
+    expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Fill in the total." }));
+    expect(uploadMock).not.toHaveBeenCalled();
   });
 });
 
