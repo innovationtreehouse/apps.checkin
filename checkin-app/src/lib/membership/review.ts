@@ -15,6 +15,7 @@ import { personActor, recordAudit, type AuditActor } from "@/lib/auditActor";
 import { sharesHousehold } from "@/lib/conflictOfInterest";
 import { type DbClient, type TxClient } from "@/lib/db-client";
 import { awaitingBgReview, fromWhere, personBgOpen } from "@/lib/membership/lifecycle";
+import { blockedResetStatus, reopenRefusal, resetRequestRefusal, resetTarget, undoRefusal, type BlockedResetRow } from "@/lib/membership/rules/checkReviewReset";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
 import { householdLeadsWhere } from "@/lib/household/leads";
@@ -25,6 +26,8 @@ import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { attesterRefusal, attestOutcome, reviewStep, volunteerTick } from "@/lib/membership/rules/checkReview";
 import { rolesToFlags } from "@/lib/roles";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE, type GrantSubject, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
+
+export { blockedResetStatus };
 
 // Loaded on use: settleHouseholdBg imports review.ts, and a static import closes that cycle at load.
 const settleModule = () => import("@/lib/membership/settleHouseholdBg");
@@ -485,13 +488,10 @@ export async function undoOwnApproval(reviewerId: number, processId: number, rea
         await tx.$queryRaw`SELECT id FROM "OrgMembershipProcess" WHERE id = ${processId} FOR UPDATE`;
         const process = await tx.orgMembershipProcess.findUnique({ where: { id: processId }, include: { attestations: true } });
         if (!process) throw new ReviewError("not_found", "Application not found.");
-        const own = process.attestations.find((a) => a.reviewerId === reviewerId);
-        if (!own) throw new ReviewError("not_undoable", "You have no attestation on this application to undo.");
-        if (own.result !== "APPROVE") throw new ReviewError("not_undoable", "A rejection cannot be undone. Ask the board to reset the review.");
-        if (process.bgClearedAt) throw new ReviewError("not_undoable", "This background check has already cleared, so the approval cannot be undone.");
-        if (!awaitingBgReview.has({ kind: process.kind, status: process.status, bgConsentAt: !!process.bgConsentAt, bgClearedAt: false })) {
-            throw new ReviewError("wrong_phase", "This application is no longer awaiting background-check review.");
-        }
+        const found = process.attestations.find((a) => a.reviewerId === reviewerId);
+        const refusal = undoRefusal(process, found?.result ?? null);
+        if (refusal) throw new ReviewError(refusal.code, refusal.message);
+        const own = found!; // undoRefusal refuses a reviewer with no attestation
         await tx.backgroundCheckAttestation.delete({ where: { id: own.id } });
         await tx.auditLog.create({
             data: {
@@ -727,13 +727,9 @@ export async function boardResetReview(processId: number, actorId: number, opts:
     const process = await prisma.orgMembershipProcess.findUnique({ where: { id: processId } });
     if (!process) throw new ReviewError("not_found", "Application not found.");
     if (opts.closeAsWrongPerson) return closeAsWrongPerson(process, actorId, opts.reason);
-    const isReview = process.kind === "PERSON_BG";
-    if (!isReview && (process.status !== "BLOCKED" || await (await settleModule()).blockedByCheckReview(prisma, processId))) {
-        throw new ReviewError("wrong_phase", "This application is decided by its people's check reviews. Reset the person's check review instead.");
-    }
-    if (opts.wrongPerson && (!isReview || process.requestedForHouseholdId === null || process.subjectPersonId === null)) {
-        throw new ReviewError("invalid_input", "Only a check review a household asked for, with a person named, can be reset as the wrong person.");
-    }
+    const blockedByReview = process.kind !== "PERSON_BG" && process.status === "BLOCKED" && await (await settleModule()).blockedByCheckReview(prisma, processId);
+    const refusal = resetRequestRefusal(process, blockedByReview, !!opts.wrongPerson);
+    if (refusal) throw new ReviewError(refusal.code, refusal.message);
 
     const households = await boardReviewHouseholds(process, actorId, "reset");
 
@@ -750,11 +746,9 @@ export async function boardResetReview(processId: number, actorId: number, opts:
         await throwIfDenied(tx, opts.wrongPerson ? { ...fresh, subjectPersonId: null } : fresh, households, "reset");
         await throwIfActorJoined(tx, actorId, households, "reset");
         const blocked = fresh.status === "BLOCKED";
-        if (!blocked && !awaitingBgReview.has({ kind: fresh.kind, status: fresh.status, bgConsentAt: !!fresh.bgConsentAt, bgClearedAt: !!fresh.bgClearedAt })) {
-            throw new ReviewError("wrong_phase", "This background-check review is neither blocked nor still in progress.");
-        }
-        const clearsSubject = !!opts.wrongPerson && fresh.subjectPersonId !== null;
-        const reviewStatus = blocked ? blockedResetStatus(fresh, await applicationCheckStarted(tx, process.orgMembershipId)) : fresh.status;
+        const target = resetTarget(fresh, blocked && await applicationCheckStarted(tx, process.orgMembershipId), !!opts.wrongPerson);
+        if (!target.ok) throw new ReviewError(target.code, target.message);
+        const { status: reviewStatus, clearsSubject } = target;
         // The deleted attestations, a rejection and its note included, live on only in the audit row.
         const attestations = await tx.backgroundCheckAttestation.findMany({ where: { processId }, orderBy: { id: "asc" } });
         await tx.backgroundCheckAttestation.deleteMany({ where: { processId } });
@@ -913,12 +907,10 @@ export async function boardReopenWrongPersonClose(processId: number, actorId: nu
             },
             select: { id: true },
         });
-        if (later) throw new ReviewError("wrong_phase", `Another check review (#${later.id}) has been opened since, so this one cannot be reopened.`);
         const cleared = await tx.person.findMany({ where: { id: { in: people }, lastBackgroundCheck: { not: null } }, select: { lastBackgroundCheck: true } });
         const closedOn = await orgToday(closedAt, tx);
-        if (cleared.some((p) => p.lastBackgroundCheck! >= closedOn)) {
-            throw new ReviewError("wrong_phase", "A check this review was for has cleared since it was closed, so it cannot be reopened.");
-        }
+        const refusal = reopenRefusal(later?.id ?? null, cleared.map((p) => p.lastBackgroundCheck), closedOn);
+        if (refusal) throw new ReviewError(refusal.code, refusal.message);
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...fromWhere("ARCHIVED") },
             data: { status: target, archivedFromStatus: null, stageEnteredAt: new Date(), archivedAt: null, archivedReason: null },
@@ -960,33 +952,11 @@ export async function throwIfMoved(tx: TxClient, fresh: ReviewTarget, lockedSubj
     if (now.length !== lockedHouseholds.length || now.some((id) => !lockedHouseholds.includes(id))) throw movedOn();
 }
 
-type BlockedResetRow = {
-    kind: string;
-    paidAt: Date | null;
-    contractSignedAt: Date | null;
-};
-
 /** `householdCheckStarted` for a household application's own household; false for a check review. */
 async function applicationCheckStarted(db: DbClient, orgMembershipId: number | null): Promise<boolean> {
     if (orgMembershipId === null) return false;
     const membership = await db.orgMembership.findUnique({ where: { id: orgMembershipId }, select: { householdId: true } });
     return !!membership && householdCheckStarted(db, membership.householdId);
-}
-
-/**
- * The step a BLOCKED review or application resumes at when its block is lifted. A
- * check review returns to waiting for review. A paid, signed household application
- * waits at PENDING_BG_CLEARANCE whatever its check track says: payment is never asked
- * for again. Any other
- * goes back to the external step when its check is not started
- * (`householdCheckStarted`) or the agreement is missing, so it never reaches payment
- * or activation unsigned; an unpaid one otherwise goes to PENDING_PAYMENT.
- */
-export function blockedResetStatus(process: BlockedResetRow, checkStarted: boolean): OrgMembershipProcessStatus {
-    return process.kind === "PERSON_BG" ? "PENDING_BG_REVIEW"
-        : process.paidAt && process.contractSignedAt ? "PENDING_BG_CLEARANCE"
-        : !checkStarted || !process.contractSignedAt ? "PENDING_EXTERNAL_ACTION"
-        : "PENDING_PAYMENT";
 }
 
 function audit(db: DbClient, actor: AuditActor, processId: number, oldData: object, newData: object) {
