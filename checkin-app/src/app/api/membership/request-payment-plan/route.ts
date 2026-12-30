@@ -10,6 +10,7 @@ import { fromWhere, householdYear } from "@/lib/membership/lifecycle";
 import { ScholarshipRequestKind } from "@/generated/prisma/client";
 import { scholarshipRequestKindLabel } from "@/lib/scholarshipRequestKind";
 import { changePlanRequestKind, openPlanRequest } from "@/lib/membership/paymentRows";
+import { judgePlanAsk } from "@/lib/membership/rules/planAsk";
 
 const KINDS: readonly unknown[] = Object.values(ScholarshipRequestKind);
 const isScholarshipRequestKind = (value: unknown): value is ScholarshipRequestKind => KINDS.includes(value);
@@ -45,9 +46,10 @@ export const POST = handler("POST /api/membership/request-payment-plan", async (
             throw notFound("Membership application not found");
         }
 
-        if (process.status !== 'PENDING_PAYMENT') {
-            throw new ApiResponseError(409, "This application is not awaiting payment");
-        }
+        const ask = judgePlanAsk(process, kind);
+        if (ask.act === "refuse") throw new ApiResponseError(409, ask.message);
+        // Responses carry only success: the process row holds @sensitivity:internal zoho and shopify ids.
+        if (ask.act === "nothing") return SUCCESS;
 
         const base = config.baseUrl();
         const householdId = process.orgMembership.householdId;
@@ -57,18 +59,15 @@ export const POST = handler("POST /api/membership/request-payment-plan", async (
             { householdId: String(householdId), requestKind: scholarshipRequestKindLabel(kind), actionLink: `${base}/finance-ops/membership-payment-plan` },
         );
 
-        // Responses carry only success: the process row holds @sensitivity:internal zoho and shopify ids.
-        if (process.isPaymentPlanRequested) {
-            // A repeat with a new kind corrects the kind and tells the review team; anything else changes nothing.
-            if (!kind || kind === process.scholarshipRequestKind) return SUCCESS;
+        if (ask.act === "correct") {
             // Compare-and-set on the stored kind, so of two concurrent corrections only one notifies.
             const emails = await prisma.$transaction(async (tx) => {
                 const corrected = await tx.orgMembershipProcess.updateMany({
                     where: { id: processId, ...fromWhere('PENDING_PAYMENT'), isPaymentPlanRequested: true, scholarshipRequestKind: process.scholarshipRequestKind },
-                    data: { scholarshipRequestKind: kind },
+                    data: { scholarshipRequestKind: ask.kind },
                 });
                 if (corrected.count === 0) return [];
-                await changePlanRequestKind(tx, processId, kind);
+                await changePlanRequestKind(tx, processId, ask.kind);
                 return notifyReview(tx);
             });
             await deliverOutbox(emails);
@@ -87,7 +86,7 @@ export const POST = handler("POST /api/membership/request-payment-plan", async (
             });
             if (flipped.count === 0) return [];
             // An absent kind leaves the application's stored kind, so the request copies that.
-            await openPlanRequest(tx, { processId, kind: kind ?? process.scholarshipRequestKind, year: paymentPlanYear, requestedById: auth.user.id, requestedAt: new Date() });
+            await openPlanRequest(tx, { processId, kind: ask.requestKind, year: paymentPlanYear, requestedById: auth.user.id, requestedAt: new Date() });
             return [
                 ...(await notifyReview(tx)),
                 ...(await enqueueScholarshipAck(tx, recipients, "scholarship.ackMembership", {}, `the leads of household #${householdId}`)),
