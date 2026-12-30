@@ -2,7 +2,8 @@ import type { StructuredAddress } from '@/lib/address';
 import type { BgStatus } from '@/lib/membership/bgStatus';
 import { isValidPhone, PHONE_ERROR } from '@/lib/phone';
 import { EMAIL_ERROR, isValidEmail } from '@/lib/emergencyContacts/identity';
-import { calculateAge } from '@/lib/time';
+import { calculateAge, parseDateOnly } from '@/lib/time';
+import { changesAge, InvalidDobError, leavesAgeUnknown, normalizeAdultDob } from '@/lib/person/adultDob';
 import type { AgeFacts } from '@/lib/programAge';
 
 export type HouseholdMember = { id: number; name?: string; nickname?: string | null; email?: string; dateOfBirth?: string; phone?: string; isDeclaredAdult?: boolean; ageToCome?: AgeFacts['ageToCome']; allergies?: string | null; isHouseholdLead?: boolean; emailLocked?: boolean; bgStatus?: { personId: number; status?: BgStatus } };
@@ -23,13 +24,30 @@ export type MemberFieldErrors = { name?: string; email?: string; dob?: string; p
 
 const DOB_ERROR = "Date of birth is required for anyone under 25.";
 
+/** An edit's age error, judged as the member route judges it: only a change that removes the age on file is refused. */
+function editedAgeError(f: { dob: string; over25: boolean }, member: Pick<HouseholdMember, 'dateOfBirth' | 'isDeclaredAdult'>, today: Date): string | undefined {
+  const onFile = { dateOfBirth: parseDateOnly(member.dateOfBirth), isDeclaredAdult: !!member.isDeclaredAdult };
+  try {
+    const age = normalizeAdultDob(f.over25 ? "" : f.dob, today, f.over25, onFile.dateOfBirth);
+    return changesAge(age, onFile) && leavesAgeUnknown(age, onFile) ? DOB_ERROR : undefined;
+  } catch (e) {
+    if (e instanceof InvalidDobError) return e.message;
+    throw e;
+  }
+}
+
 // Shared client validation for the member add/edit forms. Returns red-ring +
-// subtext errors keyed by field; empty object means valid.
-export function validateHouseholdMemberFields(f: { name: string; email: string; dob: string; over25: boolean; phone?: string }) {
+// subtext errors keyed by field; empty object means valid. Without `edit`, the
+// member is new and needs an age.
+export function validateHouseholdMemberFields(
+  f: { name: string; email: string; dob: string; over25: boolean; phone?: string },
+  edit?: { onFile: Pick<HouseholdMember, 'dateOfBirth' | 'isDeclaredAdult'>; today: Date },
+) {
   const e: MemberFieldErrors = {};
   if (!f.name.trim()) e.name = "Name is required.";
   if (f.email && !isValidEmail(f.email)) e.email = EMAIL_ERROR;
-  if (!f.over25 && !f.dob) e.dob = DOB_ERROR;
+  const dobError = edit ? editedAgeError(f, edit.onFile, edit.today) : !f.over25 && !f.dob ? DOB_ERROR : undefined;
+  if (dobError) e.dob = dobError;
   if (f.phone && !isValidPhone(f.phone)) e.phone = PHONE_ERROR;
   return e;
 }

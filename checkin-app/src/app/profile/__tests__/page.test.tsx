@@ -181,6 +181,50 @@ describe("ProfilePage", () => {
         expect(screen.queryByRole("button", { name: "Save Profile" })).not.toBeInTheDocument();
     });
 
+    it("blocks Save, and keeps the fields open, while an adult's typed date is under 18", async () => {
+        setSession({ id: 1 });
+        const fetchMock = mockFetchJson({
+            "/api/profile": { profile: { name: "Jamie Adult", email: "jamie@example.com", phone: "555-1111", dateOfBirth: "1990-01-01" } },
+            "/api/household": { household: null },
+        });
+        renderWithProviders(<ProfilePage />);
+
+        const dob = await screen.findByLabelText("Date of Birth");
+        await waitFor(() => expect(dob).toBeEnabled());
+        const save = screen.getByRole("button", { name: "Save Profile" });
+
+        fireEvent.change(dob, { target: { value: "2020-01-01" } });
+        expect(screen.getByText(/This date is under 18 years ago/)).toBeInTheDocument();
+        expect(save).toBeDisabled();
+        expect(screen.getByLabelText(/Full Name/)).toBeEnabled();
+        expect(dob).toBeEnabled();
+
+        fireEvent.change(dob, { target: { value: "1991-01-01" } });
+        expect(screen.queryByText(/This date is under 18 years ago/)).not.toBeInTheDocument();
+        fireEvent.click(save);
+        await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Profile updated successfully!" })));
+        const [, patchOpts] = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH")!;
+        expect(JSON.parse(patchOpts!.body as string)).toMatchObject({ dob: "1991-01-01", over25: false });
+    });
+
+    it("clears the under-18 error when over 25 is ticked", async () => {
+        setSession({ id: 1 });
+        mockFetchJson({
+            "/api/profile": { profile: { name: "Jamie Adult", email: "jamie@example.com", phone: "555-1111", dateOfBirth: "1990-01-01" } },
+            "/api/household": { household: null },
+        });
+        renderWithProviders(<ProfilePage />);
+
+        const dob = await screen.findByLabelText("Date of Birth");
+        await waitFor(() => expect(dob).toBeEnabled());
+        fireEvent.change(dob, { target: { value: "2020-01-01" } });
+        expect(screen.getByRole("button", { name: "Save Profile" })).toBeDisabled();
+
+        fireEvent.click(screen.getByLabelText("I am over 25"));
+        expect(screen.queryByText(/This date is under 18 years ago/)).not.toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Save Profile" })).toBeEnabled();
+    });
+
     it.each([
         ["Board <board@example.org>", "This is the address you sign in with. To change it, email the board at board@example.org."],
         [null, "This is the address you sign in with. To change it, contact the board."],

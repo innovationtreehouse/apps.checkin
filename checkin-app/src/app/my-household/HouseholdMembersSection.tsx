@@ -33,10 +33,11 @@ export default function HouseholdMembersSection({ members, userId, viewerIsLead,
   // the red ring never appears mid-typing.
   const [editErrors, setEditErrors] = useState<MemberFieldErrors>({});
 
-  const handleEditHouseholdMember = async (e: React.FormEvent, personId: number, emailLocked: boolean) => {
+  const handleEditHouseholdMember = async (e: React.FormEvent, member: HouseholdMember) => {
     e.preventDefault();
+    const { id: personId, emailLocked } = member;
     onClearMessage();
-    const errs = validateHouseholdMemberFields(editForm);
+    const errs = validateHouseholdMemberFields(editForm, { onFile: member, today });
     setEditErrors(errs);
     if (Object.keys(errs).length > 0) return;
     try {
@@ -98,7 +99,7 @@ export default function HouseholdMembersSection({ members, userId, viewerIsLead,
           return (
             <Card key={p.id} withBorder radius="md" padding="md" bg={leadMissingPhone ? 'var(--mantine-color-red-light)' : undefined}>
               {editingHouseholdMemberId === p.id ? (
-                <form onSubmit={(e) => handleEditHouseholdMember(e, p.id, !!p.emailLocked)}>
+                <form onSubmit={(e) => handleEditHouseholdMember(e, p)}>
                   <Stack gap="xs">
                     <TextInput size="xs" label="Name" description="Printed on name badges exactly as typed — please double-check the spelling." value={editForm.name} error={editErrors.name} onChange={(e) => { setEditForm({ ...editForm, name: e.currentTarget.value }); setEditErrors({ ...editErrors, name: undefined }); }} />
                     <TextInput size="xs" label="Nickname (optional)" description="Printed on the name badge in place of the first name." value={editForm.nickname} onChange={(e) => setEditForm({ ...editForm, nickname: e.currentTarget.value })} />

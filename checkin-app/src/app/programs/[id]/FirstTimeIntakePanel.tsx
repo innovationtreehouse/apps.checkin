@@ -9,6 +9,7 @@ import { mapServerFields, type IntakePrefill, type IntakeSaveAnswer } from "@/ap
 import { pickAddress, type StructuredAddress } from "@/lib/address";
 import { isValidPhone, PHONE_ERROR } from "@/lib/phone";
 import { intakeRowProblem } from "@/lib/intake/rowProblem";
+import { hasKnownAge } from "@/lib/programAge";
 import { INTAKE_PROFILES, missingRequiredFields, type IntakeSubmitContext } from "@/lib/intake/profiles";
 import AddressForm from "@/components/membership/AddressForm";
 import EmergencyContactForm from "@/components/membership/EmergencyContactForm";
@@ -34,8 +35,12 @@ interface ChildForm {
   name: string;
   email: string;
   dob: string;
+  /** The over-25 declaration on file. The row has no box for it, so a new row's is false. */
+  over25: boolean;
   allergies: string;
 }
+
+const childHasAge = (c: ChildForm) => hasKnownAge({ dateOfBirth: c.dob || null, isDeclaredAdult: c.over25 });
 
 export default function FirstTimeIntakePanel({ ageGated, onSaved }: { ageGated: boolean; onSaved: () => void }) {
   const [saving, setSaving] = useState(false);
@@ -70,10 +75,10 @@ export default function FirstTimeIntakePanel({ ageGated, onSaved }: { ageGated: 
     setPrimaryDob(s.primaryParent?.dob ?? "");
     setPrimaryOver25(!!s.primaryParent?.over25);
     setPrimaryAllergies(s.primaryParent?.allergies ?? "");
-    setChildren((s.children ?? []).map((c) => ({ id: c.id, name: c.name ?? "", email: "", dob: c.dob ?? "", allergies: c.allergies ?? "" })));
+    setChildren((s.children ?? []).map((c) => ({ id: c.id, name: c.name ?? "", email: "", dob: c.dob ?? "", over25: !!c.over25, allergies: c.allergies ?? "" })));
   });
 
-  const addChild = () => setChildren((c) => [...c, { name: "", email: "", dob: "", allergies: "" }]);
+  const addChild = () => setChildren((c) => [...c, { name: "", email: "", dob: "", over25: false, allergies: "" }]);
   const updateChild = (i: number, field: keyof ChildForm, value: string) => {
     setChildren((c) => c.map((child, idx) => (idx === i ? { ...child, [field]: value } : child)));
     if (field === "name") clearErr("childName");
@@ -99,7 +104,7 @@ export default function FirstTimeIntakePanel({ ageGated, onSaved }: { ageGated: 
       // Self is an age-gated enrollee only when giving an exact DOB; over-25 is a
       // declared-adult flag (no DOB expected), same as the my-household form.
       participants: [
-        ...namedChildren.map((c) => ({ dob: c.dob || null, ageGated })),
+        ...namedChildren.map((c) => ({ dob: c.dob || null, over25: c.over25, ageGated })),
         ...(primaryDob ? [{ dob: primaryDob, ageGated }] : []),
       ],
     };
@@ -112,7 +117,7 @@ export default function FirstTimeIntakePanel({ ageGated, onSaved }: { ageGated: 
     }
     if (children.some(intakeRowProblem)) errs.childName = "Enter a name for each household member.";
     // Everyone added needs an age on file, age-gated program or not.
-    if (namedChildren.some((c) => !c.id && !c.dob)) errs.childDob = "Enter each participant's date of birth.";
+    if (namedChildren.some((c) => !c.id && !childHasAge(c))) errs.childDob = "Enter each participant's date of birth.";
     // Format check mirrors the server guard so a filled-but-invalid number gets
     // inline feedback instead of a 500 from the intake save.
     if (emPhone.trim() && !isValidPhone(emPhone)) errs.emPhone = PHONE_ERROR;
