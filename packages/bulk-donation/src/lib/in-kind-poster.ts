@@ -42,7 +42,8 @@ import type { AuditContext } from "../workflows/disbursement.actor";
 import { inKindReadiness, type GiftToBook, type ReadinessContext } from "../services/inKindAcceptService";
 import { registerCapitalLines, type RegisterCounts } from "../services/inKindCapitalService";
 import { checkInKindQbDrift, type InKindDriftCounts } from "./in-kind-drift";
-import { QB_MATCH_STATE } from "./qb-match";
+import { InKindMatchState, type InKindBookingSide, type InKindSource } from "../generated/prisma/enums";
+import { IN_KIND_MATCH_RULES } from "./in-kind-match-states";
 import { lineAccounts } from "./in-kind-accounts";
 
 /** Every books-map role the lane needs before it runs; clearing is only for matching finance's hand bookings. Each line's debit account comes from its part. */
@@ -61,7 +62,7 @@ export function inKindAccountsReady(accounts: Accounts): boolean {
 }
 
 /** The gift's idempotency key: gift ids are unique per source table, so source and id alone identify it. */
-export function inKindKey(source: string, giftId: number): string {
+export function inKindKey(source: InKindSource, giftId: number): string {
   return qbKey(KEY_LANE, `${source}:${giftId}`);
 }
 
@@ -85,7 +86,7 @@ const windowOf = (date: string, days: number) => ({ from: shiftDate(date, -days)
 
 /** One QuickBooks entry a settle claims for the gift. */
 export interface Entry {
-  side: "journal" | "revenue" | "expense";
+  side: InKindBookingSide;
   entity: "JournalEntry" | "Deposit" | "Purchase";
   id: string;
   /** The entry's date as booked, the baseline the drift check compares. */
@@ -94,7 +95,7 @@ export interface Entry {
 
 /** What a post settles to. */
 export interface Settlement {
-  state: string;
+  state: InKindMatchState;
   note: string | null;
   entries: Entry[];
   booked?: { totalCents: number; txnDate: string };
@@ -149,28 +150,23 @@ export function chartOfAccounts(client: QuickBooksClient): () => Promise<QboAcco
  */
 export type InKindPostOutcome = "posted" | "matched" | "unbooked" | "needs_finance" | "held" | "failed" | "throttled" | "waiting";
 
-/** The states the drain posts again on its own: a post a run could not finish, and a gift whose lines now may have their accounts. */
-const POSTABLE: readonly string[] = [QB_MATCH_STATE.POST_FAILED, QB_MATCH_STATE.NEEDS_ACCOUNT];
-/** The states finance resolves: book it, skip it, or match it by id. */
-export const IN_KIND_HELD_STATES: readonly string[] = [QB_MATCH_STATE.UNBOOKED, QB_MATCH_STATE.NEEDS_FINANCE, QB_MATCH_STATE.NEEDS_ACCOUNT, QB_MATCH_STATE.POST_FAILED];
-
-export async function lockPosting(tx: DbOrTx, orgId: string, source: string, giftId: number) {
+export async function lockPosting(tx: DbOrTx, orgId: string, source: InKindSource, giftId: number) {
   await tx.$queryRaw`SELECT id FROM in_kind_postings WHERE org_id = ${orgId} AND source = ${source} AND gift_id = ${giftId} FOR UPDATE`;
   return tx.inKindPosting.findUnique({ where: { orgId_source_giftId: { orgId, source, giftId } } });
 }
 
-type Claimable = { matchState: string; qbFirstFailedAt: Date | null };
+type Claimable = { matchState: InKindMatchState; qbFirstFailedAt: Date | null };
 
 /** Finance's "book it" takes any gift held for finance, a retry only a stuck one, and the drain one that is not stuck. */
 function mayClaim(run: Run, posting: Claimable | null): boolean {
   if (!posting) return !run.retry;
-  if (run.book) return IN_KIND_HELD_STATES.includes(posting.matchState);
-  if (run.retry) return posting.qbFirstFailedAt !== null && IN_KIND_HELD_STATES.includes(posting.matchState);
+  if (run.book) return IN_KIND_MATCH_RULES[posting.matchState].heldForFinance;
+  if (run.retry) return posting.qbFirstFailedAt !== null && IN_KIND_MATCH_RULES[posting.matchState].heldForFinance;
   return drainMayClaim(posting);
 }
 
 function drainMayClaim(posting: Claimable): boolean {
-  return posting.qbFirstFailedAt === null && POSTABLE.includes(posting.matchState);
+  return posting.qbFirstFailedAt === null && IN_KIND_MATCH_RULES[posting.matchState].drainPosts;
 }
 
 /**
@@ -183,14 +179,14 @@ async function claim(run: Run, source: GiftToBook["source"], id: number, now: Da
     const gift = await inKindReadiness.lockReadyGift(tx, run.orgId, source, id, run.ctx);
     if (!gift || !gift.txnDate) return "not_ready" as const;
     const posting = await lockPosting(tx, run.orgId, source, id);
-    const stale = posting?.matchState === QB_MATCH_STATE.POSTING && (posting.claimedAt?.getTime() ?? 0) < now.getTime() - STALE_CLAIM_MS;
+    const stale = posting?.matchState === InKindMatchState.POSTING && (posting.claimedAt?.getTime() ?? 0) < now.getTime() - STALE_CLAIM_MS;
     if (!stale && !mayClaim(run, posting)) return "busy" as const;
     const gate = qbGate(gift.txnDate, run.close, run.on, gift.createdAt, run.book);
     const attempt = gate.mayCreate && gift.txnDate > gate.closedThrough ? now : null;
-    const data = { matchState: QB_MATCH_STATE.POSTING, claimedAt: now, qbCreateAttemptedAt: posting?.qbCreateAttemptedAt ?? attempt };
+    const data = { matchState: InKindMatchState.POSTING, claimedAt: now, qbCreateAttemptedAt: posting?.qbCreateAttemptedAt ?? attempt };
     await tx.inKindPosting.upsert({ where: { orgId_source_giftId: { orgId: run.orgId, source, giftId: id } }, create: { orgId: run.orgId, source, giftId: id, ...data }, update: data });
     // A gift with no posting row, or a stale claim, goes back as a post a run could not finish.
-    const prior = !posting || stale ? QB_MATCH_STATE.POST_FAILED : posting.matchState;
+    const prior = !posting || stale ? InKindMatchState.POST_FAILED : posting.matchState;
     return { gift, txnDate: gift.txnDate, gate, attemptedBefore: posting?.qbCreateAttemptedAt ?? null, prior };
   });
 }
@@ -225,13 +221,13 @@ export async function lookupOwnJournal(run: Pick<Run, "orgId" | "client">, gift:
   }
   const own = found.entry;
   if ((await heldIds(run.orgId, "JournalEntry")).has(own.Id)) return needsFinance(`The app's QuickBooks JournalEntry ${own.Id} is held by another gift`);
-  return { state: QB_MATCH_STATE.CREATED, note: null, entries: [{ side: "journal", entity: "JournalEntry", id: own.Id, txnDate: own.TxnDate }], booked: { totalCents: dollarsToCents(own.TotalAmt), txnDate: own.TxnDate } };
+  return { state: InKindMatchState.CREATED, note: null, entries: [{ side: "journal", entity: "JournalEntry", id: own.Id, txnDate: own.TxnDate }], booked: { totalCents: dollarsToCents(own.TotalAmt), txnDate: own.TxnDate } };
 }
 
 const giftDetail = (source: GiftToBook["source"], id: number) => `${source} gift ${id}`;
-const needsFinance = (note: string): Settlement => ({ state: QB_MATCH_STATE.NEEDS_FINANCE, note, entries: [] });
+const needsFinance = (note: string): Settlement => ({ state: InKindMatchState.NEEDS_FINANCE, note, entries: [] });
 const heldNoCall = (note: string): Settlement => ({ ...needsFinance(note), noCall: true });
-const THROTTLED: Settlement = { state: QB_MATCH_STATE.POST_FAILED, note: null, entries: [], throttled: true };
+const THROTTLED: Settlement = { state: InKindMatchState.POST_FAILED, note: null, entries: [], throttled: true };
 /** Only a refused create is about the gift; a read every gift shares, refused, is the app's fault. */
 const readKind = (failure: FailureKind): FailureKind => (failure === "data" ? "bug" : failure);
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -268,7 +264,7 @@ async function matchClearingPair(run: Run, gift: GiftToBook, txnDate: string): P
   const rivals = run.open.filter((o) => (o.source !== gift.source || o.id !== gift.id) && o.totalCents === gift.totalCents && o.txnDate && [d[0].TxnDate, p[0].TxnDate].every((t) => inWindow(t, o.txnDate as string, run.settings.qbMatchWindowDays)));
   if (rivals.length > 0) return needsFinance(`Finance's clearing-account bookings ${ids} could belong to this gift or another of the same value; match them to one`);
   return {
-    state: QB_MATCH_STATE.MATCHED,
+    state: InKindMatchState.MATCHED,
     note: null,
     entries: [
       { side: "revenue", entity: "Deposit", id: d[0].Id, txnDate: d[0].TxnDate },
@@ -298,7 +294,7 @@ async function journalLines(run: Run, gift: GiftToBook): Promise<InKindJournalLi
   const parts = lines.flatMap((l) => (l.quickBooksAccountId || !l.gtin13 ? [] : [{ lineId: l.id, gtin13: l.gtin13, isCapital: l.isCapital }]));
   const [ruled, qb] = await Promise.all([getInKindAccounts().resolve(run.orgId, parts), run.qbAccounts()]);
   const accounts = lineAccounts(lines, assets, new Map(ruled.map(({ lineId, ...r }) => [lineId, r])), qb, roleAccountIds(run.accounts));
-  if (typeof accounts === "string") return { state: QB_MATCH_STATE.NEEDS_ACCOUNT, note: accounts, entries: [] };
+  if (typeof accounts === "string") return { state: InKindMatchState.NEEDS_ACCOUNT, note: accounts, entries: [] };
   const debits = lines.flatMap((l): InKindJournalLine[] => {
     const accountId = accounts.get(l.id);
     return accountId ? [{ postingType: "Debit", accountId, amountCents: l.valueCents, classId, description: l.description.slice(0, 4000) }] : [];
@@ -316,14 +312,14 @@ function fromJournal(r: FindOrCreateResult, gift: GiftToBook, txnDate: string): 
     case "found":
     case "created": {
       const booked = r.kind === "found" ? r.txnDate : txnDate;
-      return { state: QB_MATCH_STATE.CREATED, note: null, entries: [{ side: "journal", entity: "JournalEntry", id: r.id, txnDate: booked }], booked: { totalCents: gift.totalCents, txnDate: booked }, createdNow: r.kind === "created" };
+      return { state: InKindMatchState.CREATED, note: null, entries: [{ side: "journal", entity: "JournalEntry", id: r.id, txnDate: booked }], booked: { totalCents: gift.totalCents, txnDate: booked }, createdNow: r.kind === "created" };
     }
     case "ambiguous":
       return needsFinance(`The app may already have booked this gift: JournalEntries ${r.ids.join(", ")} carry its key`);
     case "closed":
-      return { state: QB_MATCH_STATE.UNBOOKED, note: "Dated in closed books: the app will not book it; finance skips it", entries: [] };
+      return { state: InKindMatchState.UNBOOKED, note: "Dated in closed books: the app will not book it; finance skips it", entries: [] };
     case "needs-finance":
-      return { state: QB_MATCH_STATE.UNBOOKED, note: null, entries: [] };
+      return { state: InKindMatchState.UNBOOKED, note: null, entries: [] };
     case "failed":
       if (r.throttled) return THROTTLED;
       return failedPost(r.onCreate ? r.failure : readKind(r.failure), r.error, r.codes, r.faultText);
@@ -358,7 +354,7 @@ async function call(run: Run, gift: GiftToBook, txnDate: string, gate: { closedT
     });
     // The run could not read the closing date, so nothing was tried for the gift.
     if (result.kind === "needs-finance" && !run.close.ok) {
-      return { state: QB_MATCH_STATE.POST_FAILED, note: "The books closing date could not be read; the next run tries again", entries: [] };
+      return { state: InKindMatchState.POST_FAILED, note: "The books closing date could not be read; the next run tries again", entries: [] };
     }
     return fromJournal(result, gift, txnDate);
   } catch (err) {
@@ -372,10 +368,10 @@ async function call(run: Run, gift: GiftToBook, txnDate: string, gate: { closedT
  * A throttled post puts the gift back in `prior`, its state before the claim, with nothing else changed;
  * so does a drain's timeout, network error or 5xx with a retry left, counting it, and the next run posts the gift again.
  */
-async function settle(run: Run, gift: GiftToBook, claimedAt: Date, s: Settlement, prior: string): Promise<Settlement | null> {
+async function settle(run: Run, gift: GiftToBook, claimedAt: Date, s: Settlement, prior: InKindMatchState): Promise<Settlement | null> {
   return db.$transaction(async (tx) => {
     const posting = await lockPosting(tx, run.orgId, gift.source, gift.id);
-    if (posting?.matchState !== QB_MATCH_STATE.POSTING || posting.claimedAt?.getTime() !== claimedAt.getTime()) {
+    if (posting?.matchState !== InKindMatchState.POSTING || posting.claimedAt?.getTime() !== claimedAt.getTime()) {
       const created = s.createdNow ? s.entries.find((e) => e.entity === "JournalEntry") : undefined;
       if (created && posting) {
         const held = await tx.inKindBooking.findFirst({ where: { orgId: run.orgId, source: gift.source, giftId: gift.id, qbEntity: created.entity, qbTxnId: created.id } });
@@ -392,7 +388,7 @@ async function settle(run: Run, gift: GiftToBook, claimedAt: Date, s: Settlement
       await tx.inKindPosting.update({ where: { id: posting.id }, data: { matchState: prior, claimedAt: null, qbTransientFailures: posting.qbTransientFailures + 1 } });
       return { state: prior, note: null, entries: [], retrying: true };
     }
-    await writeSettlement(tx, run.orgId, gift, posting, s, run.actor, { from: QB_MATCH_STATE.POSTING });
+    await writeSettlement(tx, run.orgId, gift, posting, s, run.actor, { from: InKindMatchState.POSTING });
     return s;
   });
 }
@@ -417,7 +413,7 @@ export async function writeSettlement(
   }
   const stuck = s.failure
     ? { qbFirstFailedAt: posting.qbFirstFailedAt ?? new Date(), qbLastError: s.note, qbFaultText: s.faultText?.reveal() ?? null }
-    : s.state === QB_MATCH_STATE.POST_FAILED ? {} : { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null, qbTransientFailures: 0 };
+    : s.state === InKindMatchState.POST_FAILED ? {} : { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null, qbTransientFailures: 0 };
   await tx.inKindPosting.update({
     where: { id: posting.id },
     data: { matchState: s.state, claimedAt: null, qbNote: s.note, bookedTotalCents: s.booked?.totalCents ?? null, bookedTxnDate: s.booked?.txnDate ?? null, ...stuck },
@@ -464,7 +460,7 @@ async function callAndSettle(run: Run, claimed: Claimed, now: Date): Promise<Set
   } catch (err) {
     if (!isUniqueConstraintError(err)) throw err;
     const ids = s.entries.map((e) => `${e.entity} ${e.id}`).join(", ");
-    const voidIt = s.state === QB_MATCH_STATE.CREATED ? "; the app's entry needs voiding" : "";
+    const voidIt = s.state === InKindMatchState.CREATED ? "; the app's entry needs voiding" : "";
     return settle(run, claimed.gift, now, needsFinance(`QuickBooks ${ids} is already held by another gift${voidIt}`), claimed.prior);
   }
 }
@@ -475,13 +471,13 @@ function outcomeOf(saved: Settlement): InKindPostOutcome {
   if (saved.noCall) return "held";
   if (saved.failure) return "failed";
   switch (saved.state) {
-    case QB_MATCH_STATE.CREATED:
+    case InKindMatchState.CREATED:
       return "posted";
-    case QB_MATCH_STATE.MATCHED:
+    case InKindMatchState.MATCHED:
       return "matched";
-    case QB_MATCH_STATE.UNBOOKED:
+    case InKindMatchState.UNBOOKED:
       return "unbooked";
-    case QB_MATCH_STATE.POST_FAILED:
+    case InKindMatchState.POST_FAILED:
       return "waiting";
     default:
       return "needs_finance";
@@ -573,7 +569,7 @@ export async function sweepInKindQbStrays(
       if (await answeredStray(orgId, entry.Id)) continue;
       const noted = await db.$transaction(async (tx) => {
         const posting = await lockPosting(tx, orgId, gift.source, gift.giftId);
-        if (!posting || posting.matchState === QB_MATCH_STATE.POSTING) return false;
+        if (!posting || posting.matchState === InKindMatchState.POSTING) return false;
         const held = await tx.inKindBooking.findFirst({ where: { orgId, source: gift.source, giftId: gift.giftId, qbEntity: "JournalEntry", qbTxnId: entry.Id } });
         if (held) return false;
         const qbNote = withNoteLine(posting.qbNote, `QuickBooks JournalEntry ${entry.Id} carries this gift's key but is not linked to it; void it or link it`);
@@ -627,7 +623,7 @@ export async function inKindWaitingToPost(orgId: string): Promise<WaitingToPost[
   const postingOf = new Map(postings.map((p) => [`${p.source}:${p.giftId}`, p]));
   const drainTakes = (key: string) => {
     const p = postingOf.get(key);
-    return !p || p.matchState === QB_MATCH_STATE.POSTING || drainMayClaim(p);
+    return !p || p.matchState === InKindMatchState.POSTING || drainMayClaim(p);
   };
   return ready
     .filter((g) => g.txnDate && g.createdAt > onAt)

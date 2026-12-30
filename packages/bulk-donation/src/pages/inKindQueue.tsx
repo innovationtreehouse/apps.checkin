@@ -5,6 +5,8 @@ import { Alert, Anchor, Badge, Button, Checkbox, Group, NumberInput, Paper, Radi
 import { act, api, useLoad, useWhen } from "../components/api";
 import { formatGtinDisplay } from "@checkin/gtin";
 import { dollarsToCents, formatCents } from "@checkin/money";
+import type { InKindMatchState } from "../generated/prisma/enums";
+import { inKindStatesWhere } from "../lib/in-kind-match-states";
 import { freeLines } from "../lib/in-kind-value";
 import { LINE_ACCOUNT_TYPES, QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
 import { HttpError, InactivePickWarning, LoadError, QuickBooksListsRefresh, showSuccess, showWarning } from "@checkin/component-ui";
@@ -47,9 +49,9 @@ interface QueueItem {
   /** Null once the gift waits on nothing and stays only for its QuickBooks note. */
   state: WaitingOn | null;
   waitingOn: WaitingOn[];
-  revenueBooking: string | null;
-  expenseBooking: string | null;
-  qbState: string | null;
+  revenueBooking: InKindMatchState | null;
+  expenseBooking: InKindMatchState | null;
+  qbState: InKindMatchState | null;
   qbNote: string | null;
   warnDonorSurnameMatch: boolean;
   warnDonorIsRecorder: boolean;
@@ -189,7 +191,7 @@ function DecidePanel({ item, buckets, onDone }: { item: QueueItem; buckets: Buck
 }
 
 /** The QuickBooks states the drain hands to finance to book, skip or match. */
-const QB_HELD = ["UNBOOKED", "NEEDS_FINANCE", "NEEDS_ACCOUNT", "POST_FAILED"];
+const QB_HELD = inKindStatesWhere("heldForFinance");
 
 const isHeld = (q: QueueItem) => q.qbState !== null && QB_HELD.includes(q.qbState);
 const isDrifted = (q: QueueItem) => q.qbState === "DRIFT";

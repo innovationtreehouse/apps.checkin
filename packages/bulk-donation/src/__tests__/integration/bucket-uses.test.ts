@@ -5,6 +5,7 @@
 import { it, expect, beforeEach } from "vitest";
 import { describeDb } from "../helpers/db";
 import { db } from "../../db";
+import { InKindBookingSide, type InKindMatchState, type InKindSource } from "../../generated/prisma/enums";
 import { configureBulkDonation } from "../../runtime";
 import type { DonationDepositStatus, IncomeDeposits } from "../../contract";
 import { makeEvent, makeFile, makeTransaction, TEST_ORG_ID, TEST_OWNERS } from "../helpers/factories";
@@ -47,8 +48,11 @@ async function goods(source: "receipt" | "manual", budgetOwnerId: number, decisi
   return id;
 }
 
-async function book(source: string, giftId: number, sides: Record<string, string>) {
-  for (const [side, matchState] of Object.entries(sides)) await db.inKindBooking.create({ data: { orgId, source, giftId, side, matchState } });
+async function book(source: InKindSource, giftId: number, sides: Partial<Record<InKindBookingSide, InKindMatchState>>) {
+  for (const side of Object.values(InKindBookingSide)) {
+    const matchState = sides[side];
+    if (matchState) await db.inKindBooking.create({ data: { orgId, source, giftId, side, matchState } });
+  }
 }
 
 beforeEach(async () => {

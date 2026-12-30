@@ -21,7 +21,7 @@ vi.mock("../../services/inKindCapitalService", () => ({
   },
 }));
 vi.mock("../../lib/in-kind-resolve", () => ({ openRun: async () => ({}) }));
-vi.mock("../../lib/in-kind-poster", () => ({ IN_KIND_HELD_STATES: ["POST_FAILED"], postGift: async () => state.outcome }));
+vi.mock("../../lib/in-kind-poster", () => ({ postGift: async () => state.outcome }));
 
 import { retryStuckItem, stuckItems } from "../../stuckItems";
 

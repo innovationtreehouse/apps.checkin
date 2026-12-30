@@ -7,7 +7,8 @@ import { getInKindCapital, getInKindDirectory, getInventoryApply, getOrgId, getO
 import { recordEvent } from "../repositories/audit";
 import { inventorySourceKey } from "../contract";
 import type { AuditContext } from "../workflows/disbursement.actor";
-import { QB_MATCH_STATE } from "../lib/qb-match";
+import { InKindMatchState, type InKindBookingSide, type InKindSource } from "../generated/prisma/enums";
+import { IN_KIND_MATCH_RULES } from "../lib/in-kind-match-states";
 import { MAX_IN_KIND_LINES, MAX_IN_KIND_LINE_VALUE_CENTS, MAX_IN_KIND_TOTAL_CENTS } from "./manualInKindService";
 import { ServiceError } from "@checkin/component-kit";
 import { NO_DONOR_EMAIL_LABEL } from "@checkin/receipt-types";
@@ -15,7 +16,7 @@ import { formatGtinDisplay } from "@checkin/gtin";
 import { freeLines, spreadToTotal } from "../lib/in-kind-value";
 import { letterState, oweDonorLetter, sendDonorLetters } from "../lib/donor-letters";
 
-export type InKindSource = "receipt" | "manual";
+export type { InKindSource } from "../generated/prisma/enums";
 export type InKindOutcome = "ACCEPTED" | "REFUSED" | "RETURNED";
 
 export const InKindDecisionInputSchema = z.object({
@@ -36,7 +37,6 @@ export type InKindDecisionInput = z.infer<typeof InKindDecisionInputSchema>;
 const NO_DONOR_EMAIL_YET = `Add the donor's email, or tick "${NO_DONOR_EMAIL_LABEL}", on the gift's page first`;
 
 const OUTCOME: Record<InKindDecisionInput["outcome"], InKindOutcome> = { accept: "ACCEPTED", refuse: "REFUSED", return: "RETURNED" };
-const BOOKED_STATES: readonly string[] = [QB_MATCH_STATE.MATCHED, QB_MATCH_STATE.CREATED];
 
 /**
  * What a gift waits on, most urgent first. `replay` is an anomaly finance settles; `capital` means a
@@ -290,8 +290,13 @@ async function readBuckets(): Promise<Map<number, Bucket>> {
   return new Map(owners.map((o) => [o.id, { id: o.id, name: o.name, held: o.archivedAt !== null || !o.quickBooksClassId }]));
 }
 
-type Bookings = Map<string, { side: string; matchState: string }[]>;
-const bookingKey = (source: string, giftId: number) => `${source}:${giftId}`;
+interface Booking {
+  side: InKindBookingSide;
+  matchState: InKindMatchState;
+}
+
+type Bookings = Map<string, Booking[]>;
+const bookingKey = (source: InKindSource, giftId: number) => `${source}:${giftId}`;
 
 async function readBookings(handle: DbOrTx, orgId: string, where: { source?: InKindSource; giftId?: number } = {}): Promise<Bookings> {
   const rows = await handle.inKindBooking.findMany({ where: { orgId, ...where }, select: { source: true, giftId: true, side: true, matchState: true } });
@@ -301,7 +306,7 @@ async function readBookings(handle: DbOrTx, orgId: string, where: { source?: InK
 }
 
 interface Posting {
-  matchState: string;
+  matchState: InKindMatchState;
   qbNote: string | null;
   qbFirstFailedAt: Date | null;
   qbLastError: string | null;
@@ -314,12 +319,12 @@ async function readPostings(handle: DbOrTx, orgId: string, where: { source?: InK
   return new Map(rows.map(({ source, giftId, ...posting }) => [bookingKey(source, giftId), posting]));
 }
 
-const sideState = (sides: { side: string; matchState: string }[], side: "revenue" | "expense" | "journal") => sides.find((s) => s.side === side)?.matchState ?? null;
+const sideState = (sides: Booking[], side: InKindBookingSide) => sides.find((s) => s.side === side)?.matchState ?? null;
 /** A side's booking: the hand entry finance booked for it, or the app's one journal entry, which books both. */
-const bookedSide = (sides: { side: string; matchState: string }[], side: "revenue" | "expense") => sideState(sides, side) ?? sideState(sides, "journal");
+const bookedSide = (sides: Booking[], side: "revenue" | "expense") => sideState(sides, side) ?? sideState(sides, "journal");
 
 /** What the gift waits on, most urgent first; empty once both sides are booked, finance skipped it, or it will never book. */
-function waitingOn(g: Gift, buckets: Map<number, Bucket>, sides: { side: string; matchState: string }[], posting: Posting | undefined): WaitingOn[] {
+function waitingOn(g: Gift, buckets: Map<number, Bucket>, sides: Booking[], posting: Posting | undefined): WaitingOn[] {
   const out: WaitingOn[] = [];
   if (g.replayConflictAt) out.push("replay");
   if (g.decisionOutcome === "REFUSED" || g.decisionOutcome === "RETURNED") return out;
@@ -335,8 +340,11 @@ function waitingOn(g: Gift, buckets: Map<number, Bucket>, sides: { side: string;
 }
 
 /** Both sides are in QuickBooks, or finance skipped the gift. */
-const isBooked = (sides: { side: string; matchState: string }[], posting: Posting | undefined) =>
-  (["revenue", "expense"] as const).every((side) => BOOKED_STATES.includes(bookedSide(sides, side) ?? "")) || posting?.matchState === QB_MATCH_STATE.DISMISSED;
+const isBooked = (sides: Booking[], posting: Posting | undefined) =>
+  (["revenue", "expense"] as const).every((side) => {
+    const state = bookedSide(sides, side);
+    return state !== null && IN_KIND_MATCH_RULES[state].sideBooked;
+  }) || posting?.matchState === InKindMatchState.DISMISSED;
 
 /** How many gifts of goods in bucket `bucketId` are not yet booked, refused or returned. */
 export async function unbookedGiftsIn(bucketId: number): Promise<number> {
@@ -383,7 +391,7 @@ async function listQueue(orgId: string, callerId: number) {
 
 /** One gift's queue row, as the queue and finance's QuickBooks actions reply with it. */
 function queueRow(
-  { g, sides, posting, waits }: { g: Gift; sides: { side: string; matchState: string }[]; posting: Posting | undefined; waits: WaitingOn[] },
+  { g, sides, posting, waits }: { g: Gift; sides: Booking[]; posting: Posting | undefined; waits: WaitingOn[] },
   buckets: Map<number, Bucket>,
   callerId: number,
   lk: Lookups,
@@ -529,7 +537,7 @@ async function decide(source: InKindSource, id: number, input: InKindDecisionInp
       const sides = (await readBookings(tx, orgId, { source, giftId: id })).get(bookingKey(source, id)) ?? [];
       const posting = await tx.inKindPosting.findUnique({ where: { orgId_source_giftId: { orgId, source, giftId: id } }, select: { matchState: true, qbCreateAttemptedAt: true } });
       // An attempted create may have landed in QuickBooks carrying the old bucket's Class.
-      if (sides.length > 0 || posting?.matchState === QB_MATCH_STATE.POSTING || posting?.qbCreateAttemptedAt) {
+      if (sides.length > 0 || posting?.matchState === InKindMatchState.POSTING || posting?.qbCreateAttemptedAt) {
         throw new ServiceError(409, "This gift has started booking; its bucket can no longer change");
       }
       // The current bucket is kept as is, held or not.
@@ -802,7 +810,7 @@ async function giftsToBook(orgId: string, ctx: ReadinessContext): Promise<{ read
     if (!gift) continue;
     open.push(gift);
     // A drifted gift stays open, so it can rival a hand booking, but only finance moves it.
-    if (waits.length === 1 && postings.get(key)?.matchState !== QB_MATCH_STATE.DRIFT) ready.push(gift);
+    if (waits.length === 1 && postings.get(key)?.matchState !== InKindMatchState.DRIFT) ready.push(gift);
   }
   return { ready, open };
 }
