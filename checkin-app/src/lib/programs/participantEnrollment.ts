@@ -375,6 +375,19 @@ export async function exitParticipant(programId: number, personId: number, reque
     if (isHouseholdLeadPath && !(await isLeadOfParticipant(currentUserId, personId))) {
         return refuse(403, "Forbidden: Not authorized to remove this participant");
     }
+    // A lead ending another member's place must be a known adult, as when enrolling them.
+    if (isHouseholdLeadPath) {
+        const lead = await prisma.person.findUnique({
+            where: { id: currentUserId },
+            select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true },
+        });
+        const today = await orgToday();
+        if (!lead || !isKnownAdult(lead, today)) {
+            return refuse(403, lead && ageBand(lead, today) === "youth"
+                ? "A household lead under 18 can't withdraw a participant."
+                : "Add your date of birth (or confirm you are over 25) before withdrawing someone.");
+        }
+    }
 
     // Withdrawal is a household lead's action, not a youth's: beyond matching
     // the enroll gate, withdrawing a scholarship-held seat releases inventory
