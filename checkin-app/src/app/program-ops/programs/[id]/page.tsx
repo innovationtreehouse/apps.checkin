@@ -98,6 +98,8 @@ export default function ProgramDetailsPage({ params }: { params: Promise<{ id: s
 
   const yearBoundary = useMembershipYearBoundary(hasAnyRole(sessionUser, SYSADMIN_OR_BOARD));
   const storeClosed = useProgramStoreClosed(hasAnyRole(sessionUser, SYSADMIN_OR_BOARD));
+  // The Program Ops layout sends anyone else from its list to the home page.
+  const programsList = hasAnyRole(sessionUser, SYSADMIN_OR_BOARD) ? '/program-ops/programs' : '/programs';
 
   if (authLoading) {
     return <PageLoader />;
@@ -113,7 +115,7 @@ export default function ProgramDetailsPage({ params }: { params: Promise<{ id: s
           {loadStatus === 404
             ? <Title order={3}>Program not found.</Title>
             : <LoadError what="the program" message={loadError} onRetry={reload} />}
-          <Group justify="center" mt="lg"><Button onClick={() => router.push('/program-ops/programs')}>Back</Button></Group>
+          <Group justify="center" mt="lg"><Button onClick={() => router.push(programsList)}>Back</Button></Group>
         </Card>
       </Container>
     );
@@ -130,7 +132,7 @@ export default function ProgramDetailsPage({ params }: { params: Promise<{ id: s
       <Container size="sm" py="xl">
         <Card withBorder radius="md" padding="xl" ta="center">
           <Title order={3}>Forbidden: Not authorized to manage this program.</Title>
-          <Group justify="center" mt="lg"><Button onClick={() => router.push('/program-ops/programs')}>Back</Button></Group>
+          <Group justify="center" mt="lg"><Button onClick={() => router.push(programsList)}>Back</Button></Group>
         </Card>
       </Container>
     );
@@ -162,7 +164,7 @@ export default function ProgramDetailsPage({ params }: { params: Promise<{ id: s
             {program.nextRun && (
               <Button variant="subtle" onClick={() => router.push(`/program-ops/programs/${program.nextRun?.id}`)}>{program.nextRun.name} →</Button>
             )}
-            <Button variant="default" onClick={() => router.push('/program-ops/programs')}>← Back to Programs</Button>
+            <Button variant="default" onClick={() => router.push(programsList)}>← Back to Programs</Button>
           </Group>
         </Group>
 
