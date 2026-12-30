@@ -2,7 +2,7 @@ import prisma from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { orgToday } from "@/lib/appSettings";
 import { apiError } from "@/lib/api-response";
-import { processCheckin, processCheckout, type LegacyKiosk, SUPERVISION_CONFIRM_MS, SUPERVISION_CONFIRM_DEADFRONT_MS } from "@/lib/attendance/scan";
+import { processCheckin, processCheckout, recordReplayedShortDeparture, type LegacyKiosk, SUPERVISION_CONFIRM_MS, SUPERVISION_CONFIRM_DEADFRONT_MS } from "@/lib/attendance/scan";
 import { processCloseRequest, executePendingCloses, LIVE_ARRIVAL_WINDOW_MS } from "@/lib/attendance/close";
 import { notifyScanOutcome } from "@/lib/attendance/scanNotify";
 import { appendPresenceEvent, parkReasonToClass, PresenceClass } from "@/lib/presence/events";
@@ -385,11 +385,12 @@ export const POST = withKiosk(
             }
 
             if (pullBackVisitId !== null) {
-                await tx.visit.update({
+                const pulledBack = await tx.visit.update({
                     where: { id: pullBackVisitId },
                     data: { departedAt: eventTime, departedVia: "SCANNER", facilityCloseId: null },
                 });
                 specTrace("VisitDepart", { p: participant.id, visitId: pullBackVisitId, via: "SCANNER", t: eventTime.getTime(), pulledBack: true });
+                await recordReplayedShortDeparture(tx, pulledBack);
                 await appendPresenceEvent(tx, {
                     personId: participant.id,
                     occurredAt: eventTime,

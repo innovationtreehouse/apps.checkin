@@ -82,7 +82,7 @@ const mockDeliver = jest.fn<Promise<Delivery>, unknown[]>();
 jest.mock("@/lib/emailTransport", () => ({ deliverEmail: (...args: unknown[]) => mockDeliver(...args) }));
 
 import { NOTHING_TO_REPORT, sendBoardMonthlyReport } from "@/lib/attendance/boardMonthlyReport";
-import { SHORT_DEPARTURE_TABLE } from "@/lib/attendance/scan";
+import { SHORT_ARRIVAL_TABLE, SHORT_DEPARTURE_TABLE } from "@/lib/attendance/scan";
 import { FAILED_STEP, outboxStuckItems } from "@/lib/emailOutbox";
 
 /** Midday on the org's 1st of December and of January. */
@@ -102,6 +102,9 @@ function novemberEvents() {
         audit("FacilityClose", { oldData: { visitId: 99 }, newData: { visitId: 99, via: "KIOSK" } }),
         audit("SYSTEM_NOTIFY", { newData: { message: "Auto-closed", keyholderVisitIds: [12] } }),
         audit(SHORT_DEPARTURE_TABLE, { actorId: 3, affectedEntityId: 30, secondaryAffectedEntity: 3, newData: { uncoveredYouthVisitIds: [13], supervisorsRemaining: 1 } }),
+        // Each is listed at its own scan time, in the month its row was written.
+        audit(SHORT_ARRIVAL_TABLE, { actorId: 4, affectedEntityId: 13, secondaryAffectedEntity: 4, newData: { arrivedAt: "2027-11-09T23:05:00.000Z" } }),
+        audit(SHORT_DEPARTURE_TABLE, { actorId: 1, affectedEntityId: 31, secondaryAffectedEntity: 1, newData: { replayed: true, departedAt: "2027-11-01T00:45:00.000Z" } }),
         audit("Visit", { actorId: 5, affectedEntityId: 13, newData: { type: "staff_removal", twoDeepShortAt: "2027-11-08T23:00:00.000Z" } }),
         audit("Visit", { actorId: 5, affectedEntityId: 12, newData: { type: "staff_removal" } }),
     ];
@@ -127,6 +130,11 @@ it("lists each kind once in the month it happened and not in the next", async ()
     expect(november.match(/Closed by the nightly run: Alex Rivera/g)).toHaveLength(1);
     expect(november.match(/Keyholder still checked in at close: Kim Keyholder/g)).toHaveLength(1);
     expect(november.match(/Left a youth without two-deep cover: Sam Lee/g)).toHaveLength(1);
+    expect(november.match(/A youth arrived while the room was short of two-deep: Nov 9, 2027, 5:05\sPM/g)).toHaveLength(1);
+    expect(november.match(/Left a youth without two-deep cover: Alex Rivera checked out Oct 31, 2027, 7:45\sPM, while the kiosk was offline/g)).toHaveLength(1);
+    expect(november.match(/while the kiosk was offline/g)).toHaveLength(1);
+    // Named only by the correction to their visit.
+    expect(november.match(/Youth Four/g)).toHaveLength(1);
     expect(november.match(/A correction showed the room short of two-deep at .*Board Fixer corrected Youth Four/g)).toHaveLength(1);
     expect(november).not.toContain(NOTHING_TO_REPORT);
     expect(december).toContain(NOTHING_TO_REPORT);

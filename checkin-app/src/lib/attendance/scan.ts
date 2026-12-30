@@ -1,7 +1,7 @@
 import prisma from "@/lib/prisma";
 import { findAssociatedEventAt, processVisitCheckout } from "@/lib/attendanceTransitions";
 import type { Person, Visit } from "@/generated/prisma/client";
-import type { DbClient, TxClient } from "@/lib/db-client";
+import { withTx, type DbClient, type TxClient } from "@/lib/db-client";
 import { withFacilityLock } from "@/lib/facilityLock";
 import { KEYHOLDER_IN_BUILDING, LIVE_VISIT, actsAsKeyholder } from "@/lib/visit/filters";
 import { LATE_CLOSE_SKEW_MS, MAX_VISIT_MS } from "@/lib/visitTimes";
@@ -9,10 +9,15 @@ import { MIN_SUPERVISING_ADULTS, supervisingAdultCount, supervisingAdultVisits, 
 import { isYouthPerson } from "@/lib/programAge";
 import { auditKioskLeave, closeVia, recordClose } from "@/lib/attendance/close";
 import { specTrace } from "@/lib/specTrace";
-import { personActor } from "@/lib/auditActor";
+import { personActor, recordAudit } from "@/lib/auditActor";
+import { arrivalWasShort, departureLeftShort } from "@/lib/supervisionHistory";
+import { logger } from "@/lib/logger";
 
-/** The audit table of a confirmed departure that left a youth without two-deep cover. */
+/** The audit table of a departure, confirmed at the kiosk or replayed from its queue, that left a youth without two-deep cover. */
 export const SHORT_DEPARTURE_TABLE = "TWO_DEEP_SHORT_DEPARTURE";
+
+/** The audit table of a youth's arrival into a room short of two-deep. */
+export const SHORT_ARRIVAL_TABLE = "TWO_DEEP_SHORT_ARRIVAL";
 
 /** Countdown on the supervision confirm. The route's debounce exemption covers
  *  a fresh `supervisionWarnedAt` stamp, so the full window is usable -- kiosk copy says "within 15 seconds". */
@@ -75,6 +80,50 @@ export type ScanOutcome =
     | { kind: "confirm_departure"; supervisorsRemaining: number }
     | { kind: "parked"; reason: ParkReason };
 
+/** Runs `record` in its own savepoint: a failure is logged, and the scan it belongs to still commits. */
+async function recordQuietly(db: DbClient, record: (tx: TxClient) => Promise<void>): Promise<void> {
+    try {
+        await withTx(db, record);
+    } catch (err) {
+        logger.error("Could not record a two-deep shortfall; the scan stands:", err);
+    }
+}
+
+/**
+ * Records a youth's short arrival for the Board's monthly report. `liveShort` is
+ * the live verdict; without it the room is read as it was at the arrival time.
+ */
+function recordShortArrival(db: DbClient, visit: Visit, liveShort?: boolean): Promise<void> {
+    return recordQuietly(db, async (tx) => {
+        if (!(liveShort ?? await arrivalWasShort(tx, visit))) return;
+        await recordAudit(tx, personActor(visit.personId), {
+            action: "CREATE",
+            tableName: SHORT_ARRIVAL_TABLE,
+            affectedEntityId: visit.id,
+            secondaryAffectedEntity: visit.personId,
+            newData: { arrivedAt: visit.arrivedAt.toISOString() },
+        });
+    });
+}
+
+/**
+ * Records a replayed departure, once written, that left a youth short at its own
+ * time by the live rule ({@link supervisionInterrupt}), for the Board's monthly report. Nobody is warned: the person has gone.
+ */
+export function recordReplayedShortDeparture(db: DbClient, visit: Visit): Promise<void> {
+    return recordQuietly(db, async (tx) => {
+        const { id, personId, departedAt } = visit;
+        if (!departedAt || !(await departureLeftShort(tx, { id, departedAt }))) return;
+        await recordAudit(tx, personActor(personId), {
+            action: "CREATE",
+            tableName: SHORT_DEPARTURE_TABLE,
+            affectedEntityId: id,
+            secondaryAffectedEntity: personId,
+            newData: { replayed: true, departedAt: departedAt.toISOString() },
+        });
+    });
+}
+
 /**
  * Process a check-in for a participant who has no active visit.
  *
@@ -109,10 +158,14 @@ export async function processCheckin(
         return { kind: "parked", reason: "double_in" };
     }
 
+    const isYouthArrival = !participant.isDeclaredAdult
+        && isYouthPerson(participant, today, { unknownIs: "youth" });
+
     if (visitTime && fenceClientEventId) {
         const fenced = await fenceReplayedArrival(tx, participant.id, visitTime, fenceClientEventId);
         if (fenced) {
             specTrace("VisitOpen", { p: participant.id, visitId: fenced.id, t: visitTime.getTime(), live: false, fencedBy: fenced.facilityCloseId });
+            if (isYouthArrival) await recordShortArrival(tx, fenced);
             return { kind: "checkin", person: participant, visit: fenced, supervisionShort: false, departedAtClose: true };
         }
     }
@@ -142,11 +195,10 @@ export async function processCheckin(
     // make, and the app's job is to tell the room. A youth an adult of their own
     // household covers owes no two-deep. Only asked for youth, so an ordinary
     // adult check-in still costs no extra query.
-    const isYouthArrival = !participant.isDeclaredAdult
-        && isYouthPerson(participant, today, { unknownIs: "youth" });
     const supervisionShort = isYouthArrival
         && (await uncoveredYouthVisitIds(tx, today)).includes(newVisit.id)
         && supervisingAdultCount(await supervisingAdultVisits(tx, today)) < MIN_SUPERVISING_ADULTS;
+    if (isYouthArrival) await recordShortArrival(tx, newVisit, visitTime ? undefined : supervisionShort);
 
     return { kind: "checkin", person: participant, visit: newVisit, supervisionShort, departedAtClose: false };
     });
@@ -260,6 +312,7 @@ export async function processCheckout(
     // Skipped when the facility is closing: that sweep departs everyone.
     // Skipped for a REPLAY: its 400 records nothing but the drain acks that
     // shape, so the queued departure would be dropped and the visit left open.
+    // A replay that left a youth short is recorded below, once it has departed.
     let supervisorsRemaining: number | undefined;
     if (!facilityClosed && !isReplay) {
         const interrupt = await supervisionInterrupt(activeVisitId, db, today);
@@ -272,6 +325,7 @@ export async function processCheckout(
     if (facilityClosed) {
         await recordClose(db, { closedById: participant.id, via: closeVia(isReplay) }, visitTime);
     }
+    if (isReplay && !facilityClosed && updatedVisit) await recordReplayedShortDeparture(db, updatedVisit);
     if (leave) await auditKioskLeave(db, participant.id, updatedVisit?.id ?? activeVisitId, isReplay, leave.othersInside);
 
     return { kind: "checkout", person: participant, visit: updatedVisit, closed: facilityClosed, supervisorsRemaining, closeOffer };
