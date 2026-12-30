@@ -187,6 +187,62 @@ export function remove<
     return lifecycle.remove(db, machine, key, removal, opts);
 }
 
+/** Models with both a generated status column `D` and a stored one `L`. */
+export type TrackModel<D extends string, L extends string> = lifecycle.MachineModel<TM, D> & lifecycle.MachineModel<TM, L>;
+export type DateColumn<N extends ModelName> = lifecycle.DateColumn<TM, N>;
+export type TrackOnEnter = lifecycle.TrackOnEnter<App>;
+export type TrackMachine<
+    N extends TrackModel<D, L>,
+    S extends lifecycle.StatusOf<TM, N, D>,
+    Col extends keyof Scalars<N> & string,
+    E extends string,
+    D extends string,
+    L extends string,
+    St extends DateColumn<N>,
+    K extends IntColumn<N> = never,
+> = lifecycle.TrackMachine<App, N, S, Col, E, D, L, St, K>;
+export type TrackApplyOptions<N extends ModelName, Col extends string, Engine extends string> = lifecycle.TrackApplyOptions<App, N, Col, Engine>;
+
+/**
+ * Declares a track machine; the identity function apart from its audit writer,
+ * there to infer its names. `states` must list every value of the derived
+ * column's enum.
+ */
+export function defineTrackMachine<
+    N extends TrackModel<D, L>,
+    const D extends string,
+    const L extends string,
+    const S extends lifecycle.StatusOf<TM, N, D>,
+    const Col extends keyof Scalars<N> & string,
+    const E extends string,
+    const St extends DateColumn<N>,
+    K extends IntColumn<N> = never,
+>(
+    machine: Omit<TrackMachine<N, NoInfer<S>, Col, E, D, L, St, K>, "audit"> & { readonly states: readonly S[] & lifecycle.AllStates<TM, N, S, D> },
+): TrackMachine<N, S, Col, E, D, L, St, K> {
+    return { ...machine, audit: recordMove };
+}
+
+/** {@link lifecycle.applyTrack} on the app's clients. */
+export function applyTrack<
+    N extends TrackModel<D, L>,
+    S extends lifecycle.StatusOf<TM, N, D>,
+    Col extends keyof Scalars<N> & string,
+    E extends string,
+    D extends string,
+    L extends string,
+    St extends DateColumn<N>,
+    K extends IntColumn<N>,
+>(
+    db: EngineClient,
+    machine: TrackMachine<N, S, Col, E, D, L, St, K>,
+    key: lifecycle.KeyOf<"id">,
+    event: NoInfer<E>,
+    opts: TrackApplyOptions<N, Col, D | L | St>,
+): Promise<lifecycle.Applied<S>> {
+    return lifecycle.applyTrack(db, machine, key, event, opts);
+}
+
 /** {@link lifecycle.ownedDelegate} on the app's clients, with Prisma's own types for model `N`. */
 export function ownedDelegate<N extends ModelName>(db: EngineClient, model: N) {
     return lifecycle.ownedDelegate<Prisma.TransactionClient, N>(db, model);

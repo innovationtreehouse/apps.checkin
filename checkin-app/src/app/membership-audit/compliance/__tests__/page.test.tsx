@@ -46,6 +46,21 @@ describe("membership-audit/compliance page", () => {
     expect(container.textContent).not.toContain("8/14/2024");
   });
 
+  it("labels each reason a household is listed, and shows its last check only when expired", async () => {
+    mockFetchJson({
+      "/api/membership-audit/compliance": {
+        households: [{ id: 1, name: "The Days", reasons: ["BG_AWAITING_REVIEWER", "BG_DISPUTED"], lastBackgroundCheck: "2026-08-15T00:00:00.000Z", leads: [] }],
+      },
+    });
+    renderPage();
+    await screen.findByText("The Days");
+
+    expect(screen.getByText("Check waiting for a reviewer")).toBeInTheDocument();
+    expect(screen.getByText("Background check disputed")).toBeInTheDocument();
+    expect(screen.queryByText("Background check expired")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Last background check/)).not.toBeInTheDocument();
+  });
+
   it("lists each upcoming lapse by name, household and the day it lapses, under its own anchor", async () => {
     mockFetchJson({
       "/api/membership-audit/compliance": {

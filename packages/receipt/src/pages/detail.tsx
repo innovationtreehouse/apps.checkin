@@ -9,10 +9,10 @@ import DuplicateCompare, { type CompareReceipt } from "../components/DuplicateCo
 import ReceiptFile from "../components/ReceiptFile";
 import { useRotation } from "../components/useRotation";
 import ReceiptEditor from "../components/ReceiptEditor";
-import { CONFIRM_AS_READ, confirmedByReimbursee } from "../components/ConfirmationList";
+import { CONFIRM_AS_READ, confirmedByReimbursee, DollarTotal } from "../components/ConfirmationList";
 import { api, BASE, errorMessage, outcomeSteps, receiptStateLabel, send, showFlowFailed, useLoad, useRoles, type ReceiptListRow } from "../components/api";
 import { formatCents } from "@checkin/money";
-import { draftBalance, draftMath, draftProblem, EMPTY_DRAFT, hasTypedDetails, isDirty, planSave, type Draft, type ServerLine } from "../components/receiptDraft";
+import { draftBalance, draftCurrency, draftMath, draftProblem, EMPTY_DRAFT, hasTypedDetails, isDirty, parseCents, planSave, toDollars, type Draft, type ServerLine } from "../components/receiptDraft";
 import { returnQueue, reviewDetailHref, reviewHref } from "../components/reviewQueue";
 import { useReceipts } from "../components/useReceipts";
 import { RECEIPT_CONFIRM_NAV } from "../nav";
@@ -30,6 +30,7 @@ const REVIEW_REASON_LABELS: Record<string, string> = {
   old_date: "the receipt is older than the age limit",
   future_date: "the receipt is dated in the future",
   submitter_correction: "the submitter changed the tax or date",
+  foreign_currency: "it is not in US dollars",
 };
 
 /** Marks a value that is a reason the receipt is in finance review. */
@@ -49,7 +50,6 @@ interface Receipt extends ReceiptListRow {
   fileHash?: string;
   receiptNumber?: string | null;
   orderNumber?: string | null;
-  currency?: string;
   financialReviewReasons: string[];
   lineItems: ServerLine[];
   /** The viewer's own other copy of this receipt; never another person's. */
@@ -210,6 +210,8 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
   }, [loadErrors]);
   const [note, setNote] = useState("");
   const [rejectReason, setRejectReason] = useState("");
+  // The dollar total as typed; null until then, when the field shows the one already entered.
+  const [usdTotal, setUsdTotal] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [saving, setSaving] = useState(false);
   const [confirmingRead, setConfirmingRead] = useState(false);
@@ -228,13 +230,17 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
       : { href: RECEIPT_CONFIRM_NAV.href, label: RECEIPT_CONFIRM_NAV.name };
 
   const reasons = r.financialReviewReasons;
+  // A receipt in another currency is approved with its dollar total, unless it totals nothing.
+  const takesDollars = reasons.includes("foreign_currency") && r.receiptTotalCents !== 0;
+  const usdTyped = usdTotal ?? (r.usdTotalCents == null ? "" : toDollars(r.usdTotalCents));
+  const usdCents = parseCents(usdTyped);
   const dateFlagged = reasons.includes("old_date") || reasons.includes("future_date");
   const taxFlagged = reasons.includes("tax");
   // Finance and the Board read the audit log, so they see whether each correction entered a value or changed one.
   const corrections = audit.data
     ? submitterCorrections(
         audit.data.filter((a) => a.action === "field_edit" && a.userId === r.uploadedByUserId),
-        { taxCents: r.taxCents, receiptDate: r.receiptDate },
+        { taxCents: r.taxCents, receiptDate: r.receiptDate, currency: r.currency },
       )
     : [];
   const correctionOf = (field: SubmitterCorrection["field"]) => corrections.find((c) => c.field === field);
@@ -381,7 +387,7 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
       if (math?.balanced) await resubmit(dirty);
       else if (disagreements.length > 0) stillOff(`Saved. ${disagreements.join("; ")}; stays in Totals off.`);
       else {
-        const off = math && differenceCents !== null ? `${formatCents(Math.abs(differenceCents))} off` : "off";
+        const off = math && differenceCents !== null ? `${formatCents(Math.abs(differenceCents), draftCurrency(r, draft))} off` : "off";
         stillOff(`Saved. Still ${off}; stays in Totals off.`);
       }
     });
@@ -466,11 +472,12 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
         <Stack miw={280}>
           <Text>Date: <Flagged on={dateFlagged}>{r.receiptDate ?? "—"}</Flagged>{correctionNote(correctionOf("date"))}</Text>
           <Text>
-            Total: {formatCents(r.receiptTotalCents)} (<Flagged on={taxFlagged}>tax {formatCents(r.taxCents)}</Flagged>{correctionNote(correctionOf("tax"))}, shipping {formatCents(r.shippingCents)}
-            {r.tipCents ? `, tip ${formatCents(r.tipCents)}` : ""}
-            {r.feeCents ? `, fee ${formatCents(r.feeCents)}` : ""}
-            {r.discountCents ? `, discount ${formatCents(r.discountCents)}` : ""})
+            Total: {formatCents(r.receiptTotalCents, r.currency)} (<Flagged on={taxFlagged}>tax {formatCents(r.taxCents, r.currency)}</Flagged>{correctionNote(correctionOf("tax"))}, shipping {formatCents(r.shippingCents, r.currency)}
+            {r.tipCents ? `, tip ${formatCents(r.tipCents, r.currency)}` : ""}
+            {r.feeCents ? `, fee ${formatCents(r.feeCents, r.currency)}` : ""}
+            {r.discountCents ? `, discount ${formatCents(r.discountCents, r.currency)}` : ""})
           </Text>
+          {r.usdTotalCents != null && <DollarTotal cents={r.usdTotalCents} />}
           {r.needsReimbursement && <Text>Reimbursement owed{r.reimbursementFor ? ` to ${r.reimbursementFor}` : ""}</Text>}
           {!editing && (
             <Table>
@@ -482,7 +489,7 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
                   <Table.Tr key={l.id}>
                     <Table.Td>{l.description}{l.isDelayed && <Badge ml="xs" size="xs" color="orange">Backordered</Badge>}</Table.Td>
                     <Table.Td>{l.quantity}</Table.Td>
-                    <Table.Td>{formatCents(l.totalPriceCents)}</Table.Td>
+                    <Table.Td>{formatCents(l.totalPriceCents, r.currency)}</Table.Td>
                   </Table.Tr>
                 ))}
               </Table.Tbody>
@@ -551,7 +558,29 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
                   </Text>
                 )}
                 {r.state === "financial_review" && decides && (
-                  <Button size="xs" w="fit-content" color="green" onClick={() => void act("/approve", "POST", {}, "Approved", "Couldn't approve this receipt", true, true)}>Approve</Button>
+                  <>
+                    {takesDollars && (
+                      <TextInput
+                        label="Total in US dollars"
+                        description="What the card or bank statement shows was charged"
+                        required
+                        inputMode="decimal"
+                        leftSection="$"
+                        w={280}
+                        value={usdTyped}
+                        onChange={(e) => setUsdTotal(e.currentTarget.value)}
+                      />
+                    )}
+                    <Button
+                      size="xs"
+                      w="fit-content"
+                      color="green"
+                      disabled={takesDollars && !usdCents}
+                      onClick={() => void act("/approve", "POST", takesDollars && usdCents ? { usdTotal: usdCents / 100 } : {}, "Approved", "Couldn't approve this receipt", true, true)}
+                    >
+                      Approve
+                    </Button>
+                  </>
                 )}
                 {!TERMINAL.has(r.state) && !r.pushedAt && decides && (
                   <Group align="end" gap="xs">

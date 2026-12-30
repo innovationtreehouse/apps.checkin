@@ -213,9 +213,10 @@ routes to advance flows those would otherwise gate. Real journeys are catalogued
 in `docs/backlog/CUJS.md` — start there when choosing what to cover.
 
 ### 4. Browser e2e tests — `e2e/*.e2e.ts`
-**User journeys driven in a real browser (Playwright) against the same running
-dev server flow tests use.** They catch what HTTP cannot see: a page that
-crashes after its APIs answer 200, an error chip, a tab that leads to a denial.
+**User journeys driven in a real browser (Playwright) against the flow tests'
+stack, serving a production build instead of `next dev`.** They catch what HTTP
+cannot see: a page that crashes after its APIs answer 200, an error chip, a tab
+that leads to a denial.
 
 - **Config:** `playwright.config.ts` (its own runner; Jest never matches
   `*.e2e.ts`). `e2e/tsconfig.json` maps `@/` and the libraries' `nav` modules
@@ -228,15 +229,15 @@ crashes after its APIs answer 200, an error chip, a tab that leads to a denial.
   `FLOW_BASE_URL`, default `:4000`; needs `npx playwright install chromium`).
 - **Auth:** `e2e/support/session.ts` → `signIn(browser, email)` signs in with the
   flow-test `loginAs` (persona-mint) and loads its cookies into a new browser
-  context. Same gotchas as flow tests: dev server, `CHECKIN_ENV=local`, fresh seed.
+  context. Same gotchas as flow tests: `CHECKIN_ENV=local`, fresh seed.
 - **Errors:** `e2e/support/pageErrors.ts` → `watchPage(page)` records uncaught
   page errors, red error chips and alerts, 5xx/401/403 API calls, and bounces to
   sign-in or access-denied. Assert its `problems()` are empty after each step.
 - **Nav sweep:** `e2e/nav-pages.e2e.ts` opens every page each seeded persona's
   nav shows. The page list comes from `test-support/navPages.ts`, which reads
   the nav section descriptors, so a new tab is covered with no list to update.
-- **In CI: nightly, not on PRs.** `.github/workflows/e2e-tests.yml` runs on the
-  flow-test stack once a night on `main`, and skips when `main` hasn't moved since
+- **In CI: nightly, not on PRs.** `.github/workflows/e2e-tests.yml` runs on that
+  stack once a night on `main`, and skips when `main` hasn't moved since
   the last green nightly run. It can also be run by hand on any branch (Actions →
   Browser e2e tests → Run workflow). It uploads the report and traces as the
   `playwright-report` artifact. A failing nightly run opens or updates one issue,

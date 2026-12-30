@@ -8,7 +8,7 @@ export const EXPENSE_REJECTED = "Finalized · expense rejected by finance";
 /** "3 Oct". A calendar day at UTC midnight takes "UTC"; a moment takes the org's time zone. */
 export const day = (at: Date, timeZone: string) => at.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone });
 
-type Described = { retailer: string | null; receiptDate: string | null; receiptTotalCents: number | null };
+type Described = { retailer: string | null; receiptDate: string | null; receiptTotalCents: number | null; currency: string };
 
 /** A receipt's vendor and receipt date, as "Home Depot, 3 Oct". */
 export function describeShort(r: Pick<Described, "retailer" | "receiptDate">): string {
@@ -18,7 +18,7 @@ export function describeShort(r: Pick<Described, "retailer" | "receiptDate">): s
 
 /** A receipt in a line of text: its vendor, receipt date and total, as "Home Depot, 3 Oct, $84.12". */
 export function describeReceipt(r: Described): string {
-  const total = r.receiptTotalCents == null ? null : formatCents(r.receiptTotalCents);
+  const total = r.receiptTotalCents == null ? null : formatCents(r.receiptTotalCents, r.currency);
   return [describeShort(r), total].filter(Boolean).join(", ");
 }
 

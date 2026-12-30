@@ -654,6 +654,46 @@ describe("AdminMembershipPage", () => {
         await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Check review reopened." })));
     });
 
+    it("cancels a recorded signature, with a reason", async () => {
+        setSession({ id: 99, householdId: 99, isBoardMember: true });
+        const fetchMock = mockFetchJson({
+            "/api/membership-ops/applications": { processes: rows },
+            "/api/membership-ops/applications/external": { ok: true },
+        });
+        renderPage();
+        await screen.findByText("Payment Family");
+
+        // Only the signed, unpaid household application offers it: the others are unsigned or paid.
+        fireEvent.click(screen.getByRole("button", { name: "Cancel recorded signature" }));
+        const dialog = await screen.findByRole("dialog", { name: "Cancel the recorded signature?" });
+        fireEvent.click(within(dialog).getByRole("button", { name: "Cancel signature" }));
+        expectReasonFlagged(dialog, "A reason is required to cancel a recorded signature.");
+        expect(fetchMock.mock.calls.some(([url]) => String(url).includes("external"))).toBe(false);
+        fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: " wrong family " } });
+        fireEvent.click(within(dialog).getByRole("button", { name: "Cancel signature" }));
+
+        await waitFor(() =>
+            expect(fetchMock).toHaveBeenCalledWith(
+                "/api/membership-ops/applications/external",
+                expect.objectContaining({ body: JSON.stringify({ processId: 2, action: "cancel-signature", reason: "wrong family" }) }),
+            ),
+        );
+        await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Signature cancelled. The household can sign again." })));
+    });
+
+    it("offers no signature cancel to a sysadmin off the board, and disables it for the actor's own household", async () => {
+        mockFetchJson({ "/api/membership-ops/applications": { processes: rows } });
+        setSession({ id: 99, householdId: 99, isSysadmin: true });
+        const { unmount } = renderPage();
+        await screen.findByText("Payment Family");
+        expect(screen.queryByRole("button", { name: "Cancel recorded signature" })).toBeNull();
+        unmount();
+
+        setSession({ id: 99, householdId: 2, isBoardMember: true });
+        renderPage();
+        expect(await screen.findByRole("button", { name: "Cancel recorded signature" })).toBeDisabled();
+    });
+
     it("releases a blocked household whose rejected person has left, with a reason", async () => {
         setSession({ id: 99, householdId: 99, isBoardMember: true });
         const fetchMock = mockFetchJson({

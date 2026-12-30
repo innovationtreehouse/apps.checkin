@@ -175,6 +175,58 @@ describe('attendanceTransitions', () => {
             expect(v2!.departedAt).toEqual(checkout);
         });
 
+        it('starts the visit at the arrival when two overlapping events are already underway', async () => {
+            const e1Start = new Date(Date.now() - 3 * HOUR);
+            const e2Start = new Date(e1Start.getTime() + HOUR / 4);
+            const arrivedAt = new Date(e1Start.getTime() + HOUR / 2);
+            const checkout = new Date(arrivedAt.getTime() + HOUR);
+            await makeEvent('underway1', e1Start, checkout);
+            const e2 = await makeEvent('underway2', e2Start, checkout);
+            const visit = await prisma.visit.create({ data: { personId: participantId, arrivedAt } });
+
+            const result = await processVisitCheckout(visit.id, checkout, prisma, "TYPED");
+
+            expect(result).toHaveLength(1);
+            expect(result[0].associatedEventId).toBe(e2.id);
+            expect(result[0].arrivedAt).toEqual(arrivedAt);
+            expect(result[0].departedAt).toEqual(checkout);
+        });
+
+        it('starts the visit at the arrival when two events underway share a start time', async () => {
+            const eventStart = new Date(Date.now() - 3 * HOUR);
+            const arrivedAt = new Date(eventStart.getTime() + HOUR / 2);
+            const checkout = new Date(arrivedAt.getTime() + HOUR);
+            await makeEvent('same-start1', eventStart, checkout);
+            await makeEvent('same-start2', eventStart, checkout);
+            const visit = await prisma.visit.create({ data: { personId: participantId, arrivedAt } });
+
+            const result = await processVisitCheckout(visit.id, checkout, prisma, "TYPED");
+
+            // Events with equal starts have no defined order, so either one can hold the visit.
+            expect(result).toHaveLength(1);
+            expect(result[0].arrivedAt).toEqual(arrivedAt);
+            expect(result[0].departedAt).toEqual(checkout);
+        });
+
+        it('gives the whole stay to the last-started of three events underway at arrival', async () => {
+            const e1Start = new Date(Date.now() - 3 * HOUR);
+            const e2Start = new Date(e1Start.getTime() + HOUR / 4);
+            const e3Start = new Date(e1Start.getTime() + HOUR / 2);
+            const arrivedAt = new Date(e1Start.getTime() + HOUR);
+            const checkout = new Date(arrivedAt.getTime() + HOUR);
+            await makeEvent('three1', e1Start, checkout);
+            await makeEvent('three2', e2Start, checkout);
+            const e3 = await makeEvent('three3', e3Start, checkout);
+            const visit = await prisma.visit.create({ data: { personId: participantId, arrivedAt } });
+
+            const result = await processVisitCheckout(visit.id, checkout, prisma, "TYPED");
+
+            expect(result).toHaveLength(1);
+            expect(result[0].associatedEventId).toBe(e3.id);
+            expect(result[0].arrivedAt).toEqual(arrivedAt);
+            expect(result[0].departedAt).toEqual(checkout);
+        });
+
         it('caps a stamped-now close at MAX_VISIT_MS after arrival', async () => {
             const arrivedAt = new Date(Date.now() - 30 * HOUR);
             const visit = await prisma.visit.create({ data: { personId: unenrolledId, arrivedAt } });

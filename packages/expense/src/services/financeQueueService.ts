@@ -9,6 +9,7 @@ import type { Expense } from "../generated/prisma/client";
 import { getExpenseRuntime, getOrgId } from "../runtime";
 import { FLAG_KINDS, taxNeedsFinance } from "../lib/flags";
 import { POSTABLE_QB_STATES } from "../lib/expense-qb-poster";
+import { qbStatesWhere } from "../lib/qb-match-states";
 import type { QueueReason } from "../lib/reasons";
 import { reasonText } from "../lib/reasonWords";
 import { CLOSED_STATES } from "../lib/signoff";
@@ -99,7 +100,7 @@ async function candidateIds(orgId: string): Promise<string[]> {
       select: { id: true, taxCents: true, receiptReview: { select: { taxReviewRequired: true, reasons: true, approvedTaxCents: true } } },
     }),
     db.expenseFlag.findMany({ where: { orgId, checkedOffAt: null, kind: { in: [...FLAG_KINDS] } }, select: { expenseId: true } }),
-    db.expense.findMany({ where: { orgId, qbMatchState: { in: ["NEEDS_FINANCE", "AMBIGUOUS", "UNBOOKED"] } }, select: id }),
+    db.expense.findMany({ where: { orgId, qbMatchState: { in: qbStatesWhere("financeQueue") } }, select: id }),
     db.expense.findMany({ where: { ...open, backfill: false, receiptTotalCents: { gte: boardReviewTotalCents } }, select: id }),
     db.expense.findMany({ where: { orgId, backfill: false, qbTxnId: null, qbMatchState: { in: POSTABLE_QB_STATES }, id: { in: outboxed } }, select: id }),
   ]);

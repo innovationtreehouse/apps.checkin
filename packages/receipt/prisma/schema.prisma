@@ -178,6 +178,10 @@ model ReceiptDetail {
   /// @sensitivity:internal
   /// @financeMark
   receiptTotalCents          Int?      @map("receipt_total_cents")
+  /// What the card or bank charged in US dollars, entered by finance on a receipt in another currency. The amounts above stay as printed.
+  /// @sensitivity:internal
+  /// @financeMark
+  usdTotalCents              Int?      @map("usd_total_cents")
   // Unused text column awaiting its drop; `stage` holds the state. Hidden from the client so no code reads or writes it before the column goes.
   /// @sensitivity:internal
   state                      String?   @ignore

@@ -1,5 +1,6 @@
 import type { DbClient } from "@/lib/db-client";
-import { staleCheckHouseholds } from "@/lib/membership/compliance/households";
+import { checkStanding, disputingReviews, householdQualifies, type CheckReviewFacts, type HouseholdCheckStandings } from "@/lib/membership/checkStanding";
+import { checkFailureReasons, failingCheckHouseholds } from "@/lib/membership/compliance/households";
 
 const policy = {
     today: new Date("2026-11-30T00:00:00Z"),
@@ -28,7 +29,52 @@ it("judges each household by its own year, dispute and unnamed review, reading p
     } as unknown as DbClient;
 
     // 10 qualifies; 20 is measured against the live year; 30 is disputed; 40 waits for a name; 50 has no lead.
-    expect(await staleCheckHouseholds(db, policy)).toEqual([20, 30, 40, 50]);
+    expect([...(await failingCheckHouseholds(db, policy))]).toEqual([
+        [20, ["STALE_BG"]],
+        [30, ["BG_DISPUTED"]],
+        [40, ["BG_AWAITING_REVIEWER"]],
+        [50, ["STALE_BG"]],
+    ]);
     expect(people).toHaveBeenCalledTimes(1);
     expect(processes).toHaveBeenCalledTimes(2);
+});
+
+describe("checkFailureReasons", () => {
+    const THRESHOLD = new Date("2025-09-01T00:00:00Z");
+    const VALID = new Date("2026-01-01T00:00:00Z");
+    const REJECTED: CheckReviewFacts = { id: 1, status: "BLOCKED", bgConsentAt: true, sentBack: false };
+    const OPEN: CheckReviewFacts = { id: 2, status: "PENDING_BG_REVIEW", bgConsentAt: true, sentBack: false };
+
+    type Member = HouseholdCheckStandings["members"][number];
+    const member = (isHouseholdLead: boolean, checked: Date | null, reviews: CheckReviewFacts[] = []): Member => ({
+        personId: 1,
+        isHouseholdLead,
+        standing: checkStanding(checked, reviews, THRESHOLD),
+        dateValid: checked === VALID,
+        disputing: disputingReviews(reviews),
+    });
+    const validLead = member(true, VALID);
+
+    it.each<[string, Member[], boolean, string[]]>([
+        ["no lead with a valid date", [member(true, CHECK), member(false, VALID)], false, ["STALE_BG"]],
+        ["a valid lead and an unnamed check", [validLead], true, ["BG_AWAITING_REVIEWER"]],
+        ["a valid lead and another member's rejected check", [validLead, member(false, null, [REJECTED])], false, ["BG_DISPUTED"]],
+        ["a lead whose valid check is itself disputed", [member(true, VALID, [REJECTED])], false, ["BG_DISPUTED"]],
+        ["a disputed check and an unnamed one", [validLead, member(false, null, [REJECTED])], true, ["BG_AWAITING_REVIEWER", "BG_DISPUTED"]],
+        ["an expired lead whose check is disputed", [member(true, CHECK, [REJECTED])], false, ["STALE_BG", "BG_DISPUTED"]],
+    ])("%s", (_name, members, awaitingNaming, expected) => {
+        expect(checkFailureReasons({ members, awaitingNaming })).toEqual(expected);
+    });
+
+    it("gives a reason to exactly the households that do not qualify", () => {
+        const people = [true, false].flatMap((isLead) =>
+            [VALID, CHECK, null].flatMap((checked) => [[], [REJECTED], [OPEN]].map((reviews) => member(isLead, checked, reviews))));
+        const households = [[], ...people.map((p) => [p]), ...people.flatMap((a) => people.map((b) => [a, b]))];
+        for (const members of households) {
+            for (const awaitingNaming of [true, false]) {
+                const household = { members, awaitingNaming };
+                expect(checkFailureReasons(household).length > 0).toBe(!householdQualifies(household));
+            }
+        }
+    });
 });

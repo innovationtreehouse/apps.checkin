@@ -57,7 +57,10 @@ export interface ReceiptListRow {
   uploadedByUserId: number;
   retailer: string | null;
   receiptDate: string | null;
+  currency?: string;
   receiptTotalCents: number | null;
+  /** The dollar total finance entered on a receipt in another currency. */
+  usdTotalCents?: number | null;
   state: string;
   needsReimbursement: boolean;
   isInKind: boolean;
@@ -93,6 +96,7 @@ export interface ReceiptConfirmation {
   feeCents?: number;
   discountCents: number;
   receiptTotalCents: number | null;
+  usdTotalCents?: number | null;
   onBehalf: boolean;
   /** The fields of the finance change that cleared the last confirmation; empty when none was given. */
   changedFields: string[];

@@ -23,7 +23,7 @@
     "checkin-app/src/lib/finance/financeViewKinds.ts": 2,
     "checkin-app/src/lib/membership/intake.ts": 2,
     "checkin-app/src/lib/outreach/render.ts": 1,
-    "checkin-app/src/lib/programs/update.ts": 1,
+    "checkin-app/src/lib/programs/rules/programEdit.ts": 1,
     "checkin-app/src/lib/receipt/configure.ts": 1,
     "checkin-app/src/lib/shopifyRead/client.ts": 1,
     "checkin-app/src/lib/trusted-adult/filters.ts": 1,

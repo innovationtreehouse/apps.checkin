@@ -83,6 +83,8 @@ function ApplicationsBoard() {
   };
 
   const act = (processId: number, action: string) => post(processId, "external", { action }, "Updated.");
+  const cancelSignature = (processId: number, reason: string) =>
+    post(processId, "external", { action: "cancel-signature", reason }, "Signature cancelled. The household can sign again.");
   const resetReview = (processId: number, reason: string, wrongPerson: boolean) =>
     post(processId, "review-override", { action: "reset", reason, wrongPerson }, "Sent back for re-review.");
   const releaseApplication = (processId: number, reason: string) =>
@@ -136,7 +138,7 @@ function ApplicationsBoard() {
   };
 
   const actions: ApplicationActions = {
-    act, resetReview, releaseApplication, closeWrongPerson, reopenWrongPerson, archive, unarchive,
+    act, cancelSignature, resetReview, releaseApplication, closeWrongPerson, reopenWrongPerson, archive, unarchive,
     markLeadCheckStarted, dismissReview, handleCertify, handleRefund,
   };
 

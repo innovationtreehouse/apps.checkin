@@ -5,6 +5,7 @@ import type { AccountMapping, ExpenseLineItem } from "../db/schema";
 import { HoldReason, type HoldReason as HoldReasonType } from "./expense-rules";
 import { SYSTEM_ACTOR } from "./system-actor";
 import { logError } from "./logger";
+import { qbStatesWhere } from "./qb-match-states";
 import { lookupItems, getItem, listCategories, listSubcategories } from "./catalog";
 import { matchingRules, type CatalogInfo } from "./account-rules";
 import { StaleStateError, advanceWorkflow, advanceWorkflowInTx, unlessRaceLost, type Actor } from "./workflow-engine";
@@ -520,7 +521,7 @@ export async function retryQbPost(orgId: string, expenseId: string, actor: Actor
   const rearmed = await db.$transaction(async (tx) => {
     await lockExpense(tx, expenseId);
     const expense = await tx.expense.findFirst({ where: { id: expenseId, orgId } });
-    if (!expense || !["POST_FAILED", "NEEDS_FINANCE"].includes(expense.qbMatchState)) return false;
+    if (!expense || !qbStatesWhere("mayRetry").includes(expense.qbMatchState)) return false;
     const lineItems = await tx.expenseLineItem.findMany({ where: { expenseId } });
     const rules = await tx.accountMapping.findMany({ where: { orgId } });
     const resolution = await resolveAccountsForExpense(lineItems, rules, expense.vendorName ?? "", true).catch(refuseMissingCatalog);

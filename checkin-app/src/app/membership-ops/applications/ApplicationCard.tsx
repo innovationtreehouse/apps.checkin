@@ -4,15 +4,16 @@ import { Alert, Anchor, Button, Card, Group, Text } from "@mantine/core";
 import { StatusFilterBadge } from "@/components/StatusFilter";
 import {
   NOT_RENEWING, applicationsFor, approvals, awaitingBg, closable, householdCheckStarted, kindLabel, leadsOf, processLabel,
-  refundable, releasable, reviewsFor, statusColor, statusLabel, waitingOnCheckReview, type ProcessRow,
+  refundable, releasable, reviewsFor, signatureCancellable, statusColor, statusLabel, waitingOnCheckReview, type ProcessRow,
 } from "./applicationRows";
 import {
-  confirmArchive, confirmCloseWrongPerson, confirmDismiss, confirmMarkLead, confirmRelease, confirmReopenWrongPerson,
+  confirmArchive, confirmCancelSignature, confirmCloseWrongPerson, confirmDismiss, confirmMarkLead, confirmRelease, confirmReopenWrongPerson,
   confirmResetReview,
 } from "./applicationConfirms";
 
 export interface ApplicationActions {
   act: (processId: number, action: string) => void;
+  cancelSignature: (processId: number, reason: string) => void;
   resetReview: (processId: number, reason: string, wrongPerson: boolean) => void;
   releaseApplication: (processId: number, reason: string) => void;
   closeWrongPerson: (processId: number, reason: string) => void;
@@ -93,6 +94,11 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
       Close: opened for the wrong person
     </Button>
   );
+  const cancelSignature = isBoardMember && signatureCancellable(r) && (
+    <Button size="xs" fz={15} variant="default" color="red" disabled={busy || ownHousehold} onClick={() => confirmCancelSignature(r, (reason) => actions.cancelSignature(r.id, reason))}>
+      Cancel recorded signature
+    </Button>
+  );
   const resetReview = () => confirmResetReview(r, (reason, wrongPerson) => actions.resetReview(r.id, reason, wrongPerson));
   const isReview = r.kind === "PERSON_BG";
 
@@ -132,7 +138,10 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
           <div>
             <Text size="xs" c="dimmed" mb={4}>Contract</Text>
             {r.contractSignedAt ? (
-              <Text c="green" fw={600}>✓ Signed</Text>
+              <Group gap="sm">
+                <Text c="green" fw={600}>✓ Signed</Text>
+                {cancelSignature}
+              </Group>
             ) : (
               <Button size="xs" fz={15} disabled={busy || ownHousehold} onClick={() => actions.act(r.id, "mark-contract")}>
                 Confirm contract signed
@@ -187,6 +196,7 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
               Activate without payment{r.bgClearedAt ? "" : " (holds for background check)"}
             </Button>
           )}
+          {cancelSignature}
           {isBoardMember && ownHousehold && (
             <Text size="xs" c="dimmed">You can&apos;t certify your own household&apos;s application — someone outside your household must.</Text>
           )}
@@ -218,6 +228,7 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
                   Reset for re-review
                 </Button>
                 {wrongPersonClose}
+                {cancelSignature}
                 {releasable(r, rows) && (
                   <Button size="xs" fz={15} variant="default" disabled={busy || ownHousehold} onClick={() => confirmRelease(r, (reason) => actions.releaseApplication(r.id, reason))}>
                     Release

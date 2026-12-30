@@ -3,6 +3,7 @@ import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { markContractSigned, setZohoEnvelope, resetSigning, ExternalError } from "@/lib/membership/external";
+import { cancelBoardSignature } from "@/lib/membership/cancelSignature";
 import { applicantHousehold } from "@/lib/membership/review";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { apiError } from "@/lib/api-response";
@@ -17,6 +18,8 @@ export const dynamic = "force-dynamic";
  *   action 'mark-contract'    — manually record the contract as signed (fallback to the Zoho webhook)
  *   action 'set-envelope'     — associate a Zoho signing request id (needs envelopeId)
  *   action 'reset-signing'    — recall the open Zoho request so another lead can sign (needs reason)
+ *   action 'cancel-signature' — undo a household agreement signature the Board recorded by hand,
+ *                               before the household pays (Board members only, needs reason)
  *
  * A signed contract and a lead's check started advance the application to
  * PENDING_PAYMENT; the background check then reviews in parallel with payment.
@@ -67,6 +70,10 @@ export const POST = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (
             case "reset-signing":
                 if (!reason?.trim()) return apiError("reason is required", 400);
                 return NextResponse.json({ process: await resetSigning(processId, actorId, reason.trim()) });
+            case "cancel-signature":
+                if (!auth.user.isBoardMember) return apiError("Only a Board member can cancel a recorded signature.", 403);
+                if (typeof reason !== "string" || !reason.trim()) return apiError("reason is required", 400);
+                return NextResponse.json({ process: await cancelBoardSignature(processId, actorId, reason.trim()) });
             default:
                 return apiError(`Unknown action: ${action}`, 400);
         }

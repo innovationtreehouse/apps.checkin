@@ -54,9 +54,14 @@ test.describe("income in the browser", () => {
     await page.getByLabel("Booked by hand in QuickBooks").check();
     await page.getByRole("button", { name: "Skip", exact: true }).click();
     await expect(row).toHaveCount(0);
-    await page.reload();
-    await expect(page.getByRole("row").filter({ hasText: SEED_PAYOUT_PREFIX })).toHaveCount(0);
+    // Reloading `page` would discard the unwired-QuickBooks 503 its re-read gets before the watch can read it.
+    const fresh = await context.newPage();
+    const freshWatch = watchPage(fresh);
+    await fresh.goto("/income/reconciliation");
+    await fresh.waitForLoadState("networkidle");
+    await expect(fresh.getByRole("row").filter({ hasText: SEED_PAYOUT_PREFIX })).toHaveCount(0);
     await noProblems(watch, "settle a reconciliation row");
+    await noProblems(freshWatch, "reconciliation after the row is settled");
     await context.close();
   });
 

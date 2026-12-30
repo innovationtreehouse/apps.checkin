@@ -3,10 +3,10 @@
  */
 /**
  * Boundary coverage for B28, a family telling the Board it won't renew.
- * The Board's application rows carry `notRenewing` at the internal tier and
- * mirror OrgMembershipProcess's tiers for every other field; POST and DELETE
- * /api/membership/not-renewing return the caller's own household's
- * OrgMembership under GET /api/household's view.
+ * The Board's application rows carry `notRenewing` and `boardRecordedSignature`
+ * at the internal tier and mirror OrgMembershipProcess's tiers for every other
+ * field; POST and DELETE /api/membership/not-renewing return the caller's own
+ * household's OrgMembership under GET /api/household's view.
  */
 import '@/security/registry';
 import { getRoute, type Token } from '@/security/core';
@@ -60,6 +60,8 @@ const applicationRow = {
     requestedForHouseholdId: null,
     membershipYear: 2026,
     notRenewing: true,
+    boardRecordedSignature: true,
+    signatureSource: 'BOARD_RECORDED',
     isPaymentPlanRequested: true,
     shopifyInvoiceUrl: 'https://shop.example/invoice',
     attestations: [],
@@ -69,16 +71,19 @@ const applicationRow = {
 
 describe('MembershipApplicationRow', () => {
     it('mirrors each OrgMembershipProcess field at its schema tier', () => {
-        const { notRenewing, ...mirrored } = classifications.MembershipApplicationRow;
+        const { notRenewing, boardRecordedSignature, ...mirrored } = classifications.MembershipApplicationRow;
         for (const [field, tier] of Object.entries(mirrored)) {
             expect([field, tier]).toEqual([field, schema.OrgMembershipProcess[field as keyof typeof schema.OrgMembershipProcess]]);
         }
         expect(notRenewing).toBe('internal');
+        expect(boardRecordedSignature).toBe(schema.OrgMembershipProcess.signatureSource);
     });
 
-    it.each(['isSysadmin', 'isBoardMember'])('reaches a %s with notRenewing and no field the row does not declare', (role) => {
+    it.each(['isSysadmin', 'isBoardMember'])('reaches a %s with notRenewing, boardRecordedSignature and no field the row does not declare', (role) => {
         const out = stripValue('MembershipApplicationRow', applicationRow, tokensFor(APPLICATIONS, role), ctx()) as Record<string, unknown>;
         expect(out.notRenewing).toBe(true);
+        expect(out.boardRecordedSignature).toBe(true);
+        expect(out).not.toHaveProperty('signatureSource');
         expect(out.membershipYear).toBe(2026);
         expect(out.status).toBe('PENDING_RENEWAL');
         expect(out.orgMembership).toEqual({ householdId: 10, isVolunteerFamily: false });
@@ -111,9 +116,10 @@ describe('MembershipApplicationRow', () => {
         });
     });
 
-    it('a public-only view keeps no notRenewing', () => {
+    it('a public-only view keeps no notRenewing or boardRecordedSignature', () => {
         const out = stripValue('MembershipApplicationRow', applicationRow, ['public'], ctx()) as Record<string, unknown>;
         expect(out).not.toHaveProperty('notRenewing');
+        expect(out).not.toHaveProperty('boardRecordedSignature');
         expect(out.kind).toBe('RENEWAL');
     });
 

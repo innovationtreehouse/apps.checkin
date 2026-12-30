@@ -51,6 +51,7 @@ export const classifications = {
         feeCents: 'internal',
         discountCents: 'internal',
         receiptTotalCents: 'internal',
+        usdTotalCents: 'internal',
         stage: 'internal',
         ocrStartedAt: 'internal',
         ocrQueuedAt: 'internal',
@@ -263,7 +264,7 @@ export const relations = {
 
 export const marks = {
     Receipt: ['uploadedByUserId', 'fileBlob', 'reimbursementFor', 'reimburseePersonId', 'donorFirstName', 'donorLastName', 'donorCompanyName', 'donorEmail'],
-    ReceiptDetail: ['retailer', 'shippingCents', 'taxCents', 'tipCents', 'feeCents', 'discountCents', 'receiptTotalCents'],
+    ReceiptDetail: ['retailer', 'shippingCents', 'taxCents', 'tipCents', 'feeCents', 'discountCents', 'receiptTotalCents', 'usdTotalCents'],
     ReceiptFinanceReview: ['taxCents'],
     ReceiptLineItem: ['unitPriceCents', 'totalPriceCents'],
     ReceiptAuditLog: ['valueBefore', 'valueAfter'],

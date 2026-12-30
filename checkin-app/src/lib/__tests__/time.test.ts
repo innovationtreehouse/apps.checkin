@@ -4,7 +4,15 @@ import { pinTimezone } from '@/test-helpers/tz';
 /** The instant formatters take the zone explicitly; these suites pass the org default. */
 const TZ = { timeZone: APP_TIMEZONE };
 
-describe('calendar-date helpers', () => {
+/** Runs a suite with the process on UTC, west of it and east of it, so a helper that reads the process's zone fails in at least one. */
+function describeInEachZone(name: string, suite: () => void) {
+  describe.each(['UTC', 'America/Chicago', 'Pacific/Auckland'])(`${name} in a %s process`, (processZone) => {
+    pinTimezone(processZone);
+    suite();
+  });
+}
+
+describeInEachZone('calendar-date helpers', () => {
   it('stores a picked date at UTC midnight', () => {
     expect(parseDateOnly('2026-09-01')!.toISOString()).toBe('2026-09-01T00:00:00.000Z');
   });
@@ -47,13 +55,8 @@ describe('calendar-date helpers', () => {
 });
 
 // A DOB is a calendar date stored at UTC midnight, so age must be read from the
-// UTC fields. Every case here is run with the process timezone west of UTC —
-// where a local-field read sees the DOB a day early.
-describe('calculateAge west of UTC', () => {
-  const realTz = process.env.TZ;
-  beforeAll(() => { process.env.TZ = 'America/Chicago'; });
-  afterAll(() => { if (realTz === undefined) delete process.env.TZ; else process.env.TZ = realTz; });
-
+// UTC fields: west of UTC, a local-field read sees the DOB a day early.
+describeInEachZone('calculateAge', () => {
   const DOB = '2008-07-24T00:00:00.000Z';
 
   it('does not age someone up the day before their birthday', () => {
@@ -81,7 +84,7 @@ describe('calculateAge west of UTC', () => {
 });
 
 // asOf is the org's calendar day, so an 18th birthday turns at the org's midnight.
-describe('calculateAge and isYouth on the org day', () => {
+describeInEachZone('calculateAge and isYouth on the org day', () => {
   const DOB = '2008-10-12T00:00:00.000Z';
   // 00:30 EDT on the 12th in New York; 23:30 CDT on the 11th in Chicago.
   const instant = '2026-10-12T04:30:00.000Z';
@@ -103,7 +106,7 @@ describe('calculateAge and isYouth on the org day', () => {
   });
 });
 
-describe('calendarDayIn', () => {
+describeInEachZone('calendarDayIn', () => {
   it('takes the day from the named zone', () => {
     const instant = '2026-10-12T04:30:00.000Z';
     expect(calendarDayIn(instant, 'America/New_York').toISOString()).toBe('2026-10-12T00:00:00.000Z');
@@ -112,7 +115,7 @@ describe('calendarDayIn', () => {
   });
 });
 
-describe('calendar days', () => {
+describeInEachZone('calendar days', () => {
   it('parses only a bare day the calendar has', () => {
     expect(parseDay('2024-02-29')).toEqual(new Date('2024-02-29T00:00:00.000Z'));
     for (const value of ['', null, undefined, 'not-a-day', '2026-2-3', '2026-02-31', '2026-13-01', '2026-09-01T00:00:00.000Z', ' 2026-09-01']) {
@@ -142,7 +145,7 @@ describe('calendar days', () => {
   });
 });
 
-describe('dayStartIn', () => {
+describeInEachZone('dayStartIn', () => {
   it('is the instant the day begins in the named zone', () => {
     expect(dayStartIn(calendarDay(2026, 6, 1), 'America/Chicago').toISOString()).toBe('2026-07-01T05:00:00.000Z');
     expect(dayStartIn(calendarDay(2026, 0, 1), 'America/Chicago').toISOString()).toBe('2026-01-01T06:00:00.000Z');
@@ -150,7 +153,7 @@ describe('dayStartIn', () => {
   });
 });
 
-describe('dayFilterBound', () => {
+describeInEachZone('dayFilterBound', () => {
   const bounds = (day: string, zone = 'America/Chicago') =>
     [dayFilterBound(day, 'from', zone)?.toISOString(), dayFilterBound(day, 'to', zone)?.toISOString()];
 
@@ -176,7 +179,7 @@ describe('dayFilterBound', () => {
   });
 });
 
-describe('isYouth', () => {
+describeInEachZone('isYouth', () => {
   const today = new Date('2026-10-12T00:00:00.000Z');
   const yearsAgo = (n: number) => {
     const d = new Date(today); d.setUTCFullYear(d.getUTCFullYear() - n); d.setUTCDate(d.getUTCDate() - 1); return d;
@@ -235,7 +238,7 @@ describe.each(['Europe/Berlin', 'Asia/Tokyo'])('datetime-local helpers in a %s p
   });
 });
 
-describe('time.ts formatting utilities', () => {
+describeInEachZone('time.ts formatting utilities', () => {
   const testDate = new Date('2024-03-07T12:00:00Z'); // UTC NOON
   
   it('APP_TIMEZONE should be America/Chicago', () => {
@@ -271,7 +274,7 @@ describe('time.ts formatting utilities', () => {
 
 // The org's display zone is a setting, not a constant: move it and every instant
 // formatter must move with it, while the calendar-date reader must not.
-describe('configured display timezone', () => {
+describeInEachZone('configured display timezone', () => {
   const instant = '2026-09-01T02:30:00.000Z'; // 9:30 PM Aug 31 Chicago, 11:30 AM Sep 1 Tokyo
 
   it('renders an instant in the org default when that is the configured zone', () => {
@@ -293,7 +296,7 @@ describe('configured display timezone', () => {
   });
 });
 
-describe('formatVisitRange', () => {
+describeInEachZone('formatVisitRange', () => {
   const arrived = '2024-03-07T19:35:00Z'; // 1:35 PM CST
   const departed = '2024-03-07T20:19:00Z'; // 2:19 PM CST, 44 min later
 

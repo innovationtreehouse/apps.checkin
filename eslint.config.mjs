@@ -114,6 +114,35 @@ const rawFetchExemptions = [
   "packages/receipt/src/components/ReceiptFile.tsx",
 ];
 
+// A rules file decides from the values it is handed; its caller reads the database, settings and clock.
+const rulesImports = [
+  {
+    regex: "(^|/)(db|db-client|db/client|prisma|logger|config|settings|settingsService|appSettings|outbox|emailOutbox)(\\.js)?$",
+    message: "A rules file takes loaded rows and settings, and logs and sends nothing.",
+  },
+  {
+    // The generated client's enums and types stay importable.
+    regex: "(^|/)generated/[^/]*prisma/client(\\.js)?$|^@prisma/client$|^@checkin/s-ingest-core/client$",
+    importNames: ["PrismaClient"],
+    message: "A rules file takes loaded rows; its caller reads the database.",
+  },
+];
+const rulesSyntax = [
+  {
+    selector: ":function[async=true], AwaitExpression, ForOfStatement[await=true], ImportExpression",
+    message: "A rules file is synchronous; its caller does the waiting.",
+  },
+  {
+    selector:
+      "NewExpression[callee.name='Date'][arguments.length=0], CallExpression[callee.name='Date'], MemberExpression[object.name='Date'][property.name='now']",
+    message: "Take today or now as a parameter.",
+  },
+];
+const rulesGlobals = [
+  "process", "console", "fetch", "performance", "globalThis",
+  "setTimeout", "setInterval", "setImmediate", "queueMicrotask",
+].map((name) => ({ name, message: "A rules file reads nothing but its arguments." }));
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -285,6 +314,33 @@ const eslintConfig = defineConfig([
         },
         ...bareConsoleErrorRules,
         ...nodeEnvRules,
+      ],
+    },
+  },
+  {
+    // Flat config replaces a same-named rule, so each list restates what the blocks above set for these files.
+    files: ["checkin-app/src/lib/**/rules/**/*.ts", "packages/*/src/**/rules/**/*.ts"],
+    ignores: ["**/__tests__/**", "**/*.test.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": ["error", { patterns: [...rulesImports, ...fixtureClientImport] }],
+      "no-restricted-syntax": [
+        "error",
+        ...rulesSyntax,
+        ...bareConsoleErrorRules,
+        ...nodeEnvRules,
+        ...literalRoleGateRules,
+      ],
+      "no-restricted-globals": ["error", ...rulesGlobals],
+    },
+  },
+  {
+    // Lifecycle rules files also stay free of Prisma values, as the lifecycle block above requires.
+    files: ["checkin-app/src/lib/lifecycle/**/rules/**/*.ts", "packages/lifecycle/src/**/rules/**/*.ts"],
+    ignores: ["**/__tests__/**", "**/*.test.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        { patterns: [...rulesImports, ...noPrismaValueImport, ...fixtureClientImport] },
       ],
     },
   },
