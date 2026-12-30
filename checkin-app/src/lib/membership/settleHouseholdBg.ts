@@ -26,7 +26,8 @@ import {
     type ClearanceOutcome,
     type PaymentOpenNotice,
 } from "@/lib/membership/review";
-import { findSelfGrantRefusal, refuseSelfGrant, type GrantSubject } from "@/lib/membership/selfGrantGuard";
+import { departedBlock, releaseHouseholds, releaseSubjects } from "@/lib/membership/rules/departedRelease";
+import { findSelfGrantRefusal, refuseSelfGrant } from "@/lib/membership/selfGrantGuard";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
 import { BLOCK_REASON, recordedBlock, refreshCheckGates } from "@/lib/membership/checkGate";
 import { closePlanRequest } from "@/lib/membership/paymentRows";
@@ -387,36 +388,20 @@ export async function releaseDepartedRejection(processId: number, actorId: numbe
 
 const RELEASE_REFUSAL = "You cannot release your own household, or the household of the person it was blocked for — someone outside both must.";
 
-type DepartedPerson = { id: number; householdId: number };
-
-/** Who a release lands on: the released household and each departed person. */
-const releaseSubjects = (householdId: number, people: DepartedPerson[]): GrantSubject[] =>
-    [{ householdId }, ...people.map((p) => ({ personId: p.id, householdId: p.householdId }))];
-
-/** The households a release's subjects are in. */
-const releaseHouseholds = (householdId: number, people: DepartedPerson[]): number[] =>
-    [householdId, ...people.map((p) => p.householdId)];
-
 const notReleasable = () =>
     new ReviewError("wrong_phase", "Only an application blocked by the check review of someone who has left the household can be released.");
 
-/**
- * The still-blocked reviews recorded against this BLOCKED application, with their
- * people, when every one of those people has left the household and nobody in it holds
- * a blocked review; otherwise null.
- */
+/** What a release of this BLOCKED application covers, read and judged by `departedBlock`; null when it can't be released. */
 async function departedRejections(db: DbClient, processId: number, householdId: number) {
     const block = await recordedBlock(db, processId);
-    if (!block) return null;
-    const blocking = await db.orgMembershipProcess.findMany({
-        where: { id: { in: block.reviewIds }, status: "BLOCKED" },
-        select: { id: true, subjectPerson: { select: { id: true, householdId: true } } },
-    });
-    const people = blocking.flatMap((r) => (r.subjectPerson ? [r.subjectPerson] : []));
-    if (!blocking.length || people.length < blocking.length || people.some((p) => p.householdId === householdId)) return null;
-    const present = await db.orgMembershipProcess.count({ where: { kind: "PERSON_BG", status: "BLOCKED", subjectPerson: { householdId } } });
-    if (present) return null;
-    return { from: block.from, reviewIds: blocking.map((r) => r.id), people: [...new Map(people.map((p) => [p.id, p])).values()] };
+    const blocking = block
+        ? await db.orgMembershipProcess.findMany({
+            where: { id: { in: block.reviewIds }, status: "BLOCKED" },
+            select: { id: true, subjectPerson: { select: { id: true, householdId: true } } },
+        })
+        : [];
+    const presentBlocked = await db.orgMembershipProcess.count({ where: { kind: "PERSON_BG", status: "BLOCKED", subjectPerson: { householdId } } });
+    return departedBlock(householdId, block, blocking, presentBlocked);
 }
 
 /**
