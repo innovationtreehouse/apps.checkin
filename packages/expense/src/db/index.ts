@@ -14,7 +14,7 @@ import { createLazyPrisma } from "@checkin/pg-kit";
 import type { ModelName, SealedClientOf, SealedTxOf, SealedWriteArgs } from "@checkin/lifecycle";
 
 /** Each governed model and the columns its machine owns. */
-export type Governed = { Expense: "state" | "stage" };
+export type Governed = { Expense: "state" };
 
 export type Client = SealedClientOf<Prisma.TypeMap, PrismaClient, Governed>;
 export type Tx = SealedTxOf<Prisma.TypeMap, PrismaClient, Governed>;

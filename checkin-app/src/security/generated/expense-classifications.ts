@@ -59,7 +59,6 @@ export const classifications = {
         reimburseePersonId: 'pii',
         submittedAt: 'internal',
         state: 'internal',
-        stage: 'internal',
         backfill: 'internal',
         qbMatchState: 'internal',
         qbTxnId: 'internal',

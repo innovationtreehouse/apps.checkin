@@ -1,6 +1,7 @@
 /** `active=1` on the expense list and its count drops closed expenses; without it every expense is listed. */
 import { beforeEach, expect, it } from "vitest";
-import { describeDb, unsealed } from "../helpers/db";
+import { db } from "../../db";
+import { describeDb } from "../helpers/db";
 import { bindPorts, directory, principal, seedExpense } from "../helpers/seed";
 import { expenses } from "../../routes";
 import { CLOSED_STATES } from "../../lib/signoff";
@@ -30,12 +31,12 @@ describeDb("expense list active filter", () => {
     expect(await call(expenses.count, "/expenses/count?view=all")).toEqual({ ExpenseListCount: { total: all } });
   });
 
-  it("filters on the stage column and sends it as `state`, whatever the text column holds", async () => {
-    await unsealed().expense.update({ where: { id: openId }, data: { state: "rejected" } });
+  it("filters on and sends the enum column, whatever the text column holds", async () => {
+    await db.$executeRaw`UPDATE expenses SET state = 'rejected' WHERE id = ${openId}`;
 
     const list = (await call(expenses.list, "/expenses?view=all&active=1")) as { Expense: object[] };
     expect(list).toMatchObject({ Expense: [{ id: openId, state: "owner_approval" }] });
-    expect(list.Expense[0]).not.toHaveProperty("stage");
+    expect(list.Expense[0]).not.toHaveProperty("stateText");
     const detail = await expenses.detail({ req: new Request("http://test"), params: { id: openId }, principal: principal(1, { isFinance: true }) });
     expect(detail).toMatchObject({ Expense: { id: openId, state: "owner_approval" } });
   });

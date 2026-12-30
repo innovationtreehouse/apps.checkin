@@ -187,8 +187,8 @@ export async function qbCandidates(principal: ExpensePrincipal, expenseId: strin
 const unsure = (status: number, message: string) => new ServiceError(status, message, QUICKBOOKS_UNSURE);
 
 /** Refuses when the expense changed step since finance's action read it. */
-function refuseMoved(read: { stage: ExpenseState }, current: { stage: ExpenseState }): void {
-  if (current.stage !== read.stage) throw new ServiceError(409, "The expense changed meanwhile; reload and try again");
+function refuseMoved(read: { state: ExpenseState }, current: { state: ExpenseState }): void {
+  if (current.state !== read.state) throw new ServiceError(409, "The expense changed meanwhile; reload and try again");
 }
 
 /**
@@ -197,10 +197,10 @@ function refuseMoved(read: { stage: ExpenseState }, current: { stage: ExpenseSta
  * expense past preparation is left as it is. Call it under the expense's lock, and hand over the
  * email it owes after commit.
  */
-async function closeFailedPreparation(tx: Db, expense: { id: string; orgId: string; stage: ExpenseState }, actor: Actor, notToBook = false): Promise<void> {
-  if (expense.stage !== "qb_error") return;
+async function closeFailedPreparation(tx: Db, expense: { id: string; orgId: string; state: ExpenseState }, actor: Actor, notToBook = false): Promise<void> {
+  if (expense.state !== "qb_error") return;
   await tx.expenseHold.updateMany({ where: { expenseId: expense.id, status: ExpenseHoldStatus.PENDING }, data: { status: ExpenseHoldStatus.RESOLVED, resolvedAt: new Date() } });
-  await advanceWorkflowInTx(tx, { expenseId: expense.id, orgId: expense.orgId, currentState: expense.stage, event: "settleByFinance", actor, action: "qb_settled_by_finance", notToBook });
+  await advanceWorkflowInTx(tx, { expenseId: expense.id, orgId: expense.orgId, currentState: expense.state, event: "settleByFinance", actor, action: "qb_settled_by_finance", notToBook });
 }
 
 /** The posting client; one that is missing or can't be obtained, such as on a revoked login, is unsure. */
@@ -266,7 +266,7 @@ async function linkOwnFirst(expense: Awaited<ReturnType<typeof loadExpense>>, en
     if (isUniqueConstraintError(err)) throw new ServiceError(409, `The app's QuickBooks ${entity} ${qbTxnId} is already claimed by another expense`);
     throw err;
   }
-  if (expense.stage === "qb_error") await sendOutcomeNotices([expense.id]);
+  if (expense.state === "qb_error") await sendOutcomeNotices([expense.id]);
   return qbTxnId;
 }
 
@@ -282,7 +282,7 @@ export async function matchExpenseToQb(principal: ExpensePrincipal, expenseId: s
   const actor = actorOf(principal);
   const expense = await loadExpense(expenseId);
   if (expense.qbTxnId) throw new ServiceError(409, "Expense is already linked to QuickBooks");
-  if (!MATCHABLE_STATES.includes(expense.qbMatchState) || expense.stage === "rejected" || expense.backfill) {
+  if (!MATCHABLE_STATES.includes(expense.qbMatchState) || expense.state === "rejected" || expense.backfill) {
     throw new ServiceError(409, "Expense is not in a state that can be matched");
   }
   const entity: QbMatchEntity = expense.needsReimbursement ? "Bill" : "Purchase";
@@ -321,7 +321,7 @@ export async function matchExpenseToQb(principal: ExpensePrincipal, expenseId: s
     if (isUniqueConstraintError(err)) throw new ServiceError(409, "That QuickBooks entry is already claimed by another expense");
     throw err;
   }
-  if (expense.stage === "qb_error") await sendOutcomeNotices([expenseId]);
+  if (expense.state === "qb_error") await sendOutcomeNotices([expenseId]);
 }
 
 /** States waiting on finance's decision. POST_FAILED is not one: it is a post on its way. */
@@ -364,9 +364,9 @@ export async function skipExpenseQb(principal: ExpensePrincipal, expenseId: stri
   const expense = await loadExpense(expenseId);
   const auditBefore = await latestAuditId(db, expenseId);
   if (expense.qbTxnId) throw new ServiceError(409, "Expense is already linked to QuickBooks");
-  const unprepared = expense.stage === "qb_error";
+  const unprepared = expense.state === "qb_error";
   const skippable = unprepared ? expense.qbMatchState !== "POSTING" : SKIPPABLE_STATES.includes(expense.qbMatchState);
-  if (!skippable || expense.stage === "rejected" || expense.backfill) {
+  if (!skippable || expense.state === "rejected" || expense.backfill) {
     throw new ServiceError(409, "Expense is not in a state that can be skipped");
   }
   await refuseConflictedSkip(principal, expense);
@@ -386,7 +386,7 @@ export async function skipExpenseQb(principal: ExpensePrincipal, expenseId: stri
     await refuseConflictedSkip(principal, current);
     if (
       current.qbTxnId !== null ||
-      current.stage !== expense.stage ||
+      current.state !== expense.state ||
       current.qbMatchState !== expense.qbMatchState ||
       (await latestAuditId(tx, expenseId)) !== auditBefore ||
       current.qbCreateAttemptedAt?.getTime() !== expense.qbCreateAttemptedAt?.getTime()

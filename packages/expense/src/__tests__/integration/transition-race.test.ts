@@ -21,7 +21,7 @@ describeDb("workflow transitions", () => {
     let moved!: (pid: number) => void;
     const rowHeld = new Promise<number>((r) => (moved = r));
     const rival = unsealed().$transaction(async (tx) => {
-      await tx.expense.update({ where: { id }, data: { state: "qb_pending", stage: "qb_pending" } });
+      await tx.expense.update({ where: { id }, data: { state: "qb_pending" } });
       moved(await backendPid(tx));
       await gate;
     }, { timeout: 20_000 });

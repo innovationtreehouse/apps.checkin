@@ -3,7 +3,7 @@
      Regenerate: npm run generate:lifecycle-artifacts -w @checkin/expense
      Drift-checked by packages/expense/src/__tests__/unit/lifecycleArtifacts.test.ts. -->
 
-# Expense (Expense.stage) — lifecycle artifacts
+# Expense (Expense.state) — lifecycle artifacts
 
 Generated from the machine’s `TRANSITIONS`. Do not hand-edit.
 

@@ -14,7 +14,7 @@ const EXPENSE_SUMMARY_SELECT = {
   discountCents: true,
   receiptTotalCents: true,
   receiptDate: true,
-  stage: true,
+  state: true,
   submittedAt: true,
   needsReimbursement: true,
 } as const;
@@ -36,18 +36,18 @@ export function createExpenseRepository(db: Db) {
     listExpenseStates: (orgId: string) =>
       db.expense.findMany({
         where: { orgId },
-        select: { id: true, stage: true },
+        select: { id: true, state: true },
       }),
 
-    listExpenseIdsByOrgAndState: (orgId: string, stage: ExpenseState) =>
+    listExpenseIdsByOrgAndState: (orgId: string, state: ExpenseState) =>
       db.expense.findMany({
-        where: { orgId, stage },
+        where: { orgId, state },
         select: { id: true },
       }),
 
     listOwnerApprovalExpenseIds: (orgId: string) =>
       db.expense.findMany({
-        where: { orgId, stage: "owner_approval" },
+        where: { orgId, state: "owner_approval" },
         select: { id: true },
       }),
 

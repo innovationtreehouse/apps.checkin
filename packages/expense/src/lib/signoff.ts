@@ -329,7 +329,7 @@ export function approvableByCallerWhere(me: number, household: number[], buckets
   const waiting: Prisma.LineItemOwnerApprovalWhereInput = { status: { in: [...APPROVABLE_STATUSES] }, budgetOwnerId: { in: buckets } };
   return {
     backfill: false,
-    stage: "owner_approval",
+    state: "owner_approval",
     // Not conflicted: neither party is `me` or in their household; a reimbursee is named.
     submitterId: { notIn: mine },
     AND: [

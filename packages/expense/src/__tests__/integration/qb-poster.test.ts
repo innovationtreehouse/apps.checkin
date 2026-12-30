@@ -1880,7 +1880,7 @@ describeDb("QB closed books — a create that may have landed", () => {
 
     /** Settled: off the Problems list and finance's queue, and no retry, resubmit or drain books it. */
     async function expectSettled(id: string, qbMatchState: string) {
-      const settled = { state: "qb_complete", stage: "qb_complete", qbMatchState, qbFirstFailedAt: null, qbLastError: null, qbFaultText: null };
+      const settled = { state: "qb_complete", qbMatchState, qbFirstFailedAt: null, qbLastError: null, qbFaultText: null };
       expect(await expenseRow(id)).toMatchObject(settled);
       expect(await stuckItems()).toEqual([]);
       expect(await expenseReasons(finance, id)).toEqual([]);
@@ -1926,7 +1926,7 @@ describeDb("QB closed books — a create that may have landed", () => {
       const id = await unprepared();
       const { submitterId } = await expenseRow(id);
       await expect(skipExpenseQb(principal(submitterId, { isFinance: true }), id, CHECKED)).rejects.toMatchObject({ status: 403 });
-      expect((await expenseRow(id)).stage).toBe("qb_error");
+      expect((await expenseRow(id)).state).toBe("qb_error");
 
       await db.expense.update({ where: { id }, data: { qbCreateAttemptedAt: new Date() } });
       let release = () => {};
@@ -1937,7 +1937,7 @@ describeDb("QB closed books — a create that may have landed", () => {
       await placeIn(id, "qb_pending");
       release();
       await expect(skipping).rejects.toMatchObject({ status: 409 });
-      expect(await expenseRow(id)).toMatchObject({ stage: "qb_pending", qbMatchState: "UNMATCHED" });
+      expect(await expenseRow(id)).toMatchObject({ state: "qb_pending", qbMatchState: "UNMATCHED" });
     });
 
     it.each([
