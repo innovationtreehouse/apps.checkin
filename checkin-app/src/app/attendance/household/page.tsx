@@ -10,6 +10,7 @@ import { useRequireRole } from "@/hooks/useRequireRole";
 import { api, useLoad } from "@/lib/api";
 import { formatDateOnly } from "@/lib/time";
 import { useOrgTime } from '@/components/TimezoneProvider';
+import { visitEditErrors, type VisitFormErrors } from "@/lib/visitTimes";
 import { AttendanceTabs } from "../AttendanceTabs";
 
 import { PageLoader } from "@/components/ui/PageLoader";
@@ -19,7 +20,7 @@ type Visit = { id: number; person?: { name: string }; event?: { name: string }; 
 // A household lead corrects their household members' visits on the same
 // trust-first terms as their own — the server flags significant changes to the board.
 export default function HouseholdCheckins() {
-  const { formatVisitRange, formatDate, formatDateTime, toDatetimeLocal, fromDatetimeLocal, today } = useOrgTime();
+  const { formatVisitRange, formatDate, formatDateTime, toDatetimeLocal, boxInstant, today } = useOrgTime();
   const { ready, loading: authLoading, user } = useRequireRole([]);
   const [filterDate, setFilterDate] = useState("");
   // Keeps the rows on screen while another date loads; each row acts on its own id.
@@ -31,6 +32,7 @@ export default function HouseholdCheckins() {
   const [editing, setEditing] = useState<number | null>(null);
   const [arrivedAt, setArrived] = useState("");
   const [departedAt, setDeparted] = useState("");
+  const [editErrors, setEditErrors] = useState<VisitFormErrors>({});
   const [saving, setSaving] = useState(false);
 
   const isLead = !!user?.householdLead;
@@ -38,6 +40,7 @@ export default function HouseholdCheckins() {
   const startEdit = (v: Visit) => {
     if (!v.arrivedAt || !v.departedAt) return;
     setEditing(v.id);
+    setEditErrors({});
     setArrived(toDatetimeLocal(v.arrivedAt));
     setDeparted(toDatetimeLocal(v.departedAt));
   };
@@ -55,14 +58,17 @@ export default function HouseholdCheckins() {
     }
   };
 
-  const saveEdit = (id: number) =>
-    submit(id, {
+  const saveEdit = (v: Visit) => {
+    const arrival = boxInstant(arrivedAt, v.arrivedAt);
+    const departure = boxInstant(departedAt, v.departedAt);
+    const errors = visitEditErrors(v, arrival, departure, new Date());
+    setEditErrors(errors);
+    if (errors.arrivedAt || errors.departedAt) return;
+    void submit(v.id, {
       method: "PATCH",
-      body: JSON.stringify({
-        arrivedAt: fromDatetimeLocal(arrivedAt),
-        departedAt: fromDatetimeLocal(departedAt),
-      }),
+      body: JSON.stringify({ arrivedAt: arrival, departedAt: departure }),
     }, "Visit updated.");
+  };
 
   const remove = (v: Visit) => modals.openConfirmModal({
     title: "Delete this visit?",
@@ -128,11 +134,11 @@ export default function HouseholdCheckins() {
                 <Table.Td>{v.event?.name || 'General Facility Visit'}</Table.Td>
                 {editing === v.id ? (
                   <Table.Td colSpan={2}>
-                    <Group gap="xs" wrap="nowrap">
-                      <TextInput type="datetime-local" size="xs" value={arrivedAt}
-                        onChange={(e) => setArrived(e.currentTarget.value)} aria-label="Arrival time" />
-                      <TextInput type="datetime-local" size="xs" value={departedAt}
-                        onChange={(e) => setDeparted(e.currentTarget.value)} aria-label="Departure time" />
+                    <Group gap="xs" wrap="nowrap" align="flex-start">
+                      <TextInput type="datetime-local" size="xs" value={arrivedAt} error={editErrors.arrivedAt}
+                        onChange={(e) => { setArrived(e.currentTarget.value); setEditErrors({}); }} aria-label="Arrival time" />
+                      <TextInput type="datetime-local" size="xs" value={departedAt} error={editErrors.departedAt}
+                        onChange={(e) => { setDeparted(e.currentTarget.value); setEditErrors((f) => ({ ...f, departedAt: undefined })); }} aria-label="Departure time" />
                     </Group>
                   </Table.Td>
                 ) : (
@@ -148,7 +154,7 @@ export default function HouseholdCheckins() {
                       <Group gap="xs" wrap="nowrap">
                         {/* A closed visit stays closed — the server ignores a
                             cleared departure, so don't offer a save that lies. */}
-                        <Button size="xs" onClick={() => saveEdit(v.id)} loading={saving}
+                        <Button size="xs" onClick={() => saveEdit(v)} loading={saving}
                           disabled={!arrivedAt || (!!v.departedAt && !departedAt)}>
                           Save
                         </Button>

@@ -101,6 +101,37 @@ describe("HouseholdCheckins", () => {
         expect(screen.queryByText("Still checked in")).not.toBeInTheDocument();
     });
 
+    describe("correcting a household member's visit", () => {
+        const short = { id: 5, person: { name: "Kid One" }, event: null, arrivedAt: "2026-06-01T15:00:10.000Z", departedAt: "2026-06-01T15:00:50.000Z" };
+        const edit = async () => {
+            setSession({ id: 1, householdLead: true });
+            const fetchMock = mockFetchJson({ "/api/household/visits": { visits: [short] }, "/api/attendance/manual/5": {} });
+            renderWithProviders(<HouseholdCheckins />);
+            fireEvent.click(await screen.findByRole("button", { name: "Edit visit" }));
+            return fetchMock;
+        };
+
+        it("shows a bad time on its box and sends nothing", async () => {
+            const fetchMock = await edit();
+            fireEvent.change(screen.getByLabelText("Departure time"), { target: { value: "2026-06-03T10:00" } });
+            fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+            expect(screen.getByText("A visit cannot be longer than 24 hours.")).toBeInTheDocument();
+            expect(screen.getByLabelText("Departure time")).toHaveAttribute("aria-invalid", "true");
+            expect(fetchMock).not.toHaveBeenCalledWith("/api/attendance/manual/5", expect.anything());
+        });
+
+        it("saves another change to a visit under a minute long, keeping its stored departure", async () => {
+            const fetchMock = await edit();
+            fireEvent.change(screen.getByLabelText("Arrival time"), { target: { value: "2026-06-01T09:30" } });
+            fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+            await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/attendance/manual/5", expect.objectContaining({
+                method: "PATCH", body: JSON.stringify({ arrivedAt: "2026-06-01T14:30:00.000Z", departedAt: short.departedAt }),
+            })));
+        });
+    });
+
     describe("deleting a household member's visit", () => {
         const openDialog = async () => {
             setSession({ id: 1, householdLead: true });

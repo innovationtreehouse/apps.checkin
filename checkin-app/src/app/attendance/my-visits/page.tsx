@@ -10,6 +10,7 @@ import { PageLoader } from "@/components/ui/PageLoader";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { api, useLoad } from "@/lib/api";
 import { useOrgTime } from '@/components/TimezoneProvider';
+import { visitEditErrors, type VisitFormErrors } from "@/lib/visitTimes";
 import { AttendanceTabs } from "../AttendanceTabs";
 
 type Visit = {
@@ -23,17 +24,19 @@ type Visit = {
 // deletable, no approval step — significant changes are flagged to the board
 // server-side (trust-first).
 export default function MyVisits() {
-  const { formatVisitRange, formatDate, toDatetimeLocal, fromDatetimeLocal } = useOrgTime();
+  const { formatVisitRange, formatDate, toDatetimeLocal, boxInstant } = useOrgTime();
   const { ready, loading: authLoading } = useRequireRole([]);
   const { data, error: loadError, reload } = useLoad<{ visits: Visit[] }>(ready ? "/api/profile/visits" : null);
   const visits = data?.visits ?? null;
   const [editing, setEditing] = useState<number | null>(null);
   const [arrivedAt, setArrived] = useState("");
   const [departedAt, setDeparted] = useState("");
+  const [editErrors, setEditErrors] = useState<VisitFormErrors>({});
   const [saving, setSaving] = useState(false);
 
   const startEdit = (v: Visit) => {
     setEditing(v.id);
+    setEditErrors({});
     setArrived(toDatetimeLocal(v.arrivedAt));
     setDeparted(v.departedAt ? toDatetimeLocal(v.departedAt) : "");
   };
@@ -51,14 +54,17 @@ export default function MyVisits() {
     }
   };
 
-  const saveEdit = (id: number) =>
-    submit(id, {
+  const saveEdit = (v: Visit) => {
+    const arrival = boxInstant(arrivedAt, v.arrivedAt);
+    const departure = boxInstant(departedAt, v.departedAt);
+    const errors = visitEditErrors(v, arrival, departure, new Date());
+    setEditErrors(errors);
+    if (errors.arrivedAt || errors.departedAt) return;
+    void submit(v.id, {
       method: "PATCH",
-      body: JSON.stringify({
-        arrivedAt: fromDatetimeLocal(arrivedAt),
-        departedAt: fromDatetimeLocal(departedAt),
-      }),
+      body: JSON.stringify({ arrivedAt: arrival, departedAt: departure }),
     }, "Visit updated.");
+  };
 
   const remove = (v: Visit) => modals.openConfirmModal({
     title: "Delete this visit?",
@@ -103,11 +109,11 @@ export default function MyVisits() {
                   <Table.Td>{formatDate(v.arrivedAt)}</Table.Td>
                   <Table.Td>
                     {editing === v.id ? (
-                      <Group gap="xs" wrap="nowrap">
-                        <TextInput type="datetime-local" size="xs" value={arrivedAt}
-                          onChange={(e) => setArrived(e.currentTarget.value)} aria-label="Arrival time" />
-                        <TextInput type="datetime-local" size="xs" value={departedAt}
-                          onChange={(e) => setDeparted(e.currentTarget.value)} aria-label="Departure time" />
+                      <Group gap="xs" wrap="nowrap" align="flex-start">
+                        <TextInput type="datetime-local" size="xs" value={arrivedAt} error={editErrors.arrivedAt}
+                          onChange={(e) => { setArrived(e.currentTarget.value); setEditErrors({}); }} aria-label="Arrival time" />
+                        <TextInput type="datetime-local" size="xs" value={departedAt} error={editErrors.departedAt}
+                          onChange={(e) => { setDeparted(e.currentTarget.value); setEditErrors((f) => ({ ...f, departedAt: undefined })); }} aria-label="Departure time" />
                       </Group>
                     ) : (
                       formatVisitRange(v.arrivedAt, v.departedAt)
@@ -119,7 +125,7 @@ export default function MyVisits() {
                       <Group gap="xs" wrap="nowrap">
                         {/* A closed visit stays closed — the server ignores a
                             cleared departure, so don't offer a save that lies. */}
-                        <Button size="xs" onClick={() => saveEdit(v.id)} loading={saving}
+                        <Button size="xs" onClick={() => saveEdit(v)} loading={saving}
                           disabled={!arrivedAt || (!!v.departedAt && !departedAt)}>
                           Save
                         </Button>

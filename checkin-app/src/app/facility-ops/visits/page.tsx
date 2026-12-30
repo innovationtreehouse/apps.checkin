@@ -13,20 +13,21 @@ import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { ConfirmEditModal } from './ConfirmEditModal';
 import { VisitsTable } from './VisitsTable';
 import { VisitsToolbar } from './VisitsToolbar';
-import { departureError } from '@/lib/visitTimes';
+import { visitEditErrors, visitFormErrors, type VisitFormErrors } from '@/lib/visitTimes';
 import { SORT_DIRS, SORT_KEYS, type AddErrors, type SortKey, type Visit, type VisitsAnswer } from './visits';
 
 import { PageLoader } from "@/components/ui/PageLoader";
 
 export default function AdminVisitsPage() {
-  const { formatDateTime, toDatetimeLocal, fromDatetimeLocal } = useOrgTime();
+  const { formatDateTime, toDatetimeLocal, boxInstant } = useOrgTime();
   const { ready, loading: authLoading } = useRequireRole(FACILITY_RECORD_ROLES);
 
 
   const [editingVisitId, setEditingVisitId] = useState<number | null>(null);
   const [editForm, setEditForm] = useState({ arrivedAt: "", departedAt: "" });
-  // A departure the form itself rejects is flagged on the edited row's input; the row stays in edit mode.
-  const [editDepartedError, setEditDepartedError] = useState<string | undefined>();
+  // A time the form itself rejects is flagged on the edited row's input; the row stays in edit mode.
+  const [editErrors, setEditErrors] = useState<VisitFormErrors>({});
+  const editArrivedRef = useRef<HTMLInputElement>(null);
   const editDepartedRef = useRef<HTMLInputElement>(null);
 
   // Insert-for-others: the walk-in path neither the kiosk (live only) nor the
@@ -110,13 +111,12 @@ export default function AdminVisitsPage() {
   };
 
   const handleAdd = async () => {
-    const arrivedAt = fromDatetimeLocal(addForm.arrivedAt);
-    const departedAt = fromDatetimeLocal(addForm.departedAt);
+    const arrivedAt = boxInstant(addForm.arrivedAt);
+    const departedAt = boxInstant(addForm.departedAt);
     // Instant feedback only — server remains the trust boundary.
     const errors: AddErrors = {
       personId: addForm.personId ? undefined : 'Choose a person.',
-      arrivedAt: addForm.arrivedAt ? undefined : 'Arrival time is required.',
-      departedAt: addForm.departedAt ? departureError(arrivedAt, departedAt) : 'Departure time is required.',
+      ...visitFormErrors(arrivedAt, departedAt, new Date()),
     };
     setAddErrors(errors);
     const firstBroken = errors.personId ? addPersonRef : errors.arrivedAt ? addArrivedRef : errors.departedAt ? addDepartedRef : null;
@@ -151,7 +151,7 @@ export default function AdminVisitsPage() {
   const confirmEditClick = () => {
     if (!pendingEditVisit) return;
     closeConfirmEdit();
-    setEditDepartedError(undefined);
+    setEditErrors({});
     setEditingVisitId(pendingEditVisit.id);
     setEditForm({
       arrivedAt: toDatetimeLocal(pendingEditVisit.arrivedAt),
@@ -160,25 +160,24 @@ export default function AdminVisitsPage() {
     setPendingEditVisit(null);
   };
 
-  const handleSaveEdit = async (id: number) => {
-    const arrivedAt = fromDatetimeLocal(editForm.arrivedAt);
-    const departedAt = fromDatetimeLocal(editForm.departedAt);
+  const handleSaveEdit = async (visit: Visit) => {
+    const arrivedAt = boxInstant(editForm.arrivedAt, visit.arrivedAt);
+    const departedAt = boxInstant(editForm.departedAt, visit.departedAt);
     // Instant feedback only — server remains the trust boundary.
-    const departedError = editForm.departedAt
-      ? departureError(arrivedAt, departedAt)
-      : "Departure time is required to close this visit.";
-    setEditDepartedError(departedError);
-    if (departedError) {
-      editDepartedRef.current?.focus();
+    const errors = visitEditErrors(visit, arrivedAt, departedAt, new Date());
+    setEditErrors(errors);
+    const firstBroken = errors.arrivedAt ? editArrivedRef : errors.departedAt ? editDepartedRef : null;
+    if (firstBroken) {
+      firstBroken.current?.focus();
       return;
     }
     try {
       await api(`/api/facility/visits`, {
         method: 'PATCH',
         body: JSON.stringify({
-          visitId: id,
-          arrivedAt: editForm.arrivedAt ? arrivedAt : undefined,
-          departedAt: editForm.departedAt ? departedAt : undefined
+          visitId: visit.id,
+          arrivedAt,
+          departedAt
         })
       });
       showSuccess("Visit updated successfully.");
@@ -259,8 +258,9 @@ export default function AdminVisitsPage() {
           editingVisitId={editingVisitId}
           editForm={editForm}
           setEditForm={setEditForm}
-          editDepartedError={editDepartedError}
-          setEditDepartedError={setEditDepartedError}
+          editErrors={editErrors}
+          setEditErrors={setEditErrors}
+          editArrivedRef={editArrivedRef}
           editDepartedRef={editDepartedRef}
           onSaveEdit={handleSaveEdit}
           onCancelEdit={() => setEditingVisitId(null)}

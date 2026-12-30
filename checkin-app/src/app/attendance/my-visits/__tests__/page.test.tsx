@@ -81,6 +81,74 @@ describe("attendance/my-visits page", () => {
     expect(fetchMock).not.toHaveBeenCalledWith("/api/attendance/manual/1", expect.objectContaining({ method: "PATCH" }));
   });
 
+  it("shows a bad time on its box and sends nothing", async () => {
+    setSession({ id: 1 });
+    const fetchMock = mockRoutes();
+    renderWithProviders(<MyVisits />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit visit" }));
+
+    fireEvent.change(screen.getByLabelText("Departure time"), { target: { value: "2025-12-31T09:00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByText("Departure time must be after arrival time")).toBeInTheDocument();
+    expect(screen.getByLabelText("Departure time")).toHaveAttribute("aria-invalid", "true");
+
+    fireEvent.change(screen.getByLabelText("Arrival time"), { target: { value: "2999-01-01T09:00" } });
+    expect(screen.queryByText("Departure time must be after arrival time")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByText("Arrival time cannot be in the future.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Arrival time")).toHaveAttribute("aria-invalid", "true");
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/attendance/manual/1", expect.anything());
+  });
+
+  describe("an edit measured against a stored time with seconds", () => {
+    const edit = async (stored: { arrivedAt: string; departedAt: string }) => {
+      setSession({ id: 1 });
+      const fetchMock = mockFetchJson({ "/api/profile/visits": { visits: [{ id: 1, event: null, ...stored }] }, "/api/attendance/manual/": {} });
+      renderWithProviders(<MyVisits />);
+      fireEvent.click(await screen.findByRole("button", { name: "Edit visit" }));
+      return fetchMock;
+    };
+    const saved = (body: object) => expect.objectContaining({ method: "PATCH", body: JSON.stringify(body) });
+
+    it("saves an arrival moved to the departure's own minute", async () => {
+      const departedAt = "2026-01-01T15:30:50.000Z";
+      const fetchMock = await edit({ arrivedAt: "2026-01-01T15:00:10.000Z", departedAt });
+      fireEvent.change(screen.getByLabelText("Arrival time"), { target: { value: "2026-01-01T09:30" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/attendance/manual/1",
+        saved({ arrivedAt: "2026-01-01T15:30:00.000Z", departedAt })));
+    });
+
+    it("lets the server answer for a visit under a minute long when neither box changed", async () => {
+      const short = { arrivedAt: "2026-01-01T15:00:10.000Z", departedAt: "2026-01-01T15:00:50.000Z" };
+      const fetchMock = await edit(short);
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/attendance/manual/1", saved(short)));
+    });
+
+    it("saves a visit under a minute long with a new departure", async () => {
+      const arrivedAt = "2026-01-01T15:00:10.000Z";
+      const fetchMock = await edit({ arrivedAt, departedAt: "2026-01-01T15:00:50.000Z" });
+      fireEvent.change(screen.getByLabelText("Departure time"), { target: { value: "2026-01-01T09:45" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/attendance/manual/1",
+        saved({ arrivedAt, departedAt: "2026-01-01T15:45:00.000Z" })));
+    });
+
+    it("keeps an untouched time from the repeated hour when clocks go back", async () => {
+      const arrivedAt = "2025-11-02T07:30:00.000Z"; // the second 1:30 AM in Chicago
+      const fetchMock = await edit({ arrivedAt, departedAt: "2025-11-02T09:00:00.000Z" });
+      fireEvent.change(screen.getByLabelText("Departure time"), { target: { value: "2025-11-02T04:00" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/attendance/manual/1",
+        saved({ arrivedAt, departedAt: "2025-11-02T10:00:00.000Z" })));
+    });
+  });
+
   it("deletes a visit after confirmation", async () => {
     setSession({ id: 1 });
     const fetchMock = mockRoutes();

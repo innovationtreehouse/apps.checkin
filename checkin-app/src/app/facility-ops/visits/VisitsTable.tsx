@@ -4,6 +4,7 @@ import type { RefObject } from 'react';
 import { Button, Group, Table, Text, TextInput, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconChevronUp, IconDeviceLaptop, IconLock, IconRobot, IconScan, IconSelector, IconUserCheck } from '@tabler/icons-react';
 import type { DateInput } from '@/lib/time';
+import type { VisitFormErrors } from '@/lib/visitTimes';
 import type { SortKey, SortState, Visit, VisitSource } from './visits';
 
 const SOURCE_META: Record<VisitSource, { Icon: typeof IconScan; label: string }> = {
@@ -44,7 +45,7 @@ type EditForm = { arrivedAt: string; departedAt: string };
 
 export function VisitsTable({
   visits, sort, onSort, closedOut, listRemoved, removerNames, formatDateTime,
-  editingVisitId, editForm, setEditForm, editDepartedError, setEditDepartedError, editDepartedRef,
+  editingVisitId, editForm, setEditForm, editErrors, setEditErrors, editArrivedRef, editDepartedRef,
   onSaveEdit, onCancelEdit, onEdit, onDelete, onRestore,
 }: {
   visits: Visit[];
@@ -57,10 +58,11 @@ export function VisitsTable({
   editingVisitId: number | null;
   editForm: EditForm;
   setEditForm: (form: EditForm) => void;
-  editDepartedError: string | undefined;
-  setEditDepartedError: (error: string | undefined) => void;
+  editErrors: VisitFormErrors;
+  setEditErrors: (errors: VisitFormErrors) => void;
+  editArrivedRef: RefObject<HTMLInputElement | null>;
   editDepartedRef: RefObject<HTMLInputElement | null>;
-  onSaveEdit: (id: number) => void;
+  onSaveEdit: (visit: Visit) => void;
   onCancelEdit: () => void;
   onEdit: (visit: Visit) => void;
   onDelete: (visit: Visit) => void;
@@ -92,11 +94,13 @@ export function VisitsTable({
                 <>
                   <Table.Td>
                     <TextInput
+                      ref={editArrivedRef}
                       type="datetime-local"
                       size="xs"
                       aria-label="Arrived"
                       value={editForm.arrivedAt}
-                      onChange={(e) => { setEditForm({ ...editForm, arrivedAt: e.currentTarget.value }); setEditDepartedError(undefined); }}
+                      error={editErrors.arrivedAt}
+                      onChange={(e) => { setEditForm({ ...editForm, arrivedAt: e.currentTarget.value }); setEditErrors({}); }}
                     />
                   </Table.Td>
                   <Table.Td>
@@ -106,15 +110,15 @@ export function VisitsTable({
                       size="xs"
                       aria-label="Departed"
                       value={editForm.departedAt}
-                      error={editDepartedError}
-                      onChange={(e) => { setEditForm({ ...editForm, departedAt: e.currentTarget.value }); setEditDepartedError(undefined); }}
+                      error={editErrors.departedAt}
+                      onChange={(e) => { setEditForm({ ...editForm, departedAt: e.currentTarget.value }); setEditErrors({ ...editErrors, departedAt: undefined }); }}
                     />
                   </Table.Td>
                   {closedOut && <Table.Td>#{v.facilityCloseId}</Table.Td>}
                   {listRemoved && <Table.Td />}
                   <Table.Td>
                     <Group gap="xs" wrap="nowrap">
-                      <Button size="xs" fz={15} onClick={() => onSaveEdit(v.id)}>Save</Button>
+                      <Button size="xs" fz={15} onClick={() => onSaveEdit(v)}>Save</Button>
                       <Button size="xs" fz={15} variant="default" onClick={onCancelEdit}>Cancel</Button>
                     </Group>
                   </Table.Td>
