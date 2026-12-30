@@ -273,7 +273,8 @@ async function linkOwnFirst(expense: Awaited<ReturnType<typeof loadExpense>>, en
 /**
  * Finance links an expense to an existing QuickBooks entry; an entry is claimed once across expenses and lines.
  * The entry must be one of the expense's own candidates, every line fully signed off, and no tax waiting on finance. An
- * expense whose create may already have landed links to the app's own entry first, when there is one.
+ * expense whose create may already have landed links to the app's own entry first, when there is one; if
+ * that is not the entry finance picked, the link stays and the refusal names the entry.
  * A matched expense holds a qbTxnId, so the poster never books it again. One that could not be prepared
  * moves to qb_complete with the match.
  */
@@ -286,7 +287,9 @@ export async function matchExpenseToQb(principal: ExpensePrincipal, expenseId: s
     throw new ServiceError(409, "Expense is not in a state that can be matched");
   }
   const entity: QbMatchEntity = expense.needsReimbursement ? "Bill" : "Purchase";
-  if (await linkOwnFirst(expense, entity, principal, "match")) return;
+  const own = await linkOwnFirst(expense, entity, principal, "match");
+  if (own === qbTxnId) return;
+  if (own) throw new ServiceError(409, `Not matched: the app had already booked this expense as QuickBooks ${entity} ${own}, and it is now linked to that entry`);
   const { txns } = await candidatesFor(expense);
   const picked = txns.find((t) => t.id === qbTxnId);
   if (!picked) throw new ServiceError(409, "That QuickBooks entry is not a candidate for this expense");

@@ -313,6 +313,8 @@ expense's state.
 Match and skip first look for the app's own entry when a create may have landed. If
 it is there, the expense links to it as `CREATED` in place of the action, unless
 the expense's tax waits on finance; then the action is refused and nothing links.
+Finance is told the action was not applied and which entry is linked, unless they
+picked that entry themselves.
 When the look can't tell (QuickBooks is unreachable, the read fails, or the entry is
 held or ambiguous), the action is refused with `QUICKBOOKS_UNSURE`. Finance may then
 confirm they checked QuickBooks, and the skip goes ahead; the audit row keeps the

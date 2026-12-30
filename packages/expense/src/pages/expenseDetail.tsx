@@ -452,8 +452,11 @@ function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: (
   );
 }
 
-/** QuickBooks entries the expense may match: pick one, or exclude one that belongs to nothing, with a reason. */
-function MatchPicker({ base, currency, entity, onDecided }: { base: string; currency: string; entity: "Bill" | "Purchase"; onDecided: () => void }) {
+/**
+ * QuickBooks entries the expense may match: pick one, or exclude one that belongs to nothing, with a reason.
+ * A refused pick may have linked the expense to the app's own entry, so the page rereads.
+ */
+function MatchPicker({ base, currency, entity, onDecided, onRefused }: { base: string; currency: string; entity: "Bill" | "Purchase"; onDecided: () => void; onRefused: () => void }) {
   const candidates = useLoad<Candidate[]>(`${base}/qb-candidates`);
   const [excluding, setExcluding] = useState<string | null>(null);
   const [why, setWhy] = useState("");
@@ -466,7 +469,7 @@ function MatchPicker({ base, currency, entity, onDecided }: { base: string; curr
         <Stack key={c.id} gap={4}>
           <Group>
             <Text size="sm">{c.txnDate} · {formatCents(c.totalCents, currency)}{c.vendorRef ? ` · ${c.vendorRef}` : ""} · entry #{c.id}</Text>
-            <Button size="compact-xs" onClick={async () => { if (await send(`${base}/qb-match`, "POST", { qbTxnId: c.id }, "Matched to the QuickBooks entry")) onDecided(); }}>Pick</Button>
+            <Button size="compact-xs" onClick={async () => { if (await send(`${base}/qb-match`, "POST", { qbTxnId: c.id }, "Matched to the QuickBooks entry")) onDecided(); else onRefused(); }}>Pick</Button>
             <Button size="compact-xs" variant="subtle" onClick={() => { setExcluding(c.id); setWhy(""); }}>Exclude</Button>
           </Group>
           {excluding === c.id && (
@@ -639,7 +642,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
               >
                 Retry
               </Button>
-              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} />
+              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} onRefused={reloadAll} />
             </Stack>
           )}
           {e.qbMatchState === "NEEDS_FINANCE" && (
@@ -651,7 +654,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
               >
                 Retry QuickBooks post
               </Button>
-              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} />
+              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} onRefused={reloadAll} />
             </Stack>
           )}
           {open("QB_UNBOOKED") && (
@@ -663,13 +666,13 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
               >
                 Book it
               </Button>
-              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} />
+              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} onRefused={reloadAll} />
             </Stack>
           )}
           {open("QB_AWAITING_MATCH") && (
             <Stack gap="xs">
               <Text size="sm">Several QuickBooks entries match; pick one.</Text>
-              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} />
+              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} onRefused={reloadAll} />
             </Stack>
           )}
           {open("QB_VENDOR_MISSING") && (
