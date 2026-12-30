@@ -22,7 +22,7 @@ export async function reconcileForwardProgram(order: MirrorOrder): Promise<boole
         if (known) {
             if ((await unspentOn(order, known.programId)) <= 0) {
                 // Raise only: the order already has a place, so its other programs are never activated here.
-                if (isPaid(order)) await raiseUnclaimedSeats(order, leftBesideTakenPlace);
+                if (isPaid(order)) await raiseUnclaimedSeats(order, mirror.orderAttr(order, "Program_ID") ? leftOnCheckoutOrder : leftBesideTakenPlace);
                 return true;
             }
             // A hand match spent part of an order no checkout tied to anyone: nobody the app can
@@ -85,6 +85,11 @@ function leftBesideTakenPlace(seats: UnclaimedSeats[]): string {
     return `Someone already holds a place this order paid for. The order also paid for ${placesIn(seats)} that nobody has been enrolled in. If you know the family, have them claim a place in the app if they have none waiting, then match this order to it by hand on the program's roster. Otherwise refund that part of the order in the store.`;
 }
 
+/** As above, on an order the app's checkout made for another program: `refuseUnusableOrder` refuses to match it by hand. */
+function leftOnCheckoutOrder(seats: UnclaimedSeats[]): string {
+    return `Someone already holds a place this order paid for. The order also paid for ${placesIn(seats)} that nobody has been enrolled in. The app's checkout made this order for another program, so it can't be matched to these by hand. Refund that part of the order in the store. If the family wants a place, have them claim it and pay for it in the app.`;
+}
+
 /** Every program the order carries unspent seats for, by program id. */
 async function unclaimedSeatsOn(order: MirrorOrder): Promise<(UnclaimedSeats & { programId: number })[]> {
     const lines = await mirror.orderLines(order.orderGid);
@@ -107,7 +112,8 @@ async function unclaimedSeatsOn(order: MirrorOrder): Promise<(UnclaimedSeats & {
 
 /**
  * Raise one problem for the unspent program seats on a paid order, worded by `reasonFor`.
- * Seats a problem on this order already covers, open or resolved, are not raised again.
+ * Seats another problem on this order covers, open or resolved, are left out. Raising again
+ * only rewords this order's own open problem, so its counts stay current.
  * Returns false when the order has no such seats.
  */
 async function raiseUnclaimedSeats(order: MirrorOrder, reasonFor: (seats: UnclaimedSeats[]) => string): Promise<boolean> {
@@ -119,10 +125,10 @@ async function raiseUnclaimedSeats(order: MirrorOrder, reasonFor: (seats: Unclai
         where: { shopifyOrderId: orderId, OR: [{ programId: { not: null } }, { kind: "UNMATCHED_ORDER", processId: null }] },
         select: { kind: true, programId: true, personId: true },
     });
-    if (raised.some((r) => r.kind === "UNCLAIMED_SEATS" && r.personId === null)) return true;
+    const others = raised.filter((r) => !(r.kind === "UNCLAIMED_SEATS" && r.personId === null));
     // A problem naming no program covers the whole order, unless the membership pass raised it.
-    if (raised.some((r) => r.programId === null) && !(await isMembershipUnmatched(order))) return true;
-    const uncovered = unclaimed.filter((u) => !raised.some((r) => r.programId === u.programId));
+    if (others.some((r) => r.programId === null) && !(await isMembershipUnmatched(order))) return true;
+    const uncovered = unclaimed.filter((u) => !others.some((r) => r.programId === u.programId));
     if (uncovered.length === 0) return true;
 
     logger.warn(`[reconcile] paid order ${orderId} carries unclaimed seats (programs ${uncovered.map((u) => u.programId).join(", ")})`);

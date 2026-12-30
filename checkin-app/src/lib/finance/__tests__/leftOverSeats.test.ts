@@ -25,7 +25,10 @@ jest.mock('@/lib/programs/activateEnrollment', () => ({ activateProgramEnrollmen
 jest.mock('@/lib/programs/memberDiscountCode', () => ({ unentitledMemberCodeUse: jest.fn() }));
 jest.mock('@/lib/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 const mockLines: { now: { variantId: string; quantity: number; currentQuantity: number }[] } = { now: [] };
-jest.mock('@/lib/shopifyRead/client', () => ({ orderAttr: () => null, orderLines: jest.fn(async () => mockLines.now) }));
+jest.mock('@/lib/shopifyRead/client', () => ({
+    orderAttr: jest.requireActual('@/lib/shopifyRead/client').orderAttr,
+    orderLines: jest.fn(async () => mockLines.now),
+}));
 
 const order: MirrorOrder = {
     orderGid: 'gid://shopify/Order/900', legacyId: '900', name: '#1042', customerEmail: null, financialStatus: 'PAID',
@@ -81,11 +84,32 @@ describe('an order for one Robotics seat, taken, and one Chess seat, not taken',
         expect(raisePaymentException).not.toHaveBeenCalled();
     });
 
-    it('the Chess seat is not raised again when a problem on the order already covers it', async () => {
+    it('the Chess seat is not raised again when another problem on the order already covers it', async () => {
         seatTaken({ programId: 7 });
-        (prisma.paymentException.findMany as jest.Mock).mockResolvedValue([{ kind: 'UNCLAIMED_SEATS', programId: 8, personId: null }]);
+        (prisma.paymentException.findMany as jest.Mock).mockResolvedValue([{ kind: 'UNMATCHED_ORDER', programId: 8, personId: 41 }]);
         expect(await reconcileForwardProgram(order)).toBe(true);
         expect(raisePaymentException).not.toHaveBeenCalled();
+    });
+
+    it('rewords the problem the order already has, so it names only the seats still left', async () => {
+        seatTaken({ programId: 7 });
+        (prisma.paymentException.findMany as jest.Mock).mockResolvedValue([{ kind: 'UNCLAIMED_SEATS', programId: 7, personId: null }]);
+        await reconcileForwardProgram(order);
+        expect(raisePaymentException).toHaveBeenCalledTimes(1);
+        const { reason } = (raisePaymentException as jest.Mock).mock.calls[0][1];
+        expect(reason).toContain('1 place in Chess');
+        expect(reason).not.toContain('Robotics');
+    });
+
+    it.each([
+        ['offers a hand match when no checkout made the order', null, true],
+        ["offers a refund and no hand match when the app's checkout made the order", [{ key: 'Program_ID', value: '7' }], false],
+    ])('%s', async (_label, noteAttributes, handMatch) => {
+        seatTaken({ programId: 7 });
+        await reconcileForwardProgram({ ...order, noteAttributes });
+        const { reason } = (raisePaymentException as jest.Mock).mock.calls[0][1];
+        expect(reason).toMatch(/1 place in Chess .*refund that part of the order in the store/i);
+        expect(reason.includes('then match this order to it by hand')).toBe(handMatch);
     });
 });
 
