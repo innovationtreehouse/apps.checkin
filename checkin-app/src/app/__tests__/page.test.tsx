@@ -5,6 +5,7 @@ jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 import { screen, fireEvent, waitFor } from "@testing-library/react";
 import { signIn } from "next-auth/react";
 import { renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
+import { ORG_DOMAIN } from "@/lib/config";
 import Home from "../page";
 
 const violating = { facilityOpen: true, isLastKeyholder: false, isTwoDeepViolation: true };
@@ -98,6 +99,37 @@ describe("safety answer without its flags", () => {
         fireEvent.click(screen.getByRole("button", { name: "Retry" }));
         expect(await screen.findByText(/Two-Deep Compliance is failing/)).toBeInTheDocument();
         expect(screen.queryByText(/came back without the safety result/)).not.toBeInTheDocument();
+    });
+});
+
+describe("join banner", () => {
+    const attendance = { access: "full", attendance: [], safety: { facilityOpen: true, isLastKeyholder: false, isTwoDeepViolation: false }, building: { reachable: true, lastSeenAt: null } };
+
+    // A dev persona carries the org's hd claim, so only the email marks a staff account.
+    it("invites a family account to join, whatever its hd claim", async () => {
+        setSession({ id: 1, name: "Val Visitor", email: "val@example.com", hd: ORG_DOMAIN });
+        mockFetchJson({ "/api/attendance": attendance, "/api/membership": { membershipStatus: null, process: null } });
+        renderWithProviders(<Home />);
+
+        expect(await screen.findByRole("link", { name: "Get started →" })).toBeInTheDocument();
+    });
+
+    it("doesn't invite a staff account to join", async () => {
+        setSession({ id: 1, name: "Front Desk", email: `front-desk@${ORG_DOMAIN}` });
+        const fetchMock = mockFetchJson({ "/api/attendance": attendance, "/api/membership": { membershipStatus: null, process: null } });
+        renderWithProviders(<Home />);
+
+        await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/api/membership"))).toBe(true));
+        await waitFor(() => expect(screen.queryByText(/Checking building safety/)).not.toBeInTheDocument());
+        expect(screen.queryByRole("link", { name: "Get started →" })).not.toBeInTheDocument();
+    });
+
+    it("lets a staff account continue an application already open", async () => {
+        setSession({ id: 1, name: "Front Desk", email: `front-desk@${ORG_DOMAIN}` });
+        mockFetchJson({ "/api/attendance": attendance, "/api/membership": { membershipStatus: "NONE", process: { status: "INTAKE" } } });
+        renderWithProviders(<Home />);
+
+        expect(await screen.findByRole("link", { name: "Continue →" })).toBeInTheDocument();
     });
 });
 

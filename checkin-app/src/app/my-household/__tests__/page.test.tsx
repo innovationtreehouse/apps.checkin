@@ -9,6 +9,7 @@ import { notifications } from "@mantine/notifications";
 import { renderWithProviders, mockFetchJson, setSession, resetRtl, router } from "@/test-helpers/rtl";
 import { pinTimezone } from "@/test-helpers/tz";
 import { settleAfter } from "@/test-helpers/settle";
+import { ORG_DOMAIN } from "@/lib/config";
 import HouseholdPage from "../page";
 
 // Successes and failures both show through notifications.show (no inline banner); assert on the mock.
@@ -383,6 +384,16 @@ describe("HouseholdPage", () => {
     expect(screen.getByText("Your household isn't a Treehouse Member yet.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Join the Treehouse!" }));
     expect(router.push).toHaveBeenCalledWith("/membership");
+  });
+
+  it("shows a staff account no join prompt", async () => {
+    setSession({ id: 10, email: `front-desk@${ORG_DOMAIN}` });
+    mockRoutes({ "/api/household": { household: { ...householdData, orgMembership: null } } });
+    renderWithProviders(<HouseholdPage />);
+    await screen.findByRole("heading", { name: "Smith Household", level: 1 });
+
+    expect(screen.queryByText(/isn't a Treehouse Member/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Join the Treehouse!" })).not.toBeInTheDocument();
   });
 
   it("prompts a former member with no renewal open to join (REVOKED)", async () => {

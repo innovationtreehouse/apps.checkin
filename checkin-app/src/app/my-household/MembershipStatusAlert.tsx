@@ -12,12 +12,14 @@ const DATE_FORMAT: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'short
 // A household with a renewal open, or an ACTIVE one that has lapsed, gets the
 // "Renew now" nudge, which shows a lapsed household's valid-through date; a revoked
 // household with none gets the join prompt, as does one that never joined; an ACTIVE
-// member with nothing due gets the member badge.
-export default function MembershipStatusAlert({ orgMembership, renewalDue, validUntil, viewerIsLead }: {
+// member with nothing due gets the member badge. A staff account can't apply, so it
+// gets no join prompt.
+export default function MembershipStatusAlert({ orgMembership, renewalDue, validUntil, viewerIsLead, viewerIsStaff }: {
   orgMembership: OrgMembership | null | undefined;
   renewalDue: boolean;
   validUntil: string | null;
   viewerIsLead: boolean;
+  viewerIsStaff: boolean;
 }) {
   const router = useRouter();
   const today = useOrgTime().today();
@@ -51,6 +53,8 @@ export default function MembershipStatusAlert({ orgMembership, renewalDue, valid
       </Alert>
     );
   }
+
+  if (viewerIsStaff) return null;
 
   return (
     <Alert color="blue" mb="lg">
