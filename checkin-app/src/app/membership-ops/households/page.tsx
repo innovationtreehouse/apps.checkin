@@ -8,6 +8,7 @@ import { Button, Group, Stack, Switch, Text, TextInput } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { clearError, errorMessage, LoadError, showError, showSuccess, showWarning } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
+import { isoDay } from '@/lib/time';
 import { AdminEditHouseholdModal } from '@/components/admin/AdminEditHouseholdModal';
 import { useOrgTime } from '@/components/TimezoneProvider';
 
@@ -132,7 +133,7 @@ export default function AdminHouseholdsPage() {
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
       const a = document.createElement('a');
       a.href = url;
-      a.download = `members-${orgToday().toISOString().slice(0, 10)}.csv`;
+      a.download = `members-${isoDay(orgToday())}.csv`;
       document.body.appendChild(a);
       a.click();
       a.remove();

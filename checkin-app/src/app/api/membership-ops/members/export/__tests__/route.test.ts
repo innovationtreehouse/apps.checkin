@@ -32,12 +32,12 @@ it("403s a non-Board caller without reading members or auditing", async () => {
 
 it("serves the CSV to the Board and writes one audit row with who and the count", async () => {
     signIn({ isBoardMember: true });
-    jest.mocked(listCurrentMembers).mockResolvedValue([{ email: "a@x.org", name: "Ann", validThrough: null }]);
+    jest.mocked(listCurrentMembers).mockResolvedValue([{ email: "a@example.org", name: "Ann", validThrough: null }]);
     const res = await call();
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.count).toBe(1);
-    expect(body.csv).toContain('"a@x.org","Ann",""');
+    expect(body.csv).toContain('"a@example.org","Ann",""');
     const create = (prisma as unknown as { tx: { auditLog: { create: jest.Mock } } }).tx.auditLog.create;
     expect(create).toHaveBeenCalledTimes(1);
     expect(create.mock.calls[0][0].data).toMatchObject({ actorId: 5, tableName: "MEMBERS_EXPORT", newData: { count: 1 } });

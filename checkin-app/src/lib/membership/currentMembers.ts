@@ -1,4 +1,6 @@
 import prisma from "@/lib/prisma";
+import { orgToday } from "@/lib/appSettings";
+import { type CalendarDay, isoDay } from "@/lib/time";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { coveredThrough, membershipYearCycle } from "@/lib/membership/renewal";
 import { settledThisCycleWhere } from "@/lib/membership/lifecycle";
@@ -11,18 +13,20 @@ export interface CurrentMember {
 }
 
 /**
- * Everyone with an email in a live household whose ACTIVE membership still covers
- * `now`. Reads the boundary and each household's settled process in one query,
- * applying the same coveredThrough rule as membershipValidThrough. No boundary set
- * falls back to status-only, as coversThrough does.
+ * Everyone with a deliverable email in a live household whose ACTIVE membership still
+ * covers the org's calendar day at `now`; an address that bounced or complained is left
+ * out. Applies membershipValidThrough's coveredThrough rule in one query. No boundary
+ * set falls back to status-only, as coversThrough does.
  */
 export async function listCurrentMembers(now = new Date()): Promise<CurrentMember[]> {
+    const today = await orgToday(now);
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
-    const cycle = settings?.orgMembershipYearBoundary ? membershipYearCycle(settings.orgMembershipYearBoundary, now) : null;
+    const cycle = settings?.orgMembershipYearBoundary ? membershipYearCycle(settings.orgMembershipYearBoundary, today) : null;
     const people = await prisma.person.findMany({
         where: {
             AND: [IN_LIVE_HOUSEHOLD, { household: { orgMembership: { status: "ACTIVE" } } }],
             email: { not: null },
+            emailUndeliverableAt: null,
         },
         select: {
             email: true,
@@ -44,13 +48,12 @@ export async function listCurrentMembers(now = new Date()): Promise<CurrentMembe
         orderBy: { email: "asc" },
     });
 
-    const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
     const members: CurrentMember[] = [];
     for (const p of people) {
         if (!p.email) continue;
         const settled = (p.household.orgMembership?.processes.length ?? 0) > 0;
         const validThrough = cycle ? coveredThrough(cycle, settled) : null;
-        if (validThrough && validThrough.getTime() < today) continue;
+        if (validThrough && validThrough < today) continue;
         members.push({ email: p.email, name: p.name, validThrough });
     }
     return members;
@@ -64,7 +67,7 @@ function cell(value: string): string {
 
 export function membersToCsv(members: CurrentMember[]): string {
     const rows = members.map((m) =>
-        [m.email, m.name ?? "", m.validThrough?.toISOString().slice(0, 10) ?? ""].map(cell).join(","),
+        [m.email, m.name ?? "", m.validThrough ? isoDay(m.validThrough as CalendarDay) : ""].map(cell).join(","),
     );
     return ["email,name,validThrough", ...rows].join("\r\n") + "\r\n";
 }
