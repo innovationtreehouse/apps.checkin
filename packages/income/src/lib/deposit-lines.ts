@@ -64,6 +64,7 @@ function split(amount: number, amounts: number[]): { parts: number[]; remainder:
  * its order's lines by line amount and a refund by the lines' refunded units, and each part
  * books to its item's account and bucket, one line per account and bucket; tax and shipping book at organization level; each transaction's fee (net − amount) books to
  * fees; every other transaction type books whole to adjustments. Lines sum to the payout net.
+ * Throws unless the transactions' `netCents` sum to `payoutNetCents`.
  */
 export function buildDepositLines(input: DepositLineInput): DepositLine[] {
   const byOrder = new Map<string, MirrorOrderLine[]>();

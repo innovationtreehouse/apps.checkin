@@ -46,7 +46,7 @@ export function dollarsToCentsOrNull(value: string | undefined): number | null {
   return Number.isNaN(cents) ? null : cents;
 }
 
-/** Integer cents as a dollar number for an external API's wire format (e.g. QuickBooks); never for display. */
+/** Integer cents as a dollar number for an external API's wire format (e.g. QuickBooks); never for display. Throws unless `cents` is a safe integer. */
 export function centsToDollars(cents: number): number {
   if (!Number.isSafeInteger(cents)) throw new Error(`Cents must be a safe integer, got ${cents}`);
   return cents / 100;
@@ -69,6 +69,8 @@ export function sumCents(...amounts: number[]): number {
  * Either sign works for the total and the weights. Weights that sum to zero (all-zero
  * included) split the total equally; a caller that must refuse that case checks before calling.
  * Arithmetic is BigInt so shares stay exact past the safe-integer product range.
+ * Throws unless the total and every weight are safe integers, and unless the total is zero when
+ * there are no parts.
  */
 export function allocateCents(totalCents: number, weights: readonly number[]): number[] {
   for (const n of [totalCents, ...weights]) {
