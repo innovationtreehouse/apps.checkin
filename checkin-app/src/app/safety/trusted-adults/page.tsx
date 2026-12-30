@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Center, Loader, Stack, Text, Title } from "@mantine/core";
 import { errorMessage, HttpError, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { api, useLoad } from "@/lib/api";
+import { useCloseIfGone } from "@/hooks/useCloseIfGone";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { TRUSTED_ADULTS_ROLES } from "@/lib/nav/sections/safety";
 import { NotePromptModal } from "./NotePromptModal";
@@ -33,6 +34,10 @@ export default function AdminTrustedAdultsPage() {
         setPromptVal("");
         setPrompt(cfg);
     };
+    const closePromptIfGone = useCloseIfGone(
+        (reviewId) => !!data?.trustedAdults.some((t) => t.reviews[0]?.id === reviewId),
+        (reviewId) => setPrompt((open) => (open?.reviewId === reviewId ? null : open)),
+    );
 
     // A failure shows away from its card, so it is titled with the household it concerns.
     const failed = async (reviewId: number, e: unknown) => {
@@ -42,10 +47,13 @@ export default function AdminTrustedAdultsPage() {
             title: ta?.household?.name || `Household ${ta?.household?.id ?? ""}`.trim(),
         });
         // A 409 means the review moved on under the board; re-read so the card shows where it is now.
-        if (e instanceof HttpError && e.status === 409) await reloadQueue();
+        if (e instanceof HttpError && e.status === 409) {
+            await reloadQueue();
+            closePromptIfGone(reviewId);
+        }
     };
 
-    const decide = async (reviewId: number, decision: string, extra?: Record<string, unknown>) => {
+    const decide = async (reviewId: number, decision: string, extra?: Record<string, unknown>): Promise<boolean> => {
         setBusyId(reviewId);
         try {
             const body = await api<{ status: string }>("/api/safety/trusted-adults/decision", {
@@ -54,14 +62,16 @@ export default function AdminTrustedAdultsPage() {
             });
             showSuccess(`Recorded: ${label(body.status)}.`);
             await reloadQueue();
+            return true;
         } catch (e) {
             await failed(reviewId, e);
+            return false;
         } finally {
             setBusyId(null);
         }
     };
 
-    const override = async (reviewId: number, action: string, extra?: Record<string, unknown>) => {
+    const override = async (reviewId: number, action: string, extra?: Record<string, unknown>): Promise<boolean> => {
         setBusyId(reviewId);
         try {
             await api("/api/safety/trusted-adults/override", {
@@ -70,8 +80,10 @@ export default function AdminTrustedAdultsPage() {
             });
             // The re-read card shows the new status, so an override shows no success message.
             await reloadQueue();
+            return true;
         } catch (e) {
             await failed(reviewId, e);
+            return false;
         } finally {
             setBusyId(null);
         }

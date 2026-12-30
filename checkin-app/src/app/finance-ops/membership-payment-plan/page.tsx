@@ -5,6 +5,7 @@ import { Button, Group, Modal, SegmentedControl, Stack, Text, Textarea } from '@
 import { useDisclosure } from '@mantine/hooks';
 import { DataTable, type DataTableColumn } from '@/components/admin/DataTable';
 import { PastPaymentPlanDecisions, type PaymentPlanDecisionRow } from '@/components/admin/PastPaymentPlanDecisions';
+import { useCloseIfGone } from '@/hooks/useCloseIfGone';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { PAYMENT_PLAN_ROLES } from '@/lib/nav/sections/revenueOps';
 import { useOrgTime } from '@/components/TimezoneProvider';
@@ -56,8 +57,9 @@ export default function MembershipPaymentPlansPage() {
     sharesHousehold(me?.householdId, req.orgMembership.household.id);
 
   const [view, setView] = useUrlChoice('view', VIEWS, 'pending');
-  const [confirmApproveOpened, { open: openConfirmApprove, close: closeConfirmApprove }] = useDisclosure(false);
+  // The request the approve dialog is open for.
   const [pendingApproval, setPendingApproval] = useState<MembershipPaymentPlanRequest | null>(null);
+  const [approving, setApproving] = useState(false);
   const [reason, setReason] = useState("");
   const [confirmDenyOpened, { open: openConfirmDeny, close: closeConfirmDeny }] = useDisclosure(false);
   const [pendingDenial, setPendingDenial] = useState<number | null>(null);
@@ -71,21 +73,30 @@ export default function MembershipPaymentPlansPage() {
     { retry: false, reconnect: false, skipWriteReload: true },
   );
 
+  const closeApprovalIfGone = useCloseIfGone(
+    (id) => !!data?.OrgMembershipProcess.some((req) => req.id === id),
+    (id) => setPendingApproval((open) => (open?.id === id ? null : open)),
+  );
+
   const handleApprove = (req: MembershipPaymentPlanRequest) => {
     setPendingApproval(req);
     setReason("");
-    openConfirmApprove();
   };
 
-  const doApprove = async (processId: number, reason: string) => {
+  const doApprove = async (processId: number, reason: string): Promise<boolean> => {
     setBusyId(processId);
     try {
       await api('/api/finance-ops/membership-payment-plans', { method: 'POST', body: JSON.stringify({ processId, reason }) });
       await reload();
       showSuccess('Scholarship / payment plan approved.');
+      return true;
     } catch (e) {
       showError(errorMessage(e));
-      if (e instanceof HttpError && e.status === 409) await reload();
+      if (e instanceof HttpError && e.status === 409) {
+        await reload();
+        closeApprovalIfGone(processId);
+      }
+      return false;
     } finally {
       setBusyId(null);
     }
@@ -93,12 +104,15 @@ export default function MembershipPaymentPlansPage() {
 
   const confirmApprove = async () => {
     if (pendingApproval === null || !reason.trim()) return;
-    closeConfirmApprove();
-    const processId = pendingApproval.id;
-    const reasonToSend = reason.trim();
-    setPendingApproval(null);
-    await doApprove(processId, reasonToSend);
+    setApproving(true);
+    try {
+      if (await doApprove(pendingApproval.id, reason.trim())) setPendingApproval(null);
+    } finally {
+      setApproving(false);
+    }
   };
+
+  const cancelApprove = () => { if (!approving) setPendingApproval(null); };
 
   const handleDeny = (processId: number) => {
     setPendingDenial(processId);
@@ -232,8 +246,8 @@ export default function MembershipPaymentPlansPage() {
       )}
 
       <Modal
-        opened={confirmApproveOpened}
-        onClose={closeConfirmApprove}
+        opened={pendingApproval !== null}
+        onClose={cancelApprove}
         title={<Text span fw={700} fz="lg">Approve Scholarship / Payment Plan</Text>}
         centered
       >
@@ -253,8 +267,8 @@ export default function MembershipPaymentPlansPage() {
           required
         />
         <Group justify="flex-end">
-          <Button variant="default" onClick={closeConfirmApprove}>Cancel</Button>
-          <Button onClick={confirmApprove} disabled={!reason.trim()}>Approve &amp; Activate</Button>
+          <Button variant="default" disabled={approving} onClick={cancelApprove}>Cancel</Button>
+          <Button onClick={confirmApprove} loading={approving} disabled={!reason.trim()}>Approve &amp; Activate</Button>
         </Group>
       </Modal>
 

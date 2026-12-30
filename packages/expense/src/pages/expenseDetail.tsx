@@ -393,8 +393,8 @@ const QB_SKIP_REASONS = new Set<ReasonCode>(["QB_UNBOOKED", "QB_AWAITING_MATCH",
 
 /**
  * Skips the expense for good, with the required basis and reason. When the app can't tell whether it
- * booked the expense, the dialog stays open and finance may confirm they checked and skip anyway. Any
- * other refusal may have changed the expense, so the page rereads.
+ * booked the expense, finance may confirm they checked and skip anyway. Any other refusal may have
+ * changed the expense, so the page rereads; the dialog stays open while Skip is still offered.
  */
 function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: () => void; onRefused: () => void }) {
   const [asking, setAsking] = useState(false);
@@ -402,6 +402,7 @@ function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: (
   const [why, setWhy] = useState("");
   const [unsureWhy, setUnsureWhy] = useState<string | null>(null);
   const [checkedQuickBooks, setCheckedQuickBooks] = useState(false);
+  const [saving, setSaving] = useState(false);
   const ask = () => {
     setBasis(null);
     setWhy("");
@@ -411,6 +412,7 @@ function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: (
   };
   const skip = async () => {
     let unsure = false;
+    setSaving(true);
     const skipped = await send(
       `${base}/qb-resolve`,
       "POST",
@@ -418,15 +420,16 @@ function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: (
       "Skipped in QuickBooks",
       { [QUICKBOOKS_UNSURE]: (message) => { unsure = true; setUnsureWhy(message); } },
     );
-    if (unsure) return;
-    setAsking(false);
-    if (skipped) onDecided();
-    else onRefused();
+    setSaving(false);
+    if (skipped) {
+      setAsking(false);
+      onDecided();
+    } else if (!unsure) onRefused();
   };
   return (
     <>
       <Button size="xs" variant="default" onClick={ask}>Skip</Button>
-      <Modal opened={asking} onClose={() => setAsking(false)} title="Skip this expense in QuickBooks">
+      <Modal opened={asking} onClose={() => { if (!saving) setAsking(false); }} title="Skip this expense in QuickBooks">
         <Stack>
           <Text size="sm">The app will never book or match this expense again. This cannot be undone.</Text>
           <Radio.Group label="Why skip it" required value={basis} onChange={setBasis}>
@@ -442,7 +445,7 @@ function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: (
               <Checkbox label="I checked QuickBooks; skip anyway" checked={checkedQuickBooks} onChange={(ev) => setCheckedQuickBooks(ev.currentTarget.checked)} />
             </>
           )}
-          <Button disabled={!basis || !why.trim()} onClick={() => void skip()}>Skip this expense</Button>
+          <Button loading={saving} disabled={!basis || !why.trim()} onClick={() => void skip()}>Skip this expense</Button>
         </Stack>
       </Modal>
     </>
@@ -580,7 +583,10 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
     setDialog({ action, approval });
   }
 
-  if (expense.error) return <LoadError what="the expense" message={expense.error} onRetry={expense.reload} />;
+  // A reread the server didn't answer keeps the page, so an open dialog keeps its text. One it refused replaces the page.
+  const loadError = expense.error && <LoadError what="the expense" message={expense.error} onRetry={expense.reload} />;
+  const refused = expense.status !== null && expense.status < 500;
+  if (loadError && (!e || refused)) return loadError;
   if (!e) return <Text c="dimmed">Loading…</Text>;
 
   const capitalRows = e.lineItems.map((l) => ({ line: l, value: capital[l.id] ?? { isCapital: l.isCapital, years: l.depreciationYears ?? "", owner: l.capitalBudgetOwnerId ? String(l.capitalBudgetOwnerId) : "" } }));
@@ -602,6 +608,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
   return (
     <Stack>
       <Anchor href={listHref} size="sm">← Back</Anchor>
+      {loadError}
       <Group>
         <Title order={3}>{e.vendorName ?? e.id}</Title>
         <Badge color={STATE_COLORS[e.state] ?? "gray"} variant="light">{waitingOnOf(expense.data) ?? STATE_LABELS[e.state] ?? e.state}</Badge>
