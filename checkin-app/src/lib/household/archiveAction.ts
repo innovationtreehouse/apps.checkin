@@ -1,4 +1,5 @@
 import { withArchivedHouseholds } from "@/lib/household/archived";
+import { membershipArchiveRefusal, OWN_HOUSEHOLD_ARCHIVE_REFUSAL } from "@/lib/household/archiveRefusals";
 import { closeHouseholdApplications, countOpenApplications, lockOpenApplications } from "@/lib/membership/archive";
 import { type AuditActor, personActor, systemActor } from "@/lib/auditActor";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
@@ -24,8 +25,8 @@ async function currentOrFutureYearPrograms(tx: TxClient) {
 
 /** Why the household cannot be archived, or null. Runs under the application, membership and household locks. */
 async function archiveRefusal(tx: TxClient, householdId: number, membership: { status: string } | null): Promise<string | null> {
-    if (membership?.status === "DENIED") return "A denied household cannot be archived.";
-    if (membership?.status === "ACTIVE") return "This household has a current Treehouse membership. Revoke it before archiving the household.";
+    const membershipRefusal = membershipArchiveRefusal(membership?.status);
+    if (membershipRefusal) return membershipRefusal;
 
     const members = { householdId };
     if (await tx.programParticipant.findFirst({ where: { person: members, program: UNFINISHED, ...ENROLLED_PARTICIPANT }, select: { personId: true } })) {
@@ -92,7 +93,7 @@ export async function archiveHouseholdTx(tx: TxClient, householdId: number, acto
 
     // Under the Household lock, so an actor who moved in since the request is refused too.
     if (await hasHouseholdConflict(tx, actorId, householdId)) {
-        throw new ServiceError(403, "You cannot archive your own household — someone outside your household must.");
+        throw new ServiceError(403, OWN_HOUSEHOLD_ARCHIVE_REFUSAL);
     }
     const refusal = await archiveRefusal(tx, householdId, membership ?? null);
     if (refusal) throw refuse(refusal);

@@ -1,10 +1,12 @@
+type Rtl = typeof import("@/test-helpers/rtl");
+jest.mock("next-auth/react", () => jest.requireActual<Rtl>("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 jest.mock("@mantine/modals", () => ({ modals: { openConfirmModal: jest.fn() } }));
 
 import { screen, fireEvent, waitFor } from "@testing-library/react";
 import { notifications } from "@mantine/notifications";
 import { modals } from "@mantine/modals";
-import { renderWithProviders, mockFetchJson, resetRtl } from "@/test-helpers/rtl";
+import { renderWithProviders, mockFetchJson, resetRtl, setSession } from "@/test-helpers/rtl";
 import { AdminEditHouseholdModal, isFormDirty } from "../AdminEditHouseholdModal";
 
 const base = { name: "Smith", line1: "1 Main", line2: "", city: "Austin", state: "TX", postalCode: "78701", emergencyContactName: "Jo", emergencyContactPhone: "5550000", emergencyContactEmail: "", memberSince: "2020-01-15", isVolunteerFamily: false };
@@ -374,6 +376,78 @@ describe("AdminEditHouseholdModal", () => {
     );
     const [, patchOpts] = fetchMock.mock.calls.find(([, opts]) => opts?.method === "PATCH")!;
     expect(JSON.parse(patchOpts!.body as string)).toEqual(expect.objectContaining({ isVolunteerFamily: true }));
+  });
+
+  describe("controls the server refuses", () => {
+    const LEADS_REASON = "You can't change your own household's leads — one of its leads, or someone outside your household, must.";
+    const OWN_SWITCH_REASON = "You can't change this for your own household — someone outside your household must.";
+    const DENIED_SWITCH_REASON = "This household has been denied membership, so this can't change.";
+    const membership = { status: "ACTIVE", memberSince: "2024-01-15T00:00:00.000Z", isVolunteerFamily: true };
+    const adult = (id: number, name: string) => ({ id, name, email: null, dateOfBirth: "1985-01-01" });
+    const twoLeads = { ...household, orgMembership: membership };
+    const oneLead = { ...twoLeads, householdMembers: [adult(1, "Lead Adult"), adult(2, "Other Adult")], householdLeads: [{ personId: 1 }] };
+
+    const open = async (shown: object) => {
+      const fetchMock = mockFetchJson({
+        "/api/membership-ops/households?id=55": { household: shown },
+        "/api/membership-ops/households/55": { household: shown },
+      });
+      renderWithProviders(<AdminEditHouseholdModal householdId={55} opened={true} onClose={jest.fn()} />);
+      await screen.findByDisplayValue("Smith Family");
+      return fetchMock;
+    };
+
+    it.each([
+      ["Remove lead", twoLeads],
+      ["Make lead", oneLead],
+    ])("turns %s off, with the reason, for the viewer's own household", async (name, shown) => {
+      setSession({ id: 9, isBoardMember: true, householdId: 55, householdLead: false });
+      await open(shown);
+
+      for (const button of screen.getAllByRole("button", { name })) {
+        expect(button).toBeDisabled();
+        expect(button).toHaveAccessibleDescription(LEADS_REASON);
+      }
+      expect(screen.getByText(LEADS_REASON)).toBeInTheDocument();
+    });
+
+    it.each([
+      ["Remove lead", "a lead of the household", twoLeads, { householdId: 55, householdLead: true }],
+      ["Make lead", "a lead of the household", oneLead, { householdId: 55, householdLead: true }],
+      ["Remove lead", "someone from another household", twoLeads, { householdId: 56, householdLead: false }],
+      ["Make lead", "someone from another household", oneLead, { householdId: 56, householdLead: false }],
+    ])("offers %s to %s", async (name, _who, shown, viewer) => {
+      setSession({ id: 9, isBoardMember: true, ...viewer });
+      await open(shown);
+
+      for (const button of screen.getAllByRole("button", { name })) expect(button).toBeEnabled();
+      expect(screen.queryByText(LEADS_REASON)).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ["the viewer's own household", 55, "ACTIVE", OWN_SWITCH_REASON],
+      ["a denied household", 56, "DENIED", DENIED_SWITCH_REASON],
+    ])("turns the volunteer-only switch off for %s, and still saves the rest", async (_label, householdId, status, reason) => {
+      setSession({ id: 9, isBoardMember: true, householdId, householdLead: true });
+      const fetchMock = await open({ ...twoLeads, orgMembership: { ...membership, status } });
+
+      const toggle = screen.getByRole("switch", { name: /^Volunteer-only household/ });
+      expect(toggle).toBeDisabled();
+      expect(toggle).toHaveAccessibleDescription(reason);
+      expect(screen.getByText(reason)).toBeInTheDocument();
+
+      fireEvent.change(screen.getByLabelText("Household Name"), { target: { value: "Smith Fam" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save Changes — As Admin" }));
+      await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Household updated." })));
+      const [, patchOpts] = fetchMock.mock.calls.find(([, opts]) => opts?.method === "PATCH")!;
+      expect(JSON.parse(patchOpts!.body as string)).toEqual(expect.objectContaining({ name: "Smith Fam", isVolunteerFamily: true }));
+    });
+
+    it("offers the volunteer-only switch on another household", async () => {
+      setSession({ id: 9, isBoardMember: true, householdId: 56 });
+      await open(twoLeads);
+      expect(screen.getByRole("switch", { name: /^Volunteer-only household/ })).toBeEnabled();
+    });
   });
 
   it("omits the membership fields from the PATCH body for a membership-less household", async () => {
