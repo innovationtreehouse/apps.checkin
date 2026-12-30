@@ -284,8 +284,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
         const seenAfterOn = onAt !== null && (row ? row.createdAt > onAt : now > onAt);
         const windowElapsed = !seenAfterOn && today > addDays(fact.payoutDate, windowDays(fact.depositSource, benevityDays));
 
-        const matched = match?.kind === "found" ? depositsById.get(match.id) : undefined;
-        const change = judgePayout({ fact, row, match, matched, windowElapsed, seenAfterOn });
+        const change = judgePayout({ fact, row, match, windowElapsed, seenAfterOn });
         if (!change) continue;
         const saved = row
           ? await tx.payoutReconciliation.update({ where: { id: row.id }, data: change.data })
