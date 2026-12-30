@@ -5,7 +5,7 @@
  */
 import { backendPid, waitersBehind } from "@checkin/pg-test-harness";
 import { describe, expect, it } from "vitest";
-import { describeDb } from "../helpers/db";
+import { describeDb, unsealed } from "../helpers/db";
 import { db } from "../../lib/db/index";
 import { methodsFor } from "../../lib/mergeConflictMethods";
 import { createInventoryRepository } from "../../lib/repositories/inventoryRepository";
@@ -381,7 +381,7 @@ describeDb("merge after a concurrent resolution", () => {
 
   it("a queued provisional line with an open unit conflict lands on the provisional GTIN", async () => {
     const { queue } = services();
-    await db.inventoryProvisionalItem.update({
+    await unsealed().inventoryProvisionalItem.update({
       where: { id: (await provisionalItem(2)).id },
       data: { status: "mapped_to_existing", resolvedToGtin13: REAL },
     });
@@ -439,7 +439,7 @@ describeDb("merge after a concurrent resolution", () => {
 
   it("a resolve waits for a stock add that routed to the provisional, and settles that stock", async () => {
     const { provisional } = services();
-    await db.inventoryProvisionalItem.update({
+    await unsealed().inventoryProvisionalItem.update({
       where: { id: (await provisionalItem(2)).id },
       data: { status: "mapped_to_existing", resolvedToGtin13: REAL },
     });
@@ -582,7 +582,7 @@ describeDb("merge after a concurrent resolution", () => {
 
   it("an immediate receipt line on a resolved provisional receives under the real GTIN", async () => {
     const { receipts } = services();
-    await db.inventoryProvisionalItem.update({
+    await unsealed().inventoryProvisionalItem.update({
       where: { id: (await provisionalItem(1)).id },
       data: { status: "approved", resolvedToGtin13: REAL },
     });

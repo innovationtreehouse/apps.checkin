@@ -7,8 +7,6 @@ export * from "./lib/db/schema";
 
 export * from "./lib/services/orgEventConsumer";
 
-export * from "./workflows/index";
-
 // Route + runtime surface the host wires in. Exposed off the main entry, not a
 // subpath: Turbopack's Docker build resolves a package's `.` export only.
 export * as routes from "./routes";

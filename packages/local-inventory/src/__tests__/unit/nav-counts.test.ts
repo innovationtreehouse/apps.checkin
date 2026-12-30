@@ -1,6 +1,6 @@
 /** The nav pill counts agree with the screens they lead to, for the current org only. Real Postgres; describeDb skips without one. */
 import { expect, it } from "vitest";
-import { describeDb } from "../helpers/db";
+import { describeDb, unsealed } from "../helpers/db";
 import { db } from "../../lib/db/index";
 import { InventoryMergeConflictStatus } from "../../lib/db/schema";
 import { count as countItems } from "../../routes/orgItems";
@@ -12,7 +12,7 @@ import { TEST_ORG_ID, TEST_ORG_ID_2 } from "../helpers/seed";
 setupIntegrationDb();
 
 function mergeConflict(orgId: string, sourceEventId: number, status: InventoryMergeConflictStatus) {
-  return db.inventoryMergeConflict.create({
+  return unsealed().inventoryMergeConflict.create({
     data: { orgId, sourceEventId, status, provisionalGtin13: "0200000000011", realGtin13: "0000000000031", conflictType: "uom_mismatch" },
   });
 }
