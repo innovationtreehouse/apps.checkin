@@ -4,19 +4,7 @@ export { USAGE_BEHAVIORS as usageBehaviorEnum, type UsageBehavior } from "@check
 export const conflictResolutionEnum = ["keep_existing", "use_proposed"] as const;
 export type ConflictResolution = (typeof conflictResolutionEnum)[number];
 
-export const itemReferenceProposalStatusEnum = ["pending", "approved", "rejected", "superseded"] as const;
-export type ItemReferenceProposalStatus = (typeof itemReferenceProposalStatusEnum)[number];
-
-export const conversionChallengeStatusEnum = ["pending", "accepted", "rejected"] as const;
-export type ConversionChallengeStatus = (typeof conversionChallengeStatusEnum)[number];
-
-export const provisionalItemStatusEnum = [
-  "pending",
-  "approved",
-  "rejected",
-  "mapped_to_existing",
-] as const;
-export type ProvisionalItemStatus = (typeof provisionalItemStatusEnum)[number];
+export { ItemReferenceProposalStatus, ConversionChallengeStatus, ProvisionalItemStatus } from "../generated/prisma/enums";
 
 export const provisionalMappingTypeEnum = ["approved_new", "mapped_to_existing"] as const;
 export type ProvisionalMappingType = (typeof provisionalMappingTypeEnum)[number];

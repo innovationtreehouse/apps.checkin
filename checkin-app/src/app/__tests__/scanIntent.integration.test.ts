@@ -41,11 +41,11 @@ describe("Scan intent — Stage-2 projection (real DB)", () => {
     beforeAll(async () => {
         (authenticateRequest as jest.Mock).mockResolvedValue({ type: "kiosk" });
         keyholder = await fixtureClient.person.create({
-            data: { name: "Intent Key", email: `key-${TAG}@example.com`, isKeyholder: true, household: { create: { name: "Test HH" } } },
+            data: { name: "Intent Key", email: `key-${TAG}@example.com`, isKeyholder: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         householdIds.push(keyholder.householdId);
         member = await fixtureClient.person.create({
-            data: { name: "Intent Member", email: `member-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
+            data: { name: "Intent Member", email: `member-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         householdIds.push(member.householdId);
     });

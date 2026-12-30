@@ -325,6 +325,27 @@ describe('unarchiveApplication (Reopen)', () => {
         expect(settleAfterEvent).not.toHaveBeenCalled();
     });
 
+    it('refuses when another application opened as this one reopened, settling nothing', async () => {
+        findUnique.mockResolvedValue(row({ kind: 'RENEWAL', status: 'ARCHIVED', archivedFromStatus: 'PENDING_RENEWAL' }));
+        tx.orgMembership.findUnique.mockResolvedValue({ status: 'ACTIVE' });
+        tx.orgMembershipProcess.findFirst.mockResolvedValue(null);
+        tx.orgMembershipProcess.updateMany.mockRejectedValueOnce(Object.assign(new Error('unique'), { code: 'P2002' }));
+        await expect(unarchiveApplication(1, 2)).rejects.toMatchObject({ code: 'wrong_phase', message: expect.stringMatching(/already open for this household/) });
+        expect(settleAfterEvent).not.toHaveBeenCalled();
+    });
+
+    it('refuses a check review that names nobody while the same household has another such review open', async () => {
+        findUnique.mockResolvedValue(row({ kind: 'PERSON_BG', orgMembershipId: null, requestedForHouseholdId: 5, status: 'ARCHIVED', archivedFromStatus: 'PENDING_BG_REVIEW' }));
+        tx.orgMembership.findUnique.mockResolvedValue({ status: 'NONE' });
+        tx.orgMembershipProcess.findFirst.mockResolvedValueOnce({ id: 44 });
+        await expect(unarchiveApplication(1, 2)).rejects.toMatchObject({ code: 'wrong_phase', message: expect.stringContaining('#44') });
+        // Reviews naming nobody are matched by household; matched by subject alone, any household's would block it.
+        expect(tx.orgMembershipProcess.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ subjectPersonId: null, requestedForHouseholdId: 5, kind: 'PERSON_BG' }),
+        }));
+        expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+    });
+
     it('a denied household reopens nothing', async () => {
         findUnique.mockResolvedValue(row({ status: 'ARCHIVED', archivedFromStatus: 'BLOCKED' }));
         tx.orgMembership.findUnique.mockResolvedValue({ status: 'DENIED' });

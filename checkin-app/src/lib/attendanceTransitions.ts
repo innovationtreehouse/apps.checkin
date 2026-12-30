@@ -4,7 +4,6 @@ import { type DbClient, type TxClient, withTx } from "@/lib/db-client";
 import { MAX_VISIT_MS } from "@/lib/visitTimes";
 import { LIVE_VISIT } from "@/lib/visit/filters";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { specTrace } from "@/lib/specTrace";
 
 /**
@@ -126,7 +125,6 @@ export async function processVisitCheckout(
             data: { departedAt: departure, departedVia: source, facilityCloseId },
         });
         if (count === 0) return [];
-        invalidateAttendanceCache();
         specTrace("VisitDepart", { p: participantId, visitId, via: source, t: departure.getTime(), closeId: facilityCloseId });
         return [await db.visit.findUniqueOrThrow({ where: { id: visitId } })];
     };
@@ -220,7 +218,10 @@ export async function processVisitCheckout(
                     }
                 }));
             }
-            currentIterStart = eventVisitEnd;
+            // The next event can start before the arrival, so the position only moves forwards.
+            if (eventVisitEnd > currentIterStart) {
+                currentIterStart = eventVisitEnd;
+            }
         }
 
         // If there is still remaining time after the last event until checkOut time, create one last unassociated visit
@@ -245,7 +246,5 @@ export async function processVisitCheckout(
     // If we were handed a transaction client (caller already opened one — e.g.
     // the scan route's per-participant lock), the chunking joins it as a
     // savepoint, so it commits or rolls back with the caller. Otherwise open our own transaction so the delete + recreates stay atomic.
-    const created = await withTx(db, chunk);
-    invalidateAttendanceCache();
-    return created;
+    return withTx(db, chunk);
 }

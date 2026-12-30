@@ -42,7 +42,7 @@ describe('volunteer removal commits with its audit row', () => {
     beforeAll(async () => {
         const person = (role: string, extra: object = {}) =>
             fixtureClient.person.create({
-                data: { email: `${role}-${TAG}@example.com`, name: role, ...extra, household: { create: { name: 'Test HH' } } },
+                data: { email: `${role}-${TAG}@example.com`, name: role, ...extra, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
             });
         const actor = await person('actor', { isSysadmin: true });
         actorId = actor.id;

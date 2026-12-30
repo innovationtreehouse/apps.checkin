@@ -175,7 +175,7 @@ describe("flow: background-check attestation (CUJS B5)", () => {
         expect(await disputed()).toBe(false);
         expect(await history(processId)).toEqual([[board.personaId, "APPROVE"], [reviewer.personaId, "APPROVE"]].sort());
         expect(await ownRow()).toBe("NOTHING_TO_DO");
-    }, 60_000);
+    });
 
     it("a reviewer cannot decide their own check, and the Board dismisses the review", async () => {
         const reviewer = await loginAs("bg.reviewer@example.com");
@@ -193,5 +193,5 @@ describe("flow: background-check attestation (CUJS B5)", () => {
         const dismiss = await api(board, "/api/membership/reviews/dismiss", { method: "POST", body: JSON.stringify({ processId: own!.id, reason: "flow test: opened to test the own-check bar" }) });
         expect(dismiss.status).toBe(200);
         expect((await api<Queue>(board, "/api/membership/reviews")).json.queue.map((q) => q.id)).not.toContain(own!.id);
-    }, 60_000);
+    });
 });

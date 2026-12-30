@@ -9,7 +9,7 @@ export const describeDb = gate("EXPENSE_DATABASE_URL");
 export const unsealed = () => getPrisma();
 
 /** Both state columns for `state`, as a fixture writes them. */
-export const stateColumns = (state: string) => ({ state, stage: expenseState(state) });
+export const stateColumns = (state: string) => ({ state, stage: expenseState(state) ?? undefined });
 
 /** Puts the expense straight into `state`, as a fixture: outside tests only the machine moves one. */
 export function placeIn(id: string, state: string, also: Prisma.ExpenseUncheckedUpdateInput = {}) {

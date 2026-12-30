@@ -7,6 +7,7 @@
  */
 
 import { GET } from '@/app/api/events/mine/route';
+import { PATCH as RSVP } from '@/app/api/events/[id]/rsvp/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
@@ -19,6 +20,7 @@ describe('My Events API Integration Tests', () => {
     let testUserId: number;
     let testVolunteerId: number;
     let testLeadId: number;
+    let testOwnerId: number;
     let testProgram1Id: number;
     let testProgram2Id: number;
     let testProgram3Id: number;
@@ -50,19 +52,24 @@ describe('My Events API Integration Tests', () => {
 
         // Setup mock database records
         const user = await fixtureClient.person.create({
-            data: { email: 'user-mine-events-test@example.com', name: 'User Mine Test', household: { create: { name: "Test HH" } } }
+            data: { email: 'user-mine-events-test@example.com', name: 'User Mine Test', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testUserId = user.id;
 
         const volunteer = await fixtureClient.person.create({
-            data: { email: 'volunteer-mine-events-test@example.com', name: 'Volunteer Mine Test', household: { create: { name: "Test HH" } } }
+            data: { email: 'volunteer-mine-events-test@example.com', name: 'Volunteer Mine Test', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testVolunteerId = volunteer.id;
 
         const lead = await fixtureClient.person.create({
-            data: { email: 'lead-mine-events-test@example.com', name: 'Lead Mine Test', household: { create: { name: "Test HH" } } }
+            data: { email: 'lead-mine-events-test@example.com', name: 'Lead Mine Test', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testLeadId = lead.id;
+
+        const owner = await fixtureClient.person.create({
+            data: { email: 'owner-mine-events-test@example.com', name: 'Owner Mine Test', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
+        });
+        testOwnerId = owner.id;
 
         const program1 = await prisma.program.create({
             data: {
@@ -70,6 +77,7 @@ describe('My Events API Integration Tests', () => {
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
                 ...fixtureProgramName('Mine Test Program 1'),
+                leadMentorId: testOwnerId,
                 maxParticipants: 10,
                 minAge: 5,
                 maxAge: 18,
@@ -83,6 +91,7 @@ describe('My Events API Integration Tests', () => {
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
                 ...fixtureProgramName('Mine Test Program 2'),
+                leadMentorId: testOwnerId,
                 maxParticipants: 10,
                 minAge: 5,
                 maxAge: 18,
@@ -199,12 +208,12 @@ describe('My Events API Integration Tests', () => {
         });
         // RESTRICT: delete participants before their (auto-created) households.
         const householdIds = (await prisma.person.findMany({
-            where: { id: { in: [testUserId, testVolunteerId, testLeadId] } },
+            where: { id: { in: [testUserId, testVolunteerId, testLeadId, testOwnerId] } },
             select: { householdId: true }
         })).map(p => p.householdId);
 
         await prisma.person.deleteMany({
-            where: { id: { in: [testUserId, testVolunteerId, testLeadId] } }
+            where: { id: { in: [testUserId, testVolunteerId, testLeadId, testOwnerId] } }
         });
         await prisma.household.deleteMany({
             where: { id: { in: householdIds } }
@@ -274,6 +283,31 @@ describe('My Events API Integration Tests', () => {
             
             const hasPastEvent = data.some((e: { name: string }) => e.name === 'Mine Test Event Past');
             expect(hasPastEvent).toBe(false);
+        });
+
+        it("leaves an event with no program off everyone's list, and takes a reply to it from any signed-in person", async () => {
+            const startAt = new Date(Date.now() + 60 * 60 * 1000);
+            const event = await prisma.event.create({
+                data: { name: 'Mine Test Event No Program', programId: null, startAt, endAt: new Date(startAt.getTime() + 60 * 60 * 1000) }
+            });
+            try {
+                for (const [id, own] of [[testUserId, testEventUpcoming1Id], [testVolunteerId, testEventUpcoming2Id], [testLeadId, testEventUpcoming3Id]]) {
+                    (getServerSession as jest.Mock).mockResolvedValue({ user: { id } });
+                    const listed = await (await GET(new Request('http://localhost') as unknown as import("next/server").NextRequest) as Response).json();
+                    expect(listed.map((e: { id: number }) => e.id)).toEqual([own]);
+
+                    const reply = await RSVP(
+                        new Request(`http://localhost/api/events/${event.id}/rsvp`, { method: 'PATCH', body: JSON.stringify({ status: 'ATTENDING' }) }) as unknown as import("next/server").NextRequest,
+                        { params: Promise.resolve({ id: String(event.id) }) },
+                    );
+                    expect(reply.status).toBe(200);
+                }
+                const replies = await prisma.rSVP.findMany({ where: { eventId: event.id }, select: { personId: true, status: true }, orderBy: { personId: 'asc' } });
+                expect(replies).toEqual([testUserId, testVolunteerId, testLeadId].map((personId) => ({ personId, status: 'ATTENDING' })));
+            } finally {
+                await prisma.rSVP.deleteMany({ where: { eventId: event.id } });
+                await prisma.event.delete({ where: { id: event.id } });
+            }
         });
     });
 });

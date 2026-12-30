@@ -22,6 +22,8 @@ const reimbursed = (id: string, retailer: string, state: string) => ({
 });
 const paysMeBack = [reimbursed("p", "Paint Co", "financial_review"), reimbursed("q", "Quartz", "submitter_review")];
 
+jest.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: 2, ageBand: "adult" } } }) }));
+
 jest.mock("@checkin/receipt/components/api", () => ({
   ...jest.requireActual("@checkin/receipt/components/api"),
   useLoad: (path: string) => ({ data: path === "/reimbursements" ? paysMeBack : rows, error: null, reload: jest.fn() }),
@@ -48,6 +50,11 @@ describe("My receipts", () => {
     expect(within(rowOf("Drills")).queryByText("Needs you")).not.toBeInTheDocument();
   });
 
+  it("tells the uploader their own receipt needs their review", () => {
+    render(<MantineProvider><MyReceiptsPage /></MantineProvider>);
+    expect(within(rowOf("Cogs")).getByText("Needs your review")).toBeInTheDocument();
+  });
+
   it("does not flag a reimbursement for someone else, which the person reimbursed confirms", () => {
     render(<MantineProvider><MyReceiptsPage /></MantineProvider>);
     expect(within(rowOf("Epoxy")).queryByText("Needs you")).not.toBeInTheDocument();
@@ -72,16 +79,15 @@ describe("My receipts", () => {
     expect(within(rowOf("Drills")).queryByText(/Received|Complete/)).not.toBeInTheDocument();
   });
 
-  it("lists, to read only, receipts someone else uploaded that pay the caller back, wherever they stand", () => {
+  it("lists, each opening its page, receipts someone else uploaded that pay the caller back, wherever they stand", () => {
     render(<MantineProvider><MyReceiptsPage /></MantineProvider>);
     expect(screen.getByText("Receipts others uploaded that pay you back")).toBeInTheDocument();
     expect(within(rowOf("Paint Co")).getByText("Finance review")).toBeInTheDocument();
-    expect(within(rowOf("Quartz")).getByText("Needs your review")).toBeInTheDocument();
-    for (const retailer of ["Paint Co", "Quartz"]) {
+    expect(within(rowOf("Quartz")).getByText("Needs submitter review")).toBeInTheDocument();
+    for (const [retailer, id] of [["Paint Co", "p"], ["Quartz", "q"]]) {
       expect(within(rowOf(retailer)).queryByText("Needs you")).not.toBeInTheDocument();
       expect(within(rowOf(retailer)).queryByRole("button")).not.toBeInTheDocument();
-      expect(within(rowOf(retailer)).queryByRole("link")).not.toBeInTheDocument();
+      expect(within(rowOf(retailer)).getByRole("link", { name: "2026-10-02" })).toHaveAttribute("href", `/receipts/${id}`);
     }
   });
-
 });

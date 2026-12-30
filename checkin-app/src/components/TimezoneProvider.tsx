@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useMemo } from 'react';
+import { OrgTimeZoneProvider } from '@checkin/component-ui';
 import {
     APP_TIMEZONE,
     calendarDayIn,
@@ -8,13 +9,17 @@ import {
     formatDateTime,
     formatTime,
     formatVisitRange,
+    fromDatetimeLocal,
+    toDatetimeLocal,
     type DateInput,
+    type NotDay,
 } from '@/lib/time';
 
 /**
  * Carries the organisation's configured display timezone (AppSettings.timezone) into
  * client components. The root layout (a server component) resolves it per request and
- * feeds it in here; leaf components read it via `useOrgTime()`.
+ * feeds it in here; leaf components read it via `useOrgTime()`, and library pages via
+ * component-ui's `useOrgTimeZone()`.
  *
  * Context rather than module state: on the server one module instance is shared by every
  * concurrent request, so an installed value belongs to whichever request wrote it last.
@@ -22,7 +27,12 @@ import {
 const TimezoneContext = createContext<string>(APP_TIMEZONE);
 
 export function TimezoneProvider({ value, children }: { value: string; children: React.ReactNode }) {
-    return <TimezoneContext.Provider value={value || APP_TIMEZONE}>{children}</TimezoneContext.Provider>;
+    const timeZone = value || APP_TIMEZONE;
+    return (
+        <TimezoneContext.Provider value={timeZone}>
+            <OrgTimeZoneProvider value={timeZone}>{children}</OrgTimeZoneProvider>
+        </TimezoneContext.Provider>
+    );
 }
 
 /** The organisation's display timezone for this render tree. */
@@ -33,7 +43,7 @@ export function useDisplayTimezone(): string {
 type ZoneFreeOptions = Omit<Intl.DateTimeFormatOptions, 'timeZone'>;
 
 /**
- * The instant formatters bound to this tree's configured zone — the client-side seam
+ * The instant formatters and `datetime-local` converters bound to this tree's configured zone — the client-side seam
  * for `lib/time`, whose raw formatters take the zone explicitly. Safe to call from
  * render bodies, memos and callbacks, since it returns plain functions.
  *
@@ -44,14 +54,18 @@ export function useOrgTime() {
     const timeZone = useDisplayTimezone();
     return useMemo(
         () => ({
-            formatDate: (date: DateInput, options?: ZoneFreeOptions) =>
-                formatDate(date, { ...options, timeZone }),
-            formatTime: (date: DateInput, options?: ZoneFreeOptions) =>
-                formatTime(date, { ...options, timeZone }),
-            formatDateTime: (date: DateInput, options?: ZoneFreeOptions) =>
-                formatDateTime(date, { ...options, timeZone }),
+            formatDate: <T extends DateInput>(date: NotDay<T>, options?: ZoneFreeOptions) =>
+                formatDate<DateInput>(date, { ...options, timeZone }),
+            formatTime: <T extends DateInput>(date: NotDay<T>, options?: ZoneFreeOptions) =>
+                formatTime<DateInput>(date, { ...options, timeZone }),
+            formatDateTime: <T extends DateInput>(date: NotDay<T>, options?: ZoneFreeOptions) =>
+                formatDateTime<DateInput>(date, { ...options, timeZone }),
             formatVisitRange: (arrived: DateInput, departed?: DateInput) =>
                 formatVisitRange(arrived, departed, timeZone),
+            /** An instant as a `datetime-local` input's value, in this tree's zone. */
+            toDatetimeLocal: (date: DateInput) => toDatetimeLocal(date, timeZone),
+            /** The UTC ISO instant a `datetime-local` value names in this tree's zone; '' when empty or invalid. */
+            fromDatetimeLocal: (value: string | null | undefined) => fromDatetimeLocal(value, timeZone),
             /** Today's calendar day in this tree's zone, at UTC midnight (the `@db.Date` shape). */
             today: () => calendarDayIn(new Date(), timeZone),
         }),

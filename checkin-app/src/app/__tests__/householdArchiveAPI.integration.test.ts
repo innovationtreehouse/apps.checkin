@@ -17,6 +17,8 @@ import type * as BoardSettingsHelpers from '@/test-helpers/boardSettings';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 process.env.DATABASE_URL = process.env.DML_DATABASE_URL;
@@ -47,7 +49,7 @@ let seq = 0;
 async function household(status?: 'NONE' | 'ACTIVE' | 'DENIED' | 'REVOKED') {
     seq += 1;
     const person = await fixtureClient.person.create({
-        data: { email: `p${seq}-${TAG}@example.com`, name: `Member ${seq}`, household: { create: { name: `HH ${seq} ${TAG}` } } },
+        data: { email: `p${seq}-${TAG}@example.com`, name: `Member ${seq}`, isHouseholdLead: true, household: { create: { name: `HH ${seq} ${TAG}` } } },
     });
     householdIds.push(person.householdId);
     const membership = status ? await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: person.householdId, status } }) : null;
@@ -57,7 +59,7 @@ async function household(status?: 'NONE' | 'ACTIVE' | 'DENIED' | 'REVOKED') {
 async function program(data: { phase?: 'FINISHED'; leadMentorId?: number; appliesToYear?: number } = {}) {
     const now = new Date();
     return prisma.program.create({
-        data: { ...fixtureProgramName(`Program ${TAG}`), startAt: now, endAt: new Date(now.getTime() + 30 * 86400000), appliesToYear: now.getUTCFullYear(), ...data },
+        data: { ...fixtureProgramName(`Program ${TAG}`), startAt: now, endAt: new Date(now.getTime() + 30 * 86400000), appliesToYear: now.getUTCFullYear(), leadMentorId: sysadminId, ...data },
     });
 }
 
@@ -81,12 +83,12 @@ beforeAll(async () => {
     ({ withArchivedHouseholds } = await import('@/lib/household/archived'));
     ({ setMembershipYearBoundary } = await import('@/test-helpers/boardSettings'));
     const board = await fixtureClient.person.create({
-        data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } },
+        data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Board HH ${TAG}` } } },
     });
     boardId = board.id;
     householdIds.push(board.householdId);
     const sysadmin = await fixtureClient.person.create({
-        data: { email: `sysadmin-${TAG}@example.com`, name: 'Sysadmin', isSysadmin: true, household: { create: { name: `Sysadmin HH ${TAG}` } } },
+        data: { email: `sysadmin-${TAG}@example.com`, name: 'Sysadmin', isSysadmin: true, householdId: await householdWithLead(fixtureClient, { name: `Sysadmin HH ${TAG}` }) },
     });
     sysadminId = sysadmin.id;
     householdIds.push(sysadmin.householdId);
@@ -107,7 +109,7 @@ afterAll(async () => {
     await prisma.budgetOwnerTreasurer.deleteMany({ where: { budgetOwner: { name: `Bucket ${TAG}` } } });
     await prisma.budgetOwner.deleteMany({ where: { name: `Bucket ${TAG}` } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
-    await prisma.person.deleteMany({ where: { id: { in: personIds } } });
+    await prisma.person.deleteMany({ where: { householdId: { in: householdIds } } });
     await withArchivedHouseholds((tx) => tx.household.deleteMany({ where: { id: { in: householdIds } } }));
 });
 
@@ -235,16 +237,16 @@ describe('archive refusals', () => {
 
     it('refuses while an application has a payment with no recorded refund', async () => {
         const { householdId, membershipId } = await household('NONE');
-        await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', paidAt: new Date() },
+        await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_BG_CLEARANCE'), paidAt: new Date() },
         });
         await expectRefused(householdId, 'payment recorded');
     });
 
     it('treats a fee that bought a membership as settled', async () => {
         const { householdId, membershipId } = await household('REVOKED');
-        await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'ACTIVE', paidAt: new Date() },
+        await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'ACTIVE'), paidAt: new Date() },
         });
         asBoard();
         expect((await post(householdId, { archive: true })).status).toBe(200);
@@ -254,8 +256,8 @@ describe('archive refusals', () => {
 describe('archive and unarchive', () => {
     it('closes the open blocked application, keeps the rejection, ignores per-person kinds, and unarchive leaves it closed', async () => {
         const { householdId, personId, membershipId } = await household('NONE');
-        const blocked = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'BLOCKED' } });
-        const personBg = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', subjectPersonId: personId } });
+        const blocked = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'BLOCKED') } });
+        const personBg = await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), subjectPersonId: personId } });
 
         asBoard();
         const res = await post(householdId, { archive: true });

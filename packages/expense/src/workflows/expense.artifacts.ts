@@ -10,7 +10,7 @@ const routed: ReadonlySet<string> = new Set([...routedEvents(flowStarted), ...ro
  */
 export const EXPENSE_SPEC: MachineSpec = {
   name: "expense",
-  title: "Expense (Expense.state)",
+  title: "Expense (Expense.stage)",
   transitions: transitionsOf(expenseMachine).filter((t) => !routed.has(t.event)),
   allStates: ["∅", ...EXPENSE_STATES],
   initials: ["∅"],

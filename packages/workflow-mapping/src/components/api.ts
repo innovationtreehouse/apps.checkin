@@ -1,7 +1,7 @@
 "use client";
 import { createClient, useViewer } from "@checkin/component-ui";
 
-export { errorMessage, notifyNavCounts, type Loaded } from "@checkin/component-ui";
+export { errorMessage, type Loaded } from "@checkin/component-ui";
 
 /**
  * Client fetch helpers over the host's /api/workflow-mapping/* routes. The

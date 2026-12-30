@@ -27,14 +27,6 @@ jest.mock('@/lib/membership/agreementFileCheck', () => ({
     ],
 }));
 
-jest.mock('@/lib/programs/leaderlessCheck', () => ({
-    leaderlessProgramsCheck: async () => ({ id: 'programs-without-leader', label: 'Programs or sessions with no leader', ok: true, detail: '0 programs, 0 sessions' }),
-}));
-
-jest.mock('@/lib/statusValuesCheck', () => ({
-    statusValuesCheck: async () => ({ id: 'status-values-outside-allowed', label: 'Status values outside the allowed set', ok: true, detail: '0 in all 17 columns.' }),
-}));
-
 jest.mock('@/lib/problems', () => ({
     getProblems: jest.fn(async () => ({
         items: [{ library: 'expense', id: 'e1', step: 'intake', href: '/receipts/e1', failedAt: new Date('2026-11-01T12:00:00.000Z') }],
@@ -54,7 +46,7 @@ beforeEach(() => {
         { job: 'nightly', _max: { finishedAt: LAST_SUCCESS } },
     ]);
     prisma.cronRunLog.findMany = jest.fn().mockResolvedValue([]);
-    prisma.boardSettings.findUnique = jest.fn().mockResolvedValue({ financeAlertEmailAddress: null, boardEmailAddress: 'board@example.org' });
+    prisma.boardSettings.findUnique = jest.fn().mockResolvedValue({ financeAlertEmailAddress: null, boardEmailAddress: 'board@example.org', emailFromAddress: 'Org <no-reply@org.test>' });
 });
 
 const req = () => new Request('http://localhost/api/system-status/config-health');
@@ -74,7 +66,7 @@ describe('GET /api/system-status/config-health — auth gate', () => {
         expect(Array.isArray(body.checks)).toBe(true);
         expect(body.checks.some((c: { id: string }) => c.id === 'zoho-esign')).toBe(true);
         expect(body.checks.some((c: { id: string }) => c.id === 'quickbooks-connection')).toBe(true);
-        expect(body.checks.some((c: { id: string }) => c.id === 'programs-without-leader')).toBe(true);
+        expect(body.checks.some((c: { id: string }) => c.id === 'households-without-lead')).toBe(true);
         // Never leaks secret values — only booleans + labels + detail.
         for (const c of body.checks) {
             expect(typeof c.ok).toBe('boolean');
@@ -111,6 +103,7 @@ describe('GET /api/system-status/config-health — auth gate', () => {
             { id: 'bg-reviewer-address', ok: false },
             { id: 'finance-contact-address', ok: false },
             { id: 'tax-id-number', ok: false },
+            { id: 'from-address', ok: true },
         ]);
     });
 

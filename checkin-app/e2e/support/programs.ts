@@ -35,6 +35,7 @@ export async function newProgram(capacity = 2): Promise<Named & { leader: string
     name,
     leadMentorId: (await loginAs(LEADER)).personaId,
     ...PROGRAM_DATES,
+    free: false,
     orgMemberPrice: "40",
     nonOrgMemberPrice: "50",
     maxParticipants: capacity,

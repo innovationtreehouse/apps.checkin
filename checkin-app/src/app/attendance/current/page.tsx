@@ -9,7 +9,7 @@ import { useLoad } from "@/lib/api";
 import { IconHeartHandshake, IconKey, IconSchool, type Icon } from "@tabler/icons-react";
 import {
   Alert, Anchor, Badge, Box, Button, Card, Center, Group, Loader, Modal, Paper,
-  SimpleGrid, Stack, Text, Title,
+  SimpleGrid, Stack, Text, Title, UnstyledButton,
 } from "@mantine/core";
 import { isYouth } from "@/lib/time";
 import { useOrgTime } from '@/components/TimezoneProvider';
@@ -192,17 +192,18 @@ function KioskDisplayInner() {
     const hue = visit.event?.program?.name
       ? visit.event.program.name.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0) % 360
       : 0;
+    const name = (
+      <Text fw={500} size="sm" truncate>
+        {(isKioskMode && kioskDisplayNames.get(visit.participant.id)) || visit.participant.name || visit.participant.email.split("@")[0]}
+      </Text>
+    );
     return (
       <Paper key={visit.id} withBorder radius="sm" p="xs">
         <Group justify="space-between" wrap="nowrap">
           <Box style={{ overflow: "hidden" }}>
-            <Text
-              fw={500} size="sm" truncate
-              style={{ cursor: canSeeNames ? 'pointer' : 'default' }}
-              onClick={() => { if (canSeeNames) setSelectedParticipant(visit.participant); }}
-            >
-              {isKioskMode ? (kioskDisplayNames.get(visit.participant.id) || visit.participant.name || visit.participant.email.split("@")[0]) : (visit.participant.name || visit.participant.email.split("@")[0])}
-            </Text>
+            {canSeeNames ? (
+              <UnstyledButton display="block" w="100%" style={{ outlineOffset: -2 }} onClick={() => setSelectedParticipant(visit.participant)}>{name}</UnstyledButton>
+            ) : name}
             <Group gap={6} align="center">
               <Text c="dimmed" size="xs">{formatTime(visit.arrivedAt)}</Text>
               {visit.noKeyholder && (

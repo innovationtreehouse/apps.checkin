@@ -12,9 +12,9 @@
  *    Every expense gate also denies it at resolveAccess on its own.
  * 2. `expense-approver` admits FINANCE, BOARD or an approver of some bucket
  *    (one directory read), never a plain member, a sysadmin alone, or a program
- *    leader who approves no bucket. It gates the ten approver routes.
- * 3. Sign-off is `expense-signer`: anyone `receipt-submitter` (the submitter seat)
- *    or `expense-approver` (every other seat) admits. The library picks the seat.
+ *    leader who approves no bucket. It gates the approver routes.
+ * 3. Sign-off is one of them: a receipt submitter who approves no bucket is
+ *    refused, since the submitter seat is signed by confirming the receipt.
  * 4. No expense route lists isSysadmin in its orderedView, and pii/personal go to
  *    FINANCE and BOARD alone.
  */
@@ -70,11 +70,6 @@ const ctx = (auth: AuthResult): ResolverContext => ({
 });
 
 const expense = [...allRoutes()].filter(([endpoint]) => endpoint.split(' ')[1].startsWith('/api/expense/'));
-const expenseRoute = (endpoint: string) => {
-    const route = expense.find(([e]) => e === endpoint)?.[1];
-    if (!route) throw new Error(`${endpoint} is not registered`);
-    return route;
-};
 const byGate = (a: Authorize) => expense.filter(([, r]) => r.authorize === a).map(([e]) => e);
 
 const SIGN_OFF = 'POST /api/expense/expenses/[id]/line-items/[lineItemId]/signoffs';
@@ -89,6 +84,7 @@ const APPROVER_ROUTES = [
     'POST /api/expense/expenses/[id]/approve-lines',
     'POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/approve',
     'POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/raise-exception',
+    SIGN_OFF,
 ];
 
 let approvedBuckets: number[];
@@ -117,14 +113,13 @@ describe('expense admission', () => {
         for (const [endpoint, r] of expense) {
             expect([endpoint, r.authorize]).toEqual([
                 endpoint,
-                expect.stringMatching(/^(finance|finance-or-board|expense-approver|expense-signer)$/),
+                expect.stringMatching(/^(finance|finance-or-board|expense-approver)$/),
             ]);
         }
     });
 
-    test('the approver routes are exactly the expense-approver ones; sign-off alone is expense-signer', () => {
+    test('the approver routes are exactly the expense-approver ones', () => {
         expect(byGate('expense-approver').sort()).toEqual([...APPROVER_ROUTES].sort());
-        expect(byGate('expense-signer')).toEqual([SIGN_OFF]);
     });
 
     test('setReimbursee is FINANCE only', () => {
@@ -152,13 +147,13 @@ describe('expense admission', () => {
         expect(await admitted(route, { isBoardMember: true })).toBe(route.authorize !== 'finance');
     });
 
-    test.each(expense)('%s: a sysadmin alone is admitted only on sign-off', async (endpoint, route) => {
-        expect(await admitted(route, { isSysadmin: true })).toBe(endpoint === SIGN_OFF);
+    test.each(expense)('%s: a sysadmin alone is admitted nowhere', async (_e, route) => {
+        expect(await admitted(route, { isSysadmin: true })).toBe(false);
     });
 
-    test.each(expense)('%s: a bucket approver is admitted on approver routes and sign-off', async (endpoint, route) => {
+    test.each(expense)('%s: a bucket approver is admitted on the approver routes only', async (endpoint, route) => {
         approvedBuckets = [1];
-        expect(await admitted(route, {})).toBe(APPROVER_ROUTES.includes(endpoint) || endpoint === SIGN_OFF);
+        expect(await admitted(route, {})).toBe(APPROVER_ROUTES.includes(endpoint));
     });
 
     test.each(expense)('%s: a program leader who approves no bucket is admitted nowhere', async (_e, route) => {
@@ -169,9 +164,9 @@ describe('expense admission', () => {
         expect(await admitted(route, {})).toBe(false);
     });
 
-    test('an adult with an ACTIVE membership and no role is admitted on sign-off only', async () => {
+    test('an adult with an ACTIVE membership and no role is admitted nowhere', async () => {
         for (const [endpoint, route] of expense) {
-            expect([endpoint, await admitted(route, { ageBand: 'adult', isActiveOrgMember: true })]).toEqual([endpoint, endpoint === SIGN_OFF]);
+            expect([endpoint, await admitted(route, { ageBand: 'adult', isActiveOrgMember: true })]).toEqual([endpoint, false]);
         }
     });
 
@@ -187,30 +182,22 @@ describe('expense admission', () => {
         }
     });
 
-    // Whatever receipt-submitter requires (an adult member), a bucket approver
-    // still reaches sign-off through the approver leg.
-    test('sign-off admits a bucket approver on the approver leg', async () => {
-        approvedBuckets = [1];
-        expect(await admitted({ authorize: 'expense-approver' }, {})).toBe(true);
-        expect(await admitted(expenseRoute(SIGN_OFF), {})).toBe(true);
-    });
-
-    test('sign-off admits exactly the union of receipt-submitter and expense-approver', async () => {
-        const callers: Array<[string, Partial<AuthenticatedUser>, number[]]> = [
-            ['plain member', {}, []],
-            ['bucket approver', {}, [1]],
-            ['program leader approving no bucket', { programsLed: [1] }, []],
-            ['FINANCE', { isFinance: true }, []],
-            ['BOARD', { isBoardMember: true }, []],
-            ['keyholder', { isKeyholder: true }, []],
-            ['adult with no role', { ageBand: 'adult' }, []],
-            ['adult member with no role', { ageBand: 'adult', isActiveOrgMember: true }, []],
-            ['youth Volunteer Family member', { ageBand: 'youth', isVolunteerFamily: true, isActiveOrgMember: true }, []],
+    test('sign-off refuses receipt submitters and admits bucket approvers, FINANCE and Board', async () => {
+        const member = { ageBand: 'adult', isActiveOrgMember: true } as const;
+        const callers: Array<[string, Partial<AuthenticatedUser>, number[], boolean]> = [
+            ['adult member', member, [], false],
+            ['keyholder', { isKeyholder: true }, [], false],
+            ['adult member who approves a bucket', member, [1], true],
+            ['bucket approver with no ACTIVE membership', { ageBand: 'adult', isActiveOrgMember: false }, [1], true],
+            ['FINANCE', { isFinance: true }, [], true],
+            ['BOARD', { isBoardMember: true }, [], true],
         ];
-        for (const [who, user, buckets] of callers) {
+        for (const [who, user, buckets, allowed] of callers) {
             approvedBuckets = buckets;
-            const union = (await admitted({ authorize: 'receipt-submitter' }, user)) || (await admitted({ authorize: 'expense-approver' }, user));
-            expect([who, await admitted(expenseRoute(SIGN_OFF), user)]).toEqual([who, union]);
+            // Every caller here but the lapsed approver may submit receipts.
+            expect([who, await admitted({ authorize: 'receipt-submitter' }, user)]).toEqual([who, user.isActiveOrgMember !== false]);
+            const { status, ran } = await call(SIGN_OFF, { id: 5, ...user });
+            expect([who, status, ran]).toEqual([who, allowed ? 200 : 403, allowed]);
         }
     });
 

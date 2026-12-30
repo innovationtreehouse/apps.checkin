@@ -1,4 +1,5 @@
 // The open queue reasons on one expense, with whether the viewer can act on each.
+import { ExpenseHoldStatus } from "../generated/prisma/enums";
 import type { Prisma } from "../generated/prisma/client";
 import { db } from "../db";
 import type { ExpensePrincipal } from "../contract";
@@ -19,9 +20,9 @@ export const OPEN_REVIEWS_WHERE: Prisma.ExpenseFlagWhereInput = { checkedOffAt: 
 /**
  * Bookkeeping on a purchase already signed off, which any finance holder does, conflicted or not:
  * capital designation and its unset thresholds, depreciation,
- * a hold's account, and resubmitting a held or failed post.
+ * a hold's account, the reimbursee's Vendor, and resubmitting a held, unprepared or failed post.
  */
-const BOOKKEEPING = new Set<ReasonCode>(["CAPITAL_REVIEW", "CAPITAL_THRESHOLDS_UNSET", "DEPRECIATION_CYCLE", "ACCOUNT_HOLD", "QB_POST_FAILED"]);
+const BOOKKEEPING = new Set<ReasonCode>(["CAPITAL_REVIEW", "CAPITAL_THRESHOLDS_UNSET", "DEPRECIATION_CYCLE", "ACCOUNT_HOLD", "QB_VENDOR_MISSING", "QB_PROCESSING_FAILED", "QB_POST_FAILED"]);
 
 /** Reasons a conflicted FINANCE holder answers by choosing the line's bucket. */
 const BUCKET_CHOICE = new Set<ReasonCode>(["BUCKET_TO_ASSIGN", "OWNER_EXCEPTION"]);
@@ -55,12 +56,12 @@ export async function expenseReasons(principal: ExpensePrincipal, expenseId: str
       receiptReview: { select: { taxReviewRequired: true, reasons: true, approvedTaxCents: true } },
       taxApproval: { select: { taxCents: true } },
       approvals: { select: { status: true, budgetOwnerId: true } },
-      holds: { where: { status: "PENDING" }, select: { lineItemId: true } },
+      holds: { where: { status: ExpenseHoldStatus.PENDING }, select: { lineItemId: true } },
       flags: { where: OPEN_REVIEWS_WHERE, select: { kind: true, detail: true } },
     },
   });
   if (!expense) return [];
-  const open = !CLOSED_STATES.has(expense.state);
+  const open = !CLOSED_STATES.has(expense.stage);
 
   const [boardNeeded, facts, filled] = open
     ? await Promise.all([boardApprovalNeeded(db, expense), signoffFactsByLine(db, expense, { readOnly }), filledSeatsByLine(db, expense.id)])
@@ -73,9 +74,9 @@ export async function expenseReasons(principal: ExpensePrincipal, expenseId: str
       : null;
 
   const derived = deriveReasons({
-    expense,
+    expense: { ...expense, state: expense.stage },
     receiptReview: expense.receiptReview,
-    capitalThresholdsUnset: expense.state === "capital_review" && capitalThresholdsUnset(await readExpenseSettings(db, expense.orgId)),
+    capitalThresholdsUnset: expense.stage === "capital_review" && capitalThresholdsUnset(await readExpenseSettings(db, expense.orgId)),
     approvedTaxCents: expense.taxApproval?.taxCents ?? null,
     approvals: expense.approvals,
     heldLines: new Set(expense.holds.map((h) => h.lineItemId)).size,
@@ -95,8 +96,7 @@ export async function expenseReasons(principal: ExpensePrincipal, expenseId: str
   const conflicted = await isConflicted(expense, me);
   const lineFacts = [...facts.values()];
   const actionable = (r: DerivedReason): boolean => {
-    // The Problems list's Retry answers it, not a queue action.
-    if (!principal.isFinance || r.code === "QB_PROCESSING_FAILED") return false;
+    if (!principal.isFinance) return false;
     if (BOOKKEEPING.has(r.code) || BUCKET_CHOICE.has(r.code)) return true;
     if (conflicted || r.code === "SIGNER_HELD") return false;
     // A Board member may record the authorization when no finance holder can, but it never counts for them.

@@ -14,20 +14,21 @@ export type Visit = {
   deletedById?: number | null;
 };
 
-export type RemovedAnswer = { visits: { Visit: Visit[]; Person: { id: number; name: string }[] } };
+/** One page of the log: a bare list, or with removed visits shown, the list and who removed them. */
+export type VisitsAnswer = { visits: Visit[] | { Visit: Visit[]; Person: { id: number; name: string }[] } };
+
+const PATH = '/facility-ops/visits';
+
+/** Visit History on one visit, found whether or not it has been removed. */
+export const visitHref = (visitId: number) => `${PATH}?visit=${visitId}&removed=1`;
+
+/** Visit History on one person's visits of one "yyyy-mm-dd" day. */
+export const personDayHref = (personId: number, day: string) => `${PATH}?person=${personId}&from=${day}&to=${day}`;
 
 export type AddErrors = { personId?: string; arrivedAt?: string; departedAt?: string };
 
-export type SortKey = 'id' | 'participant' | 'event' | 'arrivedAt' | 'departedAt';
+export const SORT_KEYS = ['arrivedAt', 'id', 'participant', 'event', 'departedAt', 'deletedAt'] as const;
+export type SortKey = (typeof SORT_KEYS)[number];
 
-export const sortValue = (v: Visit, key: SortKey): string | number => {
-  switch (key) {
-    case 'id': return v.id;
-    case 'participant': return (v.person?.name || v.person?.email || '').toLowerCase();
-    case 'event': return (v.event?.name || 'Open Facility').toLowerCase();
-    case 'arrivedAt': return v.arrivedAt ? Date.parse(v.arrivedAt) : 0;
-    case 'departedAt': return v.departedAt ? Date.parse(v.departedAt) : 0;
-  }
-};
-
-export type SortState = { key: SortKey; dir: 'asc' | 'desc' };
+export const SORT_DIRS = ['desc', 'asc'] as const;
+export type SortState = { key: SortKey; dir: (typeof SORT_DIRS)[number] };

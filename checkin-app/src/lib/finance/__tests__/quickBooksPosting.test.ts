@@ -9,6 +9,7 @@ import type { PostingTurn } from '@checkin/quickbooks';
 import { runExpenseQbPosting } from '@checkin/expense';
 import { runInKindQbPosting } from '@checkin/bulk-donation';
 import { drainIncomeOutbox } from '@checkin/income';
+import prisma from '@/lib/prisma';
 import { catchUpPosting, postingCatchUpState, postingSlotStatus, requestPostingRun, runPostingQueue } from '../quickBooksPosting';
 
 interface SlotRow { orgId: string; holder: string | null; runId: string | null; until: Date; lastRuns: Record<string, unknown> | null }
@@ -170,6 +171,18 @@ it("a crashed run frees the slot; a stranded queue restarts with finance's catch
     expect(queue).toEqual([]);
 });
 
+it('a catch-up whose audit row cannot be written asks for nothing', async () => {
+    const audit = jest.spyOn(prisma.auditLog, 'create').mockRejectedValueOnce(new Error('audit down'));
+
+    await expect(catchUpPosting('expense', 7)).rejects.toThrow('audit down');
+    await settle();
+    audit.mockRestore();
+
+    expect(expense).not.toHaveBeenCalled();
+    expect(queue).toEqual([]);
+    expect(slots.size).toBe(0);
+});
+
 it('the daily run starts lanes still queued while the slot is free', async () => {
     queue.push({ id: nextId++, orgId: 'org-1', lane: 'in-kind', requestedById: 3, requestedAt: new Date(++clock) });
     await runPostingQueue();
@@ -236,5 +249,62 @@ it('the System Status read names who asked for each waiting lane, and the reques
         pausedUntil: null,
         waiting: [{ lane: 'income', requestedById: 7 }],
         requestsToday: expect.any(Number),
+    });
+});
+
+describe('a step around the run fails', () => {
+    beforeEach(() => jest.spyOn(console, 'error').mockImplementation(() => {}));
+    afterEach(() => jest.restoreAllMocks());
+
+    it('starts nothing and frees the slot when the asker\'s queue row cannot be cleared', async () => {
+        jest.spyOn(prisma.quickBooksPostingQueue, 'deleteMany').mockRejectedValueOnce(new Error('db blip'));
+
+        await expect(requestPostingRun('expense', 7)).rejects.toThrow('db blip');
+        await settle();
+
+        expect(expense).not.toHaveBeenCalled();
+        expect(slots.get('org-1')).toMatchObject({ runId: null, until: new Date(0), lastRuns: null });
+    });
+
+    it('keeps the run\'s result when the release fails; the slot stays held until it expires, so no second run starts beside it', async () => {
+        expense.mockImplementation(async () => {
+            jest.spyOn(prisma.quickBooksPostingSlot, 'findUnique').mockRejectedValueOnce(new Error('db blip'));
+            return EXPENSE_RESULT;
+        });
+
+        const run = await requestPostingRun('expense', null);
+        if (run.status !== 'started') throw new Error(`run was ${run.status}`);
+        await expect(run.done).resolves.toBe(EXPENSE_RESULT);
+        await settle();
+
+        expect(slots.get('org-1')!.until.getTime()).toBeGreaterThan(Date.now());
+        expect((await requestPostingRun('in-kind', 7)).status).toBe('queued');
+        await settle();
+        expect(inKind).not.toHaveBeenCalled();
+    });
+
+    it('goes on to the next queued lane when a queued run crashes, and records the crash', async () => {
+        inKind.mockRejectedValueOnce(new Error('books down'));
+        for (const lane of ['in-kind', 'income']) queue.push({ id: nextId++, orgId: 'org-1', lane, requestedById: null, requestedAt: new Date(++clock) });
+
+        await runPostingQueue();
+
+        expect(inKind).toHaveBeenCalledTimes(1);
+        expect(income).toHaveBeenCalledTimes(1);
+        expect(queue).toEqual([]);
+        expect(slots.get('org-1')?.lastRuns).toMatchObject({ 'in-kind': { ended: 'crashed' }, income: { ended: 'done' } });
+    });
+
+    it('answers a catch-up as queued, with the lane that holds the slot, while another lane runs', async () => {
+        let finish: () => void = () => {};
+        expense.mockImplementation(() => new Promise((r) => (finish = () => r(EXPENSE_RESULT))));
+        await requestPostingRun('expense', null);
+
+        expect(await catchUpPosting('income', 7)).toMatchObject({ lane: 'income', status: 'queued', heldBy: 'expense', queued: ['income'] });
+        expect(income).not.toHaveBeenCalled();
+
+        finish();
+        await settle();
+        expect(income).toHaveBeenCalledTimes(1);
     });
 });

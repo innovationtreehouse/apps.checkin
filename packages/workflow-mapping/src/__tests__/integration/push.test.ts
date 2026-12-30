@@ -7,7 +7,7 @@ import { executePushAndSettle, sweepStuckApplying } from "../../lib/apply-receip
 import { lineItemService } from "../../services/lineItemService";
 import { ingestReceipt } from "../../services/receiptIntakeService";
 import { receiptService } from "../../services/receiptService";
-import { describeDb } from "../helpers/db";
+import { describeDb, unsealed } from "../helpers/db";
 import { buildReceiptPayload, clearAll, configure, makeLineStatus, makeReceipt, recordingSinks } from "../helpers/setup";
 
 let sinks: ReturnType<typeof recordingSinks>;
@@ -135,7 +135,7 @@ describeDb("failure, retry, inert adapters", () => {
   });
 
   it("a corrupt stored receipt settles apply_failed", async () => {
-    const r = await db.receivedReceipt.create({ data: { orgId: "00000000-0000-0000-0000-000000000001", receiptId: "corrupt", state: "applying", receiptJson: "{" } });
+    const r = await unsealed().receivedReceipt.create({ data: { orgId: "00000000-0000-0000-0000-000000000001", receiptId: "corrupt", state: "applying", receiptJson: "{" } });
     expect((await executePushAndSettle(r.id, r, 1))?.state).toBe("apply_failed");
   });
 });

@@ -1,8 +1,8 @@
 jest.mock("next/navigation", () => jest.requireActual("@/test-helpers/rtl").navMock({ followUrl: true }));
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import OrgItemsPage from "@checkin/local-inventory/pages/orgItems";
-import { resetRtl } from "@/test-helpers/rtl";
+import { pressFromKeyboard, resetRtl } from "@/test-helpers/rtl";
 
 beforeEach(() => resetRtl());
 
@@ -48,16 +48,16 @@ describe("Org inventory table sort", () => {
 
   it("sorts by a clicked column, and reverses on a second click", () => {
     render(<MantineProvider><OrgItemsPage /></MantineProvider>);
-    fireEvent.click(header("Location"));
+    pressFromKeyboard(within(header("Location")).getByRole("button"));
     expect(lastOrder()).toEqual(["location", "asc", "1"]);
     expect(header("Location")).toHaveAttribute("aria-sort", "ascending");
     expect(header("Part ID")).toHaveAttribute("aria-sort", "none");
 
-    fireEvent.click(header("Location"));
+    pressFromKeyboard(within(header("Location")).getByRole("button"));
     expect(lastOrder()).toEqual(["location", "desc", "1"]);
     expect(header("Location")).toHaveAttribute("aria-sort", "descending");
 
-    fireEvent.click(header("Backstock"));
+    pressFromKeyboard(within(header("Backstock")).getByRole("button"));
     expect(lastOrder()).toEqual(["backstock", "asc", "1"]);
   });
 

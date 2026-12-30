@@ -6,7 +6,7 @@ const THRESHOLD = bgFreshThreshold(BOUNDARY, 12);
 
 function verdict(person: Partial<{ dateOfBirth: Date | null; isDeclaredAdult: boolean; lastBackgroundCheck: Date | null }>) {
     return personBgVerdict(
-        { dateOfBirth: null, isDeclaredAdult: false, lastBackgroundCheck: null, ...person },
+        { dateOfBirth: null, isDeclaredAdult: false, lastBackgroundCheck: null, ageToCome: null, ...person },
         BOUNDARY,
         THRESHOLD,
     );
@@ -15,6 +15,23 @@ function verdict(person: Partial<{ dateOfBirth: Date | null; isDeclaredAdult: bo
 describe("bgFreshThreshold", () => {
     it("subtracts recheckMonths from the boundary", () => {
         expect(bgFreshThreshold(BOUNDARY, 12).toISOString()).toBe("2025-09-01T00:00:00.000Z");
+    });
+
+    it("uses the 1st of the next month when the target month is too short for the boundary's day", () => {
+        expect(bgFreshThreshold(new Date("2027-05-31"), 27)).toEqual(new Date("2025-03-01"));
+        expect(bgFreshThreshold(new Date("2026-05-31"), 27)).toEqual(new Date("2024-03-01"));
+    });
+
+    it("does not count a check past its recheck period at a month end", () => {
+        const boundary = new Date("2027-05-29");
+        const adult = { dateOfBirth: new Date("1980-01-01"), isDeclaredAdult: false, ageToCome: null };
+        expect(personBgVerdict({ ...adult, lastBackgroundCheck: new Date("2025-02-28") }, boundary, bgFreshThreshold(boundary, 27))).toBe("NEEDED");
+    });
+
+    it.each([27, 29])("never moves back from one day to the next over two years at %i months", (months) => {
+        const start = Date.UTC(2026, 0, 1);
+        const cutoffs = Array.from({ length: 731 }, (_, i) => bgFreshThreshold(new Date(start + i * 86_400_000), months).getTime());
+        expect(cutoffs).toEqual([...cutoffs].sort((a, b) => a - b));
     });
 });
 
@@ -57,7 +74,7 @@ describe("personBgVerdict adult/freshness/data-hygiene", () => {
 describe("as-of date drives the verdict (boundary vs activation)", () => {
     // Turns 18 on Nov 1 2026: a 17-year-old as of the Sept-1-2026 boundary, an adult
     // as of a Nov 20 activation. Same person, opposite verdict, decided by the as-of date.
-    const turns18Nov1 = { dateOfBirth: new Date(Date.UTC(2008, 10, 1)), isDeclaredAdult: false, lastBackgroundCheck: null };
+    const turns18Nov1 = { dateOfBirth: new Date(Date.UTC(2008, 10, 1)), isDeclaredAdult: false, lastBackgroundCheck: null, ageToCome: null };
     it("MINOR as of the membership-year boundary", () => {
         const boundary = new Date(Date.UTC(2026, 8, 1));
         expect(personBgVerdict(turns18Nov1, boundary, bgFreshThreshold(boundary, 12))).toBe("MINOR");

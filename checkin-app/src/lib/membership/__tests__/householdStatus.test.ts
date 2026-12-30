@@ -64,7 +64,7 @@ jest.mock('@/lib/membership/denial', () => ({
 const applyDenial = jest.mocked(applyHouseholdDenial);
 
 type HouseholdEvent = keyof typeof HOUSEHOLD.events;
-export type _Events = Expect<Equal<HouseholdEvent, 'converge' | 'revoke' | 'deny' | 'restore'>>;
+export type _Events = Expect<Equal<HouseholdEvent, 'converge' | 'reactivate' | 'revoke' | 'deny' | 'restore'>>;
 
 const actor = personActor(99);
 const STATES: readonly HouseholdStatus[] = ['NONE', 'ACTIVE', 'REVOKED', 'DENIED'];
@@ -83,13 +83,14 @@ beforeEach(() => {
 /** What each event does from each state: a move, the same-state no-op, or a refusal. */
 const OUTCOMES: Record<HouseholdEvent, Record<HouseholdStatus, 'moves' | 'no-op' | 'refused'>> = {
     converge: { NONE: 'moves', REVOKED: 'moves', ACTIVE: 'no-op', DENIED: 'refused' },
+    reactivate: { NONE: 'refused', REVOKED: 'moves', ACTIVE: 'refused', DENIED: 'refused' },
     revoke: { NONE: 'refused', REVOKED: 'refused', ACTIVE: 'moves', DENIED: 'refused' },
     deny: { NONE: 'moves', REVOKED: 'moves', ACTIVE: 'moves', DENIED: 'refused' },
     restore: { NONE: 'refused', REVOKED: 'refused', ACTIVE: 'refused', DENIED: 'moves' },
 };
 
 describe('household events', () => {
-    const events: readonly HouseholdEvent[] = ['converge', 'revoke', 'deny', 'restore'];
+    const events: readonly HouseholdEvent[] = ['converge', 'reactivate', 'revoke', 'deny', 'restore'];
     const cases = events.flatMap((event) => STATES.map((state) => ({ event, state })));
 
     it.each(cases)('$event from $state', async ({ event, state }) => {

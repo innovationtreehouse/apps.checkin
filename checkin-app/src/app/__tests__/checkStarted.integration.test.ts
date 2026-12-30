@@ -14,6 +14,7 @@
 import type { OrgMembershipProcessStatus } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows, type FixtureRoles } from '@/lib/dev/fixtureRoles';
 import { markCheckStarted } from '@/lib/membership/checkStarted';
 import { advanceExternalIfComplete } from '@/lib/membership/external';
 import { attest, boardResetReview, dismissCheckStarted, undoOwnApproval } from '@/lib/membership/review';
@@ -23,6 +24,8 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 
 import { testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
@@ -38,9 +41,8 @@ let seq = 0;
 let restoreBoardSettings: () => Promise<void> = async () => {};
 let revA: number, revB: number, board: number, sysadmin: number;
 
-async function staff(label: string, roles: Record<string, boolean>) {
-    const household = await prisma.household.create({ data: { name: `${TAG} ${label} HH` } });
-    return (await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, ...roles } })).id;
+async function staff(label: string, roles: FixtureRoles) {
+    return (await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: await householdWithLead(fixtureClient, { name: `${TAG} ${label} HH` }), ...roles, roles: roleRows(roles) } })).id;
 }
 
 /** A household with two leads and an adult child, a membership, and an application at `status`. */
@@ -53,8 +55,8 @@ async function family(status: OrgMembershipProcessStatus = 'PENDING_EXTERNAL_ACT
     const lead2 = await person('lead2', true);
     const adult = await person('adult', false);
     const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: opts.membership ?? 'NONE' } });
-    const app = await prisma.orgMembershipProcess.create({
-        data: { orgMembershipId: membership.id, kind: opts.kind ?? 'INITIAL', membershipYear: FIXTURE_YEAR, status, contractSignedAt: opts.signed === false ? null : new Date() },
+    const app = await fixtureClient.orgMembershipProcess.create({
+        data: { orgMembershipId: membership.id, kind: opts.kind ?? 'INITIAL', membershipYear: FIXTURE_YEAR, ...applicationTracks(opts.kind ?? 'INITIAL', status), contractSignedAt: opts.signed === false ? null : new Date() },
     });
     return { householdId: household.id, leadId: lead.id, lead2Id: lead2.id, adultId: adult.id, appId: app.id };
 }
@@ -76,7 +78,7 @@ async function wipe() {
     await prisma.paymentException.deleteMany({ where: { processId: { in: processIds } } });
     await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
-    await prisma.person.deleteMany({ where: { id: { in: personIds } } });
+    await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });
 }
 
@@ -115,7 +117,7 @@ describe('the advance gate reads the household from its people', () => {
 
     it('passes on a review the household asked for that still names nobody', async () => {
         const f = await family();
-        await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', requestedForHouseholdId: f.householdId, bgConsentAt: new Date() } });
+        await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), requestedForHouseholdId: f.householdId, bgConsentAt: new Date() } });
         await advanceExternalIfComplete(f.appId);
         expect((await row(f.appId)).status).toBe('PENDING_PAYMENT');
     });
@@ -206,7 +208,7 @@ describe('dismissCheckStarted', () => {
 
     it('only clears the flag on a review that existed before the mark, so the owed check stays open', async () => {
         const f = await family();
-        const owed = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', subjectPersonId: f.adultId } });
+        const owed = await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), subjectPersonId: f.adultId } });
         await prisma.auditLog.create({ data: { actorId: 0, action: 'CREATE', tableName: 'OrgMembershipProcess', affectedEntityId: owed.id, newData: { kind: 'PERSON_BG', subjectPersonId: f.adultId } } });
         await markCheckStarted(f.adultId, f.leadId);
         await dismissCheckStarted(owed.id, board, 'wrong person marked');
@@ -275,7 +277,7 @@ describe('dismissCheckStarted', () => {
         await expect(dismissCheckStarted(reviewId, revA, '  ')).rejects.toMatchObject({ code: 'invalid_input' });
         await expect(dismissCheckStarted(reviewId, sysadmin, 'x')).rejects.toMatchObject({ code: 'not_reviewer' });
         await expect(dismissCheckStarted(reviewId, f.leadId, 'x')).rejects.toMatchObject({ code: 'not_reviewer' });
-        await prisma.person.update({ where: { id: f.lead2Id }, data: { isBackgroundCheckReviewer: true } });
+        await prisma.person.update({ where: { id: f.lead2Id }, data: { isBackgroundCheckReviewer: true, roles: roleRows({ isBackgroundCheckReviewer: true }) } });
         await expect(dismissCheckStarted(reviewId, f.lead2Id, 'x')).rejects.toMatchObject({ code: 'same_household_applicant' });
         expect((await row(reviewId)).status).toBe('PENDING_BG_REVIEW');
     });

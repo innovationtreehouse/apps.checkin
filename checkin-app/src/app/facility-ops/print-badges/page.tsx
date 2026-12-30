@@ -311,27 +311,24 @@ export default function PrintBadgesPage() {
 
       {years.error && <LoadError what="membership years" message={years.error} onRetry={years.reload} />}
       {rosterLoad.error && <LoadError what="active Treehouse Member roster" message={rosterLoad.error} onRetry={rosterLoad.reload} />}
-      {search.error ? (
-        <LoadError what="participants" message={search.error} onRetry={search.reload} />
-      ) : (
-        <ParticipantTable
-          rows={visible}
-          loading={search.loading}
-          emptyMessage={hidden > 0
-            ? `No active people match — ${hidden} hidden by the filter.`
-            : "No participants found."}
-          selectedIds={selectedIds}
-          allSelected={visible.length > 0 && selectedVisible.length === visible.length}
-          onToggle={toggleSelection}
-          onToggleAll={toggleAll}
-          canEditNickname={canEditNickname}
-          nicknameDrafts={nicknameDrafts}
-          onEditNickname={editNickname}
-          onCommitNickname={commitNickname}
-          printedName={printedName}
-          printedYears={printedYears}
-        />
-      )}
+      <ParticipantTable
+        rows={visible}
+        loading={search.loading}
+        error={search.error ? { what: 'participants', message: search.error, onRetry: search.reload } : null}
+        emptyMessage={hidden > 0
+          ? `No active people match — ${hidden} hidden by the filter.`
+          : "No participants found."}
+        selectedIds={selectedIds}
+        allSelected={visible.length > 0 && selectedVisible.length === visible.length}
+        onToggle={toggleSelection}
+        onToggleAll={toggleAll}
+        canEditNickname={canEditNickname}
+        nicknameDrafts={nicknameDrafts}
+        onEditNickname={editNickname}
+        onCommitNickname={commitNickname}
+        printedName={printedName}
+        printedYears={printedYears}
+      />
     </Stack>
   );
 }

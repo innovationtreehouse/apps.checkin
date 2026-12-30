@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { updateContact, deleteContact, present, EmergencyContactError } from "@/lib/emergencyContacts/service";
@@ -7,7 +7,6 @@ import { leadHousehold } from "@/lib/household/leads";
 import { apiError } from "@/lib/api-response";
 import { ArchivedHouseholdError } from "@/lib/household/archiveGuard";
 import { personActor, recordAudit } from "@/lib/auditActor";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 
 export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promise<{ contactId: string }> }) => {
     const hh = await leadHousehold(auth.user.id);
@@ -28,7 +27,6 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
             });
             return contact;
         });
-        invalidateAttendanceCache();
         // present(): same wire shape as GET/POST — never the raw row (internal
         // createdAt/updatedAt + conflict bookkeeping don't belong on the wire).
         return NextResponse.json({ contact: present(contact) });
@@ -37,7 +35,7 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
         if (error instanceof EmergencyContactError) {
             return apiError(error.message, error.code === "not_found" ? 404 : 400);
         }
-        logger.error("Emergency contact PATCH error:", error);
+        await logBackendError(error, "PATCH /api/household/emergency-contacts/[contactId]");
         return apiError("Internal Server Error", 500);
     }
 });
@@ -58,14 +56,13 @@ export const DELETE = withAuth({}, async (_req, auth, { params }: { params: Prom
                 secondaryAffectedEntity: hh,
             });
         });
-        invalidateAttendanceCache();
         return NextResponse.json({ success: true });
     } catch (error) {
         if (error instanceof ArchivedHouseholdError) return apiError(error.message, error.status);
         if (error instanceof EmergencyContactError) {
             return apiError(error.message, error.code === "not_found" ? 404 : 400);
         }
-        logger.error("Emergency contact DELETE error:", error);
+        await logBackendError(error, "DELETE /api/household/emergency-contacts/[contactId]");
         return apiError("Internal Server Error", 500);
     }
 });

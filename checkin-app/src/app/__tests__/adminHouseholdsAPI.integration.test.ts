@@ -17,9 +17,16 @@ import { membershipYearOf } from '@/lib/programYear';
 import { testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
+import { sendEmail } from '@/lib/email';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
+}));
+jest.mock('@/lib/email', () => ({
+    sendEmail: jest.fn().mockResolvedValue(true),
+    runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
 }));
 
 describe('Admin Households API Integration Tests', () => {
@@ -30,7 +37,7 @@ describe('Admin Households API Integration Tests', () => {
     let testHousehold2Id: number;
     let testProgramId: number;
 
-    // BG "valid until" fixtures: a dedicated household with two leads
+    // BG check lapse date fixtures: a dedicated household with two leads
     // (B checked later than A) and a non-lead PERSON_BG-subject stand-in (C, latest
     // of all) plus a member with no check on file (D).
     let bgHouseholdId: number;
@@ -67,13 +74,13 @@ describe('Admin Households API Integration Tests', () => {
         });
         await deleteMembershipsWithDependents(fixtureClient, {});
         await prisma.person.deleteMany({
-            where: { email: { contains: 'households-api-test' } }
+            where: { household: { householdMembers: { some: { email: { contains: 'households-api-test' } } } } }
         });
         await prisma.household.deleteMany({
             where: { name: { contains: 'Households API Test' } }
         });
 
-        // BG "valid until" fixtures — created AFTER the leaked-state cleanup above (its
+        // BG check lapse date fixtures — created AFTER the leaked-state cleanup above (its
         // name/email patterns match "Households API Test"/"households-api-test", so
         // creating these first would just have them wiped out by the next few lines).
         const bgHousehold = await prisma.household.create({ data: { name: 'Households API Test BG' } });
@@ -93,7 +100,7 @@ describe('Admin Households API Integration Tests', () => {
 
         // Setup mock database records
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-households-api-test@example.com', name: 'Admin Households Test', isSysadmin: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'admin-households-api-test@example.com', name: 'Admin Households Test', isSysadmin: true, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         testAdminId = admin.id;
 
@@ -105,10 +112,7 @@ describe('Admin Households API Integration Tests', () => {
             data: { email: 'lead1-households-api-test@example.com', name: 'Lead 1 Households Test', householdId: testHousehold1Id, isHouseholdLead: true }
         })).id;
 
-        const household2 = await prisma.household.create({
-            data: { name: 'Households API Test 2' }
-        });
-        testHousehold2Id = household2.id;
+        testHousehold2Id = await householdWithLead(fixtureClient, { name: 'Households API Test 2' });
 
         // Add user to household 2 for search testing
         const user = await fixtureClient.person.create({
@@ -127,7 +131,7 @@ describe('Admin Households API Integration Tests', () => {
         // Enroll the household-2 member in a program so the single-household
         // (?id=) branch has an enrollment to surface for the detail view.
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Households API Test Program') }
+            data: { leadMentorId: testAdminId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Households API Test Program') }
         });
         testProgramId = program.id;
         await fixtureClient.programParticipant.create({
@@ -148,7 +152,7 @@ describe('Admin Households API Integration Tests', () => {
         });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: [testHousehold1Id, testHousehold2Id] } });
         await prisma.person.deleteMany({
-            where: { id: { in: [testAdminId, testUserId, testLead1Id] } }
+            where: { household: { householdMembers: { some: { id: { in: [testAdminId, testUserId, testLead1Id] } } } } }
         });
         await prisma.household.deleteMany({
             where: { id: { in: [testHousehold1Id, testHousehold2Id] } }
@@ -208,6 +212,21 @@ describe('Admin Households API Integration Tests', () => {
             
             expect(h2).toBeDefined();
             expect(h1).toBeUndefined(); // Should be filtered out
+        });
+
+        // Neither this household's name nor its members' names and emails hold a digit, so only the id can match.
+        it.each([
+            ["the household's own id", () => bgHouseholdId],
+            ["a member's id", () => memberDId],
+        ])('finds a household by %s', async (_label, id) => {
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: testAdminId, isSysadmin: true } });
+
+            const req = new Request(`http://localhost:4000/api/membership-ops/households?q=${id()}`, { method: 'GET' });
+            const res = await GET(req as unknown as import("next/server").NextRequest);
+            expect(res.status).toBe(200);
+
+            const data = await res.json();
+            expect(data.households.map((h: { id: number }) => h.id)).toContain(bgHouseholdId);
         });
 
         it("the seeded household's row bgValidUntil matches the detail household-level value (leads-only, later date)", async () => {
@@ -352,7 +371,7 @@ describe('Admin Households API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/membership-ops/households', {
                 method: 'POST',
-                body: JSON.stringify({ householdId: testHousehold1Id, year: membershipYearOf(bgBoundary, new Date()), expectedStatus: 'NONE', reason: 'Paid by check' })
+                body: JSON.stringify({ householdId: testHousehold1Id, year: testMembershipYear(bgBoundary), expectedStatus: 'NONE', reason: 'Paid by check' })
             });
 
             const res = await POST(req as unknown as import("next/server").NextRequest);
@@ -388,10 +407,35 @@ describe('Admin Households API Integration Tests', () => {
             expect(activeMembership).toBeNull(); // Should be deactivated
         });
 
+        it("a Board revoke emails nobody, the household's leads included", async () => {
+            const householdId = await householdWithLead(fixtureClient, { name: 'Households API Test Revoke' }, { email: 'revoke-lead-households-api-test@example.com' });
+            try {
+                await fixtureClient.person.create({ data: { email: 'revoke-member-households-api-test@example.com', name: 'Revoke Member', householdId } });
+                await fixtureClient.orgMembership.create({ data: { memberSince: new Date('2026-01-01'), householdId, status: 'ACTIVE' } });
+                (getServerSession as jest.Mock).mockResolvedValue({ user: { id: testAdminId, isBoardMember: true } });
+                const lastEmail = await prisma.emailOutbox.findFirst({ orderBy: { id: 'desc' }, select: { id: true } });
+                jest.mocked(sendEmail).mockClear();
+
+                const res = await POST(new Request('http://localhost:4000/api/membership-ops/households', {
+                    method: 'POST',
+                    body: JSON.stringify({ householdId, active: false, reason: 'did not renew' })
+                }) as unknown as import("next/server").NextRequest);
+                expect(res.status).toBe(200);
+                expect((await prisma.orgMembership.findUniqueOrThrow({ where: { householdId } })).status).toBe('REVOKED');
+
+                expect(await prisma.emailOutbox.findMany({ where: { id: { gt: lastEmail?.id ?? 0 } }, select: { templateKey: true, recipient: true } })).toEqual([]);
+                expect(sendEmail).not.toHaveBeenCalled();
+            } finally {
+                await deleteMembershipsWithDependents(fixtureClient, { householdId });
+                await prisma.person.deleteMany({ where: { householdId } });
+                await prisma.household.delete({ where: { id: householdId } });
+            }
+        });
+
         it('refuses a certifying grant from a sysadmin who is not on the Board (403, nothing certified)', async () => {
             const membership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: testHousehold2Id } });
-            const renewal = await prisma.orgMembershipProcess.create({
-                data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: testMembershipYear(bgBoundary), status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() },
+            const renewal = await fixtureClient.orgMembershipProcess.create({
+                data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: testMembershipYear(bgBoundary), ...applicationTracks('RENEWAL', 'PENDING_PAYMENT'), contractSignedAt: new Date(), bgClearedAt: new Date() },
             });
             (getServerSession as jest.Mock).mockResolvedValue({
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }

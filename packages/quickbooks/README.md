@@ -27,6 +27,7 @@ No SDK dependency — OAuth2 is three `fetch` calls (authorize, code→token, re
 - Name lookups: `accountNamed` / `classNamed` (by `FullyQualifiedName`, e.g. `Parent:Child`), used by
   the sandbox checks, and `vendorNamed` (by `DisplayName`), used by `createVendor`. Mappings store the
   QuickBooks Id, never a name.
+- `accountById(id)`: one active account, or null. Expense posting checks its payment account's type with it.
 - Reference lists (active entries): `accounts()`, `classes()`, `vendors()`. Finance's books map and bucket
   screens pick accounts and Classes from them live; nothing copies them into the app.
 - `billsBetween` returns `Balance` and `LinkedTxn`; `billPaymentsByIds(ids)` reads the payments a Bill
@@ -48,8 +49,9 @@ No SDK dependency — OAuth2 is three `fetch` calls (authorize, code→token, re
   creates and the `vendorNamed` / `customerNamed` lookups go out on `quickbooks.vendor` (`public`), which carries
   the vendor display name only.
   `key` comes from `qbKey(lane, sourceId)` (lanes never build keys themselves): `<lane>:<sourceId>`
-  when it fits 50 chars of `[A-Za-z0-9._:/-]`, else `<lane>:h:<128-bit sha256 hex>`. The 50-char cap is
-  QBO's documented `requestid` limit, unverified live; `qbKey` is the one place to change it. The key
+  when it is `[A-Za-z0-9._:/-]` and at most `MAX_KEY_SENT` (50) chars URL-encoded, else `<lane>:h:<sha256 hex>` (128 bits, or what fits the cap:
+  112 for a 15-char lane). The cap counts the key as sent, `:` and `/` as 3 chars each, because QBO appears to limit the encoded
+  `requestid` (QBO-04, a hypothesis the live probe settles); `MAX_KEY_SENT` is the one place to change it. The key
   is sent as QBO `requestid` and, on Purchase/Bill/Deposit, written
   into `PrivateNote` as `[checkin:<key>]`; `appKeyOf(entry)` reads back a well-formed marker anywhere
   in the note, for the candidate adapters. Two different markers come back space-joined
@@ -173,13 +175,27 @@ file and `QBO_ENVIRONMENT=sandbox`. The test deposits go into the bank account n
 sandbox company has both. It creates up to two `[checkin-test]` Deposits per run. Never run it against
 production.
 
+## Weekly live checks
+
+`live/*.qbo-live.ts` check, against the sandbox, the QuickBooks behaviour the register
+`docs/ops/vendor-assumptions.md` lists under `QBO-nn`. Only `vitest.live.config.ts` matches them, and
+only the `quickbooks` job of `.github/workflows/vendor-live.yml` runs it, on `main`: the job takes an
+access token from the dev refresher, and `live/guard.ts` refuses it unless it is for the
+`QBO_SANDBOX_REALM_ALLOWED` realm and from the `QBO_DEV_CLIENT_ID` keys. The register's "How the
+checks run" covers the rest.
+
 ## Sandbox setup for the dev reset
 
 `npm run sandbox-setup -w @checkin/quickbooks` creates, in the dev sandbox, the Classes and accounts
 the dev reset links by name (`checkin-app/src/lib/dev/linkNames.ts`, the only list of them). It creates
 only what is missing, parents before children, and never changes or deletes a record; an inactive
 record, or an account of another type, is reported for a person to fix in QuickBooks. Run it once, and
-again whenever the reset reports a Class or account it cannot find. It refuses unless
+again whenever the reset reports a Class or account it cannot find. It also creates the weekly live
+checks' fixtures where missing: the Customer `TEST-Vendorcheck Customer`, and `TEST-Vendorcheck`
+Deposits until the sandbox holds 101 (QBO-09 needs more than QuickBooks' default page of 100). With the
+books open it reports the one step it cannot do: close them in QuickBooks with "Required password" at a
+date before today. After Intuit resets the sandbox, the live checks' QBO-19 fails with "QuickBooks
+sandbox was reset"; run this setup, then close the books if it says so. It refuses unless
 `QBO_ENVIRONMENT=sandbox`, the token file's realm equals `QBO_SANDBOX_REALM_ALLOWED`, and
 `QBO_CLIENT_ID` equals `QBO_DEV_CLIENT_ID`. Classes and accounts carry no test marker, so the client
 creates them only through the sandbox API. Names match as QuickBooks matches them: ignoring case,

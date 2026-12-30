@@ -17,6 +17,7 @@ coverage/
 test-results/
 playwright-report/
 e2e-results.json
+checkout-report.json
 .jest-cache
 
 # next.js

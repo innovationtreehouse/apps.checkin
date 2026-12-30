@@ -1,4 +1,4 @@
-import { bgFreshThreshold, bgValidUntilBoundary } from "@/lib/membership/renewal";
+import { bgCheckCountsOn } from "@/lib/membership/renewal";
 import { upcomingBoundary } from "@/lib/programYear";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
 
@@ -19,8 +19,6 @@ type Settings = { orgMembershipYearBoundary: Date | null; bgRecheckMonths: numbe
 export function bgStatus(lastBackgroundCheck: Date | null, settings: Settings, today: Date): BgStatus | null {
     const { orgMembershipYearBoundary: boundary, bgRecheckMonths } = settings;
     if (!lastBackgroundCheck || !boundary || !isRecheckPolicySet(bgRecheckMonths)) return null;
-    const threshold = bgFreshThreshold(upcomingBoundary(boundary, today), bgRecheckMonths);
-    if (threshold && lastBackgroundCheck.getTime() >= threshold.getTime()) return "VALID";
-    const validUntil = bgValidUntilBoundary(lastBackgroundCheck, settings);
-    return validUntil && validUntil.getTime() >= today.getTime() ? "EXPIRES_BEFORE_NEXT_YEAR" : "EXPIRED";
+    if (bgCheckCountsOn(lastBackgroundCheck, settings, upcomingBoundary(boundary, today))) return "VALID";
+    return bgCheckCountsOn(lastBackgroundCheck, settings, today) ? "EXPIRES_BEFORE_NEXT_YEAR" : "EXPIRED";
 }

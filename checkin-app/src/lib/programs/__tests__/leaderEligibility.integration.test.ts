@@ -8,7 +8,8 @@
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { programLeaderIneligibility } from '@/lib/programs/leaderEligibility';
-import { liveMembershipYear, monthsBefore } from '@/lib/membership/renewal';
+import { liveMembershipYear } from '@/lib/membership/renewal';
+import { bgFreshThreshold } from '@/lib/membership/personBgCheck';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
@@ -58,12 +59,12 @@ describe('programLeaderIneligibility, mid-year', () => {
     });
 
     it('names a leader whose check is valid at the start of the year, though not at the next boundary', async () => {
-        const leader = await memberCheckedOn(new Date(monthsBefore(yearStart, RECHECK_MONTHS).getTime() + 5 * DAY));
+        const leader = await memberCheckedOn(new Date(bgFreshThreshold(yearStart, RECHECK_MONTHS).getTime() + 5 * DAY));
         expect(await programLeaderIneligibility(leader.id, leader, year)).toBeNull();
     });
 
     it('refuses a leader whose check had lapsed by the start of the year', async () => {
-        const leader = await memberCheckedOn(new Date(monthsBefore(yearStart, RECHECK_MONTHS).getTime() - DAY));
+        const leader = await memberCheckedOn(new Date(bgFreshThreshold(yearStart, RECHECK_MONTHS).getTime() - DAY));
         expect(await programLeaderIneligibility(leader.id, leader, year)).toMatch(/background-check clearance/);
     });
 });

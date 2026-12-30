@@ -15,7 +15,7 @@ export function ConfirmDeleteModal({ opened, onClose, onConfirm }: {
       centered
     >
       <Text mb="lg">
-        Warning: You are permanently deleting a visit record using Admin overrides. This will be permanently logged.
+        This visit will be removed and stop counting. You can restore it from Visit History with Show removed. This will be permanently logged.
       </Text>
       <Group justify="flex-end">
         <Button variant="default" onClick={onClose}>Cancel</Button>

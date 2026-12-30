@@ -6,7 +6,8 @@ import { ServiceError } from "@checkin/component-kit";
 import { db } from "../db";
 import type { PayoutReconciliation } from "../generated/prisma/client";
 import { assertOrg } from "../runtime";
-import { RECON_KIND, RECON_ORIGIN, RECON_RESOLUTION, RECON_STATUS, audit, isClaimed, lockReconciliation } from "./reconcile";
+import { RECON_KIND, RECON_ORIGIN, RECON_RESOLUTION, audit, isClaimed, lockReconciliation } from "./reconcile";
+import { PayoutReconciliationStatus } from "../generated/prisma/enums";
 import { DEPOSIT_SOURCE, type DepositSourceName } from "./sources";
 
 /**
@@ -89,7 +90,7 @@ export function expectedOf(row: Pick<PayoutReconciliation, "expected">): Expecte
 
 /** Whether nothing in QuickBooks can yet depend on the row: no deposit held, no create attempted, no post running, not settled. */
 const unposted = (r: PayoutReconciliation) =>
-  r.depositId === null && r.qbCreateAttemptedAt === null && !isClaimed(r) && r.status !== RECON_STATUS.RESOLVED;
+  r.depositId === null && r.qbCreateAttemptedAt === null && !isClaimed(r) && r.status !== PayoutReconciliationStatus.RESOLVED;
 
 /**
  * Record that `source` expects the deposit `sourceKey` to land. A new key becomes a WAITING row
@@ -108,7 +109,7 @@ export async function expectDeposit(orgId: string, source: typeof DEPOSIT_SOURCE
     const current = await tx.payoutReconciliation.findUnique({ where: { orgId_source_payoutGid: { orgId, source, payoutGid: key } } });
     if (!current) {
       const saved = await tx.payoutReconciliation.create({
-        data: { orgId, source, payoutGid: key, payoutDate: expected.txnDate, payoutNetCents: expected.netCents, status: RECON_STATUS.WAITING, expected: { ...expected } },
+        data: { orgId, source, payoutGid: key, payoutDate: expected.txnDate, payoutNetCents: expected.netCents, status: PayoutReconciliationStatus.WAITING, expected: { ...expected } },
       });
       await audit(tx, orgId, "reconciliation.expected", null, saved);
       return "recorded";
@@ -126,8 +127,8 @@ export async function expectDeposit(orgId: string, source: typeof DEPOSIT_SOURCE
 
 /** What became of one row, as the lane that handed it over sees it. */
 export function statusOf(r: PayoutReconciliation): DepositStatus {
-  if (r.status === RECON_STATUS.WAITING) return { state: "waiting" };
-  if (r.status === RECON_STATUS.OPEN) {
+  if (r.status === PayoutReconciliationStatus.WAITING) return { state: "waiting" };
+  if (r.status === PayoutReconciliationStatus.OPEN) {
     return r.kind === RECON_KIND.DRIFT ? { state: "drifted", note: r.qbNote ?? r.reason } : { state: "with_finance", kind: r.kind, note: r.qbNote ?? r.reason };
   }
   if (r.resolution === RECON_RESOLUTION.DISMISSED) return { state: "dismissed", reason: r.reason };

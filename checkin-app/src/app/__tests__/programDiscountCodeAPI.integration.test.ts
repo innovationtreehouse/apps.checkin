@@ -19,6 +19,7 @@ import { verifyCheckout } from '@/lib/programs/checkoutSignature';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -62,6 +63,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
     let settledPersonId: number;
     let settledHouseholdId: number;
     let nonMemberPersonId: number;
+    let leaderId: number;
     let youthPersonId: number;
     let coveredProgramId: number;
     let uncoveredProgramId: number;
@@ -76,9 +78,9 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
             await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
         }
         await fixtureClient.programParticipant.deleteMany({ where: { program: { name: { contains: TAG } } } });
+        await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
         await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
         await prisma.household.deleteMany({ where: { name: { contains: TAG } } });
-        await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
     }
 
     beforeAll(async () => {
@@ -118,8 +120,8 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         settledPersonId = settled.id;
         settledHouseholdId = settled.householdId;
         const settledMembership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: settledHouseholdId } });
-        await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: settledMembership.id, kind: 'RENEWAL', membershipYear: boundary.getUTCFullYear(), status: 'ACTIVE', stageEnteredAt: new Date(), appliesToYear: boundary.getUTCFullYear() },
+        await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: settledMembership.id, kind: 'RENEWAL', membershipYear: boundary.getUTCFullYear(), ...applicationTracks('RENEWAL', 'ACTIVE'), stageEnteredAt: new Date(), appliesToYear: boundary.getUTCFullYear() },
         });
 
         // A youth in the settled household — not its lead.
@@ -138,12 +140,18 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         });
         nonMemberPersonId = nonMember.id;
 
+        leaderId = (await fixtureClient.person.create({
+            data: { email: `leader-${TAG}@example.com`, name: 'Leader', isHouseholdLead: true, household: { create: { name: `Leader HH ${TAG}` } } },
+            select: { id: true },
+        })).id;
+
         // Single-pool program (shopifyVariantId set) that the discount-code route
         // handles; two price tiers so it computes a non-zero discount amount.
         const covered = await prisma.program.create({
             data: {
                 appliesToYear: boundary.getUTCFullYear() - 1,
                 startAt: new Date('2026-01-01'),
+                leadMentorId: leaderId,
                 ...fixtureProgramName(`Covered Prog ${TAG}`), phase: 'UPCOMING', endAt: coveredEndAt,
                 shopifyVariantId: 'dev-mock-variant-discount-code-covered',
                 orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 5000,
@@ -155,6 +163,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
             data: {
                 appliesToYear: boundary.getUTCFullYear(),
                 startAt: new Date('2026-01-01'),
+                leadMentorId: leaderId,
                 ...fixtureProgramName(`Uncovered Prog ${TAG}`), phase: 'UPCOMING', endAt: uncoveredEndAt,
                 shopifyVariantId: 'dev-mock-variant-discount-code-uncovered',
                 orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 5000,
@@ -167,6 +176,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         const statedEarlier = await prisma.program.create({
             data: {
                 startAt: new Date('2026-01-01'),
+                leadMentorId: leaderId,
                 ...fixtureProgramName(`Stated Earlier Prog ${TAG}`), phase: 'UPCOMING', endAt: uncoveredEndAt,
                 appliesToYear: boundary.getUTCFullYear() - 1,
                 shopifyVariantId: 'dev-mock-variant-discount-code-stated-earlier',
@@ -263,6 +273,67 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         expect(mintSpy).not.toHaveBeenCalled();
     });
 
+    it('mints nothing on a members-only program whose full price matches its member price: the family pays that price', async () => {
+        const membersOnly = await fixtureClient.program.create({
+            data: {
+                appliesToYear: boundary.getUTCFullYear() - 1,
+                startAt: new Date('2026-01-01'),
+                leadMentorId: leaderId,
+                ...fixtureProgramName(`Members Only Prog ${TAG}`), phase: 'UPCOMING', endAt: coveredEndAt,
+                orgMemberOnly: true,
+                shopifyVariantId: 'dev-mock-variant-discount-code-members-only',
+                orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 4000,
+                participants: { create: { personId: unsettledPersonId, status: 'PENDING' } },
+            },
+        });
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: unsettledPersonId } });
+        const res = await post(membersOnly.id, [unsettledPersonId]);
+        expect(res.status).toBe(200);
+        const data = await res.json();
+        expect(data.code).toBeNull();
+        expect(data.reason).toBeUndefined();
+        expect(verifyCheckout(membersOnly.id, [unsettledPersonId], unsettledHouseholdId, data.signature)).toBe(true);
+        expect(mintSpy).not.toHaveBeenCalled();
+    });
+
+    describe('places claimed before the program opened to everyone', () => {
+        const openedProgram = (places: { personId: number; claimedFullPriceCents: number | null }[]) => fixtureClient.program.create({
+            data: {
+                appliesToYear: boundary.getUTCFullYear(),
+                startAt: new Date('2026-01-01'),
+                leadMentorId: leaderId,
+                ...fixtureProgramName(`Opened Prog ${TAG} ${places.length}`), phase: 'UPCOMING', endAt: uncoveredEndAt,
+                shopifyVariantId: 'dev-mock-variant-discount-code-opened',
+                orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 7000,
+                participants: { create: places.map((p) => ({ ...p, status: 'PENDING' as const })) },
+            },
+        });
+
+        it('keep that price for a household whose membership does not cover the program', async () => {
+            const program = await openedProgram([{ personId: unsettledPersonId, claimedFullPriceCents: 4000 }]);
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: unsettledPersonId } });
+            const res = await post(program.id, [unsettledPersonId]);
+            expect(res.status).toBe(200);
+            expect(mintSpy).toHaveBeenCalledWith(expect.objectContaining({ id: program.id }), unsettledHouseholdId, 3000);
+        });
+
+        it('are not paid for in one checkout with a place at another price', async () => {
+            const sibling = await fixtureClient.person.create({
+                data: { email: `sibling-${TAG}@example.com`, name: 'Sibling', householdId: unsettledHouseholdId },
+                select: { id: true },
+            });
+            const program = await openedProgram([
+                { personId: unsettledPersonId, claimedFullPriceCents: 4000 },
+                { personId: sibling.id, claimedFullPriceCents: null },
+            ]);
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: unsettledPersonId } });
+            const res = await post(program.id, [unsettledPersonId, sibling.id]);
+            expect(res.status).toBe(400);
+            expect((await res.json()).error).toMatch(/different prices/);
+            expect(mintSpy).not.toHaveBeenCalled();
+        });
+    });
+
     it('refuses a checkout that names someone from another household', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: settledPersonId } });
         const res = await post(coveredProgramId, [settledPersonId, nonMemberPersonId]);
@@ -291,6 +362,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
             data: {
                 appliesToYear: boundary.getUTCFullYear() - 1,
                 startAt: new Date('2026-01-01'),
+                leadMentorId: leaderId,
                 ...fixtureProgramName(`Ended Prog ${TAG}`), phase: 'FINISHED', endAt: coveredEndAt,
                 shopifyVariantId: 'dev-mock-variant-discount-code-ended',
                 orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 5000,

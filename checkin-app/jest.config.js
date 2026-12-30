@@ -7,6 +7,19 @@ const createJestConfig = nextJest({
     dir: './',
 })
 
+// jest-junit only runs in CI (gated on process.env.CI) so local dev runs
+// don't litter the working tree with test-results/junit.xml on every run;
+// the workflows upload that file, and ci.yml also publishes it as a Check Run.
+const junitReporters = process.env.CI
+    ? [['jest-junit', {
+        outputDirectory: 'test-results',
+        outputName: 'junit.xml',
+        suiteNameTemplate: '{filepath}',
+        classNameTemplate: '{classname}',
+        titleTemplate: '{title}',
+    }]]
+    : [];
+
 // Add any custom config to be passed to Jest
 // Integration tests (*.integration.test.ts) talk to a real Postgres and are
 // excluded from the default run so `npm run test:ci` works without a DB.
@@ -14,21 +27,10 @@ const createJestConfig = nextJest({
 const customJestConfig = {
     // 'default' keeps jest's built-in output; ours appends a loud summary of
     // tests that failed by THROWING (schema/mock rot) vs honest assertions.
-    // jest-junit only runs in CI (gated on process.env.CI) so local dev runs
-    // don't litter the working tree with test-results/junit.xml on every run;
-    // ci.yml feeds that file to dorny/test-reporter to publish a Check Run.
     reporters: [
         'default',
         '<rootDir>/test/failureClassifierReporter.js',
-        ...(process.env.CI
-            ? [['jest-junit', {
-                outputDirectory: 'test-results',
-                outputName: 'junit.xml',
-                suiteNameTemplate: '{filepath}',
-                classNameTemplate: '{classname}',
-                titleTemplate: '{title}',
-            }]]
-            : []),
+        ...junitReporters,
     ],
     setupFilesAfterEnv: ['<rootDir>/jest.setup.js'],
     // Coverage (only collected when a run passes --coverage; normal runs are
@@ -118,3 +120,6 @@ module.exports = async () => {
 // the default export runs next/jest, which throws when invoked inside a jest worker,
 // so the guard inspects this raw object's rootDir/roots instead.
 module.exports.customJestConfig = customJestConfig;
+
+// The flow tiers write the same JUnit file.
+module.exports.junitReporters = junitReporters;

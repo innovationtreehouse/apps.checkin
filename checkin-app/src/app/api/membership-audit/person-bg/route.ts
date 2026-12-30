@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
 import { submitPersonBgForReview } from "@/lib/membership/personBgSubmit";
@@ -28,6 +28,7 @@ export const POST = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (
     } catch (error) {
         if (error instanceof ExternalError) return externalErrorResponse(error);
         logger.error("submitPersonBgForReview error:", error);
+        await logBackendError(error, "POST /api/membership-audit/person-bg");
         return apiError("Internal Server Error", 500);
     }
 });

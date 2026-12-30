@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { apiError, apiSuccess } from "@/lib/api-response";
@@ -30,6 +30,7 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
                 return apiError("That integration error no longer exists. Reload the page.", 404);
             }
             logger.error("Failed to update integration error:", error);
+            await logBackendError(error, "PATCH /api/system-status/links/[id]");
             return apiError("Couldn't update the integration error. Try again.", 500);
         }
     }

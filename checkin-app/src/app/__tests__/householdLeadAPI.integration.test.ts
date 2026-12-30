@@ -58,11 +58,9 @@ describe('Household Lead API Integration Tests', () => {
         householdId = household.id;
 
         const leadUser = await fixtureClient.person.create({
-            data: { email: 'lead-lead-api-test@example.com', name: 'Lead User', householdId: household.id }
+            data: { email: 'lead-lead-api-test@example.com', name: 'Lead User', isHouseholdLead: true, householdId: household.id }
         });
         testLeadId = leadUser.id;
-
-        await prisma.person.update({ where: { id: leadUser.id }, data: { isHouseholdLead: true } });
 
         // Adult DOB (30 years ago) — promoting them to lead must succeed.
         const adultDob = new Date();
@@ -92,11 +90,9 @@ describe('Household Lead API Integration Tests', () => {
         otherHouseholdId = otherHousehold.id;
         
         const otherLead = await fixtureClient.person.create({
-            data: { email: 'other-lead-lead-api-test@example.com', name: 'Other Lead User', householdId: otherHousehold.id }
+            data: { email: 'other-lead-lead-api-test@example.com', name: 'Other Lead User', isHouseholdLead: true, householdId: otherHousehold.id }
         });
         testOtherLeadId = otherLead.id;
-
-        await prisma.person.update({ where: { id: otherLead.id }, data: { isHouseholdLead: true } });
 
         const otherMember = await fixtureClient.person.create({
             data: { email: 'other-adult-lead-api-test@example.com', name: 'Other Adult', householdId: otherHousehold.id }
@@ -322,7 +318,7 @@ describe('Household Lead API Integration Tests', () => {
                 data: { name: 'Board Lead Test Household' }
             });
             const boardUser = await fixtureClient.person.create({
-                data: { email: 'board-lead-api-test@example.com', name: 'Board User', isBoardMember: true, householdId: boardHousehold.id }
+                data: { email: 'board-lead-api-test@example.com', name: 'Board User', isBoardMember: true, isHouseholdLead: true, householdId: boardHousehold.id }
             });
             await prisma.person.update({ where: { id: testOtherMemberId }, data: { isHouseholdLead: true } });
 

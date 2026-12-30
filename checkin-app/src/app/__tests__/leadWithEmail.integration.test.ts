@@ -23,6 +23,7 @@ import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -43,6 +44,13 @@ async function household() {
     const h = await prisma.household.create({ data: { name: `${TAG} household ${++seq}` } });
     householdIds.push(h.id);
     return h.id;
+}
+
+/** A household with its own lead, who has no email, for a person who must not be one. */
+async function ledHousehold() {
+    const id = await householdWithLead(fixtureClient, { name: `${TAG} household ${++seq}` });
+    householdIds.push(id);
+    return id;
 }
 
 async function person(householdId: number, data: { email?: string | null; googleId?: string; isHouseholdLead?: boolean; householdJoinPending?: boolean } = {}) {
@@ -169,7 +177,7 @@ describe('a merge', () => {
 
     it('is refused when the household\'s only lead with an email takes an email-less identity', async () => {
         const { reachable } = await oneReachableLead();
-        const merge = await person(await household(), { email: null, googleId: `g${seq}-${TAG}` });
+        const merge = await person(await ledHousehold(), { email: null, googleId: `g${seq}-${TAG}` });
         const refused = await prepareMerge(board(), reachable.id, merge.id, { identity: 'merge' }, 'Same person');
         expect(refused).toEqual({ refused: { status: 409, error: LEAD_WITH_EMAIL_REQUIRED } });
     });
@@ -209,7 +217,7 @@ describe('an archived household', () => {
 
 describe('starting the next run', () => {
     it('refuses to copy a leader with no email', async () => {
-        const leader = await person(await household(), { email: null });
+        const leader = await person(await ledHousehold(), { email: null });
         const previous = await prisma.program.create({
             data: { ...fixtureProgramName(`${TAG} program ${++seq}`), appliesToYear: 2099, startAt: new Date('2099-01-01'), endAt: new Date('2099-03-31'), phase: 'FINISHED', leadMentorId: leader.id },
         });

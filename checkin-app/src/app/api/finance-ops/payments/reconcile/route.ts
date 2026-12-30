@@ -1,4 +1,4 @@
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { ApiResponseError, handler } from "@/security/handler";
 import { personActor } from "@/lib/auditActor";
 import { runReconcile, type ReconcileResult } from "@/lib/finance/reconcile";
@@ -40,6 +40,7 @@ export const POST = handler(
             }));
         } catch (error) {
             logger.error("Failed to run the Shopify payment check:", error);
+            await logBackendError(error, "POST /api/finance-ops/payments/reconcile");
             throw new ApiResponseError(500, "Failed to refresh the payment problems");
         }
 

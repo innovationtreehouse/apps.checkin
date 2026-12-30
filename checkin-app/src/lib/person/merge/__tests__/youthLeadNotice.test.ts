@@ -17,7 +17,6 @@ jest.mock("@/lib/emailOutbox", () => ({ deliverOutbox: jest.fn(), readdressUnsen
 jest.mock("@/lib/membership/settleHouseholdBg", () => ({ settleAfterEvent: jest.fn() }));
 jest.mock("@/lib/membership/householdStatus", () => ({ lockAndFindDeniedHousehold: jest.fn() }));
 jest.mock("@/lib/household/archiveGuard", () => ({ ...jest.requireActual("@/lib/household/archiveGuard"), lockLiveHouseholds: jest.fn() }));
-jest.mock("@/lib/getFullAttendance", () => ({ invalidateAttendanceCache: jest.fn() }));
 jest.mock("@/lib/roles", () => ({ ...jest.requireActual("@/lib/roles"), lockBoardRoles: jest.fn(), trustStatus: jest.fn(async () => ({ isTrusted: false })) }));
 
 const KEEP_ID = 1;
@@ -36,6 +35,8 @@ function subject(id: number, overrides: Record<string, unknown> = {}) {
         phone: null,
         image: null,
         dateOfBirth: null,
+        isDeclaredAdult: false,
+        ageToCome: null,
         lastBackgroundCheck: null,
         lastWaiverSign: null,
         householdId: HOUSEHOLD_ID,

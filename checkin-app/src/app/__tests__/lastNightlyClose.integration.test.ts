@@ -48,7 +48,7 @@ describe('lastNightlyCloseAt (real DB)', () => {
     beforeAll(async () => {
         (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'kiosk' });
         member = await fixtureClient.person.create({
-            data: { name: 'Nightly Member', email: `${TAG}@example.com`, household: { create: { name: TAG } } },
+            data: { name: 'Nightly Member', email: `${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: TAG } } },
         });
     });
 

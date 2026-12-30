@@ -3,7 +3,7 @@ import { leadMembersWhere } from "@/lib/household/leads";
 import prisma from "@/lib/prisma";
 import { handler } from "@/security/handler";
 import { ordersByLegacyIds, type MirrorOrder } from "@/lib/shopifyRead/client";
-import { archivedPeople } from "@/lib/person/archivedPeople";
+import { archivedPeople, personNamesById } from "@/lib/person/archivedPeople";
 import { diagnose, type Diagnosis } from "@/lib/finance/reconcile/diagnose";
 import { orderPanels, type OrderPanel } from "@/lib/finance/reconcile/orderPanel";
 
@@ -31,9 +31,12 @@ export const GET = handler(
         const processIds = [...new Set(exceptions.map((e) => e.processId).filter((v): v is number => v !== null))];
         const personIds = [...new Set(exceptions.map((e) => e.personId).filter((v): v is number => v !== null))];
         const programIds = [...new Set(exceptions.map((e) => e.programId).filter((v): v is number => v !== null))];
+        // Only an ACKNOWLEDGED row is claimed; a claim left on any other row is not shown.
+        const claimerOf = (e: (typeof exceptions)[number]) => (e.status === 'ACKNOWLEDGED' ? e.claimedById : null);
+        const claimerIds = [...new Set(exceptions.map(claimerOf).filter((v): v is number => v !== null))];
         const orderIds = [...new Set(exceptions.map((e) => e.shopifyOrderId).filter((v): v is string => v !== null))];
 
-        const [processes, persons, programs, orders] = await Promise.all([
+        const [processes, persons, programs, orders, claimerNames] = await Promise.all([
             processIds.length
                 ? prisma.orgMembershipProcess.findMany({
                       where: { id: { in: processIds } },
@@ -66,6 +69,7 @@ export const GET = handler(
             // Mirror read is best-effort: an unconfigured env returns [], and a
             // transient mirror error must not take the whole queue down.
             hydrateOrders(orderIds),
+            personNamesById(prisma, claimerIds),
         ]);
 
         const procMap = new Map(processes.map((p) => [p.id, p]));
@@ -88,6 +92,7 @@ export const GET = handler(
             const person = e.personId !== null ? personMap.get(e.personId) : undefined;
             const program = e.programId !== null ? programMap.get(e.programId) : undefined;
             const order = e.shopifyOrderId !== null ? orderMap.get(e.shopifyOrderId) : undefined;
+            const claimerId = claimerOf(e);
 
             return {
                 id: e.id,
@@ -99,6 +104,8 @@ export const GET = handler(
                 programId: e.programId,
                 personId: e.personId,
                 detectedAt: e.detectedAt,
+                claimedByName: claimerId !== null ? claimerNames.get(claimerId) ?? null : null,
+                claimedAt: claimerId !== null ? e.claimedAt : null,
                 familyName: person?.name ?? household?.name ?? null,
                 familyEmail: person?.email ?? lead?.email ?? null,
                 programName: program?.name ?? null,

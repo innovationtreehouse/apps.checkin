@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
-import { useViewer, useUrlPage, showError, showSuccess, showWarning } from "@checkin/component-ui";
+import { useOrgTimeZone, useViewer, useUrlPage, showError, showSuccess, showWarning } from "@checkin/component-ui";
 import { ActionIcon, Badge, Button, Checkbox, Group, NumberInput, Paper, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
-import { act, api, errorMessage, isRefusal, loadError, paged, useLoad, when } from "../components/api";
+import { act, api, errorMessage, isRefusal, loadError, paged, useLoad, useWhen } from "../components/api";
 import { formatGtinDisplay } from "@checkin/gtin";
 import { dollarsToCents, formatCents } from "@checkin/money";
 import { DONOR_COMPANY_MAX, DONOR_EMAIL_MAX, DONOR_NAME_MAX, DonorEmailSchema, NO_DONOR_EMAIL_LABEL } from "@checkin/receipt-types";
@@ -24,8 +24,8 @@ interface DonationRow {
 interface CatalogItem { gtin13: string; name: string }
 interface FormLine { gtin13: string; name: string; description: string; quantity: number; suggestedDollars: number | null }
 
-// en-CA formats as YYYY-MM-DD in the viewer's own time zone.
-const today = () => new Date().toLocaleDateString("en-CA");
+// en-CA formats as YYYY-MM-DD.
+const todayIn = (timeZone: string) => new Date().toLocaleDateString("en-CA", { timeZone });
 
 /**
  * Whether the session may record. Mirrors the write routes' gate (FINANCE,
@@ -55,6 +55,8 @@ function useCatalogSearch(q: string): CatalogItem[] {
 
 /** /donations/in-kind-gifts — goods given without a receipt: record each item and quantity, then load it into stock. Finance sets the value when accepting. */
 export default function ManualInKindPage() {
+  const when = useWhen();
+  const timeZone = useOrgTimeZone();
   const canRecord = useCanRecord();
   const [page, setPage] = useUrlPage();
   const rows = useLoad<DonationRow[]>(paged("/in-kind/manual", page), { keepPrevious: true });
@@ -64,7 +66,7 @@ export default function ManualInKindPage() {
   const [companyName, setCompanyName] = useState("");
   const [email, setEmail] = useState("");
   const [noEmail, setNoEmail] = useState(false);
-  const [donationDate, setDonationDate] = useState(today());
+  const [donationDate, setDonationDate] = useState(() => todayIn(timeZone));
   const [lines, setLines] = useState<FormLine[]>([]);
   const [search, setSearch] = useState("");
   const found = useCatalogSearch(search);
@@ -110,7 +112,7 @@ export default function ManualInKindPage() {
         })),
       });
       const res = await api<{ inventoryLoaded: boolean }>("/in-kind/manual", { method: "POST", body });
-      setFirstName(""); setLastName(""); setCompanyName(""); setEmail(""); setNoEmail(false); setDonationDate(today()); setLines([]);
+      setFirstName(""); setLastName(""); setCompanyName(""); setEmail(""); setNoEmail(false); setDonationDate(todayIn(timeZone)); setLines([]);
       if (res.inventoryLoaded) showSuccess("Gift recorded and loaded into inventory");
       else showWarning("Gift recorded, but loading it into inventory failed. Use Retry load in the list.", { autoClose: 4000 });
       rows.reload();

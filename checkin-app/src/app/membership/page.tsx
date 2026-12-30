@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { LoadError } from "@checkin/component-ui";
 import { Alert, Anchor, Box, Button, Card, Container, Group, Stack, Text, Title } from "@mantine/core";
 import { AlertBanner } from "@/components/admin/AlertBanner";
@@ -22,6 +23,7 @@ export default function MembershipPage() {
     load, startApplication, save, submit, startSigning, renew, openRenewal, payment,
   } = useMembershipPage();
   const confirmNav = useConfirmNav();
+  const router = useRouter();
 
   if (sessionStatus === "loading" || (loading && sessionStatus === "authenticated")) {
     return <PageLoader />;
@@ -65,7 +67,7 @@ export default function MembershipPage() {
     <Container size="lg" pb="md">
       <Group justify="space-between" align="center" wrap="wrap" mb="lg">
         <Title order={1}>Treehouse Membership</Title>
-        <Button component={Link} href="/" variant="default" onNavigate={(e) => { if (!confirmNav()) e.preventDefault(); }}>← Home</Button>
+        <Button component={Link} href="/" variant="default" onNavigate={(e) => { if (!confirmNav(() => router.push("/"))) e.preventDefault(); }}>← Home</Button>
       </Group>
 
       {loadError && <LoadError what="your membership" message={loadError} onRetry={load} />}

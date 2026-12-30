@@ -1,22 +1,20 @@
 import prisma from "@/lib/prisma";
 import type { DbClient } from "@/lib/db-client";
-import { APP_TIMEZONE, calendarDayIn } from "@/lib/time";
+import { APP_TIMEZONE, calendarDayIn, type CalendarDay } from "@/lib/time";
 
 /** Default locale, mirrors the AppSettings.locale schema default. */
 export const APP_LOCALE = "en-US";
 
+/** The AppSettings column defaults; a missing row reads as these. */
+export const APP_SETTINGS_DEFAULTS = { id: 1, timezone: APP_TIMEZONE, locale: APP_LOCALE };
+
 /**
  * App-wide localization config (timezone + locale), read from the AppSettings
- * singleton. The row is created on first read with the schema defaults, so this
- * never returns null. ponytail: queried per call (event creation / trends are
+ * singleton. A missing row reads as the defaults. ponytail: queried per call (event creation / trends are
  * low-frequency); add a TTL cache if a hot path ever reads it per-request.
  */
 export async function getAppSettings(): Promise<{ timezone: string; locale: string }> {
-    const s = await prisma.appSettings.upsert({
-        where: { id: 1 },
-        create: { id: 1, timezone: APP_TIMEZONE, locale: APP_LOCALE },
-        update: {},
-    });
+    const s = (await prisma.appSettings.findUnique({ where: { id: 1 } })) ?? APP_SETTINGS_DEFAULTS;
     return { timezone: s.timezone, locale: s.locale };
 }
 
@@ -34,8 +32,7 @@ let cachedTimezone: { value: string; at: number } | null = null;
  * than failing every page.
  *
  * Pass `db` from inside a transaction: on a cache miss the row is then read through that
- * client, never upserted, so the read takes no second connection and holds no lock on the
- * singleton. A warm cache answers without reading, whichever client is passed.
+ * client, so the read takes no second connection. A warm cache answers without reading, whichever client is passed.
  */
 export async function resolveDisplayTimezone(db?: DbClient): Promise<string> {
     if (cachedTimezone && Date.now() - cachedTimezone.at < TIMEZONE_TTL_MS) return cachedTimezone.value;
@@ -55,6 +52,6 @@ export async function resolveDisplayTimezone(db?: DbClient): Promise<string> {
  * Today's calendar day (UTC midnight, the `@db.Date` shape) in the organisation's configured
  * zone. Pass `db` when already inside a transaction (see {@link resolveDisplayTimezone}).
  */
-export async function orgToday(now: Date = new Date(), db?: DbClient): Promise<Date> {
+export async function orgToday(now: Date = new Date(), db?: DbClient): Promise<CalendarDay> {
     return calendarDayIn(now, await resolveDisplayTimezone(db));
 }

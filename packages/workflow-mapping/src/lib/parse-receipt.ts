@@ -1,4 +1,5 @@
 import { CompletedReceiptSchema, type CompletedReceipt } from "@checkin/receipt-types";
+import { lineQuantities } from "./stock-count";
 import { UNREADABLE_RECEIPT_ERRORS } from "./unreadable-receipt";
 
 export type ParseStoredReceiptResult =
@@ -25,4 +26,10 @@ export function parseStoredReceipt(receiptJson: string): ParseStoredReceiptResul
   }
 
   return { ok: true, receipt: result.data };
+}
+
+/** A stored receipt's quantities by receiptLineItemId; empty when it can't be read, which the push then reports. */
+export function storedQuantities(receiptJson: string): Map<number, number> {
+  const parsed = parseStoredReceipt(receiptJson);
+  return lineQuantities(parsed.ok ? parsed.receipt.lineItems : []);
 }

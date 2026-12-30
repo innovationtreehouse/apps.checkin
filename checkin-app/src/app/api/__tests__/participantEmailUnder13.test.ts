@@ -22,6 +22,7 @@ jest.mock("@/lib/prisma", () => ({
         event: { findUnique: jest.fn(), findMany: jest.fn() },
     },
 }));
+jest.mock("@/lib/membership/positionCheck", () => ({ peopleLackingCurrentCheck: jest.fn(async () => new Set()) }));
 jest.mock("@/lib/orgMembership", () => ({
     isActiveOrgMember: jest.fn(async () => false),
     isMembershipFeeSettled: jest.fn(async () => false),

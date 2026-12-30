@@ -31,6 +31,10 @@ export const SELF_GRANT_REFUSAL_TABLE = "SelfGrantRefusal";
 export const SELF_GRANT_REFUSAL_MESSAGE =
     "You cannot grant this to yourself or your own household — someone outside your household must.";
 
+/** The person edit gives this when the guard refuses an email change. */
+export const OWN_HOUSEHOLD_EMAIL_CHANGE_REFUSAL =
+    "You can't change the email of yourself or someone in your own household; someone outside your household must.";
+
 /** A refused grant, as its audit row records it. */
 export type SelfGrantRefusal = { actorId: number; affectedEntityId: number; newData: Prisma.InputJsonObject };
 

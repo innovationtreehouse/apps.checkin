@@ -3,7 +3,6 @@
  */
 jest.mock('@/lib/emailOutbox', () => ({ postKeyed: jest.fn().mockResolvedValue(undefined), outboxStatesByKey: jest.fn() }));
 jest.mock('@/lib/emailRecipients', () => ({ listTarget: jest.fn() }));
-jest.mock('@/lib/components/host', () => ({ getOrg: jest.fn().mockResolvedValue({ id: 'org-1', name: 'Example Makerspace' }) }));
 
 import prisma from '@/lib/prisma';
 import { postKeyed } from '@/lib/emailOutbox';
@@ -22,8 +21,9 @@ const LETTER: DonorLetter = {
     dateGiven: '2026-03-07',
 };
 
-const settings = (taxIdNumber: string | null) => {
-    prisma.boardSettings.findUnique = jest.fn().mockResolvedValue({ taxIdNumber });
+const settings = (taxIdNumber: string | null, donorLetterOrgName: string | null = null) => {
+    prisma.boardSettings.findUnique = jest.fn().mockResolvedValue({ taxIdNumber, donorLetterOrgName });
+    prisma.org.findUnique = jest.fn().mockResolvedValue({ name: 'Example Makerspace' });
 };
 
 beforeEach(() => {
@@ -51,6 +51,22 @@ describe('the donor letter host', () => {
             idempotencyKey: 'in-kind-letter-manual-12',
             headers: { 'Reply-To': 'finance@example.org' },
         });
+    });
+
+    it.each([
+        ['the name set on Settings → Email', 'Example Makerspace Inc.', 'Example Makerspace Inc.'],
+        ['the org registry name while unset', null, 'Example Makerspace'],
+        ['the org registry name while blank', '  ', 'Example Makerspace'],
+    ])('states %s', async (_what, saved, stated) => {
+        settings('12-3456789', saved);
+        expect(await donorLetterMail.held()).toBe(false);
+        expect(await donorLetterMail.post(LETTER, 'in-kind-letter-manual-12')).toBe('handed_over');
+        expect(jest.mocked(postKeyed).mock.calls[0][0].ctx).toMatchObject({ orgName: stated });
+    });
+
+    it('still holds the letter for the EIN when a name is set', async () => {
+        settings(null, 'Example Makerspace Inc.');
+        expect(await donorLetterMail.post(LETTER, 'in-kind-letter-manual-12')).toBe('held');
     });
 
     it('leaves the Reply-To header off while the finance list is unset', async () => {

@@ -120,6 +120,14 @@ describe('workflow-mapping stripper under the read view', () => {
         expect(out).toEqual({ id: 7, state: 'apply_failed', lineItemCount: 2 });
     });
 
+    it('a non-inventory vendor row carries its name and who listed it, never its matching key or org', () => {
+        const row = { id: 3, vendorName: 'Duke Energy, Inc.', addedByName: 'Pat', createdAt: '2026-12-20', vendorKey: 'duke energy', orgId: 'org-1', addedByUserId: 9 };
+        expect(stripValue('WorkflowNonInventoryVendor', row, READ_TOKENS, ctx)).toEqual({
+            id: 3, vendorName: 'Duke Energy, Inc.', addedByName: 'Pat', createdAt: '2026-12-20',
+        });
+        expect(stripValue('WorkflowNonInventoryVendor', row, ['public'], ctx)).toEqual({ id: 3, createdAt: '2026-12-20' });
+    });
+
     it.each(['WorkflowReceiptSummary', 'WorkflowReceiptView'])('%s keeps the open-backorder count for a public-only view', (model) => {
         const out = stripValue(model, { state: 'resolved', openBackorders: 2 }, ['public'], ctx) as Record<string, unknown>;
         expect(out.openBackorders).toBe(2);
@@ -163,9 +171,9 @@ describe('workflow-mapping admission', () => {
 
     beforeEach(() => mockSession.mockReset());
 
-    it('registers the 4 reads, 7 manager writes and close-out', () => {
-        expect(reads).toHaveLength(4);
-        expect(writes).toHaveLength(7);
+    it('registers the 5 reads, 9 manager writes and close-out', () => {
+        expect(reads).toHaveLength(5);
+        expect(writes).toHaveLength(9);
         expect(getRoute(CLOSE_OUT)).toBeDefined();
     });
 

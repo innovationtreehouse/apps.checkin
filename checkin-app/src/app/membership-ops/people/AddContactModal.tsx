@@ -1,17 +1,29 @@
 "use client";
 
-import { Button, Group, Modal, Stack, Text, TextInput } from "@mantine/core";
+import { Button, Checkbox, Group, Modal, Stack, Text, TextInput } from "@mantine/core";
+import { SameNameWarning } from "@checkin/component-ui";
 
-export function AddContactModal({ opened, onClose, onSubmit, name, setName, email, setEmail, fieldErrors, setFieldErrors, saving }: {
+type FieldErrors = { email?: string; dob?: string };
+
+export function AddContactModal({ opened, onClose, onSubmit, sameName, onAddAnyway, name, setName, email, setEmail, dob, setDob, over25, setOver25, adultToCome, setAdultToCome, fieldErrors, setFieldErrors, saving }: {
   opened: boolean;
   onClose: () => void;
   onSubmit: (e: React.FormEvent) => void;
+  /** Who on file has the typed name, once the server has refused it. */
+  sameName: string | null;
+  onAddAnyway: () => void;
   name: string;
   setName: (value: string) => void;
   email: string;
   setEmail: (value: string) => void;
-  fieldErrors: { email?: string };
-  setFieldErrors: (errors: { email?: string }) => void;
+  dob: string;
+  setDob: (value: string) => void;
+  over25: boolean;
+  setOver25: (value: boolean) => void;
+  adultToCome: boolean;
+  setAdultToCome: (value: boolean) => void;
+  fieldErrors: FieldErrors;
+  setFieldErrors: (errors: FieldErrors) => void;
   saving: boolean;
 }) {
   return (
@@ -33,6 +45,28 @@ export function AddContactModal({ opened, onClose, onSubmit, name, setName, emai
             error={fieldErrors.email}
             onChange={(e) => { const value = e.currentTarget.value; setEmail(value); setFieldErrors({}); }}
           />
+          <Checkbox
+            label="Over 25"
+            checked={over25}
+            onChange={(e) => { const checked = e.currentTarget.checked; setOver25(checked); if (checked) { setDob(""); setAdultToCome(false); } setFieldErrors({}); }}
+          />
+          <Checkbox
+            label="Adult, exact age to come"
+            description="They give it at their next sign-in, before they can use the app."
+            checked={adultToCome}
+            onChange={(e) => { const checked = e.currentTarget.checked; setAdultToCome(checked); if (checked) { setDob(""); setOver25(false); } setFieldErrors({}); }}
+          />
+          {!over25 && !adultToCome && (
+            <TextInput
+              type="date"
+              label="Date of birth"
+              required
+              value={dob}
+              error={fieldErrors.dob}
+              onChange={(e) => { const value = e.currentTarget.value; setDob(value); setFieldErrors({}); }}
+            />
+          )}
+          {sameName && <SameNameWarning message={sameName} onAddAnyway={onAddAnyway} busy={saving} />}
         </Stack>
         <Group justify="flex-end" mt="lg">
           <Button type="button" variant="default" onClick={onClose} disabled={saving}>Cancel</Button>

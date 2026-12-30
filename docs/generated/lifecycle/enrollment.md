@@ -13,6 +13,10 @@ Generated from the machine’s `TRANSITIONS`. Do not hand-edit.
 stateDiagram-v2
     ACTIVE --> WITHDRAWN: withdraw
     ACTIVE --> [*]: remove
+    PENDING_DENIED --> ACTIVE: activateUnheld
+    PENDING_DENIED --> ACTIVE: enrollByHandUnheld
+    PENDING_DENIED --> WITHDRAWN: withdraw
+    PENDING_DENIED --> [*]: remove
     PENDING_HELD --> ACTIVE: activateHeld
     PENDING_HELD --> ACTIVE: approveHeld
     PENDING_HELD --> ACTIVE: enrollByHandHeld
@@ -26,9 +30,9 @@ stateDiagram-v2
     PENDING_HOLD_FAILED --> ACTIVE: activateUnheld
     PENDING_HOLD_FAILED --> ACTIVE: approveUnheld
     PENDING_HOLD_FAILED --> ACTIVE: enrollByHandUnheld
+    PENDING_HOLD_FAILED --> PENDING_DENIED: denyUnheld
     PENDING_HOLD_FAILED --> PENDING_HELD: apply
     PENDING_HOLD_FAILED --> PENDING_HELD: manualHold
-    PENDING_HOLD_FAILED --> PENDING_UNPAID: denyUnheld
     PENDING_HOLD_FAILED --> WITHDRAWN: withdraw
     PENDING_HOLD_FAILED --> [*]: remove
     PENDING_UNPAID --> ACTIVE: activateUnheld
@@ -56,7 +60,8 @@ A blank (`—`) cell is a **deliberate** absent edge — a decision to ratify, n
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | ∅ | — | — | — | — | — | — | — | — | — | — | — | — | ACTIVE | PENDING_UNPAID | — | — | — | — | — | RESERVED | — |
 | PENDING_UNPAID | — | ACTIVE | PENDING_HELD | — | — | — | — | — | — | — | — | ACTIVE | — | — | PENDING_HOLD_FAILED | — | — | — | ∅ | — | WITHDRAWN |
-| PENDING_HOLD_FAILED | — | ACTIVE | PENDING_HELD | — | ACTIVE | — | — | — | PENDING_UNPAID | — | — | ACTIVE | — | — | — | PENDING_HELD | — | — | ∅ | — | WITHDRAWN |
+| PENDING_HOLD_FAILED | — | ACTIVE | PENDING_HELD | — | ACTIVE | — | — | — | PENDING_DENIED | — | — | ACTIVE | — | — | — | PENDING_HELD | — | — | ∅ | — | WITHDRAWN |
+| PENDING_DENIED | — | ACTIVE | — | — | — | — | — | — | — | — | — | ACTIVE | — | — | — | — | — | — | ∅ | — | WITHDRAWN |
 | PENDING_HELD | ACTIVE | — | — | ACTIVE | — | — | — | PENDING_HELD_DENIED | — | — | ACTIVE | — | — | — | — | — | — | — | ∅ | — | WITHDRAWN |
 | PENDING_HELD_DENIED | ACTIVE | — | — | — | — | — | — | — | — | — | ACTIVE | — | — | — | — | — | — | — | ∅ | — | WITHDRAWN |
 | ACTIVE | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | ∅ | — | WITHDRAWN |
@@ -66,7 +71,7 @@ A blank (`—`) cell is a **deliberate** absent edge — a decision to ratify, n
 ## Reachability
 
 - **Initial:** ∅
-- **Reachable (8):** ACTIVE, PENDING_HELD, PENDING_HELD_DENIED, PENDING_HOLD_FAILED, PENDING_UNPAID, RESERVED, WITHDRAWN, ∅
+- **Reachable (9):** ACTIVE, PENDING_DENIED, PENDING_HELD, PENDING_HELD_DENIED, PENDING_HOLD_FAILED, PENDING_UNPAID, RESERVED, WITHDRAWN, ∅
 - **Terminal (no outbound edge):** (none)
 - **Accepting (designated resting states):** ACTIVE
 - **Dead-ends (reachable terminal, not accepting):** (none)

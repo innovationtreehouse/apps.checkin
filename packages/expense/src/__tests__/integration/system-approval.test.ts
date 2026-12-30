@@ -8,8 +8,9 @@ import { describeDb } from "../helpers/db";
 import { db } from "../../db";
 import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, seedOrgSettings, seedPartOwner, ORG } from "../helpers/seed";
 import { holdBucketLines, signLine } from "../../services/signoffService";
-import { assignOwner, financeAssign, raiseException } from "../../services/approvalService";
+import { approveLine, assignOwner, financeAssign, raiseException } from "../../services/approvalService";
 import { initFinancialFlow } from "../../lib/financial-flow";
+import type { LineItemOwnerApprovalStatus } from "../../generated/prisma/enums";
 
 const FINANCE = principal(3, { isFinance: true });
 const GTIN = "0000000000017";
@@ -21,7 +22,7 @@ const state = async (id: string) => (await db.expense.findUniqueOrThrow({ where:
 const audits = (expenseId: string, action: string) => db.expenseAuditLog.count({ where: { expenseId, action } });
 
 // Not Everyday and with no Board authorization, so a signed Treasurer seat still leaves the Board seat open.
-async function line(opts: { state: string; budgetOwnerId: number | null; status: string; needsReimbursement?: boolean }) {
+async function line(opts: { state: string; budgetOwnerId: number | null; status: LineItemOwnerApprovalStatus; needsReimbursement?: boolean }) {
   const id = await seedExpense({ state: opts.state, receiptTotalCents: 60_000, needsReimbursement: opts.needsReimbursement, reimburseePersonId: opts.needsReimbursement ? 1 : undefined });
   const li = await seedLineItem(id, { gtin13: GTIN, partNumber: null, manualQbAccount: "5000" });
   return { id, li, approvalId: await seedApproval(id, li, { budgetOwnerId: opts.budgetOwnerId, status: opts.status }) };
@@ -110,6 +111,19 @@ describeDb("changing a bucket's org-level flag", () => {
     expect(await approvalOf(approvalId)).toMatchObject({ status: "pending", budgetOwnerId: 7 });
     expect(await db.expenseLineSignoff.count({ where: { lineItemId: li } })).toBe(0);
     expect(await state(id)).toBe("owner_approval");
+  });
+
+  it("to a program bucket leaves it no approvers, so a Board member approves its line only with a reason", async () => {
+    const { id, approvalId } = await line({ state: "qb_pending", budgetOwnerId: 7, status: "approved" });
+    await holdBucketLines(7, false, async () => {});
+    bindPorts({ signoff: directory({ finance: [3, 4], board: [5] }) });
+    const board = principal(5, { isBoard: true });
+
+    await expect(approveLine(board, id, approvalId)).rejects.toMatchObject({ status: 400 });
+    expect(await approvalOf(approvalId)).toMatchObject({ status: "pending" });
+
+    await approveLine(board, id, approvalId, "No approver named yet");
+    expect(await approvalOf(approvalId)).toMatchObject({ status: "approved", decidedByUserId: 5, notes: "No approver named yet" });
   });
 
   it("to a program bucket keeps a fully signed line frozen, while an unsigned line on the same expense reopens", async () => {

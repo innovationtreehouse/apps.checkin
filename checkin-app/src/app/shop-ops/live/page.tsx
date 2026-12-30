@@ -11,7 +11,7 @@ export default function LiveCertificationsPage() {
       </Text>
       {/* ponytail: iframe reuses the kiosk route as-is; embedding the component
           inline fights its position:absolute inset:0 kiosk layout. mode=kiosk
-          strips AppFrame chrome (see commit ed96807). */}
+          strips AppFrame chrome; attended=true lets its polling stop when idle. */}
       <Box
         style={{
           position: "relative",
@@ -23,7 +23,7 @@ export default function LiveCertificationsPage() {
         }}
       >
         <iframe
-          src="/attendance/certifications?mode=kiosk"
+          src="/attendance/certifications?mode=kiosk&attended=true"
           title="Live Certifications Center"
           style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: 0 }}
         />

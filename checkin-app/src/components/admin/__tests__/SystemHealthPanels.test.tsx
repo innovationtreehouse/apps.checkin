@@ -1,9 +1,10 @@
 type Rtl = typeof import("@/test-helpers/rtl");
 jest.mock("next-auth/react", () => jest.requireActual<Rtl>("@/test-helpers/rtl").authMock());
 
-import { act, screen, fireEvent } from "@testing-library/react";
+import { act, screen, fireEvent, waitFor } from "@testing-library/react";
 import { notifications, notificationsStore } from "@mantine/notifications";
 import { invalidateLoads } from "@checkin/component-ui";
+import { useLoad } from "@/lib/api";
 import { renderWithProviders, mockFetchJson, resetRtl, setSession } from "@/test-helpers/rtl";
 import { SystemVersionBox, BadgeScanChart, SReadDiagnosticsBox, CronRunsBox, KioskHeartbeatBox, ProblemsBox } from "../SystemHealthPanels";
 
@@ -11,34 +12,10 @@ beforeEach(() => resetRtl());
 afterEach(() => act(() => notifications.clean()));
 
 describe("SystemVersionBox", () => {
-  it("shows up to date when the running version matches the latest commit", async () => {
-    mockFetchJson({
-      "/api/system-status/kiosk-version": { version: "abc1234" },
-      "commits/main": { sha: "abc1234" },
-    });
+  it("shows the running version's short SHA", async () => {
+    mockFetchJson({ "/api/system-status/kiosk-version": { version: "abc1234def5678" } });
     renderWithProviders(<SystemVersionBox />);
-    expect(await screen.findByText(/System is up to date/)).toBeInTheDocument();
-  });
-
-  it("shows an update banner + commit list when behind main", async () => {
-    mockFetchJson({
-      "/api/system-status/kiosk-version": { version: "aaa1111" },
-      "commits/main": { sha: "bbb2222" },
-      "compare/": { commits: [{ sha: "ccc3333", html_url: "https://x/ccc3333", commit: { message: "Fix the thing\nmore detail" } }] },
-    });
-    renderWithProviders(<SystemVersionBox />);
-    expect(await screen.findByText(/Update Available!/)).toBeInTheDocument();
-    expect(screen.getByText(/Fix the thing/)).toBeInTheDocument();
-  });
-
-  it("does not compare a build with no SHA against GitHub", async () => {
-    mockFetchJson({
-      "/api/system-status/kiosk-version": { version: "dev" },
-      "commits/main": { sha: "bbb2222" },
-    });
-    renderWithProviders(<SystemVersionBox />);
-    expect(await screen.findByText("dev")).toBeInTheDocument();
-    expect(screen.queryByText(/Update Available!/)).not.toBeInTheDocument();
+    expect(await screen.findByText("abc1234")).toBeInTheDocument();
     expect(global.fetch).toHaveBeenCalledTimes(1);
   });
 });
@@ -449,6 +426,50 @@ describe("ProblemsBox", () => {
       .map(([, init]) => JSON.parse(String((init as RequestInit).body)));
   const expiredMail = { library: "receipt", id: "12", step: "mail message", href: "/receipts/mail", failedAt: "2026-10-01T12:00:00.000Z", expired: true };
 
+  describe("every cached load", () => {
+    const otherReads = (fetchFn: jest.Mock) => fetchFn.mock.calls.filter(([url]) => String(url).includes("/api/other")).length;
+    function Other() {
+      useLoad("/api/other");
+      return null;
+    }
+
+    it("re-reads once after Retry all, when every item has been tried", async () => {
+      setSession({ id: 1, isBoardMember: true });
+      let retriedAtReread = 0;
+      const fetchFn: jest.Mock = mockFetchJson({
+        "/api/system-status/config-health": { problems: { items: stuck, unread: [], notices: [] }, cronJobs: [] },
+        "/api/system-status/problems/retry": { results: [{ ok: true }] },
+        "/api/other": () => { retriedAtReread = retryBodies(fetchFn).length; return {}; },
+      });
+      renderWithProviders(<><ProblemsBox /><Other /></>);
+      fireEvent.click(await screen.findByRole("button", { name: "Retry all" }));
+
+      expect(await screen.findByText("3 of 3 retried; 0 still stuck.")).toBeInTheDocument();
+      await waitFor(() => expect(otherReads(fetchFn)).toBe(2));
+      expect(retriedAtReread).toBe(3);
+    });
+
+    it.each([
+      ["goes through", { "/api/system-status/problems/dismiss": { results: [{ step: "flow", id: "r9", ok: true }] } }],
+      ["is refused", {}],
+    ])("re-reads once after a dismissal that %s", async (_outcome, dismissRoute) => {
+      setSession({ id: 1, isBoardMember: true });
+      const fetchFn = mockFetchJson({
+        "/api/system-status/config-health": { problems: { items: [stuck[2]], unread: [], notices: [] }, cronJobs: [] },
+        "/api/other": {},
+        ...dismissRoute,
+      });
+      renderWithProviders(<><ProblemsBox /><Other /></>);
+
+      fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Dismiss note" }), { target: { value: "Re-sent by hand" } });
+      expect(otherReads(fetchFn)).toBe(1);
+      fireEvent.click(screen.getByRole("button", { name: "Confirm dismiss" }));
+
+      await waitFor(() => expect(otherReads(fetchFn)).toBe(2));
+    });
+  });
+
   it("Dismiss takes one item off the list, then refreshes it", async () => {
     setSession({ id: 1, isBoardMember: true });
     const fetchFn = mockFetchJson({
@@ -457,7 +478,7 @@ describe("ProblemsBox", () => {
     });
     renderWithProviders(<ProblemsBox />);
 
-    fireEvent.click((await screen.findAllByRole("button", { name: "Dismiss" }))[2]);
+    fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Dismiss note" }), { target: { value: "Re-sent by hand" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm dismiss" }));
 
@@ -486,6 +507,35 @@ describe("ProblemsBox", () => {
 
     await act(async () => {});
     expect(dismissBodies(fetchFn)).toEqual([{ library: "receipt", step: "flow", id: "r9", note: "Known legacy row" }]);
+  });
+
+  it.each([
+    ["income", "QuickBooks posting", "/income/reconciliation", "/income/reconciliation"],
+    ["income", "QuickBooks posting over cap", "/income/reconciliation", "/income/reconciliation"],
+    ["expense", "QuickBooks posting", "/expense/expenses/x1", "/expense/expenses/x1"],
+    ["expense", "QuickBooks processing", "/expense/expenses/x1", "/expense/expenses/x1"],
+    ["gifts", "QuickBooks posting", "/donations/in-kind/manual/1", "/donations/in-kind"],
+    ["workflow mapping", "apply", "/inventory/receiving/x1", "/inventory/receiving/x1"],
+  ])("offers Retry and the page that settles it, not Dismiss, for %s %s", async (library, step, href, settleAt) => {
+    setSession({ id: 1, isBoardMember: true });
+    const item = { library, id: "x1", step, href, failedAt: "2026-11-03T12:00:00.000Z", ...(step === "apply" ? { settledOnPage: true } : {}) };
+    mockFetchJson({ "/api/system-status/config-health": { problems: { items: [item], unread: [], notices: [] }, cronJobs: [] } });
+    renderWithProviders(<ProblemsBox />);
+
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "x1" })).toHaveAttribute("href", href);
+    expect(screen.getByRole("link", { name: "Settle it on its page" })).toHaveAttribute("href", settleAt);
+  });
+
+  it("keeps Dismiss for a receipt still applying", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const item = { library: "workflow mapping", id: "x1", step: "apply", href: "/inventory/receiving/x1", failedAt: "2026-11-03T12:00:00.000Z" };
+    mockFetchJson({ "/api/system-status/config-health": { problems: { items: [item], unread: [], notices: [] }, cronJobs: [] } });
+    renderWithProviders(<ProblemsBox />);
+
+    expect(await screen.findByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Settle it on its page" })).not.toBeInTheDocument();
   });
 
   it("shows Dismiss only where the viewer may retry", async () => {

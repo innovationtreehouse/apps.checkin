@@ -1,17 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
-import { upsertPrimaryContact, getPrimaryValidContact, EmergencyContactError } from "@/lib/emergencyContacts/service";
+import { saveBoardContact, EmergencyContactError } from "@/lib/emergencyContacts/service";
 import { normalizeAddressInput, pickAddress, type StructuredAddress } from "@/lib/address";
 import { apiError } from "@/lib/api-response";
 import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { parseDateOnly } from "@/lib/time";
 import { DENIED_MARK_REFUSAL } from "@/lib/membership/volunteerDesignation";
-import type { OrgMembershipStatus } from "@/generated/prisma/client";
+import type { EmergencyContact, OrgMembershipStatus } from "@/generated/prisma/client";
 
 /** A deny committed between the pre-check and the membership row lock. */
 class DeniedMarkError extends Error {}
+
+function auditedContact(c: EmergencyContact | null) {
+    return {
+        emergencyContactName: c?.name ?? null,
+        emergencyContactPhone: c?.phone ?? null,
+        emergencyContactEmail: c?.email ?? null,
+        emergencyContactRelationship: c?.relationship ?? null,
+    };
+}
 
 /**
  * Admin edit of a household's own info (name, address, emergency contact).
@@ -47,7 +57,7 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
         }
         Object.assign(data, normalizeAddressInput(body));
 
-        const editsContact = body.emergencyContactName !== undefined || body.emergencyContactPhone !== undefined;
+        const editsContact = body.emergencyContactName !== undefined || body.emergencyContactPhone !== undefined || body.emergencyContactEmail !== undefined;
         const editsHousehold = Object.keys(data).length > 0 || editsContact;
 
         // "Member since" lives on the household's Membership (1:1). Treat the date
@@ -60,8 +70,8 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
 
         let memberSinceChange: { orgMembershipId: number; oldValue: Date; newValue: Date } | null = null;
         if (typeof body.memberSince === "string" && body.memberSince !== "") {
-            const parsed = new Date(`${body.memberSince}T00:00:00.000Z`);
-            if (isNaN(parsed.getTime())) {
+            const parsed = parseDateOnly(`${body.memberSince}T00:00:00.000Z`);
+            if (!parsed || isNaN(parsed.getTime())) {
                 return apiError("Invalid Treehouse Member since date", 400);
             }
             // Org didn't exist before this date, so no membership can predate it.
@@ -106,20 +116,16 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
             if (isVolunteerFamilyChange && locked?.status === "DENIED") throw new DeniedMarkError();
             await lockLiveHouseholds(tx, [id]);
 
-            // Emergency contact is its own entity; the admin editor maps onto the
-            // household's primary contact. Snapshot it before the change for the audit log.
-            const priorContact = await getPrimaryValidContact(tx, id);
-
             const written = Object.keys(data).length > 0
                 ? await tx.household.update({ where: { id }, data })
                 : existing;
 
-            if (editsContact) {
-                // Rejects (direction A) a contact who is a member of this household.
-                await upsertPrimaryContact(tx, id, { name: body.emergencyContactName, phone: body.emergencyContactPhone });
-            }
+            // Refuses a half-filled contact, a malformed email, and one who is a member of this household.
+            const contact = editsContact
+                ? await saveBoardContact(tx, id, { name: body.emergencyContactName, phone: body.emergencyContactPhone, email: body.emergencyContactEmail })
+                : null;
 
-            if (editsHousehold) {
+            if (Object.keys(data).length > 0 || contact) {
                 await tx.auditLog.create({
                     data: {
                         actorId: auth.user.id,
@@ -129,10 +135,9 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
                         oldData: {
                             name: existing.name,
                             ...pickAddress(existing),
-                            emergencyContactName: priorContact?.name ?? null,
-                            emergencyContactPhone: priorContact?.phone ?? null,
+                            ...(contact && auditedContact(contact.before)),
                         },
-                        newData: { ...data, ...(editsContact && { emergencyContactName: body.emergencyContactName, emergencyContactPhone: body.emergencyContactPhone }) },
+                        newData: { ...data, ...(contact && auditedContact(contact.saved)) },
                     }
                 });
             }
@@ -184,7 +189,7 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
         if (error instanceof EmergencyContactError) {
             return apiError(error.message, 400);
         }
-        logger.error("Failed to update household:", error);
+        await logBackendError(error, "PATCH /api/membership-ops/households/[id]");
         return apiError("Failed to update household", 500);
     }
 });

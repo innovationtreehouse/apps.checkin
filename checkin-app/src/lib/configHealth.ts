@@ -1,15 +1,7 @@
 import { config } from "@/lib/config";
+import { getEmailSenderIdentity } from "@/lib/emailIdentity";
+import type { ConfigCheck } from "@/lib/healthCheck";
 import { receiptMailboxConfig } from "@/lib/receipt/mailboxConfig";
-
-/**
- * One config-health check: an integration/env that must be wired for a feature to
- * work. `ok` is a boolean derived from presence checks (never a secret value);
- * `detail` is static English naming which env var or setting to set, and `href`
- * the page that sets it. Server-only — surfaced
- * to admins + board via /api/system-status/config-health (full list) and the nav
- * badge count in /api/nav/todo-counts.
- */
-export type ConfigCheck = { id: string; label: string; ok: boolean; detail: string; href?: string };
 
 /**
  * The config-health checks, in display order. Each entry's `ok` encodes the
@@ -139,21 +131,6 @@ function receiptMailboxCheck(): ConfigCheck {
     };
 }
 
-const READ_TIMEOUT_MS = 5_000;
-
-/** A live System Status read that gives up after five seconds, so an outage cannot hang the page. */
-export function withTimeout<T>(work: Promise<T>, what: string): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${what} did not answer within ${READ_TIMEOUT_MS / 1000} seconds`)), READ_TIMEOUT_MS);
-    });
-    return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
-}
-
-export function message(err: unknown): string {
-    return err instanceof Error ? err.message : String(err);
-}
-
 /** The Settings → Email values that must be set, in display order, with a list's bounced mark: the addresses, and the org's EIN for donor letters. */
 export const REQUIRED_EMAIL_ADDRESSES = [
     { id: "finance-alert-address", field: "financeAlertEmailAddress", bounced: "financeAlertEmailBouncedAt", label: "Finance alert address" },
@@ -191,6 +168,18 @@ export function emailAddressChecks(settings: EmailSettings | null | undefined): 
             href: "/settings/email",
         };
     });
+}
+
+/** The From address outbound mail is sent from, by EMAIL_FROM or Settings → Email; with neither set no email is sent. */
+export async function emailFromCheck(): Promise<ConfigCheck> {
+    const { from } = await getEmailSenderIdentity();
+    return {
+        id: "from-address",
+        label: "From address",
+        ok: !!from,
+        detail: from ? "Set." : "NOT set — set the From address on Settings → Email, or EMAIL_FROM (no email is sent without it).",
+        href: "/settings/email",
+    };
 }
 
 /** Count of failing checks — the red nav-badge number. */

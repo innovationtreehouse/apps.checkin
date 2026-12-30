@@ -43,7 +43,7 @@ describeDb("mail intake alerts on the Problems list", () => {
 
   it("dates an expired history through the host's org day", async () => {
     const days: Date[] = [];
-    configure({ orgDates: { day: async (at) => (days.push(at), "Nov 10, 2026"), today: async () => "2026-11-10" } });
+    configure({ orgDates: { day: async (at) => (days.push(at), "Nov 10, 2026"), today: async () => "2026-11-10", timeZone: async () => "UTC" } });
     await raise("history_expired", { checkpointAgeMs: 9 * DAY });
 
     const [item] = await stuckItems();

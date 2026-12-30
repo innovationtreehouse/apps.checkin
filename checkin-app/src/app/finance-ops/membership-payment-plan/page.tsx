@@ -8,12 +8,11 @@ import { PastPaymentPlanDecisions, type PaymentPlanDecisionRow } from '@/compone
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { PAYMENT_PLAN_ROLES } from '@/lib/nav/sections/revenueOps';
 import { useOrgTime } from '@/components/TimezoneProvider';
-import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { sharesHousehold } from '@/lib/conflictOfInterest';
 import { scholarshipRequestKindLabel } from '@/lib/scholarshipRequestKind';
 import { endedPaymentPlanYearRefusal, membershipYearLabel } from '@/lib/programYear';
 
-import { errorMessage, HttpError, LoadError, showError, showSuccess, useUrlChoice } from '@checkin/component-ui';
+import { errorMessage, HttpError, showError, showSuccess, useUrlChoice } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
 import { PageLoader } from "@/components/ui/PageLoader";
 
@@ -83,7 +82,6 @@ export default function MembershipPaymentPlansPage() {
     try {
       await api('/api/finance-ops/membership-payment-plans', { method: 'POST', body: JSON.stringify({ processId, reason }) });
       await reload();
-      notifyNavRefresh();
       showSuccess('Scholarship / payment plan approved.');
     } catch (e) {
       showError(errorMessage(e));
@@ -113,7 +111,6 @@ export default function MembershipPaymentPlansPage() {
     try {
       await api('/api/finance-ops/membership-payment-plans/refuse', { method: 'POST', body: JSON.stringify({ processId }) });
       await reload();
-      notifyNavRefresh();
       showSuccess('Scholarship / payment plan denied.');
     } catch (e) {
       showError(errorMessage(e));
@@ -222,14 +219,13 @@ export default function MembershipPaymentPlansPage() {
 
       {view === 'past' ? (
         <PastPaymentPlanDecisions<PastMembershipDecision> endpoint="/api/finance-ops/membership-payment-plans/past" identityColumns={PAST_IDENTITY_COLUMNS} />
-      ) : loadError ? (
-        <LoadError what="membership payment plan requests" message={loadError} onRetry={reload} />
-      ) : !requests ? (
+      ) : !requests && !loadError ? (
         <PageLoader />
       ) : (
         <DataTable
           columns={columns}
-          rows={requests}
+          rows={requests ?? []}
+          error={loadError ? { what: 'membership payment plan requests', message: loadError, onRetry: reload } : null}
           getRowKey={(req) => `${req.id}`}
           emptyMessage="No pending membership scholarship or payment plan requests."
         />

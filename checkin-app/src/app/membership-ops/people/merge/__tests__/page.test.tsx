@@ -5,7 +5,7 @@ jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 
 import { act, screen, fireEvent, waitFor, within } from "@testing-library/react";
-import { renderWithProviders, mockFetchJson, setSession, resetRtl, router } from "@/test-helpers/rtl";
+import { pressFromKeyboard, renderWithProviders, mockFetchJson, setSession, resetRtl, router } from "@/test-helpers/rtl";
 import { notifications } from "@mantine/notifications";
 import { pinTimezone } from "@/test-helpers/tz";
 import { jsonBody } from "@/test-helpers/jsonBody";
@@ -59,6 +59,15 @@ describe("membership-ops/people/merge page", () => {
     expect(screen.getByRole("button", { name: "Proceed to Preview" })).toBeInTheDocument();
   });
 
+  it("picks a search result from the keyboard", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    mockRoutes();
+    renderWithProviders(<MergeParticipants />);
+    fireEvent.change(screen.getAllByPlaceholderText("Search by name, email, or ID...")[0], { target: { value: "Alice" } });
+    pressFromKeyboard(await screen.findByRole("button", { name: /Alice Adams/ }));
+    expect(await screen.findByRole("button", { name: "Change" })).toBeInTheDocument();
+  });
+
   it("renders multiple search results fully, not clipped to a sliver", async () => {
     // The merge page's search dropdown must not be clipped by an ancestor Card's default
     // overflow:hidden. All results must render, not just the first.
@@ -105,6 +114,25 @@ describe("membership-ops/people/merge page", () => {
     expect(await screen.findByText("Alice Adams", { exact: false })).toBeInTheDocument();
     await waitFor(() => expect(notifications.hide).toHaveBeenCalledWith("merge-search-Person 1"));
     expect(screen.queryByRole("button", { name: "Retry search" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["a block", { membershipBlock: { aAsKeeper: "Application #7 is still open.", bAsKeeper: null } }, "Application #7 is still open."],
+    ["a collision", { collisions: [{ type: "openVisit", message: "Both have an open building visit." }] }, "Both have an open building visit."],
+  ])("says why on %s, and offers no field choices or preview", async (_label, analysis, reason) => {
+    setSession({ id: 1, isSysadmin: true });
+    mockFetchJson({
+      "/api/membership-ops/people/merge/analyze": { participants: [participantA, participantB], ...analysis },
+      "/api/people/search?q=Alice": { people: [participantA] },
+      "/api/people/search?q=Bob": { people: [participantB] },
+    });
+    renderWithProviders(<MergeParticipants />);
+
+    await selectBoth();
+
+    expect(await screen.findByText(reason, { exact: false })).toBeInTheDocument();
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Proceed to Preview" })).toBeDisabled();
   });
 
   it("names the colliding attestation ids from the analysis", async () => {

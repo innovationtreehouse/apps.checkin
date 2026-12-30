@@ -2,6 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import prisma from '@/lib/prisma';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 
 /**
  * Runs the migration's own fill, extracted between its markers, against a table
@@ -26,7 +28,7 @@ async function runFill(): Promise<void> {
 
 async function addProgram(suffix: string, startAt: string, endAt: string, year: number | null = null): Promise<number> {
     const program = await prisma.program.create({
-        data: { ...fixtureProgramName(`${TAG} ${suffix}`), startAt: new Date(startAt), endAt: new Date(endAt), appliesToYear: year ?? 0 },
+        data: { leadMentorId: programLeaderId, ...fixtureProgramName(`${TAG} ${suffix}`), startAt: new Date(startAt), endAt: new Date(endAt), appliesToYear: year ?? 0 },
     });
     if (year == null) {
         await prisma.$executeRaw`UPDATE "Program" SET "appliesToYear" = NULL WHERE "id" = ${program.id}`;
@@ -38,6 +40,10 @@ async function yearOf(id: number): Promise<number | null> {
     const rows = await prisma.$queryRaw<{ appliesToYear: number | null }[]>`SELECT "appliesToYear" FROM "Program" WHERE "id" = ${id}`;
     return rows[0].appliesToYear;
 }
+
+let programLeaderId: number;
+beforeAll(async () => { programLeaderId = await createFixtureLeader(fixtureClient, 'Year Fill Leader'); });
+afterAll(() => deleteFixtureLeader(fixtureClient, programLeaderId));
 
 describe('program membership year fill', () => {
     beforeAll(async () => {

@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { Anchor, Badge, Button, Checkbox, Group, Stack, Text, Tooltip } from "@mantine/core";
-import { LoadError } from "@checkin/component-ui";
 import { DataTable, type DataTableColumn } from "@/components/admin/DataTable";
 import { useLoad } from "@/lib/api";
 import { isProgramCheckoutBroken } from "@/lib/programCheckout";
@@ -158,17 +157,14 @@ export default function AdminProgramsIndex() {
         />
       </Group>
 
-      {loadError ? (
-        <LoadError what="programs" message={loadError} onRetry={reload} />
-      ) : (
-        <DataTable
-          columns={columns}
-          rows={visiblePrograms}
-          getRowKey={(p) => p.id}
-          loading={data === null}
-          emptyMessage="No programs found. Create your first one!"
-        />
-      )}
+      <DataTable
+        columns={columns}
+        rows={visiblePrograms}
+        getRowKey={(p) => p.id}
+        loading={data === null}
+        error={loadError ? { what: "programs", message: loadError, onRetry: reload } : null}
+        emptyMessage="No programs found. Create your first one!"
+      />
     </Stack>
   );
 }

@@ -10,6 +10,7 @@ import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineIte
 import { expenses } from "../../routes";
 import { SIGNOFF_BADGE_EXPENSE_CAP, expenseActionCounts, expensesAwaitingMyApproval, signoffsAwaitingCount } from "../../services/badgeCounts";
 import type { ExpensePrincipal, ExpenseRouteHandler } from "../../contract";
+import type { LineItemOwnerApprovalStatus } from "../../generated/prisma/enums";
 
 // submitter 1 · approvers 2 and 9 (bucket 100), 6 (bucket 200) · org-level bucket 7 · finance 3 and 8 · board 5 · 8 and 9 in the submitter's household
 const DIRECTORY = { approvers: { 100: [2, 9], 200: [6] }, orgLevel: [7], finance: [3, 8], board: [5], households: [[1, 8, 9]] };
@@ -58,7 +59,7 @@ async function viewIdsOrHidden(p: ExpensePrincipal): Promise<string[] | null> {
 /** A submission time after everything beforeEach seeds, `i` seconds apart, so the order never ties. */
 const later = (i: number) => new Date(Date.now() + 60_000 + i * 1000);
 
-async function seedLines(opts: Parameters<typeof seedExpense>[0], approvals: { budgetOwnerId: number | null; status?: string }[]): Promise<string> {
+async function seedLines(opts: Parameters<typeof seedExpense>[0], approvals: { budgetOwnerId: number | null; status?: LineItemOwnerApprovalStatus }[]): Promise<string> {
   const id = await seedExpense({ state: "owner_approval", submitterId: 1, ...opts });
   for (const a of approvals) await seedApproval(id, await seedLineItem(id), a);
   return id;

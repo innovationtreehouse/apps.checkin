@@ -35,7 +35,7 @@ beforeAll(async () => {
     activeId = await seedHousehold('active', false);
     archivedId = await seedHousehold('archived', true);
     await admin.query(
-        `INSERT INTO "Person" (name, "householdId") VALUES ($1, $2), ($3, $4)`,
+        `INSERT INTO "Person" (name, "householdId", "isHouseholdLead") VALUES ($1, $2, true), ($3, $4, true)`,
         [`active member ${TAG}`, activeId, `archived member ${TAG}`, archivedId],
     );
 });

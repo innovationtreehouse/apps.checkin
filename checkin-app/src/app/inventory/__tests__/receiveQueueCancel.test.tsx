@@ -14,7 +14,6 @@ const cancelledRow = {
 jest.mock("@checkin/local-inventory/components/api", () => ({
   ...jest.requireActual("@checkin/local-inventory/components/api"),
   api: (...args: unknown[]) => mockApi(...args),
-  notifyNavCounts: jest.fn(),
   useCanManage: () => true,
   useCatalogNames: () => ({ names: new Map(), missing: new Set(), failed: new Set() }),
   useLoad: (path: string) => ({

@@ -2,6 +2,7 @@
 // has the data the body is compared with.
 import { createHash } from "node:crypto";
 import { db } from "../db";
+import { ReceiptMailItemStatus } from "../generated/prisma/enums";
 
 /** The ledger key of a message's one refusal note, which names what finance should hear of and keeps no file. */
 export const REFUSAL_NOTE_KEY = createHash("sha256").update("receipt mail refusal note").digest("hex");
@@ -13,7 +14,7 @@ export const isRefusalNote = (row: { attachmentHash: string }) => row.attachment
 const NO_DATA: ReadonlySet<string> = new Set(["ocr_queued", "auto_upload", "ocr_failed"]);
 
 /** Ledger statuses of a file still waiting on finance or a later run to become a receipt. */
-const WAITING_ITEM: ReadonlySet<string> = new Set(["held", "deferred"]);
+const WAITING_ITEM: ReadonlySet<ReceiptMailItemStatus> = new Set([ReceiptMailItemStatus.held, ReceiptMailItemStatus.deferred]);
 
 export type MessageReceipt = { id: string; state: string; body: boolean };
 

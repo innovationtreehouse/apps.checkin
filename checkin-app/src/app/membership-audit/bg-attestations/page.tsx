@@ -4,7 +4,7 @@ import { useState, useMemo } from "react";
 import { Badge, Card, Chip, Group, Stack, Text, TextInput } from "@mantine/core";
 import { LoadError } from "@checkin/component-ui";
 import { useLoad } from "@/lib/api";
-import { formatDateOnly } from "@/lib/time";
+import { useOrgTime } from "@/components/TimezoneProvider";
 import { PageLoader } from "@/components/ui/PageLoader";
 import { DataTable, type DataTableColumn } from "@/components/admin/DataTable";
 import { householdLabel } from "@/lib/household/label";
@@ -64,10 +64,15 @@ const reviewerLabel = (a: Attestation) => a.reviewer.name || `Person #${a.review
 const kindLabel = (a: Attestation) => KIND_LABEL[a.process.kind] ?? a.process.kind;
 const dimDash = <Text span c="dimmed">—</Text>;
 
+function AttestedDay({ at }: { at: string }) {
+  const { formatDate } = useOrgTime();
+  return <Text span style={{ whiteSpace: "nowrap" }}>{formatDate(at)}</Text>;
+}
+
 const COLUMNS: DataTableColumn<Attestation>[] = [
   {
     header: "Date",
-    render: (a) => <Text span style={{ whiteSpace: "nowrap" }}>{formatDateOnly(a.createdAt)}</Text>,
+    render: (a) => <AttestedDay at={a.createdAt} />,
     sortBy: (a) => a.createdAt,
   },
   { header: "Reviewer", render: reviewerLabel, sortBy: reviewerLabel },

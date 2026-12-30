@@ -12,6 +12,10 @@ import { GET } from "../route";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
+jest.mock("@/lib/appSettings", () => ({
+    ...jest.requireActual("@/lib/appSettings"),
+    resolveDisplayTimezone: jest.fn().mockResolvedValue("America/Chicago"),
+}));
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
     default: {
@@ -139,11 +143,14 @@ describe("GET /api/system-status/finance-views", () => {
         expect(values).toEqual(expect.arrayContaining(["Expense:e_1", "e_1", "Receipt:e_1", "QuickBooks.Transaction:e_1"]));
     });
 
-    it("filters by an inclusive day range on viewedAt", async () => {
-        await get("?from=2026-10-01&to=2026-10-31");
+    it.each([
+        ["an ordinary day", "2026-12-22", "2026-12-22T06:00:00.000Z", "2026-12-23T06:00:00.000Z"],
+        ["the day clocks go back", "2026-11-01", "2026-11-01T05:00:00.000Z", "2026-11-02T06:00:00.000Z"],
+    ])("filters %s by the organization's midnights", async (_label, day, from, to) => {
+        await get(`?from=${day}&to=${day}`);
         const { text, values } = query();
-        expect(text).toContain('"viewedAt" >= $1 AND "viewedAt" <= $2');
-        expect(values.slice(0, 2)).toEqual([new Date("2026-10-01T00:00:00.000"), new Date("2026-10-31T23:59:59.999")]);
+        expect(text).toContain('"viewedAt" >= $1 AND "viewedAt" < $2');
+        expect(values.slice(0, 2)).toEqual([new Date(from), new Date(to)]);
     });
 
     it("filters by record type on the model of any record the row names", async () => {

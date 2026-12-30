@@ -1,5 +1,5 @@
 import { kindOf } from "@checkin/component-kit";
-import { buildQuickBooks, lambdaAccessTokenSource, tryBuildQuickBooks } from "../client";
+import { buildQuickBooks, lambdaAccessTokenSource, quickBooksMissing, tryBuildQuickBooks } from "../client";
 
 const send = jest.fn();
 jest.mock("@aws-sdk/client-lambda", () => ({ LambdaClient: jest.fn(() => ({ send })), InvokeCommand: jest.fn() }));
@@ -131,6 +131,21 @@ describe("buildQuickBooks", () => {
     it("is off with no token source", async () => {
         env({ QBO_REFRESHER_FN: undefined });
         expect(await buildQuickBooks()).toBeNull();
+    });
+
+    it("lists every setting it lacks, else why the guard refuses, without calling the refresher", () => {
+        expect(quickBooksMissing()).toEqual([]);
+        env({ QBO_SANDBOX_REALM_ALLOWED: "2222" });
+        expect(quickBooksMissing()).toEqual(["a QuickBooks connection (QBO realm is not the allowlisted sandbox realm)"]);
+        env({ QBO_DEV_CLIENT_ID: undefined });
+        expect(quickBooksMissing()).toEqual(["QuickBooks development client id (QBO_DEV_CLIENT_ID)"]);
+        env({ QBO_REALM_ID: undefined, QBO_REFRESHER_FN: undefined });
+        expect(quickBooksMissing()).toEqual([
+            "QuickBooks company (QBO_REALM_ID)",
+            "QuickBooks token refresher (QBO_REFRESHER_FN)",
+            "QuickBooks development client id (QBO_DEV_CLIENT_ID)",
+        ]);
+        expect(send).not.toHaveBeenCalled();
     });
 
     it("answers the reason it is off, for the status page", () => {

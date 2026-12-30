@@ -1,11 +1,16 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
+import { useSession } from "next-auth/react";
+import { personDayHref } from "@/app/facility-ops/visits/visits";
 import { errorMessage, LoadError, showError } from "@checkin/component-ui";
 import { api, useLoad } from "@/lib/api";
 import { Button, Card, Center, Group, Loader, Modal, Stack, Table, Text, Title } from "@mantine/core";
-import { relTime } from "@/lib/time";
-import { useOrgTime } from "@/components/TimezoneProvider";
+import { hasAnyRole } from "@/lib/nav/gates";
+import { FACILITY_RECORD_ROLES } from "@/lib/nav/sections/facilityOps";
+import { calendarDayIn, relTime } from "@/lib/time";
+import { useDisplayTimezone, useOrgTime } from "@/components/TimezoneProvider";
 
 type UnsyncedScan = {
   id: number;
@@ -59,7 +64,10 @@ export function UnsyncedScansPanel() {
   const [recording, setRecording] = useState<UnsyncedScan | null>(null);
   const [departedAt, setDepartedAt] = useState("");
   const [recordBusy, setRecordBusy] = useState(false);
-  const { formatTime } = useOrgTime();
+  const { formatTime, formatDateTime, fromDatetimeLocal } = useOrgTime();
+  const timeZone = useDisplayTimezone();
+  // Keyholders read this queue but cannot open Visit History.
+  const opensVisitHistory = hasAnyRole(useSession().data?.user, FACILITY_RECORD_ROLES);
 
   function openRecord(scan: UnsyncedScan) {
     setRecording(scan);
@@ -76,7 +84,7 @@ export function UnsyncedScansPanel() {
         method: "POST",
         body: JSON.stringify({
           action: "record",
-          departedAt: new Date(departedAt).toISOString(),
+          departedAt: fromDatetimeLocal(departedAt),
         }),
       });
       setRecording(null);
@@ -161,6 +169,16 @@ export function UnsyncedScansPanel() {
                 </Table.Td>
                 <Table.Td style={{ whiteSpace: "nowrap", width: 1 }}>
                   <Group gap="xs" justify="flex-end" wrap="nowrap">
+                    {s.person && opensVisitHistory && (
+                      <Button
+                        component={Link}
+                        href={personDayHref(s.person.id, calendarDayIn(s.timestamp, timeZone).toISOString().slice(0, 10))}
+                        size="xs"
+                        variant="subtle"
+                      >
+                        Visit History
+                      </Button>
+                    )}
                     {s.person && (
                       <Button size="xs" variant="default" onClick={() => openRecord(s)}>
                         Record visit
@@ -190,15 +208,13 @@ export function UnsyncedScansPanel() {
         {recording && (
           <Stack gap="sm">
             <Text size="sm">
-              {/* Browser-local on purpose: the datetime input below is parsed in
-                  the reviewer's zone, so the arrival is shown in the same zone —
-                  mixing org time here invited off-by-a-timezone departures. */}
+              {/* Names the zone, which the departure input below also uses. */}
               Writes a visit for {who(recording)} arriving{" "}
-              {new Date(recording.timestamp).toLocaleString()} (your local time) — the scan&apos;s own
+              {formatDateTime(recording.timestamp, { timeZoneName: "short" })} — the scan&apos;s own
               time, not now.
             </Text>
             <label>
-              <Text size="sm" span>They left at (your local time): </Text>
+              <Text size="sm" span>They left at (same time zone): </Text>
               <input
                 type="datetime-local"
                 aria-label="Departure time"

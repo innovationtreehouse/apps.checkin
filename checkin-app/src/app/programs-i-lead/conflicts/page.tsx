@@ -9,7 +9,6 @@ import { errorMessage, LoadError, showError, showSuccess } from "@checkin/compon
 import { api } from "@/lib/api";
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { useConflicts } from "@/hooks/useConflicts";
-import { notifyNavRefresh } from "@/lib/nav-refresh";
 import type { AttendanceConflict, ConflictVisit } from "@/lib/attendanceConflicts";
 
 /**
@@ -28,7 +27,6 @@ export default function ConflictsPage() {
     try {
       await api("/api/my-programs/conflicts/resolve", { method: "POST", body: JSON.stringify({ visitId }) });
       showSuccess("Duplicate visit deleted.");
-      notifyNavRefresh();
     } catch (e) {
       showError(errorMessage(e));
     } finally {
@@ -39,7 +37,7 @@ export default function ConflictsPage() {
   function confirmDelete(visitId: number) {
     modals.openConfirmModal({
       title: "Delete duplicate visit?",
-      children: <Text size="sm">This permanently deletes visit #{visitId}. This cannot be undone.</Text>,
+      children: <Text size="sm">This removes visit #{visitId}. The Board can restore it on Visit History.</Text>,
       labels: { confirm: "Delete", cancel: "Cancel" },
       confirmProps: { color: "red" },
       onConfirm: () => resolve(visitId),

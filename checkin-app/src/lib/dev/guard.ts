@@ -8,7 +8,7 @@ import { authOptions } from "@/lib/auth-options";
  * (docs/ops/dev-instance.md, "The dev fence"). It mirrors the persona-mint gate:
  *
  *   - prod  → notFound() always. Dead in production by construction.
- *   - dev   → the caller's CURRENT session must be a verified @innovationtreehouse.org member
+ *   - dev   → the caller's CURRENT session must be a verified org-domain member
  *             (checked here in the action body, never via a build flag or client input).
  *   - local → relaxed: there is no Google identity on a laptop, so any session (or none) passes.
  *

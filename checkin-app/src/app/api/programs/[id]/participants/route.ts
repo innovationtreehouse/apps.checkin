@@ -1,19 +1,21 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { ProgramCapacityError, ProgramOffSaleError } from "@/lib/program/capacity";
 import { apiError } from "@/lib/api-response";
 import { isComponentHttpError, parseId, ServiceError } from "@checkin/component-kit";
 import { isEnrollmentBasis } from "@/lib/programs/enrollByHand";
-import { ALREADY_ENROLLED, enrollParticipant, exitParticipant, type Refusal } from "@/lib/programs/participantEnrollment";
+import { ALREADY_ENROLLED, enrollParticipant, exitParticipant, PROGRAM_FULL, type Refusal } from "@/lib/programs/participantEnrollment";
 import { parsePersonId, readObjectBody } from "@/app/api/programs/[id]/requestBody";
 
 const REMOVAL_REASON_MAX_LEN = 2000;
 
-function refusalResponse({ refused: { status, error, requiresOverride } }: Refusal) {
+const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === 'string');
+
+function refusalResponse({ refused: { status, error, requiresOverride, limits } }: Refusal) {
     return requiresOverride
-        ? NextResponse.json({ error, requiresOverride }, { status })
+        ? NextResponse.json({ error, requiresOverride, limits }, { status })
         : apiError(error, status);
 }
 
@@ -37,7 +39,13 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         }
         const note = typeof body.note === 'string' ? body.note.trim() : '';
 
-        const outcome = await enrollParticipant(programId, personId, { basis, orderId, note, override: body.override === true }, auth.user);
+        // The limits an override was confirmed for; one not named here is asked about, never skipped.
+        const acknowledgedLimits = body.acknowledgedLimits;
+        if (acknowledgedLimits !== undefined && !isStringArray(acknowledgedLimits)) {
+            return apiError("acknowledgedLimits must be a list of limit codes", 400);
+        }
+
+        const outcome = await enrollParticipant(programId, personId, { basis, orderId, note, override: body.override === true, acknowledgedLimits }, auth.user);
         if ('refused' in outcome) return refusalResponse(outcome);
         return NextResponse.json({ success: true, ...outcome });
     } catch (error) {
@@ -45,7 +53,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             return apiError(error.message, error.status);
         }
         if (error instanceof ProgramCapacityError) {
-            return NextResponse.json({ error: "Program has reached maximum capacity.", requiresOverride: true }, { status: 400 });
+            return NextResponse.json({ error: PROGRAM_FULL, requiresOverride: true }, { status: 400 });
         }
         if (error instanceof ProgramOffSaleError) {
             return NextResponse.json({ error: error.message, requiresOverride: true }, { status: 400 });
@@ -60,6 +68,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             return apiError(ALREADY_ENROLLED, 409);
         }
         logger.error("Enrollment creation error:", error);
+        await logBackendError(error, "POST /api/programs/[id]/participants");
         return apiError("Failed to enroll participant", 500);
     }
 });
@@ -95,6 +104,7 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
             return NextResponse.json({ success: true, idempotent: true });
         }
         logger.error("Enrollment deletion error:", error);
+        await logBackendError(error, "DELETE /api/programs/[id]/participants");
         return apiError("Failed to remove participant", 500);
     }
 });

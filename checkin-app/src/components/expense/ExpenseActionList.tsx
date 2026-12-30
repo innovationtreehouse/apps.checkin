@@ -18,10 +18,11 @@ import { useTodoCounts } from "@/hooks/useTodoCounts";
 export function ExpenseActionList({ detailBase, defaultView }: { detailBase: string; defaultView: string }) {
   const { data: session } = useSession();
   const counts = useTodoCounts(true);
-  const viewBadge = (view: string, total: number | undefined, selected: boolean) => {
+  // The selected segment is white, so a pill keeps its green look there.
+  const viewBadge = (view: string, total: number | undefined) => {
     const actionable = expenseViewActionable(counts, view);
     const badge = actionable > 0 ? { count: actionable, intent: "action" as const } : total ? { count: total, intent: "info" as const } : null;
-    return <QueueCount badge={badge} selected={selected} />;
+    return <QueueCount badge={badge} />;
   };
   if (!session?.user) return null;
   const views = expenseViewsFor({

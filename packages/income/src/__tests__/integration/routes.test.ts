@@ -3,6 +3,7 @@ import { it, expect, beforeEach, afterEach } from "vitest";
 import { QUICKBOOKS_LIST_STALE } from "@checkin/quickbooks";
 import { describeDb } from "../helpers/db";
 import { db } from "../../db";
+import { PayoutReconciliationStatus } from "../../generated/prisma/enums";
 import { configureIncome, type IncomeConfig } from "../../runtime";
 import { lockReconciliation } from "../../lib/reconcile";
 import type { MirrorBalanceTxn, MirrorPayout, PayoutMirror } from "../../contract";
@@ -43,7 +44,7 @@ function bind(extra: Partial<IncomeConfig> = {}) {
 const get = () => new Request("http://test/api/income");
 const post = (body: unknown) => new Request("http://test/api/income", { method: "POST", body: JSON.stringify(body) });
 
-async function openRow(orgId: string, payoutGid = "P-open", extra: { qbNote?: string; status?: string } = {}) {
+async function openRow(orgId: string, payoutGid = "P-open", extra: { qbNote?: string; status?: PayoutReconciliationStatus } = {}) {
   return db.payoutReconciliation.create({
     data: { orgId, source: "shopify", payoutGid, payoutDate: "2026-06-01", payoutNetCents: 9700, status: extra.status ?? "OPEN", kind: "NO_DEPOSIT", qbNote: extra.qbNote ?? null },
   });
@@ -99,7 +100,7 @@ describeDb("reconciliation queue", () => {
   it("answers another org's payout with 404 for candidates and resolve", async () => {
     const theirs = await openRow(ORG_B);
     await expect(routes.candidates({ req: get(), params: { id: String(theirs.id) } })).rejects.toMatchObject({ status: 404 });
-    await expect(routes.resolve({ req: post({ action: "dismiss", reason: "dup" }), params: { id: String(theirs.id) } })).rejects.toMatchObject({ status: 404 });
+    await expect(routes.resolve({ req: post({ action: "dismiss", basis: "not_to_book", reason: "dup" }), params: { id: String(theirs.id) } })).rejects.toMatchObject({ status: 404 });
     expect((await db.payoutReconciliation.findUniqueOrThrow({ where: { id: theirs.id } })).status).toBe("OPEN");
   });
 
@@ -110,11 +111,12 @@ describeDb("reconciliation queue", () => {
 
   it("dismisses as the principal, audits the reason, and answers a second dismiss with 409", async () => {
     const row = await openRow(ORG_A);
-    const out = await routes.resolve({ req: post({ action: "dismiss", reason: "Refunded in Shopify" }), params: { id: String(row.id) } });
+    const out = await routes.resolve({ req: post({ action: "dismiss", basis: "not_to_book", reason: "Refunded in Shopify" }), params: { id: String(row.id) } });
     expect(out.PayoutReconciliation).toMatchObject({ id: row.id, status: "RESOLVED", resolution: "DISMISSED", resolvedByUserId: FINANCE_ID, reason: "Refunded in Shopify" });
     const [entry] = await db.incomeAuditLog.findMany({ where: { orgId: ORG_A, action: "reconciliation.dismissed" } });
     expect(entry).toMatchObject({ actorUserId: FINANCE_ID, actorUsername: "fin", reason: "Refunded in Shopify" });
-    await expect(routes.resolve({ req: post({ action: "dismiss", reason: "again" }), params: { id: String(row.id) } })).rejects.toMatchObject({ status: 409 });
+    expect(JSON.parse(entry.after ?? "{}")).toMatchObject({ basis: "not_to_book" });
+    await expect(routes.resolve({ req: post({ action: "dismiss", basis: "not_to_book", reason: "again" }), params: { id: String(row.id) } })).rejects.toMatchObject({ status: 409 });
   });
 
   it("refuses a retry or book on a payout of the wrong kind with 409", async () => {
@@ -128,6 +130,21 @@ describeDb("reconciliation queue", () => {
 describeDb("run", () => {
   it("answers zero counts while the ports are unbound", async () => {
     expect((await routes.run({ req: post({}), params: {} })).IncomeReconciliationCount).toEqual({ status: "unbound", matched: 0, opened: 0, drifted: 0 });
+  });
+
+  it("matches a payout when finance runs it, and records no one as having run it", async () => {
+    bind({
+      mirror,
+      reconcileFrom: new Date("2026-05-01T00:00:00Z"),
+      booksMap: { accounts: async () => ({ SHOPIFY_BANK: "35" }), classes: async () => new Map<number, string>() },
+      deposits: { depositsBetween: async () => [{ id: "D1", txnDate: "2026-06-01", totalCents: 9700, depositToAccount: "35" }] },
+    });
+    expect((await routes.run({ req: post({}), params: {} })).IncomeReconciliationCount).toMatchObject({ status: "ran", matched: 1 });
+
+    const row = await db.payoutReconciliation.findFirstOrThrow({ where: { orgId: ORG_A } });
+    expect(row).toMatchObject({ status: "MATCHED", depositId: "D1", resolvedByUserId: null });
+    const entries = await db.incomeAuditLog.findMany();
+    expect(entries.map((e) => [e.action, e.actorUserId, e.actorUsername])).toEqual([["reconciliation.matched", null, null]]);
   });
 
   it("answers 409 while another run holds the lock", async () => {

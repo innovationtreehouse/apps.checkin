@@ -11,7 +11,7 @@
  */
 
 import { setup, createActor } from "xstate";
-import type { MergeConflictStatus } from "../lib/db/schema";
+import type { InventoryMergeConflictStatus } from "../lib/db/schema";
 import type { MergeConflictEvent, MergeConflictEventType } from "./merge-conflict.events";
 import { WorkflowTransitionError } from '@checkin/workflows';
 
@@ -38,9 +38,9 @@ export const mergeConflictMachine = setup({
  * Throws WorkflowTransitionError if the transition is illegal.
  */
 export function assertMergeConflictTransition(
-  currentStatus: MergeConflictStatus,
+  currentStatus: InventoryMergeConflictStatus,
   event: MergeConflictEventType,
-): MergeConflictStatus {
+): InventoryMergeConflictStatus {
   const snapshot = mergeConflictMachine.resolveState({ value: currentStatus });
   const actor = createActor(mergeConflictMachine, { snapshot });
   actor.start();
@@ -52,5 +52,5 @@ export function assertMergeConflictTransition(
     throw new WorkflowTransitionError(currentStatus, event, "mergeConflict");
   }
 
-  return next.value as MergeConflictStatus;
+  return next.value as InventoryMergeConflictStatus;
 }

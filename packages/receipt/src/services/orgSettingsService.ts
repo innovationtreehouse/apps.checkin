@@ -19,7 +19,7 @@ async function write(updates: SettingsUpdate) {
   const orgId = await getOrgId();
   return db.$transaction(async (tx) => {
     const before = await getOrgSettings(orgId, tx);
-    const after = await tx.receiptOrgSettings.update({ where: { orgId }, data: updates });
+    const after = await tx.receiptOrgSettings.upsert({ where: { orgId }, create: { orgId, ...updates }, update: updates });
     for (const field of Object.keys(updates) as (keyof SettingsUpdate)[]) {
       if (before[field] === after[field]) continue;
       await tx.receiptAuditLog.create({

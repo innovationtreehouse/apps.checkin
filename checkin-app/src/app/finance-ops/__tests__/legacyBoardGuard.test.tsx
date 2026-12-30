@@ -129,7 +129,7 @@ describe("/finance-ops/payments", () => {
     expect(await screen.findByText(/Last daily Shopify read/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sync Shopify now" })).toBeInTheDocument();
     expect(screen.queryByText("Actions")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Acknowledge|Resolve/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /claim|mark as handled|dispute won/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Run match audit" })).not.toBeInTheDocument();
   });
 
@@ -138,8 +138,8 @@ describe("/finance-ops/payments", () => {
     mockFetchJson(routes);
     renderWithProviders(<PaymentsPage />);
     expect(await screen.findByText("Pat Family")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Acknowledge" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Resolve" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Claim" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mark as handled" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run match audit" })).toBeInTheDocument();
   });
 

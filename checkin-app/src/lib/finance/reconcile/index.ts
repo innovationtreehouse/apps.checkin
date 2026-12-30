@@ -54,6 +54,10 @@ import { reconcileReversals } from "./reversals";
  * entitlement is a fact about the moment money moved, so a household deactivated
  * later never retro-flags orders that were honest when they were paid (see
  * unentitledMemberCodeUse).
+ *
+ * A paid order carrying a program's item that no checkout and no waiting place accounts
+ * for (bought straight from the store) raises UNCLAIMED_SEATS and seats nobody. The
+ * cursor never goes back, so orders it has already passed show only in the match audit.
  */
 
 export interface ReconcileResult {

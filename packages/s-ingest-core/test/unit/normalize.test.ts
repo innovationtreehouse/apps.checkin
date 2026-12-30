@@ -39,6 +39,14 @@ describe("normalizeOrder", () => {
     expect(n.refunds[0].orderGid).toBe("gid://shopify/Order/1001");
   });
 
+  it("reads order lines that arrive as edges, losing none", () => {
+    const edged = {
+      id: "gid://shopify/Order/2",
+      lineItems: { edges: [{ node: { id: "gid://shopify/LineItem/1", quantity: 1 } }, { node: { id: "gid://shopify/LineItem/2", quantity: 3 } }] },
+    };
+    expect(normalizeOrder(orderNodeSchema.parse(edged)).lines.map((l) => l.quantity)).toEqual([1, 3]);
+  });
+
   it("leaves currentQuantity unset when the payload predates the field", () => {
     const legacy = { id: "gid://shopify/Order/1", lineItems: { nodes: [{ id: "gid://shopify/LineItem/1", quantity: 2 }] } };
     expect(normalizeOrder(orderNodeSchema.parse(legacy)).lines[0].currentQuantity).toBeUndefined();

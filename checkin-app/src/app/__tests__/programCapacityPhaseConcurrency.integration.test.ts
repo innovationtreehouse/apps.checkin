@@ -17,7 +17,13 @@ import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn().mockResolvedValue(true), notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn().mockResolvedValue(true), }));
+jest.mock('@/lib/changeNotices', () => ({
+    enqueueLeaderChange: jest.fn().mockResolvedValue([]),
+    enqueueNewProgramLeader: jest.fn().mockResolvedValue([]),
+    enqueueRoleChanges: jest.fn().mockResolvedValue([]),
+    enqueueCoreVolunteerChange: jest.fn().mockResolvedValue(0),
+}));
 
 const TAG = 'cap-phase-lock-test';
 const board = { id: 0, isSysadmin: false, isBoardMember: true };
@@ -49,7 +55,7 @@ describe('capacity and phase are judged under the Program lock', () => {
         leadId = (await fixtureClient.person.create({ data: { email: `lead-${TAG}@example.com`, name: 'Lead', householdId, isHouseholdLead: true, isDeclaredAdult: true } })).id;
         seatedId = (await fixtureClient.person.create({ data: { email: `seated-${TAG}@example.com`, name: 'Seated', householdId } })).id;
         claimantId = (await fixtureClient.person.create({ data: { email: `claimant-${TAG}@example.com`, name: 'Claimant', householdId } })).id;
-        board.id = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', householdId: (await prisma.household.create({ data: { name: `${TAG} board household` } })).id } })).id;
+        board.id = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isHouseholdLead: true, householdId: (await prisma.household.create({ data: { name: `${TAG} board household` } })).id } })).id;
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: leadId } });
     });
 
@@ -62,6 +68,7 @@ describe('capacity and phase are judged under the Program lock', () => {
                 appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'),
                 ...fixtureProgramName(`${TAG} program`), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'),
                 maxParticipants: 2,
+                leadMentorId: board.id,
                 participants: { create: { personId: seatedId, status: 'ACTIVE' } },
             },
         })).id;

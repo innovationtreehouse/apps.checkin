@@ -1,6 +1,7 @@
 import prisma from "@/lib/prisma";
 import { handler, unauthorized } from "@/security/handler";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
+import { resolveDisplayTimezone } from "@/lib/appSettings";
 import { authorizedReview } from "@/lib/trusted-adult/filters";
 import type { Prisma } from "@/generated/prisma/client";
 
@@ -19,7 +20,7 @@ export const GET = handler("GET /api/trusted-adults/operational", async ({ auth 
     const u = auth.user;
     const isSysAdminBoardOrKeyholder = u.isSysadmin || u.isBoardMember || u.isKeyholder;
 
-    const authorized = authorizedReview(new Date());
+    const authorized = authorizedReview(new Date(), await resolveDisplayTimezone());
     const where: Prisma.TrustedAdultWhereInput = { household: { archivedAt: null }, reviews: { some: authorized } };
 
     if (!isSysAdminBoardOrKeyholder) {

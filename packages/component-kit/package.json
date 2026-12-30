@@ -15,6 +15,11 @@
       "types": "./src/int4.ts",
       "import": "./src/int4.ts",
       "default": "./src/int4.ts"
+    },
+    "./sameName": {
+      "types": "./src/sameName.ts",
+      "import": "./src/sameName.ts",
+      "default": "./src/sameName.ts"
     }
   },
   "scripts": {

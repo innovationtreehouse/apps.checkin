@@ -56,6 +56,21 @@ pointing at, not the fact that it is pointing.
 - **Address the root cause** — the logic, the missing type, the interface that
   wasn't imported — rather than the message.
 
+## No environment values in the repo
+
+No real email address, org domain, store domain, realm or client id, or other
+environment target value goes in code, seeds, migrations, tests, workflows, or
+their comments. Environment values come from settings: repo variables, env
+vars, the app's settings. Tests, seeds and docs use `example.com`,
+`example.org` or `example.net`. A committed value can't change without a code
+change, and it leaks the org's real accounts.
+
+`scripts/check-env-literals.mjs` catches email addresses, Shopify store domains
+and the org's domain, in CI (the `Detect changes` job) and in
+`npm run test:affected`; the other values are for review to catch. A legitimate hit goes in
+`scripts/env-literals-allowlist.txt` with its reason; its pending section lists
+violations that predate the check, and only shrinks.
+
 ## Test runners: Jest for the app, Vitest for everything else
 
 Two runners, split by workspace type — no file ever runs under both (issue #228):
@@ -91,8 +106,13 @@ heavy tiers (the full jest suite, the integration suite, flow tests, and every
 package's database tier) come from CI. Do not run them locally to "make sure".
 To run a heavy tier for your area (`--db`, `--flow`), first ask your coordinator
 or user, and wait for a yes: any Docker-backed or database-backed run needs
-one. Never run `--all` or `--wide` unasked. What each flag runs, and how a
-changed file maps to tests: `docs/ops/per-library-testing.md`.
+one. Never run `--all` or `--wide` unasked. It exits 0 when everything ran and
+passed, 1 when a step failed, 2 when every step passed but a cap skipped some
+related tests (your diff's own test files still ran; CI runs the rest), and 3
+when it refused to start. Exit 2 means your diff's own test files passed, if it
+has any, and CI runs the related jest tests the cap skipped; a checkin-app
+change with no test file ran no jest test but the source scanners. What each flag
+runs, and how a changed file maps to tests: `docs/ops/per-library-testing.md`.
 
 ## Test classes
 
@@ -193,9 +213,10 @@ routes to advance flows those would otherwise gate. Real journeys are catalogued
 in `docs/backlog/CUJS.md` — start there when choosing what to cover.
 
 ### 4. Browser e2e tests — `e2e/*.e2e.ts`
-**User journeys driven in a real browser (Playwright) against the same running
-dev server flow tests use.** They catch what HTTP cannot see: a page that
-crashes after its APIs answer 200, an error chip, a tab that leads to a denial.
+**User journeys driven in a real browser (Playwright) against the flow tests'
+stack, serving a production build instead of `next dev`.** They catch what HTTP
+cannot see: a page that crashes after its APIs answer 200, an error chip, a tab
+that leads to a denial.
 
 - **Config:** `playwright.config.ts` (its own runner; Jest never matches
   `*.e2e.ts`). `e2e/tsconfig.json` maps `@/` and the libraries' `nav` modules
@@ -208,15 +229,15 @@ crashes after its APIs answer 200, an error chip, a tab that leads to a denial.
   `FLOW_BASE_URL`, default `:4000`; needs `npx playwright install chromium`).
 - **Auth:** `e2e/support/session.ts` → `signIn(browser, email)` signs in with the
   flow-test `loginAs` (persona-mint) and loads its cookies into a new browser
-  context. Same gotchas as flow tests: dev server, `CHECKIN_ENV=local`, fresh seed.
+  context. Same gotchas as flow tests: `CHECKIN_ENV=local`, fresh seed.
 - **Errors:** `e2e/support/pageErrors.ts` → `watchPage(page)` records uncaught
   page errors, red error chips and alerts, 5xx/401/403 API calls, and bounces to
   sign-in or access-denied. Assert its `problems()` are empty after each step.
 - **Nav sweep:** `e2e/nav-pages.e2e.ts` opens every page each seeded persona's
   nav shows. The page list comes from `test-support/navPages.ts`, which reads
   the nav section descriptors, so a new tab is covered with no list to update.
-- **In CI: nightly, not on PRs.** `.github/workflows/e2e-tests.yml` runs on the
-  flow-test stack once a night on `main`, and skips when `main` hasn't moved since
+- **In CI: nightly, not on PRs.** `.github/workflows/e2e-tests.yml` runs on that
+  stack once a night on `main`, and skips when `main` hasn't moved since
   the last green nightly run. It can also be run by hand on any branch (Actions →
   Browser e2e tests → Run workflow). It uploads the report and traces as the
   `playwright-report` artifact. A failing nightly run opens or updates one issue,

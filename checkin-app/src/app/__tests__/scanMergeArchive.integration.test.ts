@@ -57,6 +57,7 @@ describe('POST /api/scan — badge whose Person row was deleted', () => {
                 name: 'Archive Survivor',
                 email: `survivor-${TAG}@example.com`,
                 isKeyholder: true,
+                isHouseholdLead: true,
                 household: { create: { name: 'Archive Test HH' } },
             },
         });

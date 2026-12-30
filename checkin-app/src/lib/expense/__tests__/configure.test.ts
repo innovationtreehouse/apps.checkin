@@ -32,6 +32,7 @@ const booksMapAccounts = jest.fn();
 jest.mock("@/lib/finance/booksMap", () => ({ booksMap: { accounts: booksMapAccounts } }));
 const postToList = jest.fn().mockResolvedValue(undefined);
 jest.mock("@/lib/emailOutbox", () => ({ postToList }));
+jest.mock("@/lib/appSettings", () => ({ ...jest.requireActual("@/lib/appSettings"), resolveDisplayTimezone: async () => "America/Chicago" }));
 const postPurchaseOutcome = jest.fn();
 jest.mock("@/lib/purchaseOutcomeMail", () => ({ postPurchaseOutcome }));
 
@@ -109,6 +110,29 @@ describe("expense signer directory excludes people in a DENIED household", () =>
     const [owner, treasurer] = where.OR;
     expect(owner).toEqual({ ownerId: 7, owner: NOT_DENIED });
     expect(treasurer.treasurers.some).toEqual({ personId: 7, person: NOT_DENIED });
+  });
+});
+
+describe("a bucket's approvers are the ones the Board stored on it", () => {
+  it("reads the bucket's own owner and treasurers, never a program's leaders", async () => {
+    budgetOwnerFindUnique.mockResolvedValue({
+      isOrgLevel: false,
+      owner: { id: 7, household: { orgMembership: { status: "ACTIVE" } } },
+      treasurers: [{ personId: 8 }],
+    });
+
+    await expect((await signoff()).bucketApprovers(100)).resolves.toEqual({ orgLevel: false, approvers: [7, 8], owner: 7 });
+    const { where, select } = budgetOwnerFindUnique.mock.calls[0][0];
+    expect(where).toEqual({ id: 100 });
+    expect(Object.keys(select).sort()).toEqual(["isOrgLevel", "owner", "treasurers"]);
+  });
+
+  it("finds a person's buckets by owner or treasurer alone", async () => {
+    budgetOwnerFindMany.mockResolvedValue([{ id: 100 }]);
+
+    await expect((await signoff()).bucketsApprovedBy(7)).resolves.toEqual([100]);
+    const { OR } = budgetOwnerFindMany.mock.calls[0][0].where;
+    expect(OR.map((leg: Record<string, unknown>) => Object.keys(leg))).toEqual([["ownerId", "owner"], ["treasurers"]]);
   });
 });
 
@@ -258,8 +282,10 @@ describe("expense posting binding", () => {
     return configureExpense.mock.calls.at(-1)![0].quickbooks;
   }
 
+  /** QuickBooks holding account 41 of the given type; with no type, it holds no such account. */
   function clientWith(env: string, accountType: string | undefined) {
-    return { env, accounts: jest.fn(async () => [{ Id: "41", Name: "Card", FullyQualifiedName: "Card", AccountType: accountType }]) };
+    const account = accountType && { Id: "41", Name: "Card", FullyQualifiedName: "Card", AccountType: accountType };
+    return { env, accounts: jest.fn(), accountById: jest.fn(async (id: string) => (account && id === account.Id ? account : null)) };
   }
 
   beforeEach(() => booksMapAccounts.mockResolvedValue({ EXPENSE_PAYMENT: "41" }));
@@ -270,12 +296,35 @@ describe("expense posting binding", () => {
   ])("binds the guarded client and the books map's account; a %s account pays by %s", async (accountType, paymentType) => {
     const client = clientWith("sandbox", accountType);
     getQuickBooks.mockResolvedValue(client);
-    await expect((await ports()).posting()).resolves.toEqual({ client, paymentAccountId: "41", paymentType, prod: false, sweepIncomplete: expect.any(Function) });
+    await expect((await ports()).posting()).resolves.toEqual({ client, paymentAccountId: "41", paymentType, tipAccountId: null, feeAccountId: null, prod: false, sweepIncomplete: expect.any(Function) });
+  });
+
+  it("binds the books map's fees account beside the payment account", async () => {
+    booksMapAccounts.mockResolvedValue({ EXPENSE_PAYMENT: "41", EXPENSE_FEES: "89" });
+    getQuickBooks.mockResolvedValue(clientWith("sandbox", "Credit Card"));
+    await expect((await ports()).posting()).resolves.toMatchObject({ paymentAccountId: "41", feeAccountId: "89" });
   });
 
   it("takes prod from the client's own environment, not a separate flag", async () => {
     getQuickBooks.mockResolvedValue(clientWith("production", "Bank"));
     await expect((await ports()).posting()).resolves.toMatchObject({ prod: true });
+  });
+
+  it("checks the account's type for each expense with one single-account read, never the whole list", async () => {
+    const client = clientWith("sandbox", "Bank");
+    getQuickBooks.mockResolvedValue(client);
+    const { posting } = await ports();
+    for (let i = 0; i < 3; i++) await expect(posting()).resolves.not.toBeNull();
+    expect(client.accountById.mock.calls).toEqual([["41"], ["41"], ["41"]]);
+    expect(client.accounts).not.toHaveBeenCalled();
+  });
+
+  it("takes a changed payment account, and its type, on the next read", async () => {
+    getQuickBooks.mockResolvedValue(clientWith("sandbox", "Bank"));
+    const { posting } = await ports();
+    await expect(posting()).resolves.toMatchObject({ paymentAccountId: "41" });
+    booksMapAccounts.mockResolvedValue({ EXPENSE_PAYMENT: "42" });
+    await expect(posting()).resolves.toBeNull();
   });
 
   it("is unbound while the books map has no payment account", async () => {
@@ -333,6 +382,13 @@ describe("expense posting binding", () => {
     expect(postToList).toHaveBeenCalledTimes(1);
     expect(postToList.mock.calls[0].slice(0, 2)).toEqual(["finance", "finance.expenseSweepIncomplete"]);
     expect(postToList.mock.calls[0][2].since).toBe("2026-10-01");
+  });
+
+  it("dates the sweep email by the organization's day when UTC is already on the next one", async () => {
+    getQuickBooks.mockResolvedValue(clientWith("sandbox", "Bank"));
+    const bound = await (await ports()).posting();
+    await bound!.sweepIncomplete({ orgId: "org", since: new Date("2026-12-23T01:30:00Z") });
+    expect(postToList.mock.calls[0][2].since).toBe("2026-12-22");
   });
 
   it("throws when the sweep alert could not be written, so the sweep logs it", async () => {

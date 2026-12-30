@@ -8,6 +8,7 @@
  */
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { systemActor } from '@/lib/auditActor';
 import { householdYear } from '@/lib/membership/lifecycle';
@@ -22,7 +23,8 @@ import { archiveApplication, closeHouseholdApplications, lockOpenApplications, u
 import { beginRenewal, createRenewalProcess } from '@/lib/membership/renewal';
 import { archiveOpenKvas, createKva } from '@/lib/membership/keyVolunteerProcess';
 import { closePersonAgreementOnLead } from '@/lib/membership/personAgreementTriggers';
-import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deletePeopleWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -49,7 +51,7 @@ async function setCheckPolicy() {
 async function outsider(label: string, flags: { isBackgroundCheckReviewer?: boolean; isBoardMember?: boolean }) {
     const n = seq++;
     const p = await fixtureClient.person.create({
-        data: { email: `${label}-${n}-${TAG}@example.com`, name: label, ...flags, household: { create: { name: `${label} ${n} ${TAG}` } } },
+        data: { email: `${label}-${n}-${TAG}@example.com`, name: label, ...flags, roles: roleRows(flags), isHouseholdLead: true, household: { create: { name: `${label} ${n} ${TAG}` } } },
     });
     return p.id;
 }
@@ -61,9 +63,8 @@ async function family(status: 'NONE' | 'ACTIVE' = 'NONE') {
         data: { name: `Family ${n} ${TAG}`, line1: '123 Test St', city: 'Austin', state: 'TX', postalCode: '78701' },
     });
     const lead = await fixtureClient.person.create({
-        data: { email: `lead-${n}-${TAG}@example.com`, name: 'Lead Parent', isDeclaredAdult: true, householdId: household.id },
+        data: { email: `lead-${n}-${TAG}@example.com`, name: 'Lead Parent', isDeclaredAdult: true, isHouseholdLead: true, householdId: household.id },
     });
-    await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
     const adult = await fixtureClient.person.create({
         data: { email: `adult-${n}-${TAG}@example.com`, name: 'Other Adult', isDeclaredAdult: true, householdId: household.id },
     });
@@ -109,7 +110,7 @@ async function wipe() {
     await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.emergencyContact.deleteMany({ where: { householdId: { in: ids } } });
-    await prisma.person.deleteMany({ where: { id: { in: people } } });
+    await deletePeopleWithDependents(fixtureClient, { id: { in: people } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });
 }
 
@@ -275,7 +276,7 @@ describe('the track columns follow every status write', () => {
         await prisma.$transaction((tx) => archiveOpenKvas(tx, { subjectPersonId: adultId }, ACTOR, 'role removed', 'RECALL'));
         expect(await agreed(kva.id)).toEqual(['ARCHIVED']);
 
-        const own = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_AGREEMENT', subjectPersonId: adultId, status: 'PENDING_EXTERNAL_ACTION', membershipYear: TEST_MEMBERSHIP_YEAR } });
+        const own = await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_AGREEMENT', subjectPersonId: adultId, ...applicationTracks('PERSON_AGREEMENT', 'PENDING_EXTERNAL_ACTION'), membershipYear: TEST_MEMBERSHIP_YEAR } });
         await prisma.$transaction((tx) => closePersonAgreementOnLead(tx, adultId));
         expect(await agreed(own.id)).toEqual(['ARCHIVED']);
         expect((await row(own.id)).archivedReason).toBeNull();

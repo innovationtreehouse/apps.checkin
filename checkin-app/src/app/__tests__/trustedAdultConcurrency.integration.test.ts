@@ -22,6 +22,7 @@ import { createTrustedAdult, decideReview, renewTrustedAdult, TrustedAdultError 
 import { normalizeAuditData } from '@/lib/auditPayload';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 const sendEmail = jest.fn().mockResolvedValue(true);
 jest.mock('@/lib/email', () => ({
@@ -64,11 +65,10 @@ describe('trusted-adult mutation concurrency', () => {
         await wipe();
         const hh = await prisma.household.create({ data: { name: `Family HH ${TAG}` } });
         householdId = hh.id;
-        const lead = await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId: hh.id } });
+        const lead = await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, isHouseholdLead: true, householdId: hh.id } });
         leadId = lead.id;
-        await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
-        const boardHh = await prisma.household.create({ data: { name: `Board HH ${TAG}` } });
-        boardId = (await fixtureClient.person.create({ data: { name: 'Boardie', isBoardMember: true, householdId: boardHh.id } })).id;
+        const ownHouseholdId = await householdWithLead(fixtureClient, { name: `Board HH ${TAG}` });
+        boardId = (await fixtureClient.person.create({ data: { name: 'Boardie', isBoardMember: true, householdId: ownHouseholdId } })).id;
     });
 
     afterAll(async () => {

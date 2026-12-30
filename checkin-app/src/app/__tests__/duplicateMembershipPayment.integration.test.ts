@@ -65,7 +65,7 @@ async function wipe() {
 beforeAll(async () => {
     await wipe();
     const board = await fixtureClient.person.create({
-        data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } },
+        data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Board HH ${TAG}` } } },
     });
     boardId = board.id;
 });

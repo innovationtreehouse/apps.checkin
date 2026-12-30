@@ -24,8 +24,8 @@ src/security/handler.ts       ← every route wraps its logic in handler()
 
 Plus:
 
-- **`scripts/check-route-coverage.ts`** (CI lint) — fails the build on unregistered routes, direct `NextResponse.json` in migrated routes, or third-party `fetch` outside the gateway.
-- **`tests/security/policy.contract.test.ts`** — for every (route, role) pair, sends a real request and asserts the response only exposes fields whose tier the view grants.
+- **`scripts/check-route-coverage.ts`** (CI lint) — fails the build on a new unregistered route (older ones are frozen in `scripts/legacy-authz-routes.txt`), direct `NextResponse.json` in migrated routes, or a third-party host named outside the files listed in `src/security/egressAllowlist.ts`.
+- **`tests/security/policy.contract.integration.test.ts`** — calls registered JSON route handlers in-process, against a real database, as a test persona for each role in the route's view. It asserts that a successful response carries no undeclared field and no tier the view cannot grant. It skips much of the registry; see [what this layer does not cover](#what-this-layer-does-not-cover-yet).
 - **`.github/CODEOWNERS`** — every file above requires maintainer approval to change.
 
 ## The token model
@@ -36,10 +36,11 @@ Schema annotations classify *data*. Registry views grant *access* in the form of
 
 | Tier | Meaning |
 |---|---|
-| `public` | Anyone can see it (Participant.name, Program prices, public roles) |
-| `pii` | Personally identifying (email, phone, dob, googleId) |
-| `personal` | Private but not identifying (Household.address, emergency contacts) |
-| `internal` | Role/audit metadata (sysadmin flag, lastBackgroundCheck, audit logs) |
+| `public` | Anyone can see it (Person.name, Program prices, public roles) |
+| `member` | Signed-in members can see it, anonymous and kiosk views cannot (`ToolStatus.level`, `HouseholdPage.boardReplyTo`) |
+| `pii` | Contact identity (email, phone, googleId) |
+| `personal` | Intimate data (date of birth, emergency contacts, visit times) |
+| `internal` | Role, process and audit metadata (sysadmin flag, lastBackgroundCheck, audit logs), and a household's home address |
 | `hardship` | Whether a person or household asked for, holds, was granted or was refused help with a fee: a payment plan, a scholarship, a comp. Granted only to Board and finance views, and to a family on its own rows |
 | `finance` | Text only finance may read, such as a QuickBooks fault's own words. Granted only as `everyones:finance`, only to an `isFinance` view entry of a JSON route, and never to a file route or an outbound surface; registration refuses any other grant |
 | `secret` | Cryptographic — never returned to any client (oauth tokens) |
@@ -48,7 +49,7 @@ Schema annotations classify *data*. Registry views grant *access* in the form of
 
 | Scope | Reads as |
 |---|---|
-| `everyones` | "everyone's …" — no relationship check (broad grant) |
+| `everyones` | "everyone's …" — no relationship check (broad grant). A row-scoped model whose row lacks its scope key fails closed and does not hold it |
 | `their_own` | "their own …" — row owner is the caller |
 | `their_households` | "their households' …" — caller and row owner share a household |
 | `led_households` | "their led households' …" — caller is a **lead** of the row owner's household. Strictly narrower than `their_households`: a non-lead member of the same household does not hold it. Use it where acting for another member is the capability, not merely sharing a home |
@@ -56,6 +57,8 @@ Schema annotations classify *data*. Registry views grant *access* in the form of
 | `their_program_households` | "their program households' …" — caller leads/coreVols a program a member of the row's household is enrolled in; on Person, only household-lead rows |
 | `their_administered_participants` | "their administered participants' …" — caller is a program administrator (`ProgramAdministrator`) of a program containing the row owner, or of the row's program. Separate from `their_program_participants`, so an administrator holds no leader or core-volunteer grant |
 | `their_administered_households` | "their administered households' …" — on Person, a household lead of a participant in a program the caller administers |
+| `their_led_program_staff` | "their led program's staff …" — on ProgramStaffCheck only, the caller leads the run the row belongs to. A run's core volunteers and administrators do not hold it |
+| `keyholders` | "keyholders' …" — caller is a keyholder; no relationship to the row is checked |
 | `all_current_visitors` | "all current visitors' …" — keyholder view of people currently in the building |
 
 **Token grammar:**
@@ -67,8 +70,10 @@ Schema annotations classify *data*. Registry views grant *access* in the form of
 
 **Field visibility per row:** a field is exposed iff one of:
 1. `field.tier === 'public'` AND view contains `'public'`.
-2. View contains `'everyones:<field.tier>'` (unconditional).
-3. View contains `'<scope>:<field.tier>'` for some `<scope>` the caller holds on this row.
+2. `field.tier === 'member'` AND view contains `'member'`.
+3. View contains `'<scope>:<field.tier>'` for some `<scope>` the caller holds on this row, `everyones` included.
+
+A `secret` field is never exposed.
 
 ## Contributor cheatsheet
 
@@ -106,7 +111,7 @@ Schema annotations classify *data*. Registry views grant *access* in the form of
 4. Open the PR. CI will:
     - Run `prisma generate` and assert no diff in `src/security/generated/`.
     - Run the route-coverage lint.
-    - Run the contract test against every (endpoint, role) pair.
+    - Run the contract test (`tests/security/policy.contract.integration.test.ts`) with the other integration tests.
     - Run the existing suite.
 
 ### Adding a new field to a model
@@ -135,9 +140,9 @@ Use `outboundCall` from `@/security/outbound`:
 ```ts
 // e.g. src/lib/shopify/products.ts (illustrative)
 import { outboundCall } from '@/security/outbound';
-export async function createShopifyOrder(participant, program) {
+export async function createShopifyOrder(person, program) {
     return outboundCall('shopify.order.create',
-        { Participant: participant, Program: program },
+        { Person: person, Program: program },
         async (stripped) => fetch(...));
 }
 ```
@@ -194,12 +199,17 @@ export const GET = fileHandler('GET /api/things/[id]/file', async ({ params }) =
 
 The file route is registered and migrated like any route: the route-coverage lint counts `defineFileRoute` entries, and the endpoint goes in `checkin-app/scripts/migrated-routes.txt`. When the served field carries `/// @financeMark` and the row is not the caller's own, the handler records the view in the finance view log, and a failed write is an opaque 500. The handler does not check magic bytes or stream from storage; those are the route's job (see `docs/architecture/RECEIPT.md`, "File storage").
 
+### Comparing secrets
+
+Compare a signature, HMAC, token or secret only through `constantTimeEqual` in `src/lib/signatureCompare.ts`. It hashes both sides with SHA-256 and passes the digests to `crypto.timingSafeEqual`, so the time a comparison takes reveals neither where the inputs differ nor how long the secret is. Never compare one with `===` or `!==`, which stop at the first differing character, and never check lengths before comparing, which tells a caller the secret's length. Two empty strings compare equal, so a caller whose secret may be unset refuses that case before it compares.
+
 ## What this layer does NOT cover (yet)
 
-- **Error responses & logs.** The handler returns opaque `Internal Server Error` 500s, but a richer per-route policy (`errorDetail: 'admin-only'`) is future work. An `ApiResponseError` renders as `{ error }`, plus `code` and `fields` when its thrower passed them; nothing derives a code from any other error. `fields` holds the names of refused inputs, never their submitted values. An error body skips the stripper, so its thrower answers for what it holds.
+- **Error responses & logs.** The handler returns opaque `Internal Server Error` 500s, but a richer per-route policy (`errorDetail: 'admin-only'`) is future work. An `ApiResponseError` renders as `{ error }`, plus `code` and `fields` when its thrower passed them; nothing derives a code from any other error. `fields` holds the names of refused inputs, never their submitted values. An error body skips the stripper, so its thrower answers for what it holds. A log line carries metadata only: a masked recipient, a subject, ids and a status. It never carries an email or message body, a sign-in or magic link, or a person's details, because console output and log rows reach readers the data's tier does not admit.
 - **AuditLog content.** `oldData`/`newData` JSON blobs can carry any field — they're written before this layer sees them.
 - **Server Components.** All pages are currently `"use client"` and hit `/api/`, so the registry covers everything. A future Server Component reading Prisma directly needs to register too.
-- **Per-row scope correctness in the generic contract test.** The generic contract asserts every visible field has a grantable tier, but doesn't verify per-row scope-holding (that would require route-specific personas). Route-specific tests (e.g. `programsIdAPI.test.ts`) cover those.
+- **Per-row scope correctness in the generic contract test.** `policy.contract.integration.test.ts` checks that each field it sees has a tier the view can grant, but not that the caller holds the scope on that row. Route-specific tests in `src/security/__tests__/` (e.g. `visit-program-scope.test.ts`) cover scopes.
+- **Most of the registry in the generic contract test.** It passes without asserting anything when the role has no persona (`isFinance`, `isInventoryManager` and the program and household roles, for example), when the route belongs to a library in `libraries.json`, when the call returns 400 or higher, or when the body is an array or matches no single model. It sends no request body or query string, uses `1` for every path parameter, and does not drive file routes. `tests/security/registryAuthz.integration.test.ts` checks who each JSON route admits, library routes excepted, not which fields come back.
 - **Inbound webhook signature verification.** Already handled at `src/app/api/webhooks/shopify/route.ts`.
 
 ## Accepted risks
@@ -215,6 +225,12 @@ This happens because the middleware gates pages by decoding the cookie, which ho
 Acceptance confirmed by the owner 2026-10-30. Someone admitted to ops-stg as a verified org member (`hd`, `emailVerified`) keeps that admission after losing org standing at Google, on API routes as well as pages.
 
 Both claims are written to the token only at sign-in or at a dev persona mint, and the rebuild on each API request does not refresh them. API access therefore lasts until the session ends, at most 8 hours from sign-in. Page access lasts until the cookie's own expiry, which the refreshes described above can push past that point.
+
+### ErrorLog rows keep stack traces
+
+`logBackendError` (`src/lib/logger.ts`) stores the thrown error's `Error.stack` in the `ErrorLog` table, beside its route, message and context. Every `ErrorLog` field is `internal` tier, and the only route that reads the table is `GET /api/system-status/errors`, a `handler()` route whose registry entry admits sysadmin and board alone. Their System Status page is the operators' main diagnostic surface, because the volunteers who run the app don't have day-to-day access to CloudWatch, where production console output goes. Removing the stack would blank that page's diagnostics while protecting nothing from an attacker: a caller who already holds a sysadmin or board session can see far more than file paths.
+
+Reopen this if a stack becomes readable below the sysadmin and board gate, if any `ErrorLog` field is re-tiered out of `internal`, or if a stack appears in any response other than that route's.
 
 ## What to do if you hit a wall
 

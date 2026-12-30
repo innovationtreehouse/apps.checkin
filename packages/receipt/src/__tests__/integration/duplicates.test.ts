@@ -182,7 +182,7 @@ describeDb("duplicate detection", () => {
 
     await receiptService.discard(copy.id, "submitter");
     const row = await db.receiptDetail.findUniqueOrThrow({ where: { id: copy.id } });
-    expect(receiptStateLabel(row)).toBe("Discarded as a duplicate");
+    expect(receiptStateLabel({ ...row, state: row.stage }, { viewerIsSubmitter: true })).toBe("Discarded as a duplicate");
   });
 });
 
@@ -359,6 +359,33 @@ describeDb("deciding on a suspected original", () => {
     expect(await stateOf(original.id)).toBe("financial_review");
     const refused = await db.receiptAuditLog.findFirst({ where: { receiptId: flagged.id, action: "decision_refused" } });
     expect(refused).toMatchObject({ userId: actor.id, valueAfter: "reject the suspected original" });
+  });
+
+  it.each([
+    ["another member's uploader", "member", BOB],
+    ["someone in another member's uploader's household", "member", HOUSEMATE],
+    ["the dismissed match's uploader", "match", BOB],
+    ["someone in the dismissed match's uploader's household", "match", HOUSEMATE],
+  ] as const)("refuses Undo of Not this one to %s, audits it, and the decision stands", async (_who, bobs, actor) => {
+    const upload = (by: ReceiptPrincipal) => {
+      actAs(by);
+      return uploadRead(textFile(), "text/plain", { details: manualDetails() });
+    };
+    const match = await upload(bobs === "match" ? BOB : ALICE);
+    const member = await upload(bobs === "member" ? BOB : ALICE);
+    const viewed = await upload(ALICE);
+    actAs(FINANCE);
+    await receiptService.notThisOne(viewed.id, match.id);
+    expect(await stateOf(viewed.id)).toBe("duplicate_flagged");
+
+    actAs(actor);
+    await expect(receiptService.undoNotThisOne(viewed.id, match.id)).rejects.toMatchObject({ status: 403 });
+
+    expect(await db.receiptPairDecision.count({ where: { kind: "different" } })).toBe(1);
+    expect(await actions(viewed.id)).not.toContain("duplicate_pair_undone");
+    const conflicted = bobs === "match" ? match : member;
+    const refused = await db.receiptAuditLog.findFirst({ where: { receiptId: conflicted.id, action: "decision_refused" } });
+    expect(refused).toMatchObject({ userId: actor.id, valueAfter: "undo not this one" });
   });
 
   it("rejects it for unconflicted finance and records the rejection on the flagged receipt", async () => {

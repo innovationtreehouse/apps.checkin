@@ -25,13 +25,12 @@ export const POST = withAuth(
                 return apiError("Invalid participant IDs provided.", 400);
             }
 
-            const actor = auth.type === 'session' ? auth.user : null;
-            const prepared = await prepareMerge(actor, keepId, mergeId, fieldChoices, emailChangeReason);
+            const prepared = await prepareMerge(auth.user, keepId, mergeId, fieldChoices, emailChangeReason);
             if ('refused' in prepared) {
                 return refusalResponse(prepared.refused);
             }
 
-            await executeMerge(prepared.plan, actor);
+            await executeMerge(prepared.plan, auth.user);
             return NextResponse.json({ success: true });
         } catch (error: unknown) {
             if (error instanceof AlreadyMergedError) {

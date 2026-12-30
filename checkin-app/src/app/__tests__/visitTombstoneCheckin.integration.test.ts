@@ -39,6 +39,7 @@ describe('a tombstoned open visit', () => {
                 email: `subject-${EMAIL_TAG}@example.com`,
                 name: 'Tombstone Checkin Subject',
                 isKeyholder: true,
+                isHouseholdLead: true,
                 household: { create: { name: 'Test HH' } },
             },
         });

@@ -2,26 +2,28 @@ import prisma from "@/lib/prisma";
 import { VALID_CONTACT_WHERE } from "@/lib/emergencyContacts/valid";
 import type { OrgMembershipProcessStatus, Prisma, TrustedAdultReviewStatus } from "@/generated/prisma/client";
 import type { AuthenticatedUser } from "@/types/auth";
-import { countHouseholdsMissingValidContact } from "@/lib/emergencyContacts/service";
+import { countHouseholdsMissingValidContact } from "@/lib/membership/householdsMissingContact";
 import { canReviewBackgroundChecks, reviewQueueCounts } from "@/lib/membership/review";
 import { awaitingBgReview, openProcess, refundableApplication, SETTLES_ON_SIGNATURE } from "@/lib/membership/lifecycle";
 import { getLeadConflicts } from "@/lib/attendanceConflicts";
 import { pickAddress, validateAddress } from "@/lib/address";
-import { emailAddressChecks, getConfigHealth, openConfigIssues, REQUIRED_EMAIL_SELECT } from "@/lib/configHealth";
+import { emailAddressChecks, emailFromCheck, getConfigHealth, openConfigIssues, REQUIRED_EMAIL_SELECT } from "@/lib/configHealth";
 import { countUnhealthyCronJobs } from "@/lib/cronRuns";
 import { countProblems } from "@/lib/problems";
 import { postingAging } from "@/lib/finance/postingAging";
 import { WAIT_WARNING_DAYS } from "@checkin/quickbooks";
 import { programCheckoutBrokenWhere } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
-import { BROKEN_HOUSEHOLD_WHERE, UNCLAIMED_OR_BROKEN_HOUSEHOLD_WHERE } from "@/lib/household/filters";
+import { UNCLAIMED_HOUSEHOLD_WHERE } from "@/lib/household/filters";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
+import { STATES, type ProgramParticipantStatus } from "@/lib/programs/enrollmentState";
 import { seesHouseholdPaymentStatus } from "@/lib/programs/paymentVisibility";
+import { visibleProgramClauses } from "@/lib/programs/visibility";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { expiringApprovals } from "@/lib/trusted-adult/filters";
 import { buildingLink } from "@/lib/kioskSeen";
 import { collectLibraryCounts, type LibraryCounts } from "@/lib/navLibraryCounts";
-import { orgToday } from "@/lib/appSettings";
+import { orgToday, resolveDisplayTimezone } from "@/lib/appSettings";
 import { liveMembershipYear } from "@/lib/membership/renewal";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { householdLeadsWhere } from "@/lib/household/leads";
@@ -38,7 +40,7 @@ import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
  * Predicates are composed from the existing domain modules rather than re-derived:
  *   - membership phases   -> src/lib/membership/phases.ts (member-actionable set)
  *   - renewal             -> PENDING_RENEWAL (member clicks "begin renewal")
- *   - trusted-adult expiry  -> src/lib/trusted-adult/service.ts (WARN_LEAD_DAYS = 30)
+ *   - trusted-adult expiry  -> src/lib/trusted-adult/filters.ts (expiringApprovals)
  *   - emergency contact   -> same gap the onboarding-status route reports
  */
 
@@ -52,15 +54,12 @@ const MEMBER_ACTIONABLE_MEMBERSHIP: OrgMembershipProcessStatus[] = ["INTAKE", "P
 // membership-queue action is resetting a BLOCKED application
 // (see boardResetReview in src/lib/membership/review.ts).
 // PENDING_BG_REVIEW / RENEWAL_PENDING_BG are background-check-reviewer (RBAC,
-// role isBackgroundCheckReviewer) work, surfaced by the reviewer notifications
-// badge (src/lib/membership/notifications.ts) — NOT the board. The board can
+// role isBackgroundCheckReviewer) work, counted by reviewQueueCounts
+// (src/lib/membership/review.ts) — NOT the board. The board can
 // still SEE those in the applications list, but they don't count here.
 const BOARD_ACTIONABLE_MEMBERSHIP: OrgMembershipProcessStatus[] = ["BLOCKED"];
 
 const APPROVED_STATUSES: TrustedAdultReviewStatus[] = ["APPROVED"];
-
-// Same warning lead as runExpirySweep (src/lib/trusted-adult/service.ts).
-const WARN_LEAD_DAYS = 30;
 
 /** A single actionable item: what to do, and where to go to do it. */
 export type TodoItem = { key: string; label: string; href: string };
@@ -72,7 +71,7 @@ export type TodoCounts = {
     // and not yet approved — blocked on finance, so a gray informational count, not a todo.
     member: { household: TodoItem[]; programs: TodoItem[]; programsAwaitingFinance: number };
     // Informational gray badges (not action items): live building occupancy and
-    // how many programs are currently running.
+    // how many of the programs the caller can see are currently running.
     building: number;
     // Of the people currently in the building, how many belong to the caller's
     // household — lets the Attendance badge show "mine" (green) vs "others" (gray).
@@ -92,16 +91,15 @@ export type TodoCounts = {
     // `brokenEmails` = people whose email Resend has reported as undeliverable
     // (bounce/complaint) and no later delivery has cleared — see webhooks/resend.
     // Red pill on the Membership Ops nav item + the Manage Memberships (households) tab.
-    // `brokenHouseholds` = households with no lead at all (red — blocking board action).
     // `settingsMisconfig` = how many required membership settings are still unset: the
-    // volunteer discount code, the re-check interval, the boundary, and the live year's
-    // variant row. Red pill on the Settings nav + Membership Settings tab.
+    // volunteer discount code, the re-check interval, the boundary, the live year's
+    // variant row, and each membership fee. Red pill on the Settings nav + Membership Settings tab.
     // `programsMisconfig` = how many programs have a price but no matching Shopify variant
     // (paid enrollment silently can't check out). Red pill on the Program Ops Programs tab.
     // `openPaymentExceptions` = reconciler-detected payment problems (OPEN or
     // ACKNOWLEDGED) awaiting board action — green pill on the Finance Ops Payment
     // problems tab; 0 for anyone off the Board.
-    admin?: { membership: number; applicationsTotal: number; applicationsIncomplete: number; applicationsAwaitingRefund: number; trustedAdults: number; householdsMissingContact: number; unclaimedHouseholds: number; brokenHouseholds: number; brokenEmails: number; settingsMisconfig: number; programsMisconfig: number; openPaymentExceptions: number };
+    admin?: { membership: number; applicationsTotal: number; applicationsIncomplete: number; applicationsAwaitingRefund: number; trustedAdults: number; householdsMissingContact: number; unclaimedHouseholds: number; brokenEmails: number; settingsMisconfig: number; programsMisconfig: number; openPaymentExceptions: number };
     // Finance holders' queue: open scholarship / payment-plan requests they decide,
     // `paymentPlanPending` on a program place and `membershipPaymentPlanPending` on
     // membership. Green pills on the Revenue Ops nav and its two payment-plan tabs.
@@ -117,8 +115,8 @@ export type TodoCounts = {
     // Both mean "go look at Scheduled Jobs"; the panel says which. Computed here
     // rather than in getConfigHealth() because it needs a DB read and that function
     // is deliberately synchronous. See lib/cronRuns.ts.
-    // `stuckProblems` = Problems list items stuck more than a day, undismissed
-    // (countProblems in lib/problems.ts).
+    // `stuckProblems` = Problems list items stuck more than a day, undismissed, plus
+    // one per library whose items could not be read (countProblems in lib/problems.ts).
     configHealth?: { openIssues: number; unhealthyCronJobs: number; stuckProblems: number };
     // Background-check reviewer surface (reviewers + board, per-viewer). `canActOn`
     // = applications this reviewer may attest now (green). `approvedAwaitingSecond`
@@ -156,7 +154,10 @@ export type UpcomingSession = { eventId: number; name: string; startAt: string; 
 export type LedProgram = {
     id: number;
     name: string;
+    /** Every place not withdrawn, as the program's own page counts them; `unpaid` and `reserved` are part of it. */
     totalEnrolled: number;
+    unpaid: number;
+    reserved: number;
     pending: TodoItem[];
     upcoming: UpcomingSession[];
 };
@@ -213,8 +214,6 @@ async function memberCounts(user: AuthenticatedUser): Promise<TodoCounts["member
     if (!user.householdId) return { household: householdTodos, programs: programTodos, programsAwaitingFinance };
 
     const now = new Date();
-    const warnThreshold = new Date(now);
-    warnThreshold.setUTCDate(warnThreshold.getUTCDate() + WARN_LEAD_DAYS);
 
     const householdId = user.householdId;
     const members = await prisma.person.findMany({
@@ -291,7 +290,7 @@ async function memberCounts(user: AuthenticatedUser): Promise<TodoCounts["member
         seesPayments
             ? prisma.programParticipant.findMany({
                   where: { personId: { in: memberIds }, status: "PENDING" },
-                  select: { programId: true, isPaymentPlanRequested: true, program: { select: { name: true } } },
+                  select: { programId: true, feeHelpRequest: true, program: { select: { name: true } } },
               })
             : Promise.resolve([]),
     ]);
@@ -318,13 +317,13 @@ async function memberCounts(user: AuthenticatedUser): Promise<TodoCounts["member
     for (let i = 0; i < trustedAdultAction; i++) {
         householdTodos.push({ key: `trusted-adult-action-${i}`, label: "Respond to the board's request on a trusted adult", href: "/trusted-adults" });
     }
-    const trustedAdultExpiring = expiringApprovals(trustedAdultApprovals, now, warnThreshold).length;
+    const trustedAdultExpiring = expiringApprovals(trustedAdultApprovals, now, await resolveDisplayTimezone()).length;
     for (let i = 0; i < trustedAdultExpiring; i++) {
         householdTodos.push({ key: `trusted-adult-expiring-${i}`, label: "Renew an expiring trusted adult", href: "/trusted-adults" });
     }
     for (const p of pendingPrograms) {
-        // Payment plan sent to finance → blocked on the board, not the household.
-        if (p.isPaymentPlanRequested) { programsAwaitingFinance++; continue; }
+        // An open fee-help request → blocked on finance, not the household.
+        if (p.feeHelpRequest === "OPEN") { programsAwaitingFinance++; continue; }
         programTodos.push({
             key: `program-${p.programId}`,
             label: `Complete enrollment for ${p.program?.name ?? "a program"}`,
@@ -335,14 +334,14 @@ async function memberCounts(user: AuthenticatedUser): Promise<TodoCounts["member
     return { household: householdTodos, programs: programTodos, programsAwaitingFinance };
 }
 
-/** Informational counts, not scoped to the caller beyond their own household's presence. */
+/** Informational counts, not scoped to the caller beyond their own household's presence and the programs they can see. */
 async function buildingCounts(user: AuthenticatedUser): Promise<Pick<TodoCounts, "building" | "buildingHousehold" | "buildingReachable" | "activePrograms" | "releasedLibraries">> {
     const [building, buildingHousehold, activePrograms, releaseSettings] = await Promise.all([
         prisma.visit.count({ where: { departedAt: null, deletedAt: null } }),
         user.householdId
             ? prisma.visit.count({ where: { departedAt: null, deletedAt: null, person: { householdId: user.householdId } } })
             : Promise.resolve(0),
-        prisma.program.count({ where: { phase: "RUNNING" } }),
+        visibleProgramClauses({ id: user.id, seesAll: hasAnyRole(user, SYSADMIN_OR_BOARD) }).then((visible) => prisma.program.count({ where: { AND: [{ phase: "RUNNING" }, ...visible] } })),
         prisma.boardSettings.findUnique({ where: { id: 1 }, select: { releasedLibraries: true } }),
     ]);
     return {
@@ -375,10 +374,10 @@ async function leadCounts(userId: number): Promise<TodoCounts["lead"]> {
             select: { id: true, name: true, programId: true },
             orderBy: { endAt: "asc" },
         }),
-        // "Total Enrolled" = active (not PENDING) participants per program.
+        // Enrolled places per program, split by status.
         prisma.programParticipant.groupBy({
-            by: ["programId"],
-            where: { programId: { in: ledIds }, status: "ACTIVE" },
+            by: ["programId", "status"],
+            where: { programId: { in: ledIds }, ...ENROLLED_PARTICIPANT },
             _count: { personId: true },
         }),
         // All upcoming sessions, ascending; we keep the next 3 per program below.
@@ -409,7 +408,9 @@ async function leadCounts(userId: number): Promise<TodoCounts["lead"]> {
         pendingByProgram.set(e.programId, items);
     }
 
-    const enrolledByProgram = new Map(enrolledCounts.map((g) => [g.programId, g._count.personId]));
+    const placesIn = (programId: number, status?: ProgramParticipantStatus) => enrolledCounts
+        .filter((g) => g.programId === programId && (!status || g.status === status))
+        .reduce((sum, g) => sum + g._count.personId, 0);
 
     // Next 3 future sessions per program (futureEvents is already startAt-asc).
     const upcomingByProgram = new Map<number, { id: number; name: string; startAt: Date }[]>();
@@ -460,7 +461,9 @@ async function leadCounts(userId: number): Promise<TodoCounts["lead"]> {
         programs: ledPrograms.map((p) => ({
             id: p.id,
             name: p.name,
-            totalEnrolled: enrolledByProgram.get(p.id) ?? 0,
+            totalEnrolled: placesIn(p.id),
+            unpaid: placesIn(p.id, "PENDING"),
+            reserved: placesIn(p.id, "RESERVED"),
             pending: pendingByProgram.get(p.id) ?? [],
             upcoming: (upcomingByProgram.get(p.id) ?? []).map((e) => {
                 const t = tallyByEvent.get(e.id) ?? emptyTally();
@@ -469,6 +472,14 @@ async function leadCounts(userId: number): Promise<TodoCounts["lead"]> {
         })),
         conflicts: conflicts.length,
     };
+}
+
+/**
+ * How many of the two membership fees are unset. A fee of 0 is unset: every
+ * membership is paid through the store, so no family's fee is $0.
+ */
+export function membershipFeesUnset(settings: { standardMembershipFeeCents: number; volunteerMembershipFeeCents: number } | null | undefined): number {
+    return (settings?.standardMembershipFeeCents ? 0 : 1) + (settings?.volunteerMembershipFeeCents ? 0 : 1);
 }
 
 /**
@@ -507,7 +518,7 @@ export function applicationsIncompleteWhere(reviewsChecks: boolean): Prisma.OrgM
 
 /** Board surface: the board's own queue plus infra health. Callers gate on sysadmin or board. */
 async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoCounts, "admin" | "configHealth">>> {
-    const [membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, programsMisconfig, openPaymentExceptions, boardSettings, unhealthyCronJobs, stuckProblems] = await Promise.all([
+    const [membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenEmails, programsMisconfig, openPaymentExceptions, boardSettings, unhealthyCronJobs, stuckProblems] = await Promise.all([
         prisma.orgMembershipProcess.count({
             where: { status: { in: BOARD_ACTIONABLE_MEMBERSHIP } },
         }),
@@ -524,17 +535,11 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
             where: { status: "PENDING_BOARD_REVIEW", trustedAdult: { household: { archivedAt: null } } },
         }),
         countHouseholdsMissingValidContact(),
-        // Households nobody has claimed via Google sign-in yet: either a lead has an
-        // email to chase but no lead has signed in, OR the household has no lead at
-        // all (broken). Shared predicate with /api/membership-audit/unclaimed-households
+        // Households nobody has claimed via Google sign-in yet: a lead has an
+        // email to chase but no lead has signed in. Shared predicate with /api/membership-audit/unclaimed-households
         // so the badge count and the list can't diverge.
         prisma.household.count({
-            where: UNCLAIMED_OR_BROKEN_HOUSEHOLD_WHERE,
-        }),
-        // "Broken" households: members, none of them a lead. Mirrors
-        // /api/admin/broken-households.
-        prisma.household.count({
-            where: BROKEN_HOUSEHOLD_WHERE,
+            where: UNCLAIMED_HOUSEHOLD_WHERE,
         }),
         // People Resend has reported as undeliverable (bounce/complaint), not since
         // cleared by a later delivery. See Person.emailUndeliverableAt / webhooks/resend.
@@ -552,7 +557,7 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         // a null orgMembershipYearBoundary means the renewal cycle has no anchor date.
         prisma.boardSettings.findUnique({
             where: { id: 1 },
-            select: { volunteerFamilyDiscountCode: true, bgRecheckMonths: true, orgMembershipYearBoundary: true, ...REQUIRED_EMAIL_SELECT },
+            select: { volunteerFamilyDiscountCode: true, bgRecheckMonths: true, orgMembershipYearBoundary: true, standardMembershipFeeCents: true, volunteerMembershipFeeCents: true, ...REQUIRED_EMAIL_SELECT },
         }),
         // Cron sweeps that stopped running, plus ones running but failing rows. The
         // schedule lives in a separate infra repo, so this is the app's only way to
@@ -564,13 +569,14 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         (await liveYearVariantUnset(boardSettings?.orgMembershipYearBoundary, await orgToday())) +
         (boardSettings?.volunteerFamilyDiscountCode ? 0 : 1) +
         (isRecheckPolicySet(boardSettings?.bgRecheckMonths) ? 0 : 1) +
-        (boardSettings?.orgMembershipYearBoundary ? 0 : 1);
+        (boardSettings?.orgMembershipYearBoundary ? 0 : 1) +
+        membershipFeesUnset(boardSettings);
     return {
-        admin: { membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, settingsMisconfig, programsMisconfig, openPaymentExceptions },
-        // Env-var/deploy gaps and unset Settings → Email addresses (presence checks), cron sweeps that
+        admin: { membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenEmails, settingsMisconfig, programsMisconfig, openPaymentExceptions },
+        // Env-var/deploy gaps and unset Settings → Email addresses and From (presence checks), cron sweeps that
         // stopped running or stopped working, and Problems stuck more than a day all fold into the
         // single red System Status pill.
-        configHealth: { openIssues: openConfigIssues([...getConfigHealth(), ...emailAddressChecks(boardSettings)]), unhealthyCronJobs, stuckProblems },
+        configHealth: { openIssues: openConfigIssues([...getConfigHealth(), ...emailAddressChecks(boardSettings), await emailFromCheck()]), unhealthyCronJobs, stuckProblems },
     };
 }
 
@@ -581,7 +587,7 @@ async function financeCounts(): Promise<NonNullable<TodoCounts["finance"]>> {
         // over-count. PENDING_HOLD_FAILED rows (inventoryHeldAt null) sit in the Board's
         // Shopify reconciliation queue instead.
         prisma.programParticipant.count({
-            where: { status: "PENDING", isPaymentPlanRequested: true, inventoryHeldAt: { not: null }, paymentPlanDeniedAt: null },
+            where: STATES.PENDING_HELD.where,
         }),
         prisma.orgMembershipProcess.count({ where: { status: "PENDING_PAYMENT", isPaymentPlanRequested: true, orgMembership: { household: { archivedAt: null } } } }),
         postingAging().catch((err: unknown) => {

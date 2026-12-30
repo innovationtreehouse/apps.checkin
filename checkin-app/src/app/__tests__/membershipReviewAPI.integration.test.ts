@@ -11,11 +11,15 @@ import { GET as REVIEW_QUEUE, POST as ATTEST } from '@/app/api/membership/review
 import { normalizeAuditData } from '@/lib/auditPayload';
 import { POST as OVERRIDE } from '@/app/api/membership-ops/applications/review-override/route';
 import prisma from '@/lib/prisma';
+import { reviewQueueCounts } from '@/lib/membership/review';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows, type FixtureRoles } from '@/lib/dev/fixtureRoles';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 // Don't hit Resend during tests — the reviewer ping is exercised, not actually sent.
@@ -42,22 +46,20 @@ describe('Membership BG review API', () => {
     async function makeApplicantProcess(label: string, parentEmail?: string) {
         const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
         // A parent/guardian is a household lead.
-        const parent = await fixtureClient.person.create({ data: { name: `${label} Parent`, householdId: hh.id, ...(parentEmail ? { email: parentEmail } : {}) } });
-        await prisma.person.update({ where: { id: parent.id }, data: { isHouseholdLead: true } });
+        const parent = await fixtureClient.person.create({ data: { name: `${label} Parent`, isHouseholdLead: true, householdId: hh.id, ...(parentEmail ? { email: parentEmail } : {}) } });
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
         const now = new Date();
-        const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: now, bgConsentAt: now } });
-        const p = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, status: 'PENDING_BG_REVIEW', bgConsentAt: now } });
+        const app = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), contractSignedAt: now, bgConsentAt: now } });
+        const p = await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), bgConsentAt: now } });
         return { householdId: hh.id, orgMembershipId: m.id, appId: app.id, processId: p.id, leadId: parent.id };
     }
 
     // Build a household process in an arbitrary kind/status (for the household-row reset tests).
     async function makeProcess(label: string, kind: 'INITIAL' | 'RENEWAL', status: 'PENDING_PAYMENT' | 'BLOCKED') {
         const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
-        const parent = await fixtureClient.person.create({ data: { name: `${label} Parent`, householdId: hh.id } });
-        await prisma.person.update({ where: { id: parent.id }, data: { isHouseholdLead: true } });
+        const parent = await fixtureClient.person.create({ data: { name: `${label} Parent`, isHouseholdLead: true, householdId: hh.id } });
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
-        const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind, membershipYear: TEST_MEMBERSHIP_YEAR, status } });
+        const p = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind, membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks(kind, status) } });
         return { householdId: hh.id, orgMembershipId: m.id, processId: p.id, leadId: parent.id };
     }
 
@@ -79,10 +81,10 @@ describe('Membership BG review API', () => {
     beforeAll(async () => {
         await wipe();
         restorePolicy = await setBgRecheckPolicy();
-        const mk = async (slug: string, role: object, householdId?: number) => {
+        const mk = async (slug: string, role: FixtureRoles, householdId?: number) => {
             const data = householdId
-                ? { email: `${slug}-${TAG}@example.com`, name: slug, householdId, ...role }
-                : { email: `${slug}-${TAG}@example.com`, name: slug, household: { create: { name: `${slug} HH ${TAG}` } }, ...role };
+                ? { email: `${slug}-${TAG}@example.com`, name: slug, householdId, ...role, roles: roleRows(role) }
+                : { email: `${slug}-${TAG}@example.com`, name: slug, isHouseholdLead: true, household: { create: { name: `${slug} HH ${TAG}` } }, ...role, roles: roleRows(role) };
             return fixtureClient.person.create({ data });
         };
         const r1 = await mk('rev1', { isBackgroundCheckReviewer: true });
@@ -90,7 +92,7 @@ describe('Membership BG review API', () => {
         rev1b = (await mk('rev1b', { isBackgroundCheckReviewer: true }, r1.householdId!)).id; // shares rev1's household
         rev2 = (await mk('rev2', { isBackgroundCheckReviewer: true })).id;
         board = (await mk('board', { isBoardMember: true })).id;
-        nonReviewer = (await mk('plain', {})).id;
+        nonReviewer = (await mk('plain', {}, await householdWithLead(fixtureClient, { name: `plain HH ${TAG}` }))).id;
 
         const app = await makeApplicantProcess('Applicant');
         applicantHh = app.householdId;
@@ -370,13 +372,28 @@ describe('Membership BG review API', () => {
         expect(ids(await get('http://localhost:4000/api/membership/reviews?mine=1'))).not.toContain(proc.processId);
     });
 
+    it("a reviewer's approval moves the review from their to-do count to their waiting count until it clears", async () => {
+        const proc = await makeApplicantProcess('Counted');
+        const before = await reviewQueueCounts(rev1);
+        const beforeRev2 = await reviewQueueCounts(rev2);
+
+        as(rev1, { isBackgroundCheckReviewer: true });
+        await ATTEST(req({ processId: proc.processId, result: 'APPROVE', subjectPersonIds: [proc.leadId] }) as never);
+        expect(await reviewQueueCounts(rev1)).toEqual({ canActOn: before.canActOn - 1, approvedAwaitingSecond: before.approvedAwaitingSecond + 1 });
+        expect(await reviewQueueCounts(rev2)).toEqual(beforeRev2);
+
+        as(rev2, { isBackgroundCheckReviewer: true });
+        await ATTEST(req({ processId: proc.processId, result: 'APPROVE' }) as never);
+        expect((await reviewQueueCounts(rev1)).approvedAwaitingSecond).toBe(before.approvedAwaitingSecond);
+        expect(await reviewQueueCounts(nonReviewer)).toEqual({ canActOn: 0, approvedAwaitingSecond: 0 });
+    });
+
     it('queue returns only parents (leads) and never exposes children', async () => {
         // Self-contained applicant household: one parent (lead) + one child (non-lead).
         const hh = await prisma.household.create({ data: { name: `ChildExcl ${TAG}` } });
-        const parent = await fixtureClient.person.create({ data: { name: 'Excl Parent', email: `exclparent-${TAG}@example.com`, householdId: hh.id } });
-        await prisma.person.update({ where: { id: parent.id }, data: { isHouseholdLead: true } });
+        await fixtureClient.person.create({ data: { name: 'Excl Parent', email: `exclparent-${TAG}@example.com`, isHouseholdLead: true, householdId: hh.id } });
         await fixtureClient.person.create({ data: { name: 'Excl Child', email: `exclchild-${TAG}@example.com`, householdId: hh.id } });
-        await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, status: 'PENDING_BG_REVIEW', bgConsentAt: new Date() } });
+        await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), bgConsentAt: new Date() } });
 
         as(rev2, { isBackgroundCheckReviewer: true }); // different household → eligible
         const data = await (await REVIEW_QUEUE(req({}) as never)).json();

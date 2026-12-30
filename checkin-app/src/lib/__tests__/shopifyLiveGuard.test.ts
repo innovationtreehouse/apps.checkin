@@ -5,7 +5,7 @@
  */
 import { assertLiveTestStore, PROD_STORE_DOMAIN } from "../../../shopify-live/guard";
 
-const DEV = "treehouse-dev-4folhtgx.myshopify.com";
+const DEV = "example.myshopify.com";
 
 const base = {
     SHOPIFY_STORE_DOMAIN: DEV,

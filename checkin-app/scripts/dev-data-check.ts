@@ -4,7 +4,7 @@ import { config } from "../src/lib/config";
 import { currentDatabase, DevDataCheckRefused, isAllowedDatabase, runDevDataCheck } from "../src/lib/dev/dataCheck";
 
 /**
- * Reports how much non-seeded data dev holds (docs/in-design/DEV_RESET.md, "How it is proven gone").
+ * Reports how much non-seeded data dev holds (docs/ops/dev-instance.md, "The dev-data check").
  * Prints counts to stdout for the workflow log; it writes nothing anywhere.
  *
  *   npm run dev-data-check                          (local, from checkin-app/)

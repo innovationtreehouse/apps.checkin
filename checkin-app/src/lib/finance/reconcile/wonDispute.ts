@@ -11,7 +11,7 @@ import { REVERSAL_KINDS, lockOrderReversal, paidOnOrder, type PaymentExceptionKi
 const CLEARED_WITH: PaymentExceptionKind[] = ["CHARGEBACK", "REVERSED_BEFORE_ACTIVATION"];
 
 /**
- * The Board's "Dispute won" on an open CHARGEBACK problem: the money stayed with us,
+ * The Board's "Record dispute won" on an open CHARGEBACK problem: the money stayed with us,
  * so the order's reversal no longer holds anything. Resolves the problem, and the
  * order's open REVERSED_BEFORE_ACTIVATION problems the dispute raised, with the
  * Board's note; clears the order's ledger row; takes the reversal mark off the

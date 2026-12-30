@@ -7,7 +7,7 @@ import fs from "fs";
 import path from "path";
 import { act, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { notificationsStore } from "@mantine/notifications";
-import { renderWithProviders, mockFetchJson, setSession, setSearchParams, resetRtl } from "@/test-helpers/rtl";
+import { pressFromKeyboard, renderWithProviders, mockFetchJson, setSession, setSearchParams, resetRtl } from "@/test-helpers/rtl";
 import { jsonBody } from "@/test-helpers/jsonBody";
 import { APP_TIMEZONE, formatTime } from "@/lib/time";
 import KioskDisplay from "../page";
@@ -722,7 +722,7 @@ describe("attendance/current page", () => {
     renderWithProviders(<KioskDisplay />);
     await screen.findByText("People Present: 3");
 
-    fireEvent.click(screen.getByText("Karen Keyholder"));
+    pressFromKeyboard(screen.getByRole("button", { name: "Karen Keyholder" }));
     let modal = await screen.findByRole("dialog");
     expect(within(modal).getByText("Emergency Contacts")).toBeInTheDocument();
     expect(within(modal).getByText("Con A")).toBeInTheDocument();

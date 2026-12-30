@@ -45,9 +45,8 @@ async function family(status: 'NONE' | 'ACTIVE' = 'NONE'): Promise<Family> {
     const household = await prisma.household.create({ data: { name: `Family ${n} ${TAG}` } });
     householdIds.push(household.id);
     const lead = await fixtureClient.person.create({
-        data: { email: `lead-${n}-${TAG}@example.com`, name: 'Lead Parent', isDeclaredAdult: true, householdId: household.id },
+        data: { email: `lead-${n}-${TAG}@example.com`, name: 'Lead Parent', isDeclaredAdult: true, isHouseholdLead: true, householdId: household.id },
     });
-    await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
     const adult = await fixtureClient.person.create({
         data: { email: `adult-${n}-${TAG}@example.com`, name: 'Other Adult', isDeclaredAdult: true, householdId: household.id },
     });
@@ -119,11 +118,14 @@ async function classesOf(processId: number): Promise<string[]> {
     return (await scanSigningDrift(prisma)).filter((f) => f.processId === processId).map((f) => f.cls);
 }
 
+const stepOf = async (processId: number) => (await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId } })).status;
+
 /**
- * Runs the sweep and checks the row's request was healed and audited once; runs it again
- * and checks nothing more was written. Returns the healed request.
+ * Runs the sweep and checks the row's request was healed and audited once, and the row kept
+ * its step; runs it again and checks nothing more was written. Returns the healed request.
  */
 async function healOnce(processId: number, requestId: () => Promise<number>) {
+    const step = await stepOf(processId);
     const summary = await runLifecycleReconcile();
     expect(summary.signingHealed['signing-request-disagrees']).toBeGreaterThanOrEqual(1);
     const id = await requestId();
@@ -136,6 +138,7 @@ async function healOnce(processId: number, requestId: () => Promise<number>) {
     await runLifecycleReconcile();
     expect(await healAudits(id)).toHaveLength(1);
     expect(await request(id)).toEqual(healed);
+    expect(await stepOf(processId)).toBe(step);
     return healed;
 }
 
@@ -220,19 +223,17 @@ describe('the signing heal', () => {
 describe('what the signing heal leaves alone', () => {
     it('leaves the Board\'s and the known classes as they are', async () => {
         const f = await family('ACTIVE');
-        const ownerless = await agreement(f, { subjectPersonId: null });
         const defaulted = await agreement(f, { status: 'ARCHIVED', archivedAt: T }, { archivedAt: T, archivedReason: 'BOARD' });
         await resignDueNow(f);
         const held = await closedApplicationKeepingRequest(f);
-        expect(await classesOf(ownerless)).toEqual(['signing-request-ownerless']);
         expect(await classesOf(defaulted)).toEqual(['signing-close-defaulted-board']);
         expect(await classesOf(held.id)).toEqual(['known-request-held-for-resign']);
-        const before = [await request(ownerless), await request(defaulted), await request(held.requestId)];
+        const before = [await request(defaulted), await request(held.requestId)];
 
         await runLifecycleReconcile();
 
-        expect([await request(ownerless), await request(defaulted), await request(held.requestId)]).toEqual(before);
-        expect([...(await healAudits(ownerless)), ...(await healAudits(defaulted)), ...(await healAudits(held.requestId))]).toEqual([]);
+        expect([await request(defaulted), await request(held.requestId)]).toEqual(before);
+        expect([...(await healAudits(defaulted)), ...(await healAudits(held.requestId))]).toEqual([]);
     });
 
     it('skips a row in flight', async () => {

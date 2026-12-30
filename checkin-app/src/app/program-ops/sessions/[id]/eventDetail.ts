@@ -21,7 +21,7 @@ export type EventData = {
   program?: {
     id: number;
     name: string;
-    leadMentorId: number | null;
+    leadMentorId: number;
     volunteers: ParticipantDetail[];
     participants: ParticipantDetail[];
   };

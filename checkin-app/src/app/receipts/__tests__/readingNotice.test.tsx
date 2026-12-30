@@ -51,6 +51,7 @@ describe("a receipt waiting to be read", () => {
   it.each([
     ["ocr_queued", "Saved. Waiting to be read."],
     ["auto_upload", "Saved. Reading it now."],
+    ["uploaded", "Saved. The automatic checks haven't finished."],
   ])("in %s says %s and reloads every 3 seconds", (state, text) => {
     mockState = state;
     page();
@@ -60,13 +61,32 @@ describe("a receipt waiting to be read", () => {
     expect(mockReload.mock.calls.length - before).toBe(3);
   });
 
-  it("stops reloading after 3 minutes and says the page updates on reload", () => {
+  it.each([
+    ["ocr_queued", "Still reading. This page updates when you reload it."],
+    ["uploaded", "The automatic checks still haven't finished. This page updates when you reload it."],
+  ])("in %s stops reloading after 3 minutes and says %s", (state, text) => {
+    mockState = state;
     page();
     act(() => jest.advanceTimersByTime(FOR_MS + EVERY_MS));
-    expect(screen.getByText("Still reading. This page updates when you reload it.")).toBeTruthy();
+    expect(screen.getByText(text)).toBeTruthy();
     const stopped = mockReload.mock.calls.length;
     act(() => jest.advanceTimersByTime(EVERY_MS * 5));
     expect(mockReload.mock.calls.length).toBe(stopped);
+  });
+
+  it("keeps reloading at uploaded until the checks move the receipt on", () => {
+    mockState = "auto_upload";
+    const { rerender } = page();
+    const at = (state: string) => {
+      mockState = state;
+      rerender(<MantineProvider><ReceiptDetailPage /></MantineProvider>);
+      mockReload.mockClear();
+      act(() => jest.advanceTimersByTime(EVERY_MS * 2));
+      return mockReload.mock.calls.length;
+    };
+    expect(at("uploaded")).toBe(2);
+    expect(at("submitter_review")).toBe(0);
+    expect(screen.queryByText(/automatic checks/)).toBeNull();
   });
 
   it("shows no notice and polls nothing once the reading has landed", () => {

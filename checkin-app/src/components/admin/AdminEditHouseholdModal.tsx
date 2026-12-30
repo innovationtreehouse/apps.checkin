@@ -9,7 +9,8 @@ import { useFreshRead } from "@/hooks/useFreshRead";
 import { modals } from "@mantine/modals";
 import { pickAddress, type StructuredAddress } from "@/lib/address";
 import { isValidPhone, PHONE_ERROR } from "@/lib/phone";
-import { isKnownAdult } from "@/lib/programAge";
+import { type AgeFacts, isKnownAdult } from "@/lib/programAge";
+import { isValidEmail, EMAIL_ERROR } from "@/lib/emergencyContacts/identity";
 import EmergencyContactNotice from "@/components/ui/EmergencyContactNotice";
 import { householdLabel } from "@/lib/household/label";
 
@@ -24,7 +25,8 @@ export type AdminHousehold = {
   name: string | null;
   emergencyContactName: string | null;
   emergencyContactPhone: string | null;
-  householdMembers?: Array<{ id: number; name: string | null; email: string | null; dateOfBirth?: string | null; isDeclaredAdult?: boolean }>;
+  emergencyContactEmail: string | null;
+  householdMembers?: Array<{ id: number; name: string | null; email: string | null; dateOfBirth?: string | null; isDeclaredAdult?: boolean; ageToCome?: AgeFacts["ageToCome"] }>;
   householdLeads?: Array<{ personId: number }>;
   orgMembership?: { memberSince: string | null; isVolunteerFamily?: boolean } | null;
 } & Partial<StructuredAddress>;
@@ -38,11 +40,12 @@ type FormState = {
   postalCode: string;
   emergencyContactName: string;
   emergencyContactPhone: string;
+  emergencyContactEmail: string;
   memberSince: string;
   isVolunteerFamily: boolean;
 };
 
-const EMPTY: FormState = { name: "", line1: "", line2: "", city: "", state: "", postalCode: "", emergencyContactName: "", emergencyContactPhone: "", memberSince: "", isVolunteerFamily: false };
+const EMPTY: FormState = { name: "", line1: "", line2: "", city: "", state: "", postalCode: "", emergencyContactName: "", emergencyContactPhone: "", emergencyContactEmail: "", memberSince: "", isVolunteerFamily: false };
 
 function toForm(h: AdminHousehold): FormState {
   const a = pickAddress(h);
@@ -51,6 +54,7 @@ function toForm(h: AdminHousehold): FormState {
     line1: a.line1 ?? "", line2: a.line2 ?? "", city: a.city ?? "", state: a.state ?? "", postalCode: a.postalCode ?? "",
     emergencyContactName: h.emergencyContactName || "",
     emergencyContactPhone: h.emergencyContactPhone || "",
+    emergencyContactEmail: h.emergencyContactEmail || "",
     // date-only slice of the membership's join date (ISO → YYYY-MM-DD)
     memberSince: h.orgMembership?.memberSince ? h.orgMembership.memberSince.slice(0, 10) : "",
     isVolunteerFamily: !!h.orgMembership?.isVolunteerFamily,
@@ -66,9 +70,7 @@ export function isFormDirty(a: FormState, b: FormState): boolean {
  * Admin/board editor for a household's own info. Denser than the member-facing
  * `/my-household` editor and reachable from any admin surface that has a household id.
  *
- * Saving is intentionally two-step: the form gates behind an "are you using admin
- * powers" confirmation dialog — not a data-confirmation, but an acknowledgement
- * that you're editing a household you don't belong to (the edit is also audited).
+ * An alert above the save button says the edit uses admin privileges and is audited.
  */
 export function AdminEditHouseholdModal({
   householdId,
@@ -157,11 +159,12 @@ export function AdminEditHouseholdModal({
     });
   };
 
-  // Phone is optional here, so only a non-empty malformed value is an error.
+  // The contact fields may stay blank, so only a non-empty malformed phone, or a malformed email the Board typed, is an error here; the server refuses a half-filled contact.
   const phoneInvalid = form.emergencyContactPhone.trim() !== "" && !isValidPhone(form.emergencyContactPhone);
+  const emailInvalid = form.emergencyContactEmail.trim() !== "" && form.emergencyContactEmail !== initial.emergencyContactEmail && !isValidEmail(form.emergencyContactEmail);
 
   const handleSave = async () => {
-    if (householdId == null || phoneInvalid) return;
+    if (householdId == null || phoneInvalid || emailInvalid) return;
     setFieldErrors({});
     // Client-side date checks so a bad member-since highlights the field before
     // the server round-trip (server still re-checks as defense-in-depth).
@@ -255,6 +258,14 @@ export function AdminEditHouseholdModal({
                 placeholder="(555) 555-5555"
                 error={phoneInvalid ? PHONE_ERROR : undefined}
               />
+              <TextInput
+                type="email"
+                label="Emergency Contact Email (optional)"
+                value={form.emergencyContactEmail}
+                onChange={(e) => update({ emergencyContactEmail: e.currentTarget.value })}
+                placeholder="name@example.com"
+                error={emailInvalid ? EMAIL_ERROR : undefined}
+              />
             </SimpleGrid>
             {hasMembership ? (
               <>
@@ -308,7 +319,7 @@ export function AdminEditHouseholdModal({
 
               {/* Promote a non-lead known adult; the server refuses anyone else. Cap of 2 hides the controls once full. */}
               {leadIds.length < MAX_HOUSEHOLD_LEADS && (() => {
-                const promotable = members.filter((m) => !leadIds.includes(m.id) && isKnownAdult({ dateOfBirth: m.dateOfBirth ?? null, isDeclaredAdult: m.isDeclaredAdult }, today));
+                const promotable = members.filter((m) => !leadIds.includes(m.id) && isKnownAdult({ dateOfBirth: m.dateOfBirth ?? null, isDeclaredAdult: m.isDeclaredAdult, ageToCome: m.ageToCome }, today));
                 if (promotable.length === 0) return null;
                 return (
                   <>
@@ -335,14 +346,14 @@ export function AdminEditHouseholdModal({
             </Stack>
 
             <Alert color="orange" mt="md">
-              You&apos;re editing <strong>{displayName}</strong>, a household you&apos;re not in. This
-              uses your administrative privileges and is recorded in the audit log.
+              You&apos;re editing <strong>{displayName}</strong> as an admin. This uses your
+              administrative privileges and is recorded in the audit log.
             </Alert>
             <Group justify="flex-end">
               <Button variant="default" onClick={requestClose} disabled={saving}>
                 Cancel
               </Button>
-              <Button color="orange" onClick={handleSave} loading={saving} disabled={phoneInvalid}>
+              <Button color="orange" onClick={handleSave} loading={saving} disabled={phoneInvalid || emailInvalid}>
                 Save Changes — As Admin
               </Button>
             </Group>

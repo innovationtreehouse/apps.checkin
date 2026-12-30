@@ -1,12 +1,12 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useSession } from "next-auth/react";
 import { Anchor, Badge, Button, Card, Center, Code, Group, List, Loader, Stack, Text, TextInput, Title } from "@mantine/core";
-import type { ConfigCheck } from "@/lib/configHealth";
-import { LoadError, showError } from "@checkin/component-ui";
-import { useLoad } from "@/lib/api";
-import { dismissLabels, DISMISS_NOTE_MAX, unreadLine } from "@/lib/problemsLines";
+import type { ConfigCheck } from "@/lib/healthCheck";
+import { HttpError, invalidateLoads, LoadError, showError } from "@checkin/component-ui";
+import { api, useLoad } from "@/lib/api";
+import { dismissLabels, DISMISS_NOTE_MAX, SETTLE_ON_PAGE, settledOnPage, settleHref, unreadLine } from "@/lib/problemsLines";
 import { mayRetry } from "@/lib/problemsRetryRoles";
 
 type DailyStat = {
@@ -140,7 +140,7 @@ export function ConfigHealthBox() {
 }
 
 // Mirrors Problem in lib/problems.ts (failedAt arrives JSON-serialized).
-type StuckItem = { library: string; id: string; step: string; href: string | null; failedAt: string; expired?: boolean; detail?: string; alert?: boolean };
+type StuckItem = { library: string; id: string; step: string; href: string | null; failedAt: string; expired?: boolean; detail?: string; alert?: boolean; settledOnPage?: boolean };
 // Mirrors Notice in lib/problems.ts.
 type Notice = { text: string; href: string | null };
 type ProblemsData = { items: StuckItem[]; unread: string[]; notices: Notice[]; staleJobs: CronJob[]; failingJobs: CronJob[] };
@@ -165,11 +165,12 @@ function problemsData({ problems, cronJobs }: ConfigHealthPayload): ProblemsData
  * that has not run on time or whose latest run reported failures (without the run's error text). From GET
  * /api/system-status/config-health; Retry and Retry all POST /api/system-status/problems/retry, Dismiss POST
  * /api/system-status/problems/dismiss, with a note asked for after the press: required for a failed step, optional for an alert, which
- * comes back after the next daily check while still true. A flagged address's button says Mark address good. An expired item offers Dismiss only, and so does an alert, whose line is red. An item
+ * comes back after the next daily check while still true. A flagged address's button says Mark address good. An expired item offers Dismiss only, and so does an alert, whose line is red.
+ * An item a person settles on its own page has no Dismiss, and links to where that is done. An item
  * Retry dismissed unsent, because it is no longer owed, gets an information line saying why.
  */
 export function ProblemsBox() {
-  const { data: payload, error, reload: load } = useConfigHealth();
+  const { data: payload, error } = useConfigHealth();
   const data = payload ? problemsData(payload) : null;
   const failed = error !== null || (payload !== null && data === null);
 
@@ -180,7 +181,7 @@ export function ProblemsBox() {
   const [noting, setNoting] = useState<{ key: string; note: string } | null>(null);
 
   // One item at a time, in list order; a failed item stays listed after the refresh, and so does a 403 one, which stale session roles can still cause.
-  // An item Retry dismissed unsent leaves the list, with a line saying why.
+  // An item Retry dismissed unsent leaves the list, with a line saying why: that refusal's body is read here, since api() keeps only its error text.
   const retry = async (items: StuckItem[]) => {
     let ok = 0;
     const dismissed: string[] = [];
@@ -200,23 +201,23 @@ export function ProblemsBox() {
     const dismissedPart = dismissed.length > 0 ? ` ${dismissed.length} dismissed, not sent;` : '';
     setRetried({ summary: `${ok} of ${items.length} retried;${dismissedPart} ${stillStuck} still stuck.`, dismissed });
     setRetrying(null);
-    await load();
+    invalidateLoads();
   };
 
   const dismiss = async (i: StuckItem, note: string) => {
     setDismissing(itemKey(i));
-    const res = await fetch('/api/system-status/problems/dismiss', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ library: i.library, step: i.step, id: i.id, ...(note.trim() ? { note } : {}) }),
-    }).catch(() => null);
-    const body: { results?: { ok?: unknown }[] } | null = res?.ok ? await res.json().catch(() => null) : null;
-    if (body?.results?.[0]?.ok !== true) {
-      showError(dismissFailure(res?.status ?? null), { key: `dismiss-${itemKey(i)}`, title: `Could not dismiss ${i.library}, ${i.step}: ${i.id}` });
+    try {
+      await api('/api/system-status/problems/dismiss', {
+        method: 'POST',
+        body: JSON.stringify({ library: i.library, step: i.step, id: i.id, ...(note.trim() ? { note } : {}) }),
+      });
+    } catch (e) {
+      showError(dismissFailure(e instanceof HttpError ? e.status : null), { key: `dismiss-${itemKey(i)}`, title: `Could not dismiss ${i.library}, ${i.step}: ${i.id}` });
+      // A refusal can mean the item already left the list.
+      invalidateLoads();
     }
     setDismissing(null);
     setNoting(null);
-    await load();
   };
 
   const busy = retrying !== null || dismissing !== null;
@@ -273,13 +274,16 @@ export function ProblemsBox() {
                     Retry
                   </Button>
                 )}
-                {mayRetry(viewer, i) && noting?.key !== itemKey(i) && (
+                {mayRetry(viewer, i) && !settledOnPage(i) && noting?.key !== itemKey(i) && (
                   <Button size="compact-xs" variant="subtle" color="gray" disabled={busy} onClick={() => setNoting({ key: itemKey(i), note: '' })}>
                     {dismissLabels(i).button}
                   </Button>
                 )}
               </Group>
-              {noting?.key === itemKey(i) && (
+              {mayRetry(viewer, i) && settledOnPage(i) && (
+                <Text size="xs">Done by hand? <Anchor href={settleHref(i) ?? undefined} size="xs">Settle it on its page</Anchor></Text>
+              )}
+              {!settledOnPage(i) && noting?.key === itemKey(i) && (
                 <Group gap="xs" mt={4}>
                   <TextInput
                     size="xs"
@@ -337,6 +341,7 @@ const itemKey = (i: StuckItem): string => `${i.library}-${i.step}-${i.id}`;
 function dismissFailure(status: number | null): string {
   if (status === null) return "The server could not be reached. The item is still listed.";
   if (status === 404) return "It is no longer on the Problems list, so there was nothing to dismiss. The list has been refreshed.";
+  if (status === 409) return SETTLE_ON_PAGE;
   if (status === 400) return "A failed step needs a note saying how it was handled. The item is still listed.";
   if (status === 403) return "You may not dismiss items in this step. Only the Board may dismiss it.";
   return `The server answered ${status}. The item is still listed.`;
@@ -475,111 +480,20 @@ export function SReadDiagnosticsBox() {
   );
 }
 
-type GithubCommit = {
-  sha: string;
-  html_url: string;
-  commit: { message: string };
-};
-
 export function SystemVersionBox() {
-  const [currentVersion, setCurrentVersion] = useState<string | null>(null);
-  const [latestVersion, setLatestVersion] = useState<string | null>(null);
-  const [commits, setCommits] = useState<GithubCommit[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    async function checkVersion() {
-      try {
-        const localRes = await fetch('/api/system-status/kiosk-version');
-        const localData = await localRes.json();
-        const currentSha = localData.version;
-        setCurrentVersion(currentSha);
-
-        if (currentSha && currentSha !== 'dev') {
-          const ghRes = await fetch('https://api.github.com/repos/innovationtreehouse/apps.checkin/commits/main');
-          if (!ghRes.ok) throw new Error('Failed to fetch latest version from GitHub');
-
-          const ghData = await ghRes.json();
-          const latestSha = ghData.sha;
-          setLatestVersion(latestSha);
-
-          if (latestSha && currentSha !== latestSha && !latestSha.startsWith(currentSha)) {
-            const compRes = await fetch(`https://api.github.com/repos/innovationtreehouse/apps.checkin/compare/${currentSha}...main`);
-            if (compRes.ok) {
-              const compData = await compRes.json();
-              if (compData.commits) {
-                setCommits(compData.commits);
-              }
-            }
-          }
-        }
-      } catch (err) {
-        console.error("Failed to check version:", err);
-        setError("Unable to verify updates");
-      } finally {
-        setLoading(false);
-      }
-    }
-    checkVersion();
-  }, []);
-
-  if (loading) {
-    return (
-      <Card withBorder radius="md" padding="lg">
-        <Title order={4} mb="xs">System Version</Title>
-        <Text c="dimmed">Checking for updates...</Text>
-      </Card>
-    );
-  }
-
-  const isMismatch = currentVersion && latestVersion && !latestVersion.startsWith(currentVersion) && currentVersion !== latestVersion;
+  const { data, error, reload } = useLoad<{ version?: string }>("/api/system-status/kiosk-version");
 
   return (
     <Card withBorder radius="md" padding="lg">
-      <Group gap="sm" mb="xs">
-        <Title order={4}>System Version</Title>
-        {isMismatch && <Badge color="red" circle title="Update Available" />}
-      </Group>
-
-      <Text c="dimmed" mb="md">
-        Current launched version: <Code>{currentVersion?.substring(0, 7) || 'Unknown'}</Code>
-      </Text>
-
+      <Title order={4} mb="xs">System Version</Title>
       {error ? (
-        <Text c="yellow">{error}</Text>
-      ) : isMismatch ? (
-        <Stack>
-          <Text c="red" fw={700}>
-            Update Available! (Latest: <Code>{latestVersion?.substring(0, 7)}</Code>)
-          </Text>
-
-          <Anchor
-            href={`https://github.com/innovationtreehouse/apps.checkin/compare/${currentVersion}...main`}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Upgrade Now
-          </Anchor>
-
-          {commits.length > 0 && (
-            <Card withBorder radius="sm" p="md">
-              <Title order={5} mb="xs">Summary of changes:</Title>
-              <List size="sm" spacing="xs">
-                {commits.map((c) => (
-                  <List.Item key={c.sha}>
-                    <Anchor href={c.html_url} target="_blank" rel="noopener noreferrer">
-                      <Code>{c.sha.substring(0, 7)}</Code>
-                    </Anchor>
-                    {' - '}{c.commit.message.split('\n')[0]}
-                  </List.Item>
-                ))}
-              </List>
-            </Card>
-          )}
-        </Stack>
+        <LoadError what="the version" message={error} onRetry={reload} />
+      ) : !data ? (
+        <Loader size="sm" />
       ) : (
-        <Text c="green" fw={700}>✓ System is up to date</Text>
+        <Text c="dimmed">
+          Current launched version: <Code>{data.version?.substring(0, 7) || 'Unknown'}</Code>
+        </Text>
       )}
     </Card>
   );

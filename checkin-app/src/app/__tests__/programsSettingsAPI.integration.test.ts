@@ -10,10 +10,12 @@
 import { PATCH } from '@/app/api/programs/[id]/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { signedIn } from '@/test-helpers/signedIn';
 import { getServerSession } from 'next-auth/next';
 import { notifyNewProgramAnnounced } from '@/lib/notifications';
 import { logger } from '@/lib/logger';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 const savedProgram = (id: number) => prisma.program.findUniqueOrThrow({ where: { id } });
 
@@ -65,30 +67,30 @@ describe('Program Settings API Integration Tests', () => {
         });
         
         await prisma.person.deleteMany({
-            where: { id: { in: existingUserIds } }
+            where: { household: { householdMembers: { some: { id: { in: existingUserIds } } } } }
         });
 
         // Create Admin
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-settings-api-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'admin-settings-api-test@example.com', name: 'Admin', isSysadmin: true, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         adminId = admin.id;
 
         // Create Lead
         const lead = await fixtureClient.person.create({
-            data: { email: 'lead-settings-api-test@example.com', name: 'Lead', isDeclaredAdult: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'lead-settings-api-test@example.com', name: 'Lead', isDeclaredAdult: true, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         leadId = lead.id;
 
         // Create New Lead Candidate
         const newLead = await fixtureClient.person.create({
-            data: { email: 'newlead-settings-api-test@example.com', name: 'New Lead', isDeclaredAdult: true, household: { create: { name: "Test HH" } } }
+            data: { ...signedIn(), email: 'newlead-settings-api-test@example.com', name: 'New Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         newLeadId = newLead.id;
 
         // Create Common User
         const commonUser = await fixtureClient.person.create({
-            data: { email: 'common-settings-api-test@example.com', name: 'Common', household: { create: { name: "Test HH" } } }
+            data: { email: 'common-settings-api-test@example.com', name: 'Common', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         commonId = commonUser.id;
 
@@ -134,7 +136,7 @@ describe('Program Settings API Integration Tests', () => {
             });
             
             await prisma.person.deleteMany({
-                where: { id: { in: existingUserIds } }
+                where: { household: { householdMembers: { some: { id: { in: existingUserIds } } } } }
             });
         }
     });

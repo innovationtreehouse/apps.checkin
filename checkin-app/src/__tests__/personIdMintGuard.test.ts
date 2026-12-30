@@ -61,7 +61,9 @@ const SRC = join(__dirname, '..');
  */
 const ALLOWLIST: Record<string, string> = {
     'lib/dev/seed-helpers.ts':
-        'The twelve debug personas are `person.upsert`s. An eagerly-minted id in an upsert\'s create branch is BURNED on every re-run where the row already exists, so seeding would put a gap in the counter each time the dev seed runs — the opposite of the point. They are a fixed, run-once set, dev databases print no badges, and the helper\'s GREATEST clause absorbs whatever the sequence does there anyway. The `+ Family` macro in the same file is the unbounded, click-repeatable one and DOES mint (see createFamily) — this entry covers the personas only, and the file is listed whole because the allowlist is keyed by file.',
+        'The debug personas are `person.upsert`s. An eagerly-minted id in an upsert\'s create branch is BURNED on every re-run where the row already exists, so seeding would put a gap in the counter each time the dev seed runs — the opposite of the point. They are a fixed, run-once set, dev databases print no badges, and the helper\'s GREATEST clause absorbs whatever the sequence does there anyway. The `+ Family` macro in the same file is the unbounded, click-repeatable one and DOES mint (see createFamily) — this entry covers the personas only, and the file is listed whole because the allowlist is keyed by file.',
+    'test-helpers/householdLead.ts':
+        'Fixture data for integration tests only: throwaway people in a test database, which prints no badges.',
 };
 
 // ── scanner (walk / maskComments / captureObject) ─────────────────────────────

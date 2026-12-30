@@ -1,7 +1,7 @@
 "use client";
 
 import { Badge, Checkbox, Group, Text, TextInput } from "@mantine/core";
-import { DataTable, type DataTableColumn } from "@/components/admin/DataTable";
+import { DataTable, type DataTableColumn, type DataTableProps } from "@/components/admin/DataTable";
 import { isLiveKeyholder } from "@/lib/visit/filters";
 import type { OrgMembershipStatus } from "@/generated/prisma/client";
 
@@ -20,6 +20,7 @@ export type ParticipantRow = {
 type Props = {
   rows: ParticipantRow[];
   loading: boolean;
+  error: DataTableProps<ParticipantRow>['error'];
   emptyMessage: string;
   selectedIds: ReadonlySet<number>;
   allSelected: boolean;
@@ -36,6 +37,7 @@ type Props = {
 export function ParticipantTable({
   rows,
   loading,
+  error,
   emptyMessage,
   selectedIds,
   allSelected,
@@ -125,6 +127,7 @@ export function ParticipantTable({
       rows={rows}
       getRowKey={(p) => p.id}
       loading={loading}
+      error={error}
       emptyMessage={emptyMessage}
       rowProps={(p) => ({ bg: selectedIds.has(p.id) ? 'var(--mantine-color-blue-light)' : undefined })}
     />

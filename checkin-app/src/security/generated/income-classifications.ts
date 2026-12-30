@@ -24,6 +24,7 @@ export const classifications = {
         postClaimedAt: 'internal',
         qbCreateAttemptedAt: 'internal',
         qbTransientFailures: 'internal',
+        qbFirstFailedAt: 'internal',
         qbNote: 'internal',
         qbFaultText: 'finance',
         expected: 'internal',

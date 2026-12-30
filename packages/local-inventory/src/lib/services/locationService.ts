@@ -52,23 +52,29 @@ export function createLocationService({
     },
 
     async deleteLocation(id: number, orgId: string, userId: number, username?: string) {
-      const existing = await locationRepo.findOne(id, orgId);
-      if (!existing) throw new ServiceError(404, "Location not found");
-      const inUse = await locationRepo.checkInUse(id, orgId);
-      if (inUse) throw new ServiceError(409, "Location is in use and cannot be deleted");
-      // Log before delete so the locationId still corresponds to the record being removed
-      await db.locationLog.create({
-        data: {
-          orgId,
-          locationId: id,
-          userId,
-          username: username ?? null,
-          changedAt: new Date(),
-          eventType: "deleted",
-          nameBefore: existing.name,
-        },
+      await db.$transaction(async (tx) => {
+        // Placing an item share-locks its location, so this lock keeps the in-use check true until the delete commits.
+        await tx.$queryRaw`SELECT 1 FROM locations WHERE id = ${id} AND org_id = ${orgId} FOR UPDATE`;
+        const existing = await tx.location.findFirst({ where: { id, orgId } });
+        if (!existing) throw new ServiceError(404, "Location not found");
+        const inUse = await tx.orgItem.findFirst({
+          where: { orgId, OR: [{ locationId: id }, { backstockLocationId: id }] },
+          select: { id: true },
+        });
+        if (inUse) throw new ServiceError(409, "Location is in use and cannot be deleted");
+        await tx.locationLog.create({
+          data: {
+            orgId,
+            locationId: id,
+            userId,
+            username: username ?? null,
+            changedAt: new Date(),
+            eventType: "deleted",
+            nameBefore: existing.name,
+          },
+        });
+        await tx.location.delete({ where: { id, orgId } });
       });
-      await locationRepo.delete(id, orgId);
     },
 
     async reassignLocation(sourceId: number, targetId: number, orgId: string, userId: number, username?: string) {

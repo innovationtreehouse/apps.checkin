@@ -4,6 +4,7 @@ import { useState } from "react";
 import { LoadError, useSetUrlFilters, useUrlFilter, useUrlPage } from "@checkin/component-ui";
 import { normalizeAuditData } from "@/lib/auditPayload";
 import { useLoad } from "@/lib/api";
+import { useOrgTime } from "@/components/TimezoneProvider";
 import {
   Badge,
   Box,
@@ -54,6 +55,7 @@ const ACTION_COLOR: Record<AuditLog["action"], string> = {
 const ACTIONS = ["CREATE", "EDIT", "DELETE", "BECOME_ADMIN"];
 
 export function AuditLogPanel() {
+  const { formatDate, formatTime } = useOrgTime();
   const [action, setAction] = useUrlFilter("action");
   const [table, setTable] = useUrlFilter("table");
   const [actor, setActor] = useUrlFilter("actor");
@@ -167,8 +169,8 @@ export function AuditLogPanel() {
                 {data.logs.map((l) => (
                   <Table.Tr key={l.id}>
                     <Table.Td style={{ whiteSpace: "nowrap" }}>
-                      <div>{new Date(l.timestamp).toLocaleDateString()}</div>
-                      <div>{new Date(l.timestamp).toLocaleTimeString()}</div>
+                      <div>{formatDate(l.timestamp)}</div>
+                      <div>{formatTime(l.timestamp)}</div>
                     </Table.Td>
                     <Table.Td>
                       <Badge size="sm" color={ACTION_COLOR[l.action]}>

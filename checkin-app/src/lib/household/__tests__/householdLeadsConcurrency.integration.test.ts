@@ -53,9 +53,8 @@ async function makeHousehold(label: string, existingLeads: number, spares: numbe
     const leadIds: number[] = [];
     for (let i = 0; i < existingLeads; i++) {
         const p = await fixtureClient.person.create({
-            data: { email: `lead-${i}-${label}-${TAG}@example.com`, name: `Lead ${i}`, householdId: household.id },
+            data: { email: `lead-${i}-${label}-${TAG}@example.com`, name: `Lead ${i}`, isHouseholdLead: true, householdId: household.id },
         });
-        await prisma.person.update({ where: { id: p.id }, data: { isHouseholdLead: true } });
         leadIds.push(p.id);
     }
     const spareIds: number[] = [];

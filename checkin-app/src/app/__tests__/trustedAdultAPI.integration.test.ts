@@ -20,6 +20,7 @@ import { runExpirySweep } from '@/lib/trusted-adult/service';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({
@@ -70,17 +71,16 @@ describe('Trusted Adults API', () => {
         await wipe();
         const fhh = await prisma.household.create({ data: { name: `Family HH ${TAG}` } });
         familyHh = fhh.id;
-        leadId = (await fixtureClient.person.create({ data: { name: 'Lead', householdId: familyHh } })).id;
-        await prisma.person.update({ where: { id: leadId }, data: { isHouseholdLead: true } });
+        leadId = (await fixtureClient.person.create({ data: { name: 'Lead', isHouseholdLead: true, householdId: familyHh } })).id;
         childId = (await fixtureClient.person.create({ data: { name: 'Child', householdId: familyHh } })).id;
 
         boardHh = (await prisma.household.create({ data: { name: `Board HH ${TAG}` } })).id;
-        boardId = (await fixtureClient.person.create({ data: { name: 'Board', isBoardMember: true, householdId: boardHh } })).id;
-        keyholderHh = (await prisma.household.create({ data: { name: `Key HH ${TAG}` } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: 'Board', isBoardMember: true, isHouseholdLead: true, householdId: boardHh } })).id;
+        keyholderHh = await householdWithLead(fixtureClient, { name: `Key HH ${TAG}` });
         keyholderId = (await fixtureClient.person.create({ data: { name: 'Key', isKeyholder: true, householdId: keyholderHh } })).id;
-        programLeadHh = (await prisma.household.create({ data: { name: `PL HH ${TAG}` } })).id;
+        programLeadHh = await householdWithLead(fixtureClient, { name: `PL HH ${TAG}` });
         programLeadId = (await fixtureClient.person.create({ data: { name: 'PL', householdId: programLeadHh } })).id;
-        outsiderHh = (await prisma.household.create({ data: { name: `Out HH ${TAG}` } })).id;
+        outsiderHh = await householdWithLead(fixtureClient, { name: `Out HH ${TAG}` });
         outsiderId = (await fixtureClient.person.create({ data: { name: 'Out', householdId: outsiderHh } })).id;
 
         // Program led by programLeadId with the family's child enrolled.

@@ -9,7 +9,7 @@ jest.mock("@/lib/prisma", () => ({
 const findFirst = prisma.person.findFirst as jest.Mock;
 const LEAD_LOOKUP = {
     where: { id: 1, isHouseholdLead: true },
-    select: { dateOfBirth: true, isDeclaredAdult: true, householdId: true },
+    select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, householdId: true },
 };
 
 describe("householdPaymentViewer", () => {

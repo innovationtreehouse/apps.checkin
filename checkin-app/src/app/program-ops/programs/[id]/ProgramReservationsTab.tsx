@@ -5,11 +5,13 @@ import { Badge, Box, Button, Card, Checkbox, Group, Select, Stack, Switch, Text,
 import { modals } from '@mantine/modals';
 import { errorMessage, HttpError, LoadError, showError, showSuccess, showWarning } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
+import { PEOPLE_PICKER_LIMIT, peoplePickerUrl } from '@/lib/peopleSearch';
 import { EntityPicker } from '@/components/admin/EntityPicker';
 import { formatDateOnly } from '@/lib/time';
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { DEADLINE_ACKNOWLEDGEMENT_CODE } from '@/lib/programs/reservationRules';
 import type { ProgramDetail, EligibleOption, ParticipantOption } from './page';
+import { CheckLapsedBadge, lapsedCheckIds } from './CheckLapsedBadge';
 
 type Candidate = { personId: number; name: string | null; previousStatus: string; ticked: boolean; verdict: string };
 type Administrator = { personId: number; person: { name: string | null; email?: string | null } };
@@ -57,7 +59,7 @@ export function ProgramReservationsTab({ programId, program, isSysAdminOrBoard, 
     <Stack>
       {isSysAdminOrBoard && <BoardSwitches programId={programId} program={program} reload={reload} />}
       {canSchedule && <ReminderSchedule programId={programId} program={program} reload={reload} />}
-      {canSchedule && <Administrators programId={programId} appliesToYear={program.appliesToYear} />}
+      {canSchedule && <Administrators programId={programId} appliesToYear={program.appliesToYear} lapsed={lapsedCheckIds(program)} reloadProgram={reload} />}
       <ReservePlaces programId={programId} program={program} reload={reload} />
     </Stack>
   );
@@ -142,15 +144,20 @@ function ReminderSchedule({ programId, program, reload }: { programId: string; p
   );
 }
 
-function Administrators({ programId, appliesToYear }: { programId: string; appliesToYear: number }) {
+function Administrators({ programId, appliesToYear, lapsed, reloadProgram }: {
+  programId: string;
+  appliesToYear: number;
+  lapsed: ReadonlySet<number>;
+  reloadProgram: () => Promise<void>;
+}) {
   const { data, error, reload } = useLoad<{ administrators: Administrator[] }>(`/api/programs/${programId}/administrators`);
   const [picked, setPicked] = useState<ParticipantOption | null>(null);
   const [saving, setSaving] = useState(false);
   const administrators = data?.administrators ?? [];
 
   const searchAdults = useCallback((query: string): Promise<ParticipantOption[]> =>
-    api<{ people?: ParticipantOption[] }>(`/api/people/search?q=${encodeURIComponent(query)}&filter=adults&year=${appliesToYear}`)
-      .then((d) => d.people ?? [], () => []), [appliesToYear]);
+    api<{ people?: ParticipantOption[] }>(peoplePickerUrl(query, { filter: 'adults', year: String(appliesToYear) }))
+      .then((d) => d.people ?? []), [appliesToYear]);
 
   const run = async (work: () => Promise<unknown>, done: string) => {
     setSaving(true);
@@ -158,7 +165,7 @@ function Administrators({ programId, appliesToYear }: { programId: string; appli
       await work();
       showSuccess(done);
       setPicked(null);
-      await reload();
+      await Promise.all([reload(), reloadProgram()]);
     } catch (e) {
       showError(errorMessage(e));
     } finally {
@@ -174,7 +181,10 @@ function Administrators({ programId, appliesToYear }: { programId: string; appli
       <Stack gap="xs" mb="sm">
         {administrators.map((a) => (
           <Group key={a.personId} justify="space-between">
-            <Text>{a.person.name || 'Unnamed'}{a.person.email ? <Text component="span" c="dimmed" size="sm"> ({a.person.email})</Text> : null}</Text>
+            <Group gap="sm">
+              <Text>{a.person.name || 'Unnamed'}{a.person.email ? <Text component="span" c="dimmed" size="sm"> ({a.person.email})</Text> : null}</Text>
+              {lapsed.has(a.personId) && <CheckLapsedBadge />}
+            </Group>
             <Button size="xs" variant="default" color="red" disabled={saving}
               onClick={() => void run(() => api(`/api/programs/${programId}/administrators?personId=${a.personId}`, { method: 'DELETE' }), 'Administrator removed.')}>
               Remove
@@ -191,6 +201,7 @@ function Administrators({ programId, appliesToYear }: { programId: string; appli
             selectedId={picked?.id ?? null}
             selectedLabel={picked?.name || 'Unnamed'}
             search={searchAdults}
+            limit={PEOPLE_PICKER_LIMIT}
             getOptionLabel={(p) => p.name || 'Unnamed'}
             getOptionDisabledReason={(p) => p.leaderIneligibility ?? null}
             onSelect={setPicked}
@@ -213,7 +224,7 @@ function ReservePlaces({ programId, program, reload }: { programId: string; prog
 
   const searchEligible = useCallback((query: string): Promise<EligibleOption[]> =>
     api<{ members?: EligibleOption[] }>(`/api/programs/${programId}/eligible-participants?q=${encodeURIComponent(query)}`)
-      .then((d) => d.members ?? [], () => []), [programId]);
+      .then((d) => d.members ?? []), [programId]);
 
   const reserve = async (personIds: number[]): Promise<boolean> => {
     setSaving(true);

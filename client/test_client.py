@@ -505,6 +505,29 @@ class TestKioskClose(unittest.TestCase):
         self.assertIn("Scan again to close", events[-1]["html"])
         self.assertEqual(events[-1]["countdown"], FORCE_CLOSE_CONFIRM_SECONDS)
 
+    def test_someone_not_a_keyholder_leaving_one_person_inside_is_never_offered_the_close(self):
+        roster = {"attendance": [{"participant": {"id": 6, "name": "Ari", "isKeyholder": False}},
+                                 {"participant": {"id": 5, "name": "Sam", "isKeyholder": False}}],
+                  "counts": {"total": 2}}
+        state = self._state(roster=roster)
+        events = []
+        state.push_event = events.append
+        stopped = ({"type": "warning", "error": "Badge again within 15 seconds to confirm."}, 400, None)
+        left = ({"type": "checkout", "facilityClosed": False, "participant": {"id": 6, "name": "Ari"}}, 200, None)
+        backend = self._backend()
+
+        for badge, reply, inside in (("stopped", stopped, {5, 6}), ("confirming", left, {5})):
+            with self.subTest(badge=badge):
+                backend.post_scan.return_value = reply
+                handle_scan(backend, state, Outbox(":memory:"), 6)
+
+                self.assertEqual(backend.post_scan.call_args.kwargs["intent"], "OUT")
+                self.assertIsNone(backend.post_scan.call_args.kwargs["close"], "no close is sent")
+                self.assertIsNone(state.local_close_participant, "no close is offered")
+                self.assertNotIn("Scan again to close", events[-1]["html"])
+                self.assertEqual(state.present_ids, inside)
+        self.assertEqual(backend.post_scan.call_count, 2)
+
     def test_keyholder_shown_with_others_is_prompted_whatever_the_ack(self):
         for body in ({"type": "parked", "message": "Recorded for review."},
                      {"type": "checkout", "participant": {"id": 9, "name": "Kim"}}):

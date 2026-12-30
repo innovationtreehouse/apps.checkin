@@ -12,7 +12,7 @@ import {
   assertMergeConflictTransition,
   WorkflowTransitionError,
 } from "../../workflows/index";
-import type { ProvisionalItemStatus, MergeConflictStatus } from "../db/schema";
+import { InventoryProvisionalItemStatus, InventoryMergeConflictStatus } from "../db/schema";
 
 /**
  * Lock both org-item rows (in GTIN order, so two lockers never deadlock on each other) and
@@ -47,7 +47,7 @@ export async function receivingGtin13(tx: Prisma.TransactionClient, orgId: strin
   if (!provisional?.resolvedToGtin13) return gtin13;
   await lockOrgItemPair(tx, orgId, gtin13, provisional.resolvedToGtin13);
   const openConflict = await tx.inventoryMergeConflict.findFirst({
-    where: { orgId, provisionalGtin13: gtin13, status: "pending" },
+    where: { orgId, provisionalGtin13: gtin13, status: InventoryMergeConflictStatus.pending },
   });
   return openConflict ? gtin13 : provisional.resolvedToGtin13;
 }
@@ -68,7 +68,7 @@ export function createProvisionalItemService({
     provisionalGtin13: string,
     realGtin13: string,
     provisionalId: number,
-    finalStatus: ProvisionalItemStatus,
+    finalStatus: InventoryProvisionalItemStatus,
     sourceEventId: number,
     // Factor the provisional's stock was counted under vs. the resolved real
     // item's canonical factor (from the S5 event). When they differ the two
@@ -83,7 +83,7 @@ export function createProvisionalItemService({
       // The caller read the status outside this transaction; a concurrent merge that already
       // resolved the provisional wins, and this one does nothing.
       const claimed = await tx.inventoryProvisionalItem.updateMany({
-        where: { id: provisionalId, status: "pending" },
+        where: { id: provisionalId, status: InventoryProvisionalItemStatus.pending },
         data: { status: finalStatus, resolvedToGtin13: realGtin13, reviewedAt: now },
       });
       if (claimed.count === 0) return;
@@ -144,7 +144,7 @@ export function createProvisionalItemService({
             orgId, provisionalGtin13, realGtin13, conflictType,
             provisionalConversionFactor,
             existingConversionFactor,
-            status: "pending",
+            status: InventoryMergeConflictStatus.pending,
             sourceEventId,
           },
           update: {},
@@ -244,9 +244,9 @@ export function createProvisionalItemService({
       // non-inventory provisional may legitimately never reach this consumer, so this
       // must be harmless-if-unclaimed (do NOT throw).
       if (!provisional) return;
-      if (provisional.status === "approved") return;
-      let nextStatus: ProvisionalItemStatus;
-      try { nextStatus = assertProvisionalTransition(provisional.status as ProvisionalItemStatus, "APPROVE"); }
+      if (provisional.status === InventoryProvisionalItemStatus.approved) return;
+      let nextStatus: InventoryProvisionalItemStatus;
+      try { nextStatus = assertProvisionalTransition(provisional.status, "APPROVE"); }
       catch (err) {
         if (err instanceof WorkflowTransitionError) throw new ServiceError(409, err.message);
         throw err;
@@ -267,9 +267,9 @@ export function createProvisionalItemService({
 
       const provisional = await provisionalRepo.findByGtin(orgId, provisionalGtin13);
       if (!provisional) return; // benign no-op; reconcile applies on create
-      if (provisional.status === "rejected") return;
-      let nextStatus: ProvisionalItemStatus;
-      try { nextStatus = assertProvisionalTransition(provisional.status as ProvisionalItemStatus, "REJECT"); }
+      if (provisional.status === InventoryProvisionalItemStatus.rejected) return;
+      let nextStatus: InventoryProvisionalItemStatus;
+      try { nextStatus = assertProvisionalTransition(provisional.status, "REJECT"); }
       catch (err) {
         if (err instanceof WorkflowTransitionError) throw new ServiceError(409, err.message);
         throw err;
@@ -280,7 +280,7 @@ export function createProvisionalItemService({
         // The status was read outside this transaction; a concurrent resolution that already
         // claimed the provisional wins, and this one does nothing.
         const claimed = await tx.inventoryProvisionalItem.updateMany({
-          where: { id: provisional.id, status: "pending" },
+          where: { id: provisional.id, status: InventoryProvisionalItemStatus.pending },
           data: { status: nextStatus, rejectionReason: rejectionReason ?? null, reviewedAt: now },
         });
         if (claimed.count === 0) return;
@@ -312,9 +312,9 @@ export function createProvisionalItemService({
 
       const provisional = await provisionalRepo.findByGtin(orgId, provisionalGtin13);
       if (!provisional) return; // benign no-op; reconcile applies on create
-      if (provisional.status === "mapped_to_existing") return;
-      let nextStatus: ProvisionalItemStatus;
-      try { nextStatus = assertProvisionalTransition(provisional.status as ProvisionalItemStatus, "MAP_TO_EXISTING"); }
+      if (provisional.status === InventoryProvisionalItemStatus.mapped_to_existing) return;
+      let nextStatus: InventoryProvisionalItemStatus;
+      try { nextStatus = assertProvisionalTransition(provisional.status, "MAP_TO_EXISTING"); }
       catch (err) {
         if (err instanceof WorkflowTransitionError) throw new ServiceError(409, err.message);
         throw err;
@@ -344,8 +344,8 @@ export function createProvisionalItemService({
     ) {
       const conflict = await provisionalRepo.findConflict(conflictId, orgId);
       if (!conflict) throw new ServiceError(404, "Conflict not found");
-      let nextConflictStatus: MergeConflictStatus;
-      try { nextConflictStatus = assertMergeConflictTransition(conflict.status as MergeConflictStatus, "RESOLVE"); }
+      let nextConflictStatus: InventoryMergeConflictStatus;
+      try { nextConflictStatus = assertMergeConflictTransition(conflict.status, "RESOLVE"); }
       catch (err) {
         if (err instanceof WorkflowTransitionError) throw new ServiceError(400, "Conflict is already resolved");
         throw err;

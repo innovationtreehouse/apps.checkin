@@ -5,6 +5,7 @@
  */
 import { pageArgs, query } from "@checkin/component-kit";
 import { db } from "../lib/db";
+import { ReceivedInventoryDeltaStatus } from "../lib/db/schema";
 import { getOrgId } from "../runtime";
 import type { InventoryRouteHandler } from "../contract";
 
@@ -17,9 +18,9 @@ export function logFilter(sp: URLSearchParams): { receiptId?: string } {
 }
 
 /** The applies narrowed to one outcome by `?status=applied|failed`; any other value is ignored. */
-export function deltaFilter(sp: URLSearchParams): { status?: "applied" | "failed" } {
+export function deltaFilter(sp: URLSearchParams): { status?: ReceivedInventoryDeltaStatus } {
   const status = sp.get("status");
-  return status === "applied" || status === "failed" ? { status } : {};
+  return status === ReceivedInventoryDeltaStatus.applied || status === ReceivedInventoryDeltaStatus.failed ? { status } : {};
 }
 
 export const inventoryLog: InventoryRouteHandler = async ({ req }) => ({

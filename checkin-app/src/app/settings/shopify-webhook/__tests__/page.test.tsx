@@ -81,4 +81,28 @@ describe("ShopifyWebhookSettingsPage", () => {
 
         expect(await screen.findByText("delivery-2")).toHaveAttribute("title", "Triggered at not-a-date");
     });
+
+    it.each([
+        ["warns in red that the secrets did not match when a listed delivery's signature failed", false],
+        ["shows no secret-mismatch notice when every listed signature is valid", true],
+    ])("%s", async (_label, hmacValid) => {
+        setSession({ id: 1, isSysadmin: true });
+        mockFetchJson({
+            "/api/settings/shopify-webhook": {
+                webhookUrl: "https://app.test/api/webhooks/shopify",
+                storeDomain: null,
+                receipts: [{ ...receipt, id: 4, hmacValid: true, outcome: "settled" }, { ...receipt, id: 5, hmacValid }],
+            },
+        });
+        renderWithProviders(<ShopifyWebhookSettingsPage />);
+        await screen.findByText("settled");
+
+        const notice = screen.queryByRole("alert");
+        if (hmacValid) {
+            expect(notice).not.toBeInTheDocument();
+        } else {
+            expect(notice).toHaveTextContent(/secret the store signs webhooks with and the webhook secret configured for this environment were not the matching pair.*until it matches, payments will not settle/);
+            expect(notice?.getAttribute("style")).toContain("--mantine-color-red");
+        }
+    });
 });

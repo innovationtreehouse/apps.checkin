@@ -26,6 +26,7 @@ describe('LIVE_KEYHOLDER and isLiveKeyholder agree (integration)', () => {
                 name: key,
                 email: `${key}-${TAG}@example.com`,
                 isKeyholder,
+                isHouseholdLead: true,
                 household: { create: { name: `${key} HH ${TAG}` } },
             },
         });

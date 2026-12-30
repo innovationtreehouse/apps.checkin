@@ -68,8 +68,11 @@ describe("SectionTabs guarded onChange", () => {
     confirmNav.mockReturnValue(false);
     renderTabs();
     fireEvent.click(screen.getByRole("tab", { name: "Events" }));
-    expect(confirmNav).toHaveBeenCalled();
     expect(push).not.toHaveBeenCalled();
+
+    // The guard runs this once the user confirms leaving.
+    confirmNav.mock.calls[0][0]();
+    expect(push).toHaveBeenCalledWith("/program-ops/events");
   });
 
   it("no-ops (no confirm prompt) when clicking the already-active tab", () => {

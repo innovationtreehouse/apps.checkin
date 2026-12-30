@@ -30,6 +30,9 @@ export const classifications = {
     familyEmail: "pii",
     programName: "internal",
     detail: "internal",
+    // The board member handling a claimed problem, and since when.
+    claimedByName: "internal",
+    claimedAt: "internal",
     // The order's Shopify name, e.g. "#1042".
     orderName: "internal",
     // Why the problem was raised, in plain words.

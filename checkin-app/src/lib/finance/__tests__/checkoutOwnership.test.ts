@@ -69,7 +69,7 @@ beforeEach(() => {
         orgMembershipProcess: { findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
         programParticipant: { findFirst: jest.fn().mockResolvedValue(null), count: jest.fn().mockResolvedValue(1), findMany: jest.fn().mockResolvedValue([]) },
         person: { findMany: childHouseholds },
-        auditLog: { findMany: jest.fn().mockResolvedValue([]) },
+        programOrderSeat: { findMany: jest.fn().mockResolvedValue([]) },
         program: { findUnique: jest.fn().mockResolvedValue({ shopifyVariantId: "V1", claimantShopifyVariantId: null }) },
         paymentException: { findFirst: jest.fn().mockResolvedValue(null), create: exceptionCreate },
     });
@@ -147,7 +147,7 @@ describe("runReconcile — program checkout ownership", () => {
     describe("an order someone already holds", () => {
         const held = (lines: number) => {
             (prisma.programParticipant.findFirst as jest.Mock).mockResolvedValue({ programId: PROGRAM });
-            (prisma.programParticipant.findMany as jest.Mock).mockResolvedValue([{ personId: 50 }]); // matched by hand
+            (prisma.programOrderSeat.findMany as jest.Mock).mockResolvedValue([{ personId: 50 }]); // matched by hand
             (mirror.orderLines as jest.Mock).mockResolvedValue([{ variantId: "V1", quantity: lines, currentQuantity: lines }]);
         };
         afterEach(() => (mirror.orderLines as jest.Mock).mockResolvedValue([{ variantId: "V1", quantity: 1, currentQuantity: 1 }]));

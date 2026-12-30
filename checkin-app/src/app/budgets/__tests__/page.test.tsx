@@ -196,8 +196,21 @@ describe("budgets page write errors", () => {
     })));
   });
 
+  it("archives a bucket only once confirmed", async () => {
+    mockServer(ok);
+    renderWithProviders(<BudgetsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
+
+    const archived = () => (global.fetch as jest.Mock).mock.calls.filter(([url, init]) => String(url).endsWith("/archive") && init?.method === "POST");
+    expect(modals.openConfirmModal).toHaveBeenCalledWith(expect.objectContaining({ title: "Archive this bucket?" }));
+    expect(archived()).toHaveLength(0);
+
+    act(() => (modals.openConfirmModal as jest.Mock).mock.calls[0][0].onConfirm());
+    await waitFor(() => expect(archived()).toHaveLength(1));
+  });
+
   it("shows an archive failure in a red chip", async () => {
-    jest.spyOn(window, "confirm").mockReturnValue(true);
+    (modals.openConfirmModal as jest.Mock).mockImplementation((opts: { onConfirm: () => void }) => opts.onConfirm());
     mockServer(async () => htmlResponse(503));
     renderWithProviders(<BudgetsPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
@@ -424,6 +437,15 @@ describe("budgets approvers owner", () => {
     const dialog = await screen.findByRole("dialog");
 
     expect(await within(dialog).findByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("names a saved owner the options leave out", async () => {
+    mockServer(ok, { approvers: withOwner, approverOptions: async () => jsonResponse(200, [{ id: 9, name: "Tess Treasurer" }]) });
+    renderWithProviders(<BudgetsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Approvers" }));
+    const dialog = await screen.findByRole("dialog");
+
+    await waitFor(() => expect(within(dialog).getByRole("textbox", { name: "Owner" })).toHaveValue("Olive Owner"));
   });
 
   it("saves the picked owner with one PUT and shows the saved owner", async () => {

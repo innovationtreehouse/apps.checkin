@@ -47,5 +47,5 @@ compose up -d --wait --wait-timeout 600
 if [ "$TIER" = e2e ]; then
   compose exec -T -e CI="${CI:-}" app sh -lc "cd checkin-app && npx playwright install --with-deps chromium && npx playwright test --config playwright.kiosk.config.ts"
 else
-  compose exec -T app sh -lc "cd checkin-app && npx jest --config jest.kiosk-flow.config.mjs --ci --runInBand --forceExit"
+  compose exec -T -e CI="${CI:-}" app sh -lc "cd checkin-app && npx jest --config jest.kiosk-flow.config.mjs --ci --runInBand --forceExit"
 fi

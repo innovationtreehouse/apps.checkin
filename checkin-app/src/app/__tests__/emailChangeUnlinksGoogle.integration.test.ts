@@ -29,6 +29,7 @@ jest.mock('@/lib/config', () => {
 
 import { authOptions } from '@/lib/auth-options';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 const adapter = authOptions.adapter as unknown as {
     getUserByEmail: (email: string) => Promise<{ id: string } | null>;
@@ -45,7 +46,7 @@ const NEW_SUB = `${TAG}-new-sub`;
 async function wipe() {
     const rows = await prisma.person.findMany({ where: { email: { contains: TAG } }, select: { householdId: true } });
     const householdIds = [...new Set(rows.map((r) => r.householdId).filter((id): id is number => id != null))];
-    await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
+    await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { email: { contains: TAG } } } } } });
     if (householdIds.length) {
         await prisma.household.deleteMany({ where: { id: { in: householdIds }, householdMembers: { none: {} } } });
     }
@@ -63,7 +64,7 @@ describe('board email change unlinks Google sign-ins', () => {
     beforeAll(async () => {
         await wipe();
         const board = await fixtureClient.person.create({
-            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: 'Board HH' } } },
+            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, householdId: await householdWithLead(fixtureClient, { name: 'Board HH' }) },
         });
         boardId = board.id;
     });
@@ -72,6 +73,7 @@ describe('board email change unlinks Google sign-ins', () => {
         const person = await fixtureClient.person.create({
             data: {
                 email: OLD_EMAIL, name: 'Linked Person', googleId: OLD_SUB, emailVerified: new Date(),
+                isHouseholdLead: true,
                 household: { create: { name: 'Linked HH' } },
                 accounts: { create: { type: 'oauth', provider: 'google', providerAccountId: OLD_SUB } },
             },

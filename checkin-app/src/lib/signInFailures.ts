@@ -4,7 +4,7 @@
  * reads this table and never calls a refresher itself.
  */
 import { kindOf, ServiceError, type StuckItem } from "@checkin/component-kit";
-import { message } from "@/lib/configHealth";
+import { message } from "@/lib/healthCheck";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 

@@ -3,7 +3,7 @@
 import { useState, useMemo } from "react";
 import { Badge, Button, Card, Chip, Group, Stack, Switch, Text, TextInput, Title } from "@mantine/core";
 import { AlertBanner } from "@/components/admin/AlertBanner";
-import { errorMessage, LoadError, NETWORK_FAILURE_TEXT, showError, showSuccess } from "@checkin/component-ui";
+import { errorMessage, invalidateLoads, LoadError, NETWORK_FAILURE_TEXT, showError, showSuccess } from "@checkin/component-ui";
 import { api, useLoad } from "@/lib/api";
 import { DataTable, type DataTableColumn } from "@/components/admin/DataTable";
 import { useRequireRole } from "@/hooks/useRequireRole";
@@ -12,7 +12,7 @@ import { PageLoader } from "@/components/ui/PageLoader";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { formatDateOnly } from "@/lib/time";
 import { useOrgTime } from "@/components/TimezoneProvider";
-import type { VolunteerRow, VolunteerRowStatus } from "@/app/api/membership-ops/volunteer-memberships/route";
+import type { VolunteerRow, VolunteerRowStatus } from "@/types/volunteerRoster";
 
 const STATUS_CHIPS: { value: VolunteerRowStatus; label: string; color: string }[] = [
   { value: "VOLUNTEER", label: "Volunteer Family", color: "green" },
@@ -99,7 +99,7 @@ export default function VolunteerMembershipsPage() {
         setMatch(null);
         if (data.warning) { setWarning(data.warning); }
         else { showSuccess(confirmHouseholdId === undefined ? "Designation added." : "Household set as a volunteer household."); }
-        await reload();
+        invalidateLoads();
       } else { setMatch(null); showError(typeof data.error === "string" ? data.error : errorMessage(data)); }
     } catch { showError(NETWORK_FAILURE_TEXT); }
     finally { setSaving(false); }

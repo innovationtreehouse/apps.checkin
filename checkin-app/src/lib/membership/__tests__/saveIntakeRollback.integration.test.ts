@@ -32,7 +32,7 @@ describe('saveIntake rollback', () => {
         const other = await prisma.household.create({ data: { name: `Other ${TAG}` } });
         householdId = household.id;
         leadId = (await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${TAG}@example.com`, isHouseholdLead: true, isDeclaredAdult: true, householdId } })).id;
-        takenEmailOwnerId = (await fixtureClient.person.create({ data: { name: 'Owner', email: `taken-${TAG}@example.com`, isDeclaredAdult: true, householdId: other.id } })).id;
+        takenEmailOwnerId = (await fixtureClient.person.create({ data: { name: 'Owner', email: `taken-${TAG}@example.com`, isDeclaredAdult: true, isHouseholdLead: true, householdId: other.id } })).id;
     });
 
     afterAll(async () => {
@@ -42,7 +42,7 @@ describe('saveIntake rollback', () => {
 
     const failingSave = () => saveIntake(leadId, {
         household: { line1: '1 Changed Street' },
-        children: [{ name: 'First Child' }, { name: 'Second Child', email: `taken-${TAG}@example.com` }],
+        children: [{ name: 'First Child', dob: '2015-01-01' }, { name: 'Second Child', dob: '2015-01-01', email: `taken-${TAG}@example.com` }],
     });
 
     it('a taken child email saves nothing, and resubmitting creates no one', async () => {

@@ -18,10 +18,10 @@ permissions:
   contents: read
   id-token: write      # mint the GitHub OIDC token to assume the AWS role (no stored creds)
 
-# A new push to a PR cancels the run it supersedes. Merge-group entries each
-# have their own ref and are never cancelled.
+# pull_request runs share one group per ref, so a new push cancels the run it
+# supersedes. Every other event keys on run_id, so no run queues behind or replaces another.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -109,3 +109,12 @@ jobs:
       - name: Run the kiosk flow tier
         if: needs.changes.outputs.kiosk == 'true'
         run: deploy/kiosk-flow.sh
+
+      - name: Upload kiosk flow JUnit results
+        if: always() && needs.changes.outputs.kiosk == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: junit-kiosk-flow
+          path: checkin-app/test-results/junit.xml
+          if-no-files-found: warn
+          retention-days: 30

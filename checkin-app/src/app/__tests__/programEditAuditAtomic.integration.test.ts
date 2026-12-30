@@ -41,7 +41,7 @@ describe('program edit — change and audit are atomic', () => {
     beforeAll(async () => {
         await wipe();
         const actor = await fixtureClient.person.create({
-            data: { name: 'Board', email: `board-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } } },
+            data: { name: 'Board', email: `board-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: `HH ${TAG}` } } },
         });
         actorId = actor.id;
         const program = await prisma.program.create({

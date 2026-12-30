@@ -40,6 +40,13 @@ describe('the Board alerts write through the transaction they are given', () => 
         expect(enqueue).toHaveBeenCalledTimes(1);
         expect(enqueue).toHaveBeenCalledWith(tx, 'board', 'board.paymentException', expect.objectContaining({ kind: 'DENIED_HOUSEHOLD_ACTIVITY', exceptionId: '12' }));
     });
+
+    it('describes an amount mismatch as items or seats the order does not pay for, not a fee it falls short of', async () => {
+        await enqueueBoardPaymentException(tx, 'AMOUNT_MISMATCH', 'CRITICAL', 14);
+        const { blurb } = enqueue.mock.calls[0][3] as { blurb: string };
+        expect(blurb).toMatch(/seats/);
+        expect(blurb).not.toMatch(/fee/);
+    });
 });
 
 describe('notifyBoardCheckRejected', () => {

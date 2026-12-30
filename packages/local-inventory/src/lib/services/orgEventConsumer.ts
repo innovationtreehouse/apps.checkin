@@ -5,6 +5,7 @@
 import { orgEventStep, ServiceError, sweepOrgEvents } from "@checkin/component-kit";
 import { parseOrgEvent } from "@checkin/receipt-types";
 import { db } from "../db";
+import { InventoryProvisionalItemStatus, InventoryReceivedOrgEventStatus } from "../db/schema";
 import type { OrgEventRecord } from "../../contract";
 import { getCatalogEventSource, getOrgId, getServices } from "../../runtime";
 import { createOrgEventsRepository } from "../repositories/orgEventsRepository";
@@ -33,14 +34,14 @@ async function react(ev: OrgEventRecord): Promise<void> {
  * Writes the event's ledger row: a failure keeps its first failure time, a success clears it. An
  * overlapping consumer may have processed it; its outcome stands. Returns whether this write landed.
  */
-async function recordOutcome(ev: OrgEventRecord, status: "processed" | "failed", failureReason: string | null): Promise<boolean> {
+async function recordOutcome(ev: OrgEventRecord, status: typeof InventoryReceivedOrgEventStatus.processed | typeof InventoryReceivedOrgEventStatus.failed, failureReason: string | null): Promise<boolean> {
   const row = { id: ev.id, orgId: ev.orgId, eventType: ev.eventType, payload: ev.payload, receivedAt: ev.createdAt };
-  const firstFailedAt = status === "failed" ? new Date() : null;
+  const firstFailedAt = status === InventoryReceivedOrgEventStatus.failed ? new Date() : null;
   await db.inventoryReceivedOrgEvent.createMany({ data: [{ ...row, status, failureReason, firstFailedAt }], skipDuplicates: true });
-  const unprocessed = { id: ev.id, status: { not: "processed" } };
+  const unprocessed = { id: ev.id, status: { not: InventoryReceivedOrgEventStatus.processed } };
   const { count } = await db.inventoryReceivedOrgEvent.updateMany({
     where: unprocessed,
-    data: { status, failureReason, ...(status === "processed" && { firstFailedAt: null }) },
+    data: { status, failureReason, ...(status === InventoryReceivedOrgEventStatus.processed && { firstFailedAt: null }) },
   });
   if (firstFailedAt) await db.inventoryReceivedOrgEvent.updateMany({ where: { ...unprocessed, firstFailedAt: null }, data: { firstFailedAt } });
   return count > 0;
@@ -54,13 +55,13 @@ export const consumeOrgEvent: (ev: OrgEventRecord) => Promise<ConsumeResult> = o
       return "skipped";
     }
     const existing = await db.inventoryReceivedOrgEvent.findFirst({ where: { id: ev.id }, select: { status: true } });
-    return existing?.status === "processed" ? "duplicate" : null;
+    return existing?.status === InventoryReceivedOrgEventStatus.processed ? "duplicate" : null;
   },
   apply: react,
   recordProcessed: async (ev) => {
-    await recordOutcome(ev, "processed", null);
+    await recordOutcome(ev, InventoryReceivedOrgEventStatus.processed, null);
   },
-  recordFailure: (ev, failureReason) => recordOutcome(ev, "failed", failureReason),
+  recordFailure: (ev, failureReason) => recordOutcome(ev, InventoryReceivedOrgEventStatus.failed, failureReason),
   onFailure(ev, err) {
     console.error(`[local-inventory/org-events] event ${ev.id} failed`, err);
   },
@@ -75,7 +76,7 @@ export const orgEventConsumer = {
 
 /** Retry of a failed event: applies it once from its ledger row. 404 when this org has no such failed event; 409 when it fails again. */
 export async function retryOrgEvent(id: number): Promise<void> {
-  const row = Number.isInteger(id) ? await db.inventoryReceivedOrgEvent.findFirst({ where: { id, orgId: await getOrgId(), status: "failed" } }) : null;
+  const row = Number.isInteger(id) ? await db.inventoryReceivedOrgEvent.findFirst({ where: { id, orgId: await getOrgId(), status: InventoryReceivedOrgEventStatus.failed } }) : null;
   if (!row) throw new ServiceError(404, "No failed catalog event with this id");
   const result = await consumeOrgEvent({ id: row.id, orgId: row.orgId, eventType: row.eventType, payload: row.payload, createdAt: row.receivedAt });
   // "duplicate" means an overlapping consumer processed it: the event is applied.
@@ -84,7 +85,7 @@ export async function retryOrgEvent(id: number): Promise<void> {
 
 /** The provisional GTINs that this org's failed catalog events decide; those events' Retry applies them. */
 async function provisionalsHeldByFailedEvents(orgId: string): Promise<Set<string>> {
-  const failed = await db.inventoryReceivedOrgEvent.findMany({ where: { orgId, status: "failed" }, select: { payload: true } });
+  const failed = await db.inventoryReceivedOrgEvent.findMany({ where: { orgId, status: InventoryReceivedOrgEventStatus.failed }, select: { payload: true } });
   const held = new Set<string>();
   for (const { payload } of failed) {
     try {
@@ -106,7 +107,7 @@ async function provisionalsHeldByFailedEvents(orgId: string): Promise<Set<string
 async function reconcilePendingProvisionals(orgId: string, limit: number): Promise<{ reconciled: number; reconcileFailed: number }> {
   // ponytail: loads every pending GTIN for the org; page it if pending provisionals reach thousands.
   const pending = await db.inventoryProvisionalItem.findMany({
-    where: { orgId, status: "pending", reconcileFirstFailedAt: null },
+    where: { orgId, status: InventoryProvisionalItemStatus.pending, reconcileFirstFailedAt: null },
     select: { provisionalGtin13: true },
   });
   if (pending.length === 0) return { reconciled: 0, reconcileFailed: 0 };
@@ -165,7 +166,7 @@ export async function catchUpOrgEvents(limit = 200): Promise<Record<ConsumeResul
 /** Retry of a provisional whose stored catalog decision failed to apply: applies it once. 404 when this org has no such provisional; 409 when it fails again. */
 export async function retryProvisionalReconcile(provisionalGtin13: string): Promise<void> {
   const orgId = await getOrgId();
-  const row = await db.inventoryProvisionalItem.findFirst({ where: { orgId, provisionalGtin13, status: "pending", reconcileFirstFailedAt: { not: null } }, select: { id: true } });
+  const row = await db.inventoryProvisionalItem.findFirst({ where: { orgId, provisionalGtin13, status: InventoryProvisionalItemStatus.pending, reconcileFirstFailedAt: { not: null } }, select: { id: true } });
   if (!row) throw new ServiceError(404, "No provisional item waiting on the catalog's decision");
   if (!(await reconcileRecorded(db, getServices().provisionalItemService, orgId, provisionalGtin13))) throw new ServiceError(409, FAILED_AGAIN);
 }

@@ -143,6 +143,7 @@ export async function openPersonAgreement(
             select: {
                 dateOfBirth: true,
                 isDeclaredAdult: true,
+                ageToCome: true,
                 isHouseholdLead: true,
                 household: { select: { orgMembership: { select: { status: true } } } },
             },
@@ -302,7 +303,7 @@ export class PersonAgreementError extends Error {
 export async function openPersonAgreementForBoard(personId: number, actorId: number, year: number, now = new Date()) {
     const person = await prisma.person.findUnique({
         where: { id: personId },
-        select: { dateOfBirth: true, isDeclaredAdult: true, isHouseholdLead: true },
+        select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, isHouseholdLead: true },
     });
     if (!person) throw new PersonAgreementError("not_opened", "Person not found.");
     if (person.isHouseholdLead) {
@@ -310,7 +311,7 @@ export async function openPersonAgreementForBoard(personId: number, actorId: num
     }
     const today = await orgToday(now);
     if (isMinorAsOf(person, today)) {
-        throw new PersonAgreementError("minor", "This person's date of birth shows they are under 18.");
+        throw new PersonAgreementError("minor", "This person's record shows they are under 18.");
     }
 
     await openPersonAgreement(personId, today, year, { manual: true, actorId });

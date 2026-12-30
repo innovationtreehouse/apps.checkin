@@ -1,13 +1,28 @@
 import prisma from "@/lib/prisma";
 import { VALID_CONTACT_WHERE } from "@/lib/emergencyContacts/valid";
-import { isYouth } from "@/lib/time";
+import { isYouthPerson } from "@/lib/programAge";
 import { orgToday } from "@/lib/appSettings";
 import { LIVE_KEYHOLDER, LIVE_VISIT } from "@/lib/visit/filters";
 import { MIN_SUPERVISING_ADULTS, supervisingAdultCount, supervisingAdultVisits, uncoveredYouth } from "@/lib/supervision";
-import { invalidateKioskCertificationsCache } from "@/lib/getKioskCertifications";
-import { invalidatableCache } from "@/lib/invalidatableCache";
 import { getKioskDisplayNames } from "@/lib/kiosk-names";
 import { LATE_CLOSE_SKEW_MS } from "@/lib/visitTimes";
+
+/** A keyholder arriving this soon after someone else still covers them. */
+export const NO_KEYHOLDER_GRACE_MS = 10 * 60_000;
+
+type Span = { arrivedAt: Date; departedAt: Date | null };
+
+/**
+ * A non-keyholder visit is "no keyholder" when no keyholder was in the building
+ * at any moment from its arrival to {@link NO_KEYHOLDER_GRACE_MS} after it.
+ * Derived from the visit record, so a keyholder visit added, edited or removed
+ * later re-decides the mark.
+ */
+export function visitHadNoKeyholder(arrivedAt: Date, keyholderVisits: Span[]): boolean {
+    const until = arrivedAt.getTime() + NO_KEYHOLDER_GRACE_MS;
+    return !keyholderVisits.some(k =>
+        k.arrivedAt.getTime() <= until && (k.departedAt === null || k.departedAt >= arrivedAt));
+}
 
 /**
  * Current-attendance feed.
@@ -39,45 +54,8 @@ import { LATE_CLOSE_SKEW_MS } from "@/lib/visitTimes";
  * is present. Never infer it from `counts.total` — a kiosk badge checks in with
  * no keyholder present, so people can be inside a closed building. Each row's
  * `noKeyholder` marks such a visit (see {@link visitHadNoKeyholder}).
- *
- * Per-process cache (see {@link invalidatableCache}): a GET hits the DB on a cold
- * miss, or after 60s while anyone is present. Writes that change the roster or a
- * present person's fields call `invalidateAttendanceCache` after commit. One ECS
- * task; a scale-to-zero relaunch starts empty.
  */
-const occupied = (p: Awaited<ReturnType<typeof computeFullAttendance>>) => p.counts.total > 0;
-const kioskCache = invalidatableCache(() => computeFullAttendance(true), occupied);
-const fullCache = invalidatableCache(() => computeFullAttendance(false), occupied);
-
-export function invalidateAttendanceCache(): void {
-    kioskCache.invalidate();
-    fullCache.invalidate();
-    // Present-limited cert grid is occupancy; a check-in/out must refresh it too.
-    invalidateKioskCertificationsCache();
-}
-
-export async function getFullAttendance(opts: { kiosk?: boolean } = {}) {
-    return (opts.kiosk === true ? kioskCache : fullCache).get();
-}
-
-/** A keyholder arriving this soon after someone else still covers them. */
-export const NO_KEYHOLDER_GRACE_MS = 10 * 60_000;
-
-type Span = { arrivedAt: Date; departedAt: Date | null };
-
-/**
- * A non-keyholder visit is "no keyholder" when no keyholder was in the building
- * at any moment from its arrival to {@link NO_KEYHOLDER_GRACE_MS} after it.
- * Derived from the visit record, so a keyholder visit added, edited or removed
- * later re-decides the mark.
- */
-export function visitHadNoKeyholder(arrivedAt: Date, keyholderVisits: Span[]): boolean {
-    const until = arrivedAt.getTime() + NO_KEYHOLDER_GRACE_MS;
-    return !keyholderVisits.some(k =>
-        k.arrivedAt.getTime() <= until && (k.departedAt === null || k.departedAt >= arrivedAt));
-}
-
-async function computeFullAttendance(kiosk: boolean) {
+export async function getFullAttendance({ kiosk = false }: { kiosk?: boolean } = {}) {
     const activeVisits = await prisma.visit.findMany({
         where: { departedAt: null, deletedAt: null },
         include: {
@@ -99,6 +77,7 @@ async function computeFullAttendance(kiosk: boolean) {
                     // Adults 26+ have their DoB deliberately stripped and
                     // carry this flag instead — the safety calc must honor it.
                     isDeclaredAdult: true,
+                    ageToCome: true,
                     householdId: true,
                     phone: true,
                     household: kiosk ? false : {
@@ -127,13 +106,13 @@ async function computeFullAttendance(kiosk: boolean) {
     // Pre-compute isYouth once per visit to avoid repeated calculations.
     // This map feeds the two-deep safety calc: a declared adult (null DoB is
     // the NORMAL state for 26+) counts as an adult; only a truly
-    // unknown person — no DoB, not declared — fails closed as youth,
+    // unknown person — no DoB, not declared, no age group recorded — fails closed as youth,
     // never as a supervising adult.
     const youthMap = new Map<number, boolean>();
     for (const v of activeVisits) {
         youthMap.set(v.id, v.person.isDeclaredAdult
             ? false
-            : isYouth(v.person.dateOfBirth, today, { unknownIs: 'youth' }));
+            : isYouthPerson(v.person, today, { unknownIs: 'youth' }));
     }
 
     // The flag alone is not authority: only those the shared keyholder filter keeps count.

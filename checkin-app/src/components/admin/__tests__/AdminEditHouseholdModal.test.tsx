@@ -7,7 +7,7 @@ import { modals } from "@mantine/modals";
 import { renderWithProviders, mockFetchJson, resetRtl } from "@/test-helpers/rtl";
 import { AdminEditHouseholdModal, isFormDirty } from "../AdminEditHouseholdModal";
 
-const base = { name: "Smith", line1: "1 Main", line2: "", city: "Austin", state: "TX", postalCode: "78701", emergencyContactName: "Jo", emergencyContactPhone: "5550000", memberSince: "2020-01-15", isVolunteerFamily: false };
+const base = { name: "Smith", line1: "1 Main", line2: "", city: "Austin", state: "TX", postalCode: "78701", emergencyContactName: "Jo", emergencyContactPhone: "5550000", emergencyContactEmail: "", memberSince: "2020-01-15", isVolunteerFamily: false };
 
 describe("isFormDirty", () => {
   it("is false when snapshots match", () => {
@@ -32,6 +32,7 @@ const household = {
   postalCode: "78701",
   emergencyContactName: "Jo Smith",
   emergencyContactPhone: "555-123-4567",
+  emergencyContactEmail: "jo@example.com",
   householdMembers: [
     { id: 1, name: "Kid A", email: "kid@example.com" },
     { id: 2, name: null, email: null },
@@ -120,6 +121,45 @@ describe("AdminEditHouseholdModal", () => {
     expect(save).toBeDisabled();
     fireEvent.click(save);
     expect(fetchMock).not.toHaveBeenCalledWith("/api/membership-ops/households/55", expect.anything());
+  });
+
+  it.each([["a new email", "ben@example.com"], ["an emptied email", ""]])("prefills the contact's email and saves %s", async (_label, email) => {
+    const fetchMock = mockFetchJson({
+      "/api/membership-ops/households?id=55": { household },
+      "/api/membership-ops/households/55": { household },
+    });
+    renderWithProviders(<AdminEditHouseholdModal householdId={55} opened={true} onClose={jest.fn()} />);
+    fireEvent.change(await screen.findByDisplayValue("jo@example.com"), { target: { value: email } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes — As Admin" }));
+
+    await waitFor(() => expect(fetchMock.mock.calls.some(([, opts]) => opts?.method === "PATCH")).toBe(true));
+    const [, patchOpts] = fetchMock.mock.calls.find(([, opts]) => opts?.method === "PATCH")!;
+    expect(JSON.parse(patchOpts!.body as string)).toMatchObject({ emergencyContactEmail: email });
+  });
+
+  it("shows an inline email error and blocks save until fixed", async () => {
+    mockFetchJson({ "/api/membership-ops/households?id=55": { household } });
+    renderWithProviders(<AdminEditHouseholdModal householdId={55} opened={true} onClose={jest.fn()} />);
+    const email = await screen.findByLabelText("Emergency Contact Email (optional)");
+    const save = screen.getByRole("button", { name: "Save Changes — As Admin" });
+
+    fireEvent.change(email, { target: { value: "ben@example" } });
+    expect(screen.getByText("Enter a valid email address.")).toBeInTheDocument();
+    expect(save).toBeDisabled();
+
+    fireEvent.change(email, { target: { value: "ben@example.com" } });
+    expect(save).toBeEnabled();
+  });
+
+  it("doesn't block Save over a malformed email already on file", async () => {
+    mockFetchJson({ "/api/membership-ops/households?id=55": { household: { ...household, emergencyContactEmail: "jo@example" } } });
+    renderWithProviders(<AdminEditHouseholdModal householdId={55} opened={true} onClose={jest.fn()} />);
+    const email = await screen.findByDisplayValue("jo@example");
+    const save = screen.getByRole("button", { name: "Save Changes — As Admin" });
+    expect(save).toBeEnabled();
+
+    fireEvent.change(email, { target: { value: "ben@example" } });
+    expect(save).toBeDisabled();
   });
 
   it("prompts before discarding unsaved edits, and closes directly when nothing changed", async () => {

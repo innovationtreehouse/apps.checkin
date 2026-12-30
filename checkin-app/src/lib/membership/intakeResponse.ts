@@ -4,6 +4,7 @@ import { IntakeError } from "@/lib/membership/intake";
 import { EmergencyContactError } from "@/lib/emergencyContacts/service";
 import { ArchivedHouseholdError } from "@/lib/household/archiveGuard";
 import { ApiResponseError } from "@/security/handler";
+import { InvalidDobError } from "@/lib/person/adultDob";
 
 const STATUS_FOR: Record<IntakeError["code"], number> = {
     no_household: 400,
@@ -47,6 +48,9 @@ export function intakeErrorResponse(error: unknown, logContext: string) {
             { error: error.message, code: error.code, ...(error.fields ? { fields: error.fields } : {}) },
             { status: STATUS_FOR[error.code] },
         );
+    }
+    if (error instanceof InvalidDobError) {
+        return NextResponse.json({ error: error.message }, { status: 400 });
     }
     if (error instanceof ArchivedHouseholdError) {
         return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });

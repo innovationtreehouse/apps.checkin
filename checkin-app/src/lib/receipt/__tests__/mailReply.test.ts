@@ -67,6 +67,11 @@ describe('refused files', () => {
         expect(html).toContain('c.pdf: you have 50 receipts waiting to be processed. Send more once those are done');
     });
 
+    it('tells a sender a file was lost and to send or upload it again', async () => {
+        const html = await htmlFor({ ...alone, refused: [{ file: 'an attachment', reason: 'lost' }] });
+        expect(html).toContain('an attachment: we lost our copy of it before we could read it. Please send it again, or upload it');
+    });
+
     it('never treats a file name as a template token', async () => {
         expect(await htmlFor({ ...alone, refused: [{ file: '{{when}}.pdf', reason: 'empty' }] })).toContain('{{when}}.pdf');
     });

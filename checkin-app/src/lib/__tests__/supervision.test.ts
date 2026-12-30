@@ -74,6 +74,12 @@ describe("who counts as a supervising adult", () => {
         expect(await count([unknown, declared])).toBe(1);
     });
 
+    it("counts an adult whose exact age is to come, and no child whose birthdate is", async () => {
+        const adultOwed = visit(1, 10, { dateOfBirth: null, ageToCome: "ADULT" });
+        const childOwed = visit(2, 20, { dateOfBirth: null, ageToCome: "CHILD" });
+        expect(await count([adultOwed, childOwed])).toBe(1);
+    });
+
     it("excludes an adult whose household is not an ACTIVE member — ACTIVE encodes cleared", async () => {
         const revoked = visit(2, 20, { household: { orgMembership: { status: "REVOKED" } } });
         const noMembership = visit(3, 30, { household: { orgMembership: null } });
@@ -91,8 +97,8 @@ describe("who counts as a supervising adult", () => {
 });
 
 describe("clearance validity", () => {
-    // Boundary Aug 1, recheck every 12 months: a check expires at the boundary
-    // following lastBackgroundCheck + 12 months.
+    // Boundary Aug 1, recheck every 12 months: a check counts for each membership
+    // year that starts no more than 12 months after it.
     const settings = { orgMembershipYearBoundary: new Date(Date.UTC(2000, 7, 1)), bgRecheckMonths: 12 };
 
     it("excludes an adult whose clearance has expired under the board's recheck policy", async () => {
@@ -141,8 +147,8 @@ describe("the org's calendar day", () => {
     const chicago = calendarDayIn(instant, "America/Chicago");
 
     it("judges a clearance that runs out on the 11th against the org's day", async () => {
-        // Boundary Oct 11, recheck every 12 months: a check on 2025-10-11 is valid through 2026-10-11.
-        boardSettingsFindUnique.mockResolvedValue({ orgMembershipYearBoundary: new Date(Date.UTC(2000, 9, 11)), bgRecheckMonths: 12 });
+        // Boundary Oct 12, recheck every 12 months: a check on 2025-10-11 stops counting on 2026-10-12.
+        boardSettingsFindUnique.mockResolvedValue({ orgMembershipYearBoundary: new Date(Date.UTC(2000, 9, 12)), bgRecheckMonths: 12 });
         const rows = [visit(1, 10), visit(2, 20, { lastBackgroundCheck: new Date("2025-10-11T15:00:00Z") })];
         expect(await count(rows, chicago)).toBe(2);
         expect(await count(rows, newYork)).toBe(1);

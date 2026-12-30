@@ -1,12 +1,13 @@
 import prisma from "@/lib/prisma";
 import { fromWhere } from "@/lib/programs/enrollmentState";
+import { orderEntitlesEnrollment, seatsSpentBy } from "@/lib/programs/orderEntitlement";
 import { programVariantIds } from "@/lib/programs/variants";
 import { parseCheckinAccountIds } from "@/lib/shopify/accountIds";
 import * as mirror from "@/lib/shopifyRead/client";
 import type { MirrorOrder } from "@/lib/shopifyRead/client";
 import type { PaymentExceptionKind } from "./exceptions";
 import { NO_MEMBERSHIP_ITEM, nothingDue, resolveMembershipProcess, REVERSED_BEFORE_MEMBERSHIP } from "./membership";
-import { fallbackProgramMatch, orderEntitlesEnrollment, seatsSpentBy } from "./program";
+import { fallbackProgramMatch } from "./program";
 import { dependsOnAppState, explain, type Cause, type SeatFacts } from "./reasons";
 import { reversalReason } from "./reversals";
 

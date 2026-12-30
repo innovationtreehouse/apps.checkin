@@ -5,6 +5,7 @@
  */
 import { defineRuntime, NotWiredError, settleCounts } from "@checkin/component-kit";
 import { db } from "./lib/db";
+import { InventoryMergeConflictStatus } from "./lib/db/schema";
 import { createInventoryRepository } from "./lib/repositories/inventoryRepository";
 import { createLocationRepository } from "./lib/repositories/locationRepository";
 import { createProvisionalItemRepository } from "./lib/repositories/provisionalItemRepository";
@@ -95,7 +96,7 @@ export async function getNavCounts(): Promise<Partial<Record<"openBackorders" | 
   const orgId = await getOrgId();
   return settleCounts("local-inventory", {
     openBackorders: () => getServices().receiveQueueService.countOpen(orgId),
-    pendingMergeConflicts: () => db.inventoryMergeConflict.count({ where: { orgId, status: "pending" } }),
+    pendingMergeConflicts: () => db.inventoryMergeConflict.count({ where: { orgId, status: InventoryMergeConflictStatus.pending } }),
     unlocated: () => db.orgItem.count({ where: unlocatedWhere(orgId) }),
   });
 }

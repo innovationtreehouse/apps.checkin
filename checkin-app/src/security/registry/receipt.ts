@@ -57,9 +57,12 @@ defineRoute({ endpoint: 'GET /api/receipts/reimbursements', authorize: 'authenti
 
 // Shared: a submitter on their own receipt, or FINANCE on any.
 defineRoute({ endpoint: 'GET /api/receipts/needs-attention', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptView'], orderedView: SHARED_VIEW, financeView: { records: [{ key: 'ReceiptView', id: 'id', model: 'Receipt' }] } });
-defineRoute({ endpoint: 'GET /api/receipts/[id]', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptView', 'ReceiptLineView', 'ReceiptDuplicateNotice', 'ReceiptOutcomeNoticeView'], orderedView: SHARED_READ_VIEW, financeView: { records: [{ key: 'ReceiptView', id: 'id', model: 'Receipt' }] } });
+// The person a receipt names as reimbursee opens it, its file and its rotation
+// whatever their membership or role (`receipt-viewer`), in the submitter view, so
+// no names. Every other action on a receipt keeps its own gate.
+defineRoute({ endpoint: 'GET /api/receipts/[id]', authorize: 'receipt-viewer', envelope: null, returns: ['ReceiptView', 'ReceiptLineView', 'ReceiptDuplicateNotice', 'ReceiptOutcomeNoticeView'], orderedView: SHARED_READ_VIEW, financeView: { records: [{ key: 'ReceiptView', id: 'id', model: 'Receipt' }] } });
 // Anyone who may view the receipt's file turns its image; a display setting, not an edit.
-defineRoute({ endpoint: 'PUT /api/receipts/[id]/rotation', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptView'], orderedView: SHARED_READ_VIEW });
+defineRoute({ endpoint: 'PUT /api/receipts/[id]/rotation', authorize: 'receipt-viewer', envelope: null, returns: ['ReceiptView'], orderedView: SHARED_READ_VIEW });
 defineRoute({ endpoint: 'PATCH /api/receipts/[id]', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptView'], orderedView: SHARED_VIEW });
 defineRoute({ endpoint: 'POST /api/receipts/[id]/line-items', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptLineView'], orderedView: SHARED_VIEW });
 defineRoute({ endpoint: 'PATCH /api/receipts/[id]/line-items/[lineItemId]', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptLineView'], orderedView: SHARED_VIEW });
@@ -119,8 +122,7 @@ defineRoute({ endpoint: 'GET /api/receipts/mail-messages', authorize: 'finance',
 
 // Mail aliases: the extra addresses a person's
 // receipt mail may come from. FINANCE and the BOARD list, add, remove and
-// approve them, and nobody else reads them, so no `their_own` view. The address
-// is `pii`, like Person.email.
+// approve anyone's. The address is `pii`, like Person.email.
 const ALIAS_VIEW: readonly OrderedViewEntry[] = [
     ['isFinance', ['everyones:pii', 'everyones:internal', 'public']],
     ['isBoardMember', ['everyones:pii', 'everyones:internal', 'public']],
@@ -129,6 +131,19 @@ defineRoute({ endpoint: 'GET /api/finance/mail-aliases', authorize: 'finance-or-
 defineRoute({ endpoint: 'POST /api/finance/mail-aliases', authorize: 'finance-or-board', envelope: null, returns: ['PersonMailAlias'], orderedView: ALIAS_VIEW });
 defineRoute({ endpoint: 'DELETE /api/finance/mail-aliases/[id]', authorize: 'finance-or-board', envelope: null, returns: ['PersonMailAlias'], orderedView: ALIAS_VIEW });
 defineRoute({ endpoint: 'POST /api/finance/mail-aliases/[id]/approve', authorize: 'finance-or-board', envelope: null, returns: ['PersonMailAlias'], orderedView: ALIAS_VIEW });
+
+// A receipt submitter lists, adds and removes their own extra addresses, waiting
+// or approved, from the household page. `their_own` on PersonMailAlias.personId:
+// nobody reads another person's addresses here, household leads included.
+const OWN_ALIAS_VIEW: readonly OrderedViewEntry[] = [['authenticated', ['their_own:pii', 'their_own:internal', 'public']]];
+defineRoute({ endpoint: 'GET /api/household/mail-aliases', authorize: 'receipt-submitter', envelope: null, returns: ['PersonMailAlias'], orderedView: OWN_ALIAS_VIEW });
+defineRoute({ endpoint: 'POST /api/household/mail-aliases', authorize: 'receipt-submitter', envelope: null, returns: ['PersonMailAlias'], orderedView: OWN_ALIAS_VIEW });
+defineRoute({ endpoint: 'DELETE /api/household/mail-aliases/[id]', authorize: 'receipt-submitter', envelope: null, returns: ['PersonMailAlias'], orderedView: OWN_ALIAS_VIEW });
+
+// The addresses people added for themselves and finance has not yet approved, each
+// with the person's name, so the mail queue names who claimed a held item's sender.
+// FINANCE only, like the queue.
+defineRoute({ endpoint: 'GET /api/receipts/mail-items/claims', authorize: 'finance', envelope: null, returns: ['PersonMailAlias'], orderedView: [['isFinance', ['everyones:pii', 'everyones:internal', 'public']]] });
 
 // Mailbox ignore list: FINANCE only, kept beside the mail queue. A held mail
 // item joins it through the discard route above (`ignoreFile: true`).
@@ -159,7 +174,7 @@ defineRoute({
 // inline without one, text only as an attachment, nosniff on all.
 defineFileRoute({
     endpoint: 'GET /api/receipts/[id]/file',
-    authorize: 'receipt-submitter',
+    authorize: 'receipt-viewer',
     orderedView: [['isFinance', ['everyones:pii']], ['isBoardMember', ['everyones:pii']], ['authenticated', ['their_own:pii']]],
     file: { model: 'Receipt', field: 'fileBlob' },
 });

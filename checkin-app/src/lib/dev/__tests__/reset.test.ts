@@ -62,6 +62,15 @@ describe("truncateDevDatabases", () => {
         ]);
     });
 
+    it("keeps identity sequences, so a reseeded id never repeats one an earlier reset posted to QuickBooks", async () => {
+        const log: string[] = [];
+        await run({}, log).done;
+
+        const truncates = log.filter((l) => l.includes("TRUNCATE"));
+        expect(truncates).toHaveLength(3);
+        for (const sql of truncates) expect(sql).not.toMatch(/RESTART\s+IDENTITY/i);
+    });
+
     it("refuses before truncating anything when one connection names a database outside dev", async () => {
         const log: string[] = [];
         const { done, reseed } = run({ shopify_read_dev: "shopify_read_prod" }, log);

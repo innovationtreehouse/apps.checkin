@@ -7,13 +7,11 @@ import { expect, test } from "@playwright/test";
 import { loginAs } from "../flow-tests/helpers";
 import { lineAct, lineRow } from "./support/expenseLines";
 import { watchPage, type PageWatch } from "./support/pageErrors";
-import { expenseFrom } from "./support/receipts";
-import { APPROVER, BOARD, bucket, FINANCE, INVENTORY_MANAGER, MEMBER, releaseLibraries, send, type Undo } from "./support/seedState";
+import { expenseFrom, expenseInBucket } from "./support/receipts";
+import { APPROVER, BOARD, bucket, FINANCE, INVENTORY_MANAGER, MEMBER, releaseLibraries, type Undo } from "./support/seedState";
 import { signIn } from "./support/session";
 
 const stamp = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
-interface Approval { id: number; budgetOwnerId: number | null; status: string }
 
 const undo: Undo[] = [];
 let bucketId: number;
@@ -30,17 +28,6 @@ test.afterAll(async () => {
 
 async function noProblems(watch: PageWatch, where: string): Promise<void> {
   expect([where, await watch.problems()]).toEqual([where, []]);
-}
-
-/** An expense whose only line FINANCE has put in this spec's bucket, so it waits on the owner. */
-async function expenseInBucket(retailer: string, line: string): Promise<string> {
-  const id = await expenseFrom(await loginAs(INVENTORY_MANAGER), retailer, [{ description: line, quantity: 2, unitPrice: 61.73 }]);
-  const finance = await loginAs(FINANCE);
-  const approvals = await send(finance, "GET", `/api/expense/expenses/${encodeURIComponent(id)}/line-item-approvals`);
-  const [approval] = (approvals.json as { LineItemOwnerApproval: Approval[] }).LineItemOwnerApproval;
-  const assigned = await send(finance, "POST", `/api/expense/expenses/${encodeURIComponent(id)}/line-item-approvals/${approval.id}/assign-owner`, { budgetOwnerId: bucketId });
-  expect(assigned.status).toBe(200);
-  return id;
 }
 
 test.describe("expenses in the browser", () => {
@@ -72,7 +59,7 @@ test.describe("expenses in the browser", () => {
   for (const { email, base } of viewers) {
     test(`the expense detail page renders for ${email}`, async ({ browser }) => {
       const line = `E2E detail line ${stamp()}`;
-      const id = await expenseInBucket(`E2E Expense detail ${stamp()}`, line);
+      const id = await expenseInBucket(bucketId, `E2E Expense detail ${stamp()}`, line);
       const { context } = await signIn(browser, email);
       const page = await context.newPage();
       const watch = watchPage(page);
@@ -87,7 +74,7 @@ test.describe("expenses in the browser", () => {
 
   test("the bucket's owner raises an exception on a line and FINANCE rejects it", async ({ browser }) => {
     const line = `E2E exception line ${stamp()}`;
-    const id = await expenseInBucket(`E2E Expense exception ${stamp()}`, line);
+    const id = await expenseInBucket(bucketId, `E2E Expense exception ${stamp()}`, line);
 
     const owner = await signIn(browser, APPROVER);
     const ownerPage = await owner.context.newPage();

@@ -112,21 +112,34 @@ describe('POST /api/scan', () => {
         jest.clearAllMocks();
     });
 
-    it('refuses a signed-in session: only a kiosk scans', async () => {
-        (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'session', user: { id: '1', isSysadmin: true, isKeyholder: true } });
-        const req = new Request('http://localhost/api/scan', {
-            method: 'POST',
-            body: JSON.stringify({ participantId: 1 })
-        }) as unknown as import('next/server').NextRequest;
+    describe.each([
+        ['a Board member', { isBoardMember: true }],
+        ['a sysadmin', { isSysadmin: true }],
+    ])('%s signed in on the website, with no kiosk signature', (_who, role) => {
+        it.each([
+            ['check someone in', { intent: 'IN' }],
+            ['check someone out', { intent: 'OUT' }],
+            ['close the building', { intent: 'OUT', close: 'confirmed' }],
+        ])('cannot %s, and nothing is written', async (_action, body) => {
+            (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'session', user: { id: 1, isKeyholder: true, ...role } });
+            const req = new Request('http://localhost/api/scan', {
+                method: 'POST',
+                body: JSON.stringify({ participantId: 1, clientEventId: 'evt-web', ...body }),
+            }) as unknown as import('next/server').NextRequest;
 
-        const res = await POST(req);
+            const res = await POST(req);
 
-        expect(res.status).toBe(403);
-        expect((await res.json()).error).toBe('Check in at the kiosk.');
-        expect(prisma.person.findUnique).not.toHaveBeenCalled();
-        expect(prisma.rawBadgeLog.create).not.toHaveBeenCalled();
-        expect(processCheckin).not.toHaveBeenCalled();
-        expect(processCheckout).not.toHaveBeenCalled();
+            expect(res.status).toBe(403);
+            expect((await res.json()).error).toBe('Check in at the kiosk.');
+            expect(prisma.person.findUnique).not.toHaveBeenCalled();
+            expect(prisma.$transaction).not.toHaveBeenCalled();
+            expect(prisma.rawBadgeLog.create).not.toHaveBeenCalled();
+            expect(prisma.presenceEvent.create).not.toHaveBeenCalled();
+            expect(processCheckin).not.toHaveBeenCalled();
+            expect(processCheckout).not.toHaveBeenCalled();
+            expect(processCloseRequest).not.toHaveBeenCalled();
+            expect(executePendingCloses).not.toHaveBeenCalled();
+        });
     });
 
     it('should return 400 if the payload is not valid JSON', async () => {
@@ -522,6 +535,7 @@ describe('POST /api/scan', () => {
         it.each([
             ['without a scannedAt', { scannedAt: undefined }],
             ['with an unparseable scannedAt', { scannedAt: 'not-a-date' }],
+            ['with a scannedAt on a day the calendar lacks', { scannedAt: '2026-02-31T10:00:00Z' }],
         ])('parks a replay %s as having no scan time, its server-now time marked suspect', async (_label, overrides) => {
             (prisma.rawBadgeLog.findUnique as jest.Mock).mockResolvedValue(null);
             const res = await POST(replayReq({ intent: 'OUT', ...overrides }));
@@ -852,6 +866,49 @@ describe('POST /api/scan', () => {
             const res = await POST(liveReq());
             expect((await res.json()).type).toBe('checkout');
             expect(processCheckout).toHaveBeenCalledWith({ id: 1 }, 7, expect.any(Date), expect.anything(), expect.any(Date), false, { shownEmpty: null, clientEventId: 'evt-live' });
+        });
+
+        // The kiosk asked for a second badge, so the person is still inside.
+        it('does not log a departure as made while it waits for the confirming badge', async () => {
+            (prisma.visit.findFirst as jest.Mock).mockResolvedValue({ id: 7 });
+            (processCheckout as jest.Mock).mockResolvedValueOnce({ kind: 'confirm_departure', supervisorsRemaining: 1 });
+
+            const res = await POST(liveReq());
+
+            expect(res.status).toBe(400);
+            expect((await res.json()).type).toBe('warning');
+            expect(prisma.presenceEvent.create).toHaveBeenCalledWith({
+                data: expect.objectContaining({ personId: 1, direction: 'OUT', classification: null }),
+            });
+            expect(notifyScanOutcome).not.toHaveBeenCalled();
+        });
+
+        // Two deliveries of one event can both pass the pre-read; the unique index stops the second.
+        describe('when a write collides on a unique index', () => {
+            const collideOn = (field: string) => (prisma.rawBadgeLog.create as jest.Mock).mockRejectedValueOnce(
+                Object.assign(new Error('Unique constraint failed'), { code: 'P2002', meta: { target: [field] } })
+            );
+
+            it('acks a scan another delivery just recorded, and still carries out recorded closes', async () => {
+                collideOn('clientEventId');
+
+                const res = await POST(liveReq());
+
+                expect(res.status).toBe(200);
+                expect((await res.json()).type).toBe('duplicate_ignored');
+                expect(executePendingCloses).toHaveBeenCalledTimes(1);
+                expect(notifyScanOutcome).not.toHaveBeenCalled();
+            });
+
+            it('answers 500 on any other collision, so the kiosk sends the scan again', async () => {
+                const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+                collideOn('personId');
+
+                const res = await POST(liveReq());
+
+                expect(res.status).toBe(500);
+                consoleError.mockRestore();
+            });
         });
 
         it('still dedups a clientEventId already recorded server-side', async () => {

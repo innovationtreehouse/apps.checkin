@@ -63,7 +63,7 @@ describe('spec trace scenarios (real DB)', () => {
     beforeAll(async () => {
         mkdirSync(traceDir, { recursive: true });
         const mk = (name: string, isKeyholder: boolean) => fixtureClient.person.create({
-            data: { name, email: `${name.toLowerCase()}-${TAG}@example.com`, isKeyholder, household: { create: { name: 'Test HH' } } },
+            data: { name, email: `${name.toLowerCase()}-${TAG}@example.com`, isKeyholder, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         k1 = await mk('KeyOne', true);
         k2 = await mk('KeyTwo', true);

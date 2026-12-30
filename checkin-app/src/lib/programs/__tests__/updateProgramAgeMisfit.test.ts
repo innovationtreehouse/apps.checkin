@@ -19,7 +19,12 @@ jest.mock('@/lib/shopify/stock', () => ({
 jest.mock('@/lib/program/capacity', () => ({ countStockTakenSeats: jest.fn().mockResolvedValue(0) }));
 jest.mock('@/lib/emailRecipients', () => ({ emailList: jest.fn() }));
 jest.mock('@/lib/emailOutbox', () => ({ enqueueToList: jest.fn(), deliverOutbox: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/changeNotices', () => ({
+    enqueueLeaderChange: jest.fn().mockResolvedValue([]),
+    enqueueNewProgramLeader: jest.fn().mockResolvedValue([]),
+    enqueueRoleChanges: jest.fn().mockResolvedValue([]),
+    enqueueCoreVolunteerChange: jest.fn().mockResolvedValue(0),
+}));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/household/archiveGuard', () => ({ lockLiveHouseholdsOf: jest.fn().mockResolvedValue(undefined) }));
 

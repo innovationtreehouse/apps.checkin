@@ -1,8 +1,9 @@
 import { inspect } from "node:util";
 import { kindOf } from "@checkin/component-kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_WINDOW_DAYS, QboRequestError, QuickBooksClient, assertRealmAllowed, qboDate, qboRealmFromEnv, qboString } from "../client";
+import { MAX_WINDOW_DAYS, MINOR_VERSION, QboRequestError, QuickBooksClient, assertRealmAllowed, qboDate, qboRealmFromEnv, qboString } from "../client";
 import { FAULT_TEXT_REDACTED } from "../faultText";
+import { Pacer } from "../pacer";
 import type { AccessTokenSource } from "../types";
 
 const tokens: AccessTokenSource = { current: async () => "tok" };
@@ -88,6 +89,31 @@ describe("QuickBooksClient", () => {
     await expect(new QuickBooksClient(tokens, sandbox).billsBetween("2025-01-01", "2025-01-02")).rejects.toThrow(
       /401 \(intuit_tid=t9\)/,
     );
+  });
+
+  it("names each failed request's own intuit_tid while another request answers meanwhile", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const slowFault = new ReadableStream<Uint8Array>({
+      async start(c) {
+        await gate;
+        c.enqueue(new TextEncoder().encode("bad"));
+        c.close();
+      },
+    });
+    fetchMock.mockResolvedValueOnce(new Response(slowFault, { status: 400, headers: { intuit_tid: "tid-a" } }));
+    respond("Customer", []);
+    const client = new QuickBooksClient(tokens, sandbox, new Pacer({ perSecond: 100 }));
+    const failing = client.query("SELECT * FROM Customer");
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await client.query("SELECT * FROM Customer");
+    release();
+    await expect(failing).rejects.toThrow(/intuit_tid=tid-a/);
+  });
+
+  it("names the Preferences read's own intuit_tid when it returns nothing", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ QueryResponse: {} }), { headers: { intuit_tid: "tid-p" } }));
+    await expect(new QuickBooksClient(tokens, sandbox).bookCloseDate()).rejects.toThrow(/intuit_tid=tid-p/);
   });
 
   it.each([
@@ -193,6 +219,18 @@ describe("QuickBooksClient", () => {
     expect(sql(2)).toBe("SELECT * FROM Vendor WHERE DisplayName = 'O\\'Reilly'");
   });
 
+  it("reads one active account by id, and asks nothing for an id QuickBooks cannot hold", async () => {
+    const client = new QuickBooksClient(tokens, sandbox);
+    const card = { Id: "41", Name: "Card", FullyQualifiedName: "Card", AccountType: "Credit Card" };
+    respond("Account", [card]);
+    respond("Account", []);
+    await expect(client.accountById("41")).resolves.toEqual(card);
+    await expect(client.accountById("42")).resolves.toBeNull();
+    await expect(client.accountById("4' OR Id > '0")).resolves.toBeNull();
+    expect(sql(0)).toBe("SELECT * FROM Account WHERE Id = '41' AND Active = true");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("searches Vendors by part of their DisplayName and reads one by id", async () => {
     const client = new QuickBooksClient(tokens, sandbox);
     respond("Vendor", [{ Id: "3", DisplayName: "Pat O'Neil" }]);
@@ -221,6 +259,8 @@ describe("QuickBooksClient", () => {
   it.each([
     ["billsByIds", "Bill"],
     ["purchasesByIds", "Purchase"],
+    ["depositsByIds", "Deposit"],
+    ["journalEntriesByIds", "JournalEntry"],
   ] as const)("%s looks %s rows up by escaped id", async (method, entity) => {
     const client = new QuickBooksClient(tokens, sandbox);
     respond(entity, [{ Id: "7", TxnDate: "2025-04-01", TotalAmt: 5 }]);
@@ -255,6 +295,15 @@ describe("QuickBooksClient", () => {
     respond(entity, [{ Id: "1" }]);
     await expect(new QuickBooksClient(tokens, sandbox)[method]()).resolves.toEqual([{ Id: "1" }]);
     expect(sql(0)).toBe(`SELECT * FROM ${entity}${filter} STARTPOSITION 1 MAXRESULTS 1000`);
+  });
+});
+
+describe("query minor version", () => {
+  const minor = (call: number) => new URL(fetchMock.mock.calls[call][0] as string).searchParams.get("minorversion");
+  it("sends MINOR_VERSION", async () => {
+    respond("Preferences", [{}]);
+    await new QuickBooksClient(tokens, sandbox).query("SELECT * FROM Preferences");
+    expect(minor(0)).toBe(MINOR_VERSION);
   });
 });
 

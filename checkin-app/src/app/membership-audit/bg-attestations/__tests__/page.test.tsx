@@ -1,5 +1,6 @@
 import { screen, fireEvent } from "@testing-library/react";
 import { renderWithProviders, mockFetchJson, resetRtl } from "@/test-helpers/rtl";
+import { TimezoneProvider } from "@/components/TimezoneProvider";
 import BgAttestationsPage from "../page";
 
 beforeEach(() => resetRtl());
@@ -47,6 +48,13 @@ describe("membership-audit/bg-attestations page", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Cleared" }));
     expect(bodyRowText()).toHaveLength(1);
     expect(bodyRowText()[0]).toContain("Ana Alvarez");
+  });
+
+  it("dates an evening attestation by the organization's day, not the UTC day", async () => {
+    mockFetchJson({ "/api/membership-audit/bg-attestations": [{ ...rows[0], createdAt: "2026-12-23T01:30:00.000Z" }] });
+    renderWithProviders(<TimezoneProvider value="America/Chicago"><BgAttestationsPage /></TimezoneProvider>);
+    await screen.findByText("Ana Alvarez");
+    expect(bodyRowText()[0]).toContain("12/22/2026");
   });
 
   it("sorts by a column header", async () => {

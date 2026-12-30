@@ -9,9 +9,9 @@
  *      infra modules/checkin/overview.tf) is refused outright, even if every
  *      other variable says to proceed.
  *   2. DOUBLE KEY — SHOPIFY_STORE_DOMAIN must EQUAL
- *      SHOPIFY_LIVE_ALLOWED_DOMAIN. The workflow wires the store domain; a
- *      human provisions the allowed-domain repo variable. Retargeting the
- *      suite therefore requires two deliberate edits in two places.
+ *      SHOPIFY_LIVE_ALLOWED_DOMAIN. The dev-setup and dev-rebuild workflows
+ *      read the store domain from the deployed dev app, so a store the
+ *      allowed-domain repo variable does not name is refused.
  *   3. SHAPE — the domain must be a *.myshopify.com storefront.
  *
  * Pure module (no jest, no app imports) so the normal unit suite can cover it

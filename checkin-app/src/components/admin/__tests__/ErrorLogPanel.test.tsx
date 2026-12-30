@@ -1,5 +1,5 @@
-import { fireEvent, screen } from "@testing-library/react";
-import { renderWithProviders, mockFetchJson, resetRtl } from "@/test-helpers/rtl";
+import { fireEvent, screen, within } from "@testing-library/react";
+import { pressFromKeyboard, renderWithProviders, mockFetchJson, resetRtl } from "@/test-helpers/rtl";
 import { ErrorLogPanel } from "../ErrorLogPanel";
 
 beforeEach(() => resetRtl());
@@ -33,6 +33,16 @@ describe("ErrorLogPanel", () => {
 
     fireEvent.click(row);
     expect(screen.queryByText(/Error: Boom/)).not.toBeInTheDocument();
+  });
+
+  it("expands a row from the keyboard", async () => {
+    mockFetchJson({ "/api/system-status/errors": { errors } });
+    renderWithProviders(<ErrorLogPanel />);
+    const row = (await screen.findByText("Boom")).closest("tr")!;
+    const time = within(row).getByRole("button", { expanded: false });
+    pressFromKeyboard(time);
+    expect(await screen.findByText(/Error: Boom/)).toBeInTheDocument();
+    expect(time).toHaveAttribute("aria-expanded", "true");
   });
 
   it("shows the empty message when there are no errors", async () => {

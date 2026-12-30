@@ -1,9 +1,10 @@
 "use client";
 
 import { Fragment, useState } from "react";
-import { Card, Center, Code, Loader, Stack, Table, Text, Title } from "@mantine/core";
+import { Card, Center, Code, Loader, Stack, Table, Text, Title, UnstyledButton } from "@mantine/core";
 import { LoadError } from "@checkin/component-ui";
 import { useLoad } from "@/lib/api";
+import { useOrgTime } from "@/components/TimezoneProvider";
 
 type ErrorLogRow = {
   id: number;
@@ -15,6 +16,7 @@ type ErrorLogRow = {
 };
 
 export function ErrorLogPanel() {
+  const { formatDateTime } = useOrgTime();
   const { data, error, reload } = useLoad<{ errors?: ErrorLogRow[] }>("/api/system-status/errors");
   const [expanded, setExpanded] = useState<number | null>(null);
 
@@ -57,12 +59,15 @@ export function ErrorLogPanel() {
           <Table.Tbody>
             {errors.map((e) => (
               <Fragment key={e.id}>
+                {/* The time is the row's button; a press bubbles to the row's toggle. */}
                 <Table.Tr
                   onClick={() => setExpanded(expanded === e.id ? null : e.id)}
                   style={{ cursor: "pointer" }}
                 >
                   <Table.Td style={{ whiteSpace: "nowrap" }}>
-                    {new Date(e.timestamp).toLocaleString()}
+                    <UnstyledButton aria-expanded={expanded === e.id} fz="inherit" lh="inherit">
+                      {formatDateTime(e.timestamp)}
+                    </UnstyledButton>
                   </Table.Td>
                   <Table.Td>{e.route ? <Code>{e.route}</Code> : <Text c="dimmed">—</Text>}</Table.Td>
                   <Table.Td>{e.message}</Table.Td>

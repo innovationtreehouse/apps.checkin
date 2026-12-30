@@ -7,11 +7,12 @@
  */
 import type { Prisma } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
-import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { fixtureClient, type FixtureTx } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 import { scanPaymentDrift } from '@/lib/membership/paymentDrift';
 import { DRIFT_LIBRARY, driftProblemItems, runLifecycleReconcile } from '@/lib/lifecycleDrift';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { withoutGuards } from '@/test-helpers/withoutGuards';
 
 const TAG = 'payment-drift-test';
 const T = new Date('2026-11-01T12:00:00Z');
@@ -20,18 +21,21 @@ let seq = 0;
 const householdIds: number[] = [];
 const orders: string[] = [];
 
+/** The suite's own client, or a transaction that builds rows a database guard refuses. */
+type Db = FixtureTx;
+
 /** A household's membership row. */
-async function membership(): Promise<number> {
-    const household = await prisma.household.create({ data: { name: `Family ${seq++} ${TAG}` } });
+async function membership(db: Db): Promise<number> {
+    const household = await db.household.create({ data: { name: `Family ${seq++} ${TAG}` } });
     householdIds.push(household.id);
-    return (await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: 'NONE' } })).id;
+    return (await db.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: 'NONE' } })).id;
 }
 
 /** A joining application in a household of its own, waiting for payment, changed by the overrides. */
-async function application(over: Partial<Prisma.OrgMembershipProcessUncheckedCreateInput> = {}): Promise<number> {
-    const p = await fixtureClient.orgMembershipProcess.create({
+async function application(over: Partial<Prisma.OrgMembershipProcessUncheckedCreateInput> = {}, db: Db = fixtureClient): Promise<number> {
+    const p = await db.orgMembershipProcess.create({
         data: {
-            kind: 'INITIAL', status: 'PENDING_PAYMENT', orgMembershipId: await membership(), membershipYear: TEST_MEMBERSHIP_YEAR,
+            kind: 'INITIAL', status: 'PENDING_PAYMENT', orgMembershipId: await membership(db), membershipYear: TEST_MEMBERSHIP_YEAR,
             submittedAt: T, contractSignedAt: T, ...over,
         },
     });
@@ -48,16 +52,16 @@ async function order(): Promise<string> {
 }
 
 /** A store payment on `processId`, paying it at T, changed by the overrides. */
-async function payment(processId: number, over: Partial<Prisma.MembershipPaymentUncheckedCreateInput> = {}): Promise<number> {
-    const row = await fixtureClient.membershipPayment.create({
+async function payment(processId: number, over: Partial<Prisma.MembershipPaymentUncheckedCreateInput> = {}, db: Db = fixtureClient): Promise<number> {
+    const row = await db.membershipPayment.create({
         data: { processId, kind: 'STORE_ORDER', shopifyOrderId: await order(), membershipYear: TEST_MEMBERSHIP_YEAR, recordedAt: T, paying: true, ...over },
     });
     return row.id;
 }
 
 /** The classes the report finds under one key. */
-async function classesOf(key: string): Promise<string[]> {
-    return (await scanPaymentDrift(prisma)).filter((f) => f.key === key).map((f) => f.cls);
+async function classesOf(key: string, db: Db | typeof prisma = prisma): Promise<string[]> {
+    return (await scanPaymentDrift(db)).filter((f) => f.key === key).map((f) => f.cls);
 }
 
 afterEach(async () => {
@@ -95,42 +99,42 @@ describe('payment and plan-request drift report', () => {
         expect(await classesOf(`process ${id}`)).toEqual(['payment-plan-request']);
     });
 
-    it('payment-order-on-two-rows: one store order on two applications\' rows', async () => {
-        const first = await application();
-        const second = await application();
+    it('payment-order-on-two-rows: one store order on two applications\' rows', () => withoutGuards(fixtureClient, ['MembershipPayment_shopifyOrderId_key'], async (tx) => {
+        const first = await application({}, tx);
+        const second = await application({}, tx);
         const shared = await order();
-        await payment(first, { shopifyOrderId: shared, refundSource: 'STORE', refundedAt: T });
-        await payment(second, { shopifyOrderId: shared, refundSource: 'STORE', refundedAt: T });
-        expect(await classesOf(`order ${shared}`)).toEqual(['payment-order-on-two-rows']);
-        expect(await classesOf(`process ${first}`)).toEqual([]);
-    });
+        await payment(first, { shopifyOrderId: shared, refundSource: 'STORE', refundedAt: T }, tx);
+        await payment(second, { shopifyOrderId: shared, refundSource: 'STORE', refundedAt: T }, tx);
+        expect(await classesOf(`order ${shared}`, tx)).toEqual(['payment-order-on-two-rows']);
+        expect(await classesOf(`process ${first}`, tx)).toEqual([]);
+    }));
 
-    it('payment-order-on-two-rows: one store order on two rows of the same application', async () => {
-        const id = await application();
+    it('payment-order-on-two-rows: one store order on two rows of the same application', () => withoutGuards(fixtureClient, ['MembershipPayment_shopifyOrderId_key'], async (tx) => {
+        const id = await application({}, tx);
         const shared = await order();
-        await payment(id, { shopifyOrderId: shared, refundSource: 'STORE', refundedAt: T });
-        await payment(id, { shopifyOrderId: shared, refundSource: 'STORE', refundedAt: T });
-        expect(await classesOf(`order ${shared}`)).toEqual(['payment-order-on-two-rows']);
-    });
+        await payment(id, { shopifyOrderId: shared, refundSource: 'STORE', refundedAt: T }, tx);
+        await payment(id, { shopifyOrderId: shared, refundSource: 'STORE', refundedAt: T }, tx);
+        expect(await classesOf(`order ${shared}`, tx)).toEqual(['payment-order-on-two-rows']);
+    }));
 
     it.each([
         ['an open', paid, ''],
         ['a closed', { ...paid, status: 'ARCHIVED' as const, archivedAt: T, archivedReason: 'BOARD' as const }, ' (closed)'],
-    ])('payment-two-paying-rows: %s application with two unrefunded paying rows', async (_, over, closed) => {
-        const id = await application(over);
-        const first = await payment(id);
-        const second = await payment(id);
-        const findings = (await scanPaymentDrift(prisma)).filter((f) => f.cls === 'payment-two-paying-rows' && f.processIds.includes(id));
+    ])('payment-two-paying-rows: %s application with two unrefunded paying rows', (_, over, closed) => withoutGuards(fixtureClient, ['MembershipPayment_one_unrefunded_paying'], async (tx) => {
+        const id = await application(over, tx);
+        const first = await payment(id, {}, tx);
+        const second = await payment(id, {}, tx);
+        const findings = (await scanPaymentDrift(tx)).filter((f) => f.cls === 'payment-two-paying-rows' && f.processIds.includes(id));
         expect(findings.map((f) => f.key)).toEqual([`process ${id}${closed}, payments ${first}, ${second}`]);
-    });
+    }));
 
-    it('payment-two-paying-rows: an open application with two unrefunded paying rows has that one line alone', async () => {
-        const id = await application(paid);
-        const first = await payment(id);
-        const second = await payment(id);
-        const lines = (await scanPaymentDrift(prisma)).filter((f) => f.processIds.includes(id));
+    it('payment-two-paying-rows: an open application with two unrefunded paying rows has that one line alone', () => withoutGuards(fixtureClient, ['MembershipPayment_one_unrefunded_paying'], async (tx) => {
+        const id = await application(paid, tx);
+        const first = await payment(id, {}, tx);
+        const second = await payment(id, {}, tx);
+        const lines = (await scanPaymentDrift(tx)).filter((f) => f.processIds.includes(id));
         expect(lines.map((f) => `${f.key}: ${f.cls}`)).toEqual([`process ${id}, payments ${first}, ${second}: payment-two-paying-rows`]);
-    });
+    }));
 
     it.each([
         ['one refunded and one unrefunded paying row', [{}, { refundSource: 'STORE' as const, refundedAt: T }]],

@@ -26,7 +26,7 @@ jest.mock("@/lib/auth", () => ({
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
     default: {
-        program: { findUnique: jest.fn() },
+        program: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn() },
         person: { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn() },
         programParticipant: { findUnique: jest.fn(), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn(), updateMany: jest.fn() },
         emergencyContact: { count: jest.fn() },
@@ -70,7 +70,7 @@ jest.mock("@/lib/logger", () => ({
 }));
 
 const db = prisma as unknown as {
-    program: { findUnique: jest.Mock };
+    program: { findUnique: jest.Mock; findUniqueOrThrow: jest.Mock };
     person: { findUnique: jest.Mock; findFirst: jest.Mock; findMany: jest.Mock };
     programParticipant: { findUnique: jest.Mock; create: jest.Mock; updateMany: jest.Mock };
     emergencyContact: { count: jest.Mock };
@@ -96,6 +96,7 @@ beforeEach(() => {
     jest.clearAllMocks();
     mockSession.user = LEAD;
     db.program.findUnique.mockResolvedValue(program);
+    db.program.findUniqueOrThrow.mockImplementation(() => db.program.findUnique());
     db.person.findUnique.mockResolvedValue({ dateOfBirth: new Date("2015-01-01"), isDeclaredAdult: false, householdId: HOUSEHOLD });
     db.person.findFirst.mockResolvedValue({ id: LEAD.id, dateOfBirth: null, isDeclaredAdult: true });
     // The household's rows, read for its id and, as its leads, for their ages.
@@ -138,7 +139,7 @@ describe("POST /api/programs/[id]/participants", () => {
 describe("POST /api/programs/[id]/request-payment-plan", () => {
     beforeEach(() => {
         db.programParticipant.findUnique.mockResolvedValue({
-            programId: program.id, personId: CHILD, status: "PENDING", paymentPlanDeniedAt: null, feeHelpRequest: "NONE", program,
+            programId: program.id, personId: CHILD, status: "PENDING", feeHelpRequest: "NONE", program,
             person: { id: CHILD, name: "Kid", householdId: HOUSEHOLD, dateOfBirth: new Date("2015-01-01"), isDeclaredAdult: false },
         });
     });
@@ -201,7 +202,7 @@ describe("a household lead who isn't a known adult", () => {
     beforeEach(() => {
         db.emergencyContact.count.mockResolvedValue(1);
         db.programParticipant.findUnique.mockResolvedValue({
-            programId: program.id, personId: CHILD, status: "PENDING", paymentPlanDeniedAt: null, feeHelpRequest: "NONE", program,
+            programId: program.id, personId: CHILD, status: "PENDING", feeHelpRequest: "NONE", program,
             person: { id: CHILD, name: "Kid", householdId: HOUSEHOLD, dateOfBirth: new Date("2015-01-01"), isDeclaredAdult: false },
         });
     });
@@ -328,6 +329,29 @@ describe("a program that goes off sale while the claim is in flight", () => {
         expect(await res.json()).toEqual({ error: refusal, requiresOverride: true });
         expect(db.programParticipant.create).not.toHaveBeenCalled();
         expect(lockProgramForClaim).toHaveBeenCalledWith(expect.anything(), program.id, 1, true, expect.any(Date));
+    });
+
+    it("asks the Board about it, and seats past it once acknowledged", async () => {
+        mockSession.user = BOARD;
+        db.program.findUniqueOrThrow.mockResolvedValue({ ...program, enrollmentStatus: "CLOSED" });
+        const res = await enrol(post({ personId: CHILD }), params);
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({
+            error: ENROLLMENT_CLOSED, requiresOverride: true,
+            limits: [{ code: "ENROLLMENT_CLOSED", message: ENROLLMENT_CLOSED }],
+        });
+        expect(db.programParticipant.create).not.toHaveBeenCalled();
+
+        const confirmed = await enrol(post({ personId: CHILD, override: true, acknowledgedLimits: ["ENROLLMENT_CLOSED"] }), params);
+        expect(confirmed.status).toBe(200);
+        expect(db.programParticipant.create).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([["FULL"], [[1]], [null]])("refuses malformed acknowledged limits: %p", async (acknowledgedLimits) => {
+        mockSession.user = BOARD;
+        const res = await enrol(post({ personId: CHILD, override: true, acknowledgedLimits }), params);
+        expect(res.status).toBe(400);
+        expect(db.programParticipant.create).not.toHaveBeenCalled();
     });
 
     it("lets a Board override seat past it", async () => {

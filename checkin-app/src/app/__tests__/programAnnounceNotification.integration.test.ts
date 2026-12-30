@@ -24,10 +24,15 @@ jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
 jest.mock('@/lib/notifications', () => ({
-    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
     // route.ts's fire-without-await edge does `notifyNewProgramAnnounced(...).catch(...)`
     // — the mock must resolve so `.catch` is defined.
     notifyNewProgramAnnounced: jest.fn().mockResolvedValue(undefined),
+}));
+jest.mock('@/lib/changeNotices', () => ({
+    enqueueLeaderChange: jest.fn().mockResolvedValue([]),
+    enqueueNewProgramLeader: jest.fn().mockResolvedValue([]),
+    enqueueRoleChanges: jest.fn().mockResolvedValue([]),
+    enqueueCoreVolunteerChange: jest.fn().mockResolvedValue(0),
 }));
 
 const PROGRAM_NAME_TAG = 'Announce Notify Test Program';
@@ -57,11 +62,11 @@ describe('New-program announce notification trigger', () => {
         await prisma.person.deleteMany({ where: { id: { in: existingUserIds } } });
 
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-announce-notify-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } },
+            data: { email: 'admin-announce-notify-test@example.com', name: 'Admin', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         adminId = admin.id;
         const lead = await fixtureClient.person.create({
-            data: { email: 'lead-announce-notify-test@example.com', name: 'Lead', household: { create: { name: "Test HH" } } },
+            data: { email: 'lead-announce-notify-test@example.com', name: 'Lead', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         leadId = lead.id;
     });

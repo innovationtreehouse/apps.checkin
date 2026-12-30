@@ -162,19 +162,24 @@ export const GET = handler(
                 if (status?.laterRepair) {
                     steps.push({ id: "later-repair", ok: succeeded(status.laterRepair), detail: describeRun(status.laterRepair) });
                 }
-                // Non-null: runs > 0 was just observed, and this endpoint is a
-                // human-paced click — no concurrent writer deletes sync runs.
-                const run = (await latestSyncRun())!;
-                const ageMs = Date.now() - run.startedAt.getTime();
-                steps.push(
-                    ageMs < 0
-                        ? {
-                              id: "clock",
-                              ok: false,
-                              detail: `Latest run's startedAt is ${Math.round(-ageMs / 60000)} min in the FUTURE — timezone handling regression. Mirror timestamps must be written and read as UTC: check s-read's writes and the reads in lib/shopifyRead/client.ts. Process TZ: ${process.env.TZ ?? "(unset)"}.`,
-                          }
-                        : { id: "clock", ok: true, detail: `Timestamps sane; latest run started ${relTime(run.startedAt)}. Process TZ: ${process.env.TZ ?? "(unset)"}.` },
-                );
+                try {
+                    // Non-null: runs > 0 was just observed, and this endpoint is a
+                    // human-paced click — no concurrent writer deletes sync runs.
+                    const run = (await latestSyncRun())!;
+                    const ageMs = Date.now() - run.startedAt.getTime();
+                    steps.push(
+                        ageMs < 0
+                            ? {
+                                  id: "clock",
+                                  ok: false,
+                                  detail: `Latest run's startedAt is ${Math.round(-ageMs / 60000)} min in the FUTURE — timezone handling regression. Mirror timestamps must be written and read as UTC: check s-read's writes and the reads in lib/shopifyRead/client.ts. Process TZ: ${process.env.TZ ?? "(unset)"}.`,
+                              }
+                            : { id: "clock", ok: true, detail: `Timestamps sane; latest run started ${relTime(run.startedAt)}. Process TZ: ${process.env.TZ ?? "(unset)"}.` },
+                    );
+                } catch (error) {
+                    logger.error("[s-read diagnose] clock read failed:", error);
+                    steps.push({ id: "clock", ok: false, detail: "Reading the latest run's start time failed, so timestamps weren't checked — see the server log." });
+                }
             } catch (error) {
                 logger.error("[s-read diagnose] latest-run read failed:", error);
                 steps.push({ id: "latest-run", ok: false, detail: "Counting runs worked but reading the latest failed — see the server log." }, skipped("clock"));

@@ -190,9 +190,9 @@ the key is set in the infra repo and cannot be read from this one.
 receipt's organisation. Its diagram is generated into
 `docs/generated/lifecycle/receipt.md`. The engine's `create` makes every receipt, in
 `uploaded` or `ocr_queued`. The receipt client (`src/db`) is sealed: no model write
-outside the engine can set `stage`, the enum column every read uses, or its text
-copy `state`, and a scan test refuses raw SQL that writes either. The database
-refuses a `state` the machine does not name.
+outside the engine can set `stage`, the enum column that holds the state, and a scan
+test refuses raw SQL that writes it. The text column `state` is unused and hidden from
+the client until its drop.
 `RUN_PIPELINE` is a router (`receipt.routing.ts`, guards in
 `receipt.guards.ts`): from `uploaded` or `flow_error` it picks the event of the
 first match:
@@ -203,6 +203,10 @@ first match:
 4. mailed, read by OCR, or claiming reimbursement, and not yet reviewed: `submitter_review`
 5. needing finance review and not approved: `financial_review`
 6. otherwise: `receipt_finalized`
+
+A receipt in another currency always needs finance review. Its amounts stay as printed;
+finance's approval stores the dollar total charged in `usdTotalCents`. Changing the
+currency, an amount or a line clears that total and the approval, both audited.
 
 Each stop returns to `uploaded` when resolved, and the pipeline runs again.
 Reading comes before the chain:
@@ -372,8 +376,12 @@ inline part of an accepted non-text type at 5 KB or more, then the body stored a
 text. The body is measured as its visible text with trailer lines (`-- `, "Sent from
 my …") deleted, never cut below them. Under 100 bytes it is skipped. Otherwise it is
 read when it holds an amount (`$` before a digit, or a number with two decimals). A
-long body with no amount is skipped beside any other file, accepted or refused; alone,
-it gets a "no amount" notice for a resolved sender and is held for anyone else. A
+long body with no amount is skipped beside any other file, accepted or refused. Alone,
+from a resolved sender, it gets a "no amount" notice. On a side copy (the mailbox only
+in `Cc`, or a reply to one of its notices), finance instead holds a note of it and no
+reply is sent. Automated mail (an auto-reply, bounce or list mail) gets no notice: the
+body is kept as the sender's receipt, or dropped when it is a side copy. From anyone
+else, the body is held. A
 message attached whole is never opened, only counted. Finance's ignore list, which finance adds to from
 a discarded or rejected receipt, skips a file by exact hash, and upload never consults that list.
 
@@ -527,8 +535,10 @@ A captured email whose stored copy expires before it is processed stays listed, 
 answers 409 with the expiry message. It is never dropped silently: it leaves the list when it
 is processed or when a person dismisses it.
 
-Every stuck item on the Problems list, in any library, can be dismissed by whoever may retry it
-(`mayRetry`: the Board any step, a sysadmin any step outside the Board-only ones).
+A stuck item on the Problems list, in any library, can be dismissed by whoever may retry it
+(`mayRetry`: the Board any step, a sysadmin any step outside the Board-only ones), unless a person
+settles it on its own page (`settledOnPage`: the QuickBooks steps, and an apply in `apply_failed`).
+Such an item has no Dismiss, a dismissal sent anyway answers 409, and no earlier dismissal hides it.
 `POST /api/system-status/problems/dismiss` records the dismissal in the app's
 `ProblemDismissal` table against the item's `failedAt`, and the list leaves out an item
 dismissed at its current `failedAt`. An item that succeeds and later fails again carries a new

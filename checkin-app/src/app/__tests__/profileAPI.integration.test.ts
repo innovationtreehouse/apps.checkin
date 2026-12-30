@@ -52,6 +52,7 @@ describe('Profile API Integration Tests', () => {
                 email: 'user-profile-api-test@example.com',
                 name: 'Profile Tester',
                 dateOfBirth: new Date('1990-01-01'),
+                isHouseholdLead: true,
                 household: { create: { name: "Test HH" } }
             }
         });
@@ -182,6 +183,21 @@ describe('Profile API Integration Tests', () => {
 
             const row = await prisma.person.findUnique({ where: { id: testUserId }, select: { name: true } });
             expect(row?.name).toBe('Updated Profile Tester');
+        });
+
+        it.each([
+            ['a phone number that is not one', { phone: '12345' }],
+            ['a nickname that is not text', { nickname: ['Al'] }],
+        ])('refuses %s whole, saving nothing sent with it', async (_case, bad) => {
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: testUserId } });
+            const stored = () => prisma.person.findUnique({ where: { id: testUserId }, select: { name: true, nickname: true, phone: true } });
+            const before = await stored();
+
+            const req = new Request('http://localhost:4000/api/profile', { method: 'PATCH', body: JSON.stringify({ name: 'Refused Rename', ...bad }) });
+            const res = await PATCH(req as unknown as import("next/server").NextRequest);
+            expect(res.status).toBe(400);
+
+            expect(await stored()).toEqual(before);
         });
 
         it('sets isDeclaredAdult and clears DoB when over25 is checked with no dob', async () => {

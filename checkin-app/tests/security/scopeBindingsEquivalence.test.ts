@@ -305,6 +305,9 @@ function eq(a: Set<string>, b: Set<string>): boolean {
  * for roster ages. Bound like Person on personId: their_own on personId === selfId,
  * and their_program_participants on personId ∈ ctx.participantIdsInScopePrograms.
  *
+ * ProgramStaffCheck.their_led_program_staff: the oracle has no case for a run's
+ * staff checks. Bound on programId ∈ ctx.programsLed.
+ *
  * VolunteerRosterRow / ComplianceBlanketStamp / AgreementResignRow.their_households:
  * the oracle has no case for the volunteer roster row, the compliance
  * dashboard's blanket-stamp row or the needs-to-re-sign row. Each is bound for
@@ -459,6 +462,9 @@ function expectedFromSnapshot(
         if (row.personId === callerCtx.selfId) expected.add('their_own');
         if (callerCtx.participantIdsInScopePrograms.has(row.personId)) expected.add('their_program_participants');
     }
+    if (model === 'ProgramStaffCheck' && row && typeof row === 'object' && typeof row.programId === 'number' && callerCtx.programsLed.has(row.programId)) {
+        expected.add('their_led_program_staff');
+    }
     if (
         (model === 'VolunteerRosterRow' || model === 'ComplianceBlanketStamp' || model === 'AgreementResignRow') &&
         row &&
@@ -548,6 +554,6 @@ describe('scopesHeld ≡ frozen switch + intentional deltas (personas × models 
     it('covers every bound model', () => {
         // Guard against the row set silently not exercising a model.
         expect(MODELS).toEqual(expect.arrayContaining(Object.keys(SCOPE_BINDINGS)));
-        expect(Object.keys(SCOPE_BINDINGS).length).toBe(59);
+        expect(Object.keys(SCOPE_BINDINGS).length).toBe(60);
     });
 });

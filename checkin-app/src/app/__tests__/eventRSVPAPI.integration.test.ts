@@ -11,6 +11,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -39,17 +40,17 @@ describe('Event RSVP API Integration Tests', () => {
             where: { name: 'RSVP Test Program' }
         });
         await prisma.person.deleteMany({
-            where: { email: { contains: 'rsvp-test' } }
+            where: { household: { householdMembers: { some: { email: { contains: 'rsvp-test' } } } } }
         });
 
         // Setup mock database records
         const user = await fixtureClient.person.create({
-            data: { email: 'enrolled-user-rsvp-test@example.com', name: 'Enrolled RSVP Test', household: { create: { name: "Test HH" } } }
+            data: { email: 'enrolled-user-rsvp-test@example.com', name: 'Enrolled RSVP Test', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testUserId = user.id;
 
         const unenrolledUser = await fixtureClient.person.create({
-            data: { email: 'unenrolled-user-rsvp-test@example.com', name: 'Unenrolled RSVP Test', household: { create: { name: "Test HH" } } }
+            data: { email: 'unenrolled-user-rsvp-test@example.com', name: 'Unenrolled RSVP Test', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         testUnenrolledUserId = unenrolledUser.id;
 
@@ -78,7 +79,7 @@ describe('Event RSVP API Integration Tests', () => {
         // A lead of an UNRELATED program — the cross-tenant attacker. Privileged in
         // their own program but not enrolled/volunteering in testEvent's program.
         const foreignLead = await fixtureClient.person.create({
-            data: { email: 'foreignlead-rsvp-test@example.com', name: 'Foreign Lead RSVP Test', household: { create: { name: "Test HH" } } }
+            data: { email: 'foreignlead-rsvp-test@example.com', name: 'Foreign Lead RSVP Test', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         foreignLeadId = foreignLead.id;
         const foreignProgram = await prisma.program.create({
@@ -122,7 +123,7 @@ describe('Event RSVP API Integration Tests', () => {
         })).map(p => p.householdId);
 
         await prisma.person.deleteMany({
-            where: { id: { in: allParticipantIds } }
+            where: { household: { householdMembers: { some: { id: { in: allParticipantIds } } } } }
         });
         await prisma.household.deleteMany({
             where: { id: { in: householdIds } }

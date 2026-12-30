@@ -45,13 +45,13 @@ describe('PATCH /api/events/[id] cancel — transaction rollback on partial fail
 
     beforeAll(async () => {
         const p = await fixtureClient.person.create({
-            data: { name: 'Cancel Attendee', email: `attendee-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
+            data: { name: 'Cancel Attendee', email: `attendee-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         participantId = p.id;
         householdId = p.householdId;
 
         const admin = await fixtureClient.person.create({
-            data: { name: 'Cancel Admin', email: `admin-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
+            data: { name: 'Cancel Admin', email: `admin-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         adminId = admin.id;
         adminHouseholdId = admin.householdId;

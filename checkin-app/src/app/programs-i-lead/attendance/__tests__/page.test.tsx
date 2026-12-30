@@ -26,7 +26,9 @@ beforeEach(() => {
         {
           id: 1,
           name: "Robotics",
-          totalEnrolled: 4,
+          totalEnrolled: 7,
+          unpaid: 2,
+          reserved: 1,
           pending: [],
           upcoming: [{ eventId: 7, name: "Build night", startAt, participants: tally, volunteers: tally }],
         },
@@ -46,5 +48,16 @@ describe("ProgramsILeadHome", () => {
   it("dates upcoming sessions in the org's zone, not the browser's", () => {
     renderWithProviders(<ProgramsILeadHome />, { wrapper: inZone("Asia/Tokyo") });
     expect(screen.getByText("Sep 1 — Build night")).toBeInTheDocument();
+  });
+
+  it("lists the unpaid and reserved places beside the total", () => {
+    renderWithProviders(<ProgramsILeadHome />);
+    expect(screen.getByText("Total Enrolled: 7 (includes 2 unpaid, 1 reserved)")).toBeInTheDocument();
+  });
+
+  it("shows the total alone when every place is paid", () => {
+    Object.assign(mockCounts.lead!.programs[0], { totalEnrolled: 4, unpaid: 0, reserved: 0 });
+    renderWithProviders(<ProgramsILeadHome />);
+    expect(screen.getByText("Total Enrolled: 4")).toBeInTheDocument();
   });
 });

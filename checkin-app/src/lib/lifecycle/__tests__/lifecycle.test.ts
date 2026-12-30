@@ -37,7 +37,7 @@ const paidPendingSet = defineStateSet<FakeWhere>()({
     statuses: ['PAID'] as const,
     flags: { paidAt: true },
 });
-// A boolean-column set (like enrollment's isPaymentPlanRequested): equals, not presence.
+// A boolean-column set (like membership's isPaymentPlanRequested): equals, not presence.
 const rushSet = defineStateSet<FakeWhere>()({
     statuses: ['PAID'] as const,
     equals: { rush: true },

@@ -1,5 +1,7 @@
 // Why an expense waits on finance or the Board, read from the expense's own state. Fixing the
 // condition is what clears a reason; only the three reviews are stored rows.
+import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
+import type { ExpenseState } from "../db/schema";
 import { taxNeedsFinance, type ReviewKind, type StoredReceiptReview } from "./flags";
 import { CLOSED_STATES, reimburseeUnknown } from "./signoff";
 
@@ -43,7 +45,7 @@ export type DerivedReason = Omit<QueueReason, "actionable">;
 /** What the derivation reads, gathered by the reason service. */
 export interface ReasonFacts {
   expense: {
-    state: string;
+    state: ExpenseState;
     backfill: boolean;
     needsReimbursement: boolean;
     reimburseePersonId: number | null;
@@ -100,7 +102,7 @@ export function deriveReasons(f: ReasonFacts): DerivedReason[] {
 
   if (open) {
     if (e.state === "assign_ownership" && f.approvals.some((a) => a.budgetOwnerId === null)) out.push(reason("BUCKET_TO_ASSIGN", "expenses"));
-    if (f.approvals.some((a) => a.status === "exception_raised")) out.push(reason("OWNER_EXCEPTION", "expenses"));
+    if (f.approvals.some((a) => a.status === LineItemOwnerApprovalStatus.exception_raised)) out.push(reason("OWNER_EXCEPTION", "expenses"));
     if (e.state === "capital_review") out.push(reason("CAPITAL_REVIEW", "expenses"));
     if (e.state === "capital_review" && f.capitalThresholdsUnset) out.push(reason("CAPITAL_THRESHOLDS_UNSET", "expenses"));
     if (e.state === "set_depreciation_cycle") out.push(reason("DEPRECIATION_CYCLE", "expenses"));

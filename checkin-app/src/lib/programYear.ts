@@ -2,16 +2,18 @@
 // (lib/membership/renewal pulls in prisma and can't cross into the browser bundle).
 // Kept dependency-free and unit-tested in __tests__/programYear.test.ts.
 
+import type { CalendarDay } from "@/lib/time";
+
 /** The boundary's first occurrence on or after `day` (inclusive: `day` itself when it is a boundary day). */
-export function nextBoundary(boundary: Date, day: Date): Date {
-    const b = new Date(Date.UTC(day.getUTCFullYear(), boundary.getUTCMonth(), boundary.getUTCDate()));
+export function nextBoundary(boundary: Date, day: Date): CalendarDay {
+    const b = new Date(Date.UTC(day.getUTCFullYear(), boundary.getUTCMonth(), boundary.getUTCDate())) as CalendarDay;
     if (b.getTime() < day.getTime()) b.setUTCFullYear(b.getUTCFullYear() + 1);
     return b;
 }
 
 /** The boundary's first occurrence strictly after `today`, an org calendar day: a boundary day already belongs to the year it opens. */
-export function upcomingBoundary(boundary: Date, today: Date): Date {
-    const b = new Date(Date.UTC(today.getUTCFullYear(), boundary.getUTCMonth(), boundary.getUTCDate()));
+export function upcomingBoundary(boundary: Date, today: Date): CalendarDay {
+    const b = new Date(Date.UTC(today.getUTCFullYear(), boundary.getUTCMonth(), boundary.getUTCDate())) as CalendarDay;
     if (b.getTime() <= today.getTime()) b.setUTCFullYear(b.getUTCFullYear() + 1);
     return b;
 }
@@ -86,8 +88,8 @@ export function programYearsTouched(boundary: Date, startAt: Date, endAt: Date):
 export const RENEWAL_LEAD_MONTHS = 2;
 
 /** `date` moved back `months` calendar months, UTC, with JS month rollover. */
-export function monthsBefore(date: Date, months: number): Date {
-    const d = new Date(date);
+export function monthsBefore<D extends Date>(date: D, months: number): D {
+    const d = new Date(date) as D;
     d.setUTCMonth(d.getUTCMonth() - months);
     return d;
 }
@@ -97,7 +99,7 @@ export function monthsBefore(date: Date, months: number): Date {
  * calendar day, sits inside the renewal lead window before it. Pure; the single
  * source of the "are we in renewal season" calc.
  */
-export function renewalWindow(configuredBoundary: Date, today: Date): { boundary: Date; windowStart: Date; inSeason: boolean } {
+export function renewalWindow(configuredBoundary: Date, today: Date): { boundary: CalendarDay; windowStart: CalendarDay; inSeason: boolean } {
     const boundary = upcomingBoundary(configuredBoundary, today);
     const windowStart = monthsBefore(boundary, RENEWAL_LEAD_MONTHS);
     return { boundary, windowStart, inSeason: today.getTime() >= windowStart.getTime() };

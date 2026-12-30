@@ -1,6 +1,8 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef } from 'react';
+import { Text } from '@mantine/core';
+import { modals } from '@mantine/modals';
 
 const DEFAULT_MESSAGE = 'You have unsaved changes. Leave this page without saving?';
 
@@ -9,9 +11,14 @@ type GuardState = { dirty: boolean; message: string };
 type UnsavedChangesContextValue = {
   /** Update the current dirty flag + message; called by useUnsavedGuard. */
   setGuard: (dirty: boolean, message: string) => void;
-  /** True if navigation may proceed: not dirty, or the user confirmed leaving. */
-  confirmNav: () => boolean;
+  confirmNav: ConfirmNav;
 };
+
+/**
+ * True when the caller may navigate now. On a dirty page it returns false, asks
+ * the user, and runs `leave` only if they confirm.
+ */
+type ConfirmNav = (leave: () => void) => boolean;
 
 const UnsavedChangesContext = createContext<UnsavedChangesContextValue | null>(null);
 
@@ -34,9 +41,16 @@ export function UnsavedChangesProvider({ children }: { children: React.ReactNode
     state.current = { dirty, message };
   }, []);
 
-  const confirmNav = useCallback(() => {
+  const confirmNav = useCallback<ConfirmNav>((leave) => {
     if (!state.current.dirty) return true;
-    return window.confirm(state.current.message);
+    modals.openConfirmModal({
+      title: 'Leave without saving?',
+      children: <Text size="sm">{state.current.message}</Text>,
+      labels: { confirm: 'Leave without saving', cancel: 'Cancel' },
+      confirmProps: { color: 'red' },
+      onConfirm: leave,
+    });
+    return false;
   }, []);
 
   // ponytail: one always-on beforeunload listener guarded by the ref, instead of
@@ -75,7 +89,7 @@ export function useUnsavedGuard(isDirty: boolean, message: string = DEFAULT_MESS
  * Returns confirmNav() for the shared nav chokepoints. When no provider is
  * mounted (tests, kiosk) it returns a no-op that always allows navigation.
  */
-export function useConfirmNav(): () => boolean {
+export function useConfirmNav(): ConfirmNav {
   const ctx = useContext(UnsavedChangesContext);
   return ctx?.confirmNav ?? (() => true);
 }

@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Button, Card, Text, Title } from "@mantine/core";
-import { showError, showSuccess, showWarning } from "@checkin/component-ui";
+import { errorMessage, FAILURE_TEXT, HttpError, showError, showSuccess, showWarning } from "@checkin/component-ui";
+import { api } from "@/lib/api";
 
 type SelfStatus = { owesSignature: boolean; agreementVersion: number; requestStarted: boolean; documentConfigured: boolean };
 
@@ -26,11 +27,14 @@ export default function KeyVolunteerAgreementPanel() {
       window.history.replaceState(null, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
     }
     const load = kvaReturn === "signed"
-      ? fetch("/api/membership/key-volunteer/sync", { method: "POST" })
-      : fetch("/api/membership/key-volunteer");
+      ? api<SelfStatus>("/api/membership/key-volunteer/sync", { method: "POST" })
+      : api<SelfStatus>("/api/membership/key-volunteer");
     load
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: SelfStatus | null) => {
+      .catch((e: unknown) => {
+        if (e instanceof HttpError) return null;
+        throw e;
+      })
+      .then((data) => {
         setStatus(data);
         if (kvaReturn === "signed") {
           showSuccess(data && !data.owesSignature
@@ -48,15 +52,15 @@ export default function KeyVolunteerAgreementPanel() {
   const sign = async () => {
     setSigning(true);
     try {
-      const res = await fetch("/api/membership/key-volunteer/sign", { method: "POST" });
-      const data = (await res.json().catch(() => ({}))) as { signUrl?: string; error?: string };
-      if (res.ok && data.signUrl) {
-        window.location.href = data.signUrl;
+      const { signUrl } = await api<{ signUrl?: string }>("/api/membership/key-volunteer/sign", { method: "POST" });
+      if (signUrl) {
+        window.location.href = signUrl;
         return;
       }
-      showError(data.error ?? "Couldn't open the signing form. Please try again.");
-    } catch {
-      showError("Network error opening the signing form.");
+      showError("Couldn't open the signing form. Please try again.");
+    } catch (e) {
+      const text = errorMessage(e);
+      showError(text === FAILURE_TEXT ? "Couldn't open the signing form. Please try again." : text);
     }
     setSigning(false);
   };

@@ -1,9 +1,9 @@
 import { handler, ApiResponseError, badRequest, notFound, unauthorized } from "@/security/handler";
+import { correctionSpan, twoDeepProbe } from "@/lib/supervisionHistory";
 import prisma from "@/lib/prisma";
 import type { Visit } from "@/generated/prisma/client";
 import type { TxClient } from "@/lib/db-client";
 import { OPEN_VISIT_REFUSAL, parseVisitTime, departureAfterArrival, withinMaxDuration, isUnchangedTime } from "@/lib/visitTimes";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { correctCloseTime } from "@/lib/attendance/close";
 import { lockFacility } from "@/lib/facilityLock";
 import { editSignificance, deleteSignificance } from "@/lib/visit/significance";
@@ -137,6 +137,7 @@ export const PATCH = handler<{ id: string }>('PATCH /api/attendance/manual/[id]'
         // here only sets what the NEXT correction overwrites — a second
         // correction of the same time weighs it as a self-report, not a
         // measurement.
+        const twoDeep = await twoDeepProbe(tx, correctionSpan(live, { arrivedAt: nextArrived, departedAt: nextDeparted }));
         const edited = await tx.visit.update({
             where: { id: visitId },
             data: {
@@ -154,7 +155,7 @@ export const PATCH = handler<{ id: string }>('PATCH /api/attendance/manual/[id]'
                 affectedEntityId: edited.id,
                 secondaryAffectedEntity: visit.personId,
                 oldData: { id: live.id, arrivedAt: live.arrivedAt, departedAt: live.departedAt, arrivedVia: live.arrivedVia, departedVia: live.departedVia },
-                newData: { arrivedAt: nextArrived, departedAt: nextDeparted, type: "self_correction", ...overlapFlag(overlaps.closedIds, significance) },
+                newData: { arrivedAt: nextArrived, departedAt: nextDeparted, type: "self_correction", ...overlapFlag(overlaps.closedIds, significance), ...(await twoDeep.after()) },
             }
         });
         const flag = significance.flagged
@@ -165,7 +166,6 @@ export const PATCH = handler<{ id: string }>('PATCH /api/attendance/manual/[id]'
     }, { maxWait: 5000, timeout: 15000 });
     if (!updated) throw notFound("Visit not found.");
     if ('openSince' in updated) throw new ApiResponseError(409, await openOverlapRefusal(updated.openSince));
-    invalidateAttendanceCache();
     const { edited: surviving, flag } = updated;
     // The flag is oversight, never a gate on the member's response: a failed send is the outbox's stuck item.
     if (flag !== null) await deliverOutbox([flag]);
@@ -200,6 +200,7 @@ export const DELETE = handler<{ id: string }>('DELETE /api/attendance/manual/[id
             where: { id: visitId, personId: visit.personId, deletedAt: null },
         });
         if (!live) return null;
+        const twoDeep = await twoDeepProbe(tx, correctionSpan(live, null));
         const { count } = await tx.visit.updateMany({
             where: { id: visitId, personId: visit.personId, deletedAt: null },
             data: { deletedAt: new Date(), deletedById: userId },
@@ -215,7 +216,7 @@ export const DELETE = handler<{ id: string }>('DELETE /api/attendance/manual/[id
                 affectedEntityId: visitId,
                 secondaryAffectedEntity: visit.personId,
                 oldData: { arrivedAt: live.arrivedAt, departedAt: live.departedAt, arrivedVia: live.arrivedVia, departedVia: live.departedVia },
-                newData: { type: "self_correction", significance },
+                newData: { type: "self_correction", significance, ...(await twoDeep.after()) },
             }
         });
         // Every delete flags: that is the floor.
@@ -223,7 +224,6 @@ export const DELETE = handler<{ id: string }>('DELETE /api/attendance/manual/[id
             `Visit ${formatDateTime(live.arrivedAt, { timeZone })} – ${formatDateTime(live.departedAt, { timeZone })} tombstoned.`);
     });
     if (flag === null) throw notFound("Visit not found.");
-    invalidateAttendanceCache();
     await deliverOutbox([flag]);
 
     // Empty bag — a tombstone ships no model data, so the registry declares

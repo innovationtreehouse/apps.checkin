@@ -1,7 +1,7 @@
 import type { AgreementDocument } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { config } from "@/lib/config";
-import { message, withTimeout, type ConfigCheck } from "@/lib/configHealth";
+import { message, withTimeout, type ConfigCheck } from "@/lib/healthCheck";
 import { readAgreementObject, sha256Hex } from "@/lib/membership/contract/agreementVersionFile";
 import {
     AGREEMENT_DOCUMENTS,

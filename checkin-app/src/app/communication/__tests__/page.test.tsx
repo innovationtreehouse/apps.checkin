@@ -64,7 +64,16 @@ describe("CommunicationPage", () => {
             emailDependentCheckins: true,
             notifyNewPrograms: false,
             emailPurchaseOutcomes: false,
+            emailHandEnrollments: true,
         });
+    });
+
+    it("lists the hand-enrollment confirmation, on unless turned off", async () => {
+        setSession({ id: 1, email: "a@example.com" });
+        mockFetchJson({ "/api/profile": { profile: { notificationSettings: { emailHandEnrollments: false } } } });
+        renderWithProviders(<CommunicationPage />);
+
+        expect(await screen.findByLabelText("Email me when the Board or finance confirms a program place by hand")).not.toBeChecked();
     });
 
     it("loads the receipts preference when it is off", async () => {
@@ -100,5 +109,47 @@ describe("CommunicationPage", () => {
 
         expect(await screen.findByText("Couldn't load your settings")).toBeInTheDocument();
         expect(screen.queryByLabelText("Email me when I check in or out")).not.toBeInTheDocument();
+    });
+
+    describe("which boxes show", () => {
+        const FAMILY = "Email me realtime receipts when my family members check in/out";
+        const BY_HAND = "Email me when the Board or finance confirms a program place by hand";
+        const RECEIPTS = "Email me when I check in or out";
+
+        it.each([
+            ["an adult lead", { householdLead: true, ageBand: "adult" }, true, true],
+            ["an adult who is not a lead", { householdLead: false, ageBand: "adult" }, false, true],
+            ["a youth who is not a lead", { householdLead: false, ageBand: "youth" }, false, false],
+            ["a youth lead, who is emailed about the household's others", { householdLead: true, ageBand: "youth" }, true, true],
+        ])("shows %s only the emails they can be sent", async (_label, user, family, byHand) => {
+            setSession({ id: 1, email: "a@example.com", ...user });
+            mockFetchJson({ "/api/profile": { profile: { notificationSettings: {} } } });
+            renderWithProviders(<CommunicationPage />);
+
+            expect(await screen.findByLabelText(RECEIPTS)).toBeEnabled();
+            expect(screen.queryAllByLabelText(FAMILY)).toHaveLength(family ? 1 : 0);
+            expect(screen.queryAllByLabelText(BY_HAND)).toHaveLength(byHand ? 1 : 0);
+        });
+
+        it("keeps hidden boxes' stored values when another box is ticked", async () => {
+            setSession({ id: 1, email: "a@example.com", householdLead: false, ageBand: "youth" });
+            const fetchMock = mockFetchJson({
+                "/api/profile": { profile: { notificationSettings: { emailDependentCheckins: true, emailHandEnrollments: false } } },
+            });
+            renderWithProviders(<CommunicationPage />);
+
+            fireEvent.click(await screen.findByLabelText(RECEIPTS));
+            await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/profile", expect.objectContaining({ method: "PATCH" })));
+            const patch = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH");
+            expect(JSON.parse(String(patch?.[1]?.body))).toEqual({
+                notificationSettings: {
+                    emailCheckinReceipts: true,
+                    emailDependentCheckins: true,
+                    notifyNewPrograms: true,
+                    emailPurchaseOutcomes: true,
+                    emailHandEnrollments: false,
+                },
+            });
+        });
     });
 });

@@ -85,3 +85,39 @@ describe("failed load", () => {
         expect(screen.queryByText("Couldn't load roles")).not.toBeInTheDocument();
     });
 });
+
+describe("person search", () => {
+    const search = () => fireEvent.change(screen.getByPlaceholderText("Search people by name, email, or ID..."), { target: { value: "cara" } });
+
+    it("shows a refused or unreachable search as an error, never as no results", async () => {
+        setSession({ id: 99, isBoardMember: true });
+        const loaded = mockFetchJson({ "/api/roles": { people } });
+        renderWithProviders(<RolesPage />);
+        await screen.findByText("Ann Admin");
+
+        search();
+        expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load the search results");
+        expect(screen.queryByText("No results found.")).not.toBeInTheDocument();
+
+        global.fetch = ((...args: Parameters<typeof fetch>) =>
+            String(args[0]).includes("/api/people/search") ? Promise.reject(new TypeError("Failed to fetch")) : loaded(...args)) as typeof fetch;
+        fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+        expect(await screen.findByText(/Couldn't reach the server/)).toBeInTheDocument();
+
+        mockFetchJson({ "/api/roles": { people }, "/api/people/search": { people: [{ id: 3, name: "Cara Candidate", email: "cara@example.com" }] } });
+        fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+        expect(await screen.findByText("Cara Candidate")).toBeInTheDocument();
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("says a search with no match found nothing", async () => {
+        setSession({ id: 99, isBoardMember: true });
+        mockFetchJson({ "/api/roles": { people }, "/api/people/search": { people: [] } });
+        renderWithProviders(<RolesPage />);
+        await screen.findByText("Ann Admin");
+
+        search();
+        expect(await screen.findByText("No results found.")).toBeInTheDocument();
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+});

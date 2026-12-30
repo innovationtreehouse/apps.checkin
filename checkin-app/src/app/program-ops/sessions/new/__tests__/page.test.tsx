@@ -132,4 +132,29 @@ describe("NewEventPage", () => {
     expect(screen.getByText("The end date must be on or after the start date.")).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalledWith("/api/events", expect.objectContaining({ method: "POST" }));
   });
+
+  it("flags a recurrence whose days miss the date range under Ends On, and does not post", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const fetchMock = mockFetchJson({ "/api/programs": programs, "/api/events": { id: 102 } });
+    renderWithProviders(<NewEventPage />);
+    await screen.findByText("Schedule Event");
+
+    fireEvent.change(screen.getByLabelText("Event Name", { exact: false }), { target: { value: "Session 1" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Generate Recurring Events" }));
+    // Tuesday to Thursday, repeating on Sundays.
+    fireEvent.change(screen.getByLabelText("Start Date", { exact: false }), { target: { value: "2026-02-10" } });
+    fireEvent.change(screen.getByLabelText("Start Time", { exact: false }), { target: { value: "18:00" } });
+    fireEvent.change(screen.getByLabelText("End Time", { exact: false }), { target: { value: "20:00" } });
+    const until = screen.getByLabelText("Ends On", { exact: false });
+    fireEvent.change(until, { target: { value: "2026-02-12" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sun" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create Event(s)" }));
+
+    expect(until).toHaveAttribute("aria-invalid", "true");
+    expect(until).toHaveAccessibleDescription(
+      expect.stringContaining("The selected day(s) don't fall within the start–end date range. Pick a wider range or different days."),
+    );
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/events", expect.anything());
+    expect(router.push).not.toHaveBeenCalled();
+  });
 });

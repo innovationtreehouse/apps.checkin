@@ -1,5 +1,5 @@
 import { handler, ApiResponseError, badRequest, unauthorized } from "@/security/handler";
-import { EXTERNAL_ERROR_STATUS } from "@/lib/domainErrorResponse";
+import { EXTERNAL_ERROR_STATUS } from "@/lib/membership/externalErrorStatus";
 import { ExternalError } from "@/lib/membership/external";
 import { checkStartedRows, markCheckStarted } from "@/lib/membership/checkStarted";
 

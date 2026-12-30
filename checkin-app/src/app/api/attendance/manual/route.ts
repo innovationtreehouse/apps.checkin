@@ -1,12 +1,13 @@
 import { withAuth } from "@/lib/auth";
+import { correctionSpan, twoDeepProbe } from "@/lib/supervisionHistory";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import type { Visit } from "@/generated/prisma/client";
 import type { TxClient } from "@/lib/db-client";
 import { findAssociatedEventAt } from "@/lib/attendanceTransitions";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { logBackendError } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
+import { parseDateOnly } from "@/lib/time";
 import { visitSpanError } from "@/lib/visitTimes";
 import { visitSubject } from "@/lib/visit/scope";
 import { appendPresenceEvent, PresenceClass } from "@/lib/presence/events";
@@ -46,10 +47,10 @@ export const POST = withAuth({}, async (req, auth) => {
         }
         const subjectId = subject.id;
 
-        const arrivalTime = new Date(arrivedAt);
-        const departureTime = new Date(departedAt);
+        const arrivalTime = parseDateOnly(arrivedAt);
+        const departureTime = parseDateOnly(departedAt);
 
-        if (isNaN(arrivalTime.getTime())) {
+        if (!arrivalTime || isNaN(arrivalTime.getTime())) {
             return apiError("Invalid arrival time", 400);
         }
 
@@ -65,7 +66,7 @@ export const POST = withAuth({}, async (req, auth) => {
         if (arrivalTime.getTime() > now.getTime()) {
             arrivalTime.setTime(now.getTime());
         }
-        if (isNaN(departureTime.getTime())) {
+        if (!departureTime || isNaN(departureTime.getTime())) {
             return apiError("Invalid departure time", 400);
         }
         if (departureTime.getTime() > now.getTime() + futureSkewMs) {
@@ -89,6 +90,7 @@ export const POST = withAuth({}, async (req, auth) => {
             const overlaps = await findVisitOverlaps(tx, subjectId, { arrivedAt: arrivalTime, departedAt: departureTime });
             if (overlaps.openSince) return { openSince: overlaps.openSince };
 
+            const twoDeep = await twoDeepProbe(tx, correctionSpan(null, { arrivedAt: arrivalTime, departedAt: departureTime }));
             const created = await tx.visit.create({
                 data: {
                     personId: subjectId,
@@ -124,7 +126,7 @@ export const POST = withAuth({}, async (req, auth) => {
                     tableName: "Visit",
                     affectedEntityId: created.id,
                     secondaryAffectedEntity: Number(subjectId),
-                    newData: { arrivedAt, departedAt, type: "manual_entry", ...overlapFlag(overlaps.closedIds, createSignificance()) }
+                    newData: { arrivedAt, departedAt, type: "manual_entry", ...overlapFlag(overlaps.closedIds, createSignificance()), ...(await twoDeep.after()) }
                 }
             });
             return { visit: created };
@@ -136,7 +138,6 @@ export const POST = withAuth({}, async (req, auth) => {
         if ('openSince' in result) return apiError(await openOverlapRefusal(result.openSince), 409);
         const { visit } = result;
 
-        invalidateAttendanceCache();
 
         return NextResponse.json({ message: "Manual visit recorded successfully.", visit }, { status: 201 });
     } catch (error: unknown) {

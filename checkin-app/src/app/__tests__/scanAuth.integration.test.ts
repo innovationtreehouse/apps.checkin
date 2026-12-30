@@ -24,6 +24,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import type { AuthenticatedUser } from '@/types/auth';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 // Keep notification / logging side effects out of the DB assertions.
 jest.mock('@/lib/notifications', () => ({
@@ -106,6 +107,7 @@ describe('POST /api/scan — REAL auth wiring (no @/lib/auth mock)', () => {
                     name: 'Kiosk Keyholder',
                     email: `kiosk-${TAG}@example.com`,
                     isKeyholder: true,
+                    isHouseholdLead: true,
                     household: { create: { name: "Test HH" } },
                 },
             });
@@ -238,7 +240,7 @@ describe('POST /api/scan — REAL auth wiring (no @/lib/auth mock)', () => {
             process.env.CHECKIN_ENV = 'dev'; // non-local: no keyless-kiosk fallback
             delete process.env.KIOSK_PUBLIC_KEY;
             const p = await fixtureClient.person.create({
-                data: { name: 'Session Caller', email: `session-${TAG}@example.com`, isKeyholder: true, household: { create: { name: 'Test HH' } } },
+                data: { name: 'Session Caller', email: `session-${TAG}@example.com`, isKeyholder: true, householdId: await householdWithLead(fixtureClient, { name: 'Test HH' }) },
             });
             try {
                 mockSession.mockResolvedValue({ user: sessionUser({ id: p.id, householdId: p.householdId, isKeyholder: true }) });
@@ -250,7 +252,7 @@ describe('POST /api/scan — REAL auth wiring (no @/lib/auth mock)', () => {
                 expect(await prisma.visit.count({ where: { personId: p.id } })).toBe(0);
                 expect(await prisma.rawBadgeLog.count({ where: { personId: p.id } })).toBe(0);
             } finally {
-                await prisma.person.delete({ where: { id: p.id } });
+                await prisma.person.deleteMany({ where: { householdId: p.householdId } });
                 await prisma.household.delete({ where: { id: p.householdId } });
             }
         });

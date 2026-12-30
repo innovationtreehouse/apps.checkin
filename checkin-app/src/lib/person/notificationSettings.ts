@@ -4,6 +4,7 @@ export const NOTIFICATION_SETTING_KEYS = [
     "emailDependentCheckins",
     "notifyNewPrograms",
     "emailPurchaseOutcomes",
+    "emailHandEnrollments",
 ] as const;
 
 export type NotificationSettingKey = (typeof NOTIFICATION_SETTING_KEYS)[number];

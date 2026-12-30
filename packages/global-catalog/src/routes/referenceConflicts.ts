@@ -21,6 +21,6 @@ export const resolve: CatalogRouteHandler = async ({ req, params }) => {
   const id = parseId(params.id);
   const { resolution, existingGtin13 } = await parseBody(req, resolveSchema);
   const principal = await getPrincipal();
-  await mapServiceErrors(() => resolveConflict(id, principal.id, resolution, existingGtin13));
+  await mapServiceErrors(() => resolveConflict(id, principal.id, resolution, existingGtin13, principal.name ?? undefined));
   return {};
 };

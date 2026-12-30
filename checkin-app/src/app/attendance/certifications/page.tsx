@@ -1,12 +1,12 @@
 "use client";
 
-import { Suspense, useRef, useSyncExternalStore } from "react";
+import { Suspense, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 import { Alert, Badge, Box, Card, Center, Group, Loader, Text, Title } from "@mantine/core";
 import { LoadError } from "@checkin/component-ui";
 import { useLoad } from "@/lib/api";
 import { useAutoCycle } from "../../../hooks/useAutoCycle";
-import { usePolling } from "@/hooks/usePolling";
+import { usePolling, POLL_IDLE_STOP_MS } from "@/hooks/usePolling";
 import { goesBy } from "@/lib/person/name";
 import { ToolLevelBadge, toToolLevel, toolLevelDot } from "@/components/ToolLevelBadge";
 
@@ -64,6 +64,8 @@ function KioskCertificationsInner() {
   const ts = searchParams.get("ts");
   const nonce = searchParams.get("nonce");
   const isKioskMode = searchParams.get('mode') === 'kiosk' || !!sig;
+  // A staff page that embeds the kiosk layout passes attended=true: someone is at the screen.
+  const isUnattended = isKioskMode && searchParams.get('attended') !== 'true';
   const minute = useSyncExternalStore(subscribeToClock, currentMinute, noMinute);
   const currentTime = minute === null ? null : new Date(minute * 60000);
   const { formatTime } = useOrgTime();
@@ -83,15 +85,10 @@ function KioskCertificationsInner() {
   // Off the kiosk, "present" is stated as fact only while the kiosk is reachable.
   const presenceConfirmed = grid?.building?.reachable === true;
 
-  // Visibility gate only, NO idle-stop: this is an unattended wall display, so
-  // idle-stop would freeze it. On the kiosk, the Pi's proxy answers these polls
-  // itself (204) while the building is known empty. The load reads on mount, so
-  // the poll's opening tick is skipped.
-  const polled = useRef(false);
-  usePolling(() => {
-    if (polled.current) void reload();
-    polled.current = true;
-  }, 10000);
+  // An unattended wall display gets no input, so an idle stop would freeze it. On
+  // the kiosk, the Pi's proxy answers these polls itself (204) while the building
+  // is known empty. The load reads on mount, so the poll does not.
+  usePolling(() => void reload(), 10000, { idleStopMs: isUnattended ? undefined : POLL_IDLE_STOP_MS, fireOnMount: false });
 
   const getColorForLevel = (level: ToolStatusLevel | undefined) =>
     level ? toolLevelDot(toToolLevel(level)) : "transparent";

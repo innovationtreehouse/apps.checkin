@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { expenseOutcomeOf } from "../../services/expenseOutcomes";
 
-const base = { state: "owner_approval", backfill: false, needsReimbursement: false, approvals: [], unconfirmedLines: 0 };
+const base = { state: "owner_approval", qbMatchState: "UNMATCHED", skippedAs: null, backfill: false, needsReimbursement: false, approvals: [], unconfirmedLines: 0 };
 
 describe("an expense's outcome for its uploader", () => {
   it("a rejected expense is a rejected line, carrying each rejected line's note and no other", () => {
@@ -19,6 +19,18 @@ describe("an expense's outcome for its uploader", () => {
     expect(expenseOutcomeOf({ ...base, state: "qb_on_hold" }).status).toBe("with_finance");
     expect(expenseOutcomeOf({ ...base, state: "qb_complete" })).toEqual({ status: "complete", notes: [] });
     expect(expenseOutcomeOf({ ...base, state: "qb_skipped", backfill: true }).status).toBe("backfill");
+  });
+
+  it("a skipped expense is complete only when finance booked it by hand", () => {
+    const skipped = { ...base, state: "qb_complete", qbMatchState: "SKIPPED" };
+    expect(expenseOutcomeOf({ ...skipped, skippedAs: "SKIPPED:booked_by_hand" })).toEqual({ status: "complete", notes: [] });
+    for (const skippedAs of ["SKIPPED:not_to_book", "SKIPPED", null]) {
+      expect(expenseOutcomeOf({ ...skipped, skippedAs })).toEqual({ status: "not_posted", notes: [] });
+    }
+  });
+
+  it("a skipped expense sent back for approval waits on it", () => {
+    expect(expenseOutcomeOf({ ...base, qbMatchState: "SKIPPED", skippedAs: "SKIPPED:not_to_book" }).status).toBe("awaiting_approval");
   });
 
   it("an exception on a line reads as a question, without the approver's note", () => {

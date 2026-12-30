@@ -8,14 +8,17 @@
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { peopleAwaitingAgreement, peopleFreeTimeWithoutAgreement } from '@/lib/membership/compliance/agreements';
-import { complianceHouseholds, householdReasons, revokedOrDeniedHouseholds, staleCheckHouseholds, stuckAtClearanceHouseholds } from '@/lib/membership/compliance/households';
+import { complianceHouseholds, failingCheckHouseholds, householdReasons, stuckAtClearanceHouseholds } from '@/lib/membership/compliance/households';
 import { peopleOwingCheck, peopleWithDisputedCheck } from '@/lib/membership/compliance/people';
 import { loadCompliancePolicy, type CompliancePolicy } from '@/lib/membership/compliance/policy';
 import { blanketStampedChecks, mergeInheritedChecks } from '@/lib/membership/compliance/unnamedChecks';
+import { calendarDay, dayStartIn } from '@/lib/time';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 const TAG = 'compliance-report-lib-test';
 const TODAY = new Date('2026-11-30T00:00:00.000Z');
@@ -25,10 +28,12 @@ const STALE_CHECK = new Date('2021-01-01T00:00:00.000Z');
 const FRESH_CHECK = new Date('2026-11-01T00:00:00.000Z');
 const CLEARED_AT = new Date('2026-07-15T12:00:00.000Z');
 
-async function makeHousehold(slug: string, status?: 'ACTIVE' | 'REVOKED' | 'NONE') {
+/** A household with no membership gets a lead of its own; the people of one with a membership name theirs. */
+async function makeHousehold(slug: string, status?: 'ACTIVE' | 'REVOKED' | 'DENIED' | 'NONE') {
+    if (!status) return { householdId: await householdWithLead(fixtureClient, { name: `${TAG} ${slug}` }), membershipId: null };
     const household = await prisma.household.create({ data: { name: `${TAG} ${slug}` } });
-    const membership = status ? await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status } }) : null;
-    return { householdId: household.id, membershipId: membership?.id ?? null };
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status } });
+    return { householdId: household.id, membershipId: membership.id };
 }
 
 async function makePerson(slug: string, householdId: number, data: { lead?: boolean; dateOfBirth?: Date | null; lastBackgroundCheck?: Date | null } = {}) {
@@ -38,11 +43,11 @@ async function makePerson(slug: string, householdId: number, data: { lead?: bool
             name: `${slug} person`,
             phone: '5551234567',
             householdId,
+            isHouseholdLead: data.lead ?? false,
             dateOfBirth: data.dateOfBirth === undefined ? ADULT_DOB : data.dateOfBirth,
             lastBackgroundCheck: data.lastBackgroundCheck ?? null,
         },
     });
-    if (data.lead) await prisma.person.update({ where: { id: person.id }, data: { isHouseholdLead: true } });
     return person.id;
 }
 
@@ -80,7 +85,8 @@ describe('compliance report library', () => {
         });
         policy = await loadCompliancePolicy(prisma, TODAY);
 
-        // Households: a stale and a fresh ACTIVE one, a revoked one, one stuck at clearance.
+        // Households: a stale and a fresh ACTIVE one, a revoked and a denied one, one stuck at
+        // clearance, and a revoked one that applied again, paid and waits for its check.
         const stale = await makeHousehold('stale', 'ACTIVE');
         id.staleHh = stale.householdId;
         id.staleLead = await makePerson('stale-lead', stale.householdId, { lead: true, lastBackgroundCheck: STALE_CHECK });
@@ -88,31 +94,35 @@ describe('compliance report library', () => {
         id.freshHh = fresh.householdId;
         await makePerson('fresh-lead', fresh.householdId, { lead: true, lastBackgroundCheck: FRESH_CHECK });
         id.revokedHh = (await makeHousehold('revoked', 'REVOKED')).householdId;
+        id.deniedHh = (await makeHousehold('denied', 'DENIED')).householdId;
         const stuck = await makeHousehold('stuck', 'NONE');
         id.stuckHh = stuck.householdId;
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: stuck.membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE' } });
+        await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: stuck.membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_BG_CLEARANCE') } });
+        const reapplied = await makeHousehold('reapplied', 'REVOKED');
+        id.reappliedHh = reapplied.householdId;
+        await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: reapplied.membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_BG_CLEARANCE') } });
 
         // Program people in a non-member household: unchecked, no DOB, and fresh.
         const programHh = await makeHousehold('program');
         id.unchecked = await makePerson('unchecked', programHh.householdId);
         id.noDob = await makePerson('nodob', programHh.householdId, { dateOfBirth: null });
         id.checked = await makePerson('checked', programHh.householdId, { lastBackgroundCheck: FRESH_CHECK });
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`${TAG} program`) } });
+        const program = await prisma.program.create({ data: { leadMentorId: id.checked, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`${TAG} program`) } });
         id.program = program.id;
         for (const personId of [id.unchecked, id.noDob, id.checked]) await fixtureClient.programParticipant.create({ data: { programId: program.id, personId } });
 
         // A person whose own check review is blocked.
         const disputedHh = await makeHousehold('disputed');
         id.disputed = await makePerson('disputed', disputedHh.householdId);
-        await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'BLOCKED', subjectPersonId: id.disputed, bgConsentAt: TODAY } });
+        await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', ...applicationTracks('PERSON_BG', 'BLOCKED'), subjectPersonId: id.disputed, bgConsentAt: TODAY } });
 
         // A household clearance that stamped both leads, consent marked by one of them.
         const stamped = await makeHousehold('stamped', 'NONE');
         id.stampedHh = stamped.householdId;
         id.alex = await makePerson('alex', stamped.householdId, { lead: true, lastBackgroundCheck: CLEARED_AT });
         id.sam = await makePerson('sam', stamped.householdId, { lead: true, lastBackgroundCheck: CLEARED_AT });
-        const cleared = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: stamped.membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', bgConsentAt: CLEARED_AT, bgClearedAt: CLEARED_AT },
+        const cleared = await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: stamped.membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), bgConsentAt: CLEARED_AT, bgClearedAt: CLEARED_AT },
         });
         id.clearedProcess = cleared.id;
         await prisma.auditLog.create({ data: { actorId: id.alex, action: 'EDIT', tableName: 'OrgMembershipProcess', affectedEntityId: cleared.id, newData: { bgConsentAt: true } } });
@@ -128,7 +138,7 @@ describe('compliance report library', () => {
         const member = await makeHousehold('member', 'ACTIVE');
         await makePerson('member-lead', member.householdId, { lead: true, lastBackgroundCheck: FRESH_CHECK });
         id.awaiting = await makePerson('awaiting', member.householdId);
-        await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_AGREEMENT', subjectPersonId: id.awaiting, status: 'PENDING_EXTERNAL_ACTION', membershipYear: 2026 } });
+        await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_AGREEMENT', subjectPersonId: id.awaiting, ...applicationTracks('PERSON_AGREEMENT', 'PENDING_EXTERNAL_ACTION'), membershipYear: 2026 } });
         id.visitor = await makePerson('visitor', member.householdId);
         const visit = (arrivedAt: Date) => prisma.visit.create({ data: { personId: id.visitor, arrivedAt, departedAt: arrivedAt, associatedEventId: null } });
         await visit(new Date('2026-10-01T18:00:00.000Z'));
@@ -145,14 +155,21 @@ describe('compliance report library', () => {
     });
 
     it('lists an ACTIVE household whose lead check is stale, not a fresh one, and none with the policy unset', async () => {
-        const stale = await staleCheckHouseholds(prisma, policy);
-        expect(stale).toContain(id.staleHh);
-        expect(stale).not.toContain(id.freshHh);
-        expect(await staleCheckHouseholds(prisma, { ...policy, checkPolicySet: false })).toEqual([]);
+        const failing = await failingCheckHouseholds(prisma, policy);
+        expect(failing.get(id.staleHh)).toEqual(['STALE_BG']);
+        expect(failing.has(id.freshHh)).toBe(false);
+        expect((await failingCheckHouseholds(prisma, { ...policy, checkPolicySet: false })).size).toBe(0);
     });
 
-    it('lists a revoked household with its status', async () => {
-        expect(await revokedOrDeniedHouseholds(prisma)).toContainEqual({ householdId: id.revokedHh, status: 'REVOKED' });
+    it('does not list a household for being revoked or denied', async () => {
+        const reasons = await householdReasons(prisma, policy);
+        expect(reasons.has(id.revokedHh)).toBe(false);
+        expect(reasons.has(id.deniedHh)).toBe(false);
+    });
+
+    it('lists a revoked household that applied again, paid and waits for its check', async () => {
+        const reasons = await householdReasons(prisma, policy);
+        expect([...(reasons.get(id.reappliedHh) ?? [])]).toEqual(['STUCK_BG_CLEARANCE']);
     });
 
     it('lists a household stuck at clearance', async () => {
@@ -169,7 +186,6 @@ describe('compliance report library', () => {
             lastBackgroundCheck: STALE_CHECK.toISOString(),
             leads: [{ id: id.staleLead, name: 'stale-lead person', phone: '5551234567', email: `stale-lead-${TAG}@example.com` }],
         });
-        expect(rows.find((h) => h.id === id.revokedHh)?.reasons).toEqual(['REVOKED']);
         expect(rows.find((h) => h.id === id.stuckHh)?.reasons).toEqual(['STUCK_BG_CLEARANCE']);
         expect(rows.some((h) => h.id === id.freshHh)).toBe(false);
     });
@@ -191,7 +207,7 @@ describe('compliance report library', () => {
         expect(row).toMatchObject({ householdId: id.stampedHh, bgClearedAt: CLEARED_AT.toISOString(), consentRecorded: true });
         expect(row?.leads.find((l) => l.personId === id.alex)?.likelySubject).toBe(true);
         expect(row?.leads.find((l) => l.personId === id.sam)?.likelySubject).toBe(false);
-        const after = await blanketStampedChecks(prisma, new Date('2026-08-01'));
+        const after = await blanketStampedChecks(prisma, dayStartIn(calendarDay(2026, 7, 1), 'UTC'));
         expect(after.some((r) => r.processId === id.clearedProcess)).toBe(false);
     });
 

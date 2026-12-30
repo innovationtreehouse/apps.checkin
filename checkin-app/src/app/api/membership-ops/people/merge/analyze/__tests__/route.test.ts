@@ -9,8 +9,10 @@
 import type { NextRequest } from 'next/server';
 import { GET } from '../route';
 import prisma from '@/lib/prisma';
+import { positionMergeBlock } from '@/lib/person/merge/positionBlock';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
+jest.mock('@/lib/person/merge/positionBlock', () => ({ positionMergeBlock: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
@@ -33,7 +35,7 @@ const db = prisma as unknown as {
 const RECENT = new Date(Date.now() - 86_400_000);
 const LONG_AGO = new Date('2000-01-01T00:00:00.000Z');
 
-type Subject = { lastBackgroundCheck: Date | null };
+type Subject = { lastBackgroundCheck: Date | null; ageToCome?: 'ADULT' | 'CHILD' };
 
 /** Person 1 and person 2, with their date fields served only to the background-check read. */
 function mockPeople(subjects: Record<number, Subject>) {
@@ -121,6 +123,15 @@ describe('GET merge/analyze background-check collisions', () => {
     });
 });
 
+describe('GET merge/analyze age groups', () => {
+    it('reports a child and an adult whose ages are both to come, and keeps the groups out of the participants payload', async () => {
+        mockPeople({ 1: { lastBackgroundCheck: null, ageToCome: 'CHILD' }, 2: { lastBackgroundCheck: null, ageToCome: 'ADULT' } });
+        const { collisions, participants } = await analyze();
+        expect(collisions).toEqual([expect.objectContaining({ type: 'ageGroup' })]);
+        for (const p of participants) expect(p).not.toHaveProperty('ageToCome');
+    });
+});
+
 describe('GET merge/analyze Treehouse account household', () => {
     beforeEach(() => db.person.findMany.mockReset());
 
@@ -176,6 +187,16 @@ describe('GET merge/analyze Treehouse account household', () => {
         const { membershipBlock } = await analyze();
         expect(membershipBlock).toEqual({ aAsKeeper: null, bAsKeeper: null });
         expect(db.person.findMany).not.toHaveBeenCalled();
+    });
+});
+
+describe('GET merge/analyze position of trust', () => {
+    it('reports the block in the direction it applies to', async () => {
+        mockPeople({ 1: { lastBackgroundCheck: null }, 2: { lastBackgroundCheck: null } });
+        jest.mocked(positionMergeBlock).mockImplementation(async (_db, keepId) => keepId === 2 ? 'no sign-in' : null);
+        const { membershipBlock } = await analyze();
+        expect(membershipBlock).toEqual({ aAsKeeper: null, bAsKeeper: 'no sign-in' });
+        jest.mocked(positionMergeBlock).mockResolvedValue(null);
     });
 });
 

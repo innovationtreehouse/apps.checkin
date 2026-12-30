@@ -66,8 +66,16 @@ export function stripValue(
         console.warn(`[security] scalar value under model '${modelName}' — dropping`);
         return null;
     }
+    // An object that is not a plain row (a Date, Buffer, Map, class instance) has
+    // no classified fields either: drop it the same way, and fail a Jest test that hits it.
+    if (!isPlainRow(value)) {
+        const message = `[security] non-row object under model '${modelName}' — dropping`;
+        if (process.env.JEST_WORKER_ID !== undefined) throw new Error(message);
+        console.warn(message);
+        return null;
+    }
 
-    const obj = value as Record<string, unknown>;
+    const obj = value;
     const tiers = classifications[modelName as keyof typeof classifications] as
         | Record<string, Tier>
         | undefined;
@@ -166,4 +174,9 @@ function relationVisible(
     return Object.entries(tiers).some(
         ([field, tier]) => !isFileOnlyField(targetModel, field) && fieldVisible(tier, tokens, scopes),
     );
+}
+
+function isPlainRow(value: object): value is Record<string, unknown> {
+    const proto: unknown = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
 }

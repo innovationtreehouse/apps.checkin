@@ -19,6 +19,11 @@ export function countStockTakenSeats(programId: number, db: TxClient = prisma): 
     });
 }
 
+/** Places left on a program capped at `maxParticipants`; negative once the Board has overfilled it. */
+export async function placesLeft(tx: TxClient, programId: number, maxParticipants: number): Promise<number> {
+    return maxParticipants - await tx.programParticipant.count({ where: { programId, ...ENROLLED_PARTICIPANT } });
+}
+
 /** Thrown by {@link lockProgramForClaim} when a program is full. */
 export class ProgramCapacityError extends Error {
     constructor(public readonly spotsLeft: number) {
@@ -75,10 +80,8 @@ export async function lockProgramForClaim(
     }
     if (!enforceCapacity || program.maxParticipants === null) return;
 
-    const count = await tx.programParticipant.count({ where: { programId, ...ENROLLED_PARTICIPANT } });
-    if (count + seats > program.maxParticipants) {
-        throw new ProgramCapacityError(Math.max(0, program.maxParticipants - count));
-    }
+    const left = await placesLeft(tx, programId, program.maxParticipants);
+    if (seats > left) throw new ProgramCapacityError(Math.max(0, left));
 }
 
 type Only = ProgramParticipantStatus | Prisma.ProgramParticipantWhereInput;

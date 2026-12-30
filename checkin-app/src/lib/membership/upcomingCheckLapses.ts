@@ -7,10 +7,6 @@ import { membershipYearOf, membershipYearStart, monthsBefore } from "@/lib/progr
 /** How many months before the next membership year the Problems page warns of lapsing checks. */
 export const LAPSE_WARNING_MONTHS = 3;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-type CheckedPerson = { dateOfBirth: Date | null; isDeclaredAdult: boolean; lastBackgroundCheck: Date | null };
-
 export type UpcomingLapseRow = {
     personId: number;
     name: string;
@@ -34,22 +30,11 @@ export function inLapseWarningWindow(today: Date, nextStart: Date): boolean {
     return today >= monthsBefore(nextStart, LAPSE_WARNING_MONTHS) && today < nextStart;
 }
 
-const isFreshOn = (person: CheckedPerson, day: Date, recheckMonths: number) =>
-    personBgVerdict(person, day, bgFreshThreshold(day, recheckMonths)) === "FRESH";
-
 /**
- * The first day after `today` on which this person's check stops counting, when its check counts
- * today and no longer counts at `nextStart`; otherwise null.
+ * The upcoming-lapses list, read as of the org's calendar day `today`. A check counts for a
+ * whole membership year when it is valid at that year's start, so each one lapses on the
+ * next year's first day.
  */
-export function checkLapseDay(person: CheckedPerson, today: Date, nextStart: Date, recheckMonths: number): Date | null {
-    if (!isFreshOn(person, today, recheckMonths) || isFreshOn(person, nextStart, recheckMonths)) return null;
-    for (let t = today.getTime() + DAY_MS; t < nextStart.getTime(); t += DAY_MS) {
-        if (!isFreshOn(person, new Date(t), recheckMonths)) return new Date(t);
-    }
-    return nextStart;
-}
-
-/** The upcoming-lapses list, read as of the org's calendar day `today`. */
 export async function upcomingCheckLapses(
     db: DbClient,
     settings: { orgMembershipYearBoundary: Date | null; bgRecheckMonths: number } | null,
@@ -59,20 +44,22 @@ export async function upcomingCheckLapses(
     const recheckMonths = settings?.bgRecheckMonths;
     if (!boundary || !isRecheckPolicySet(recheckMonths)) return { policySet: false };
     const nextStart = nextYearStart(boundary, today);
+    const thisYearThreshold = bgFreshThreshold(membershipYearStart(boundary, membershipYearOf(boundary, today)), recheckMonths);
+    const nextYearThreshold = bgFreshThreshold(nextStart, recheckMonths);
     const candidates = await db.person.findMany({
         where: { ...bgObligatedWhere(today), lastBackgroundCheck: { not: null } },
-        select: { id: true, name: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true, lastBackgroundCheck: true },
+        select: { id: true, name: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, lastBackgroundCheck: true },
         orderBy: { name: "asc" },
     });
     const people = candidates.flatMap((p) => {
-        const lapsesOn = checkLapseDay(p, today, nextStart, recheckMonths);
-        if (!lapsesOn || !p.lastBackgroundCheck) return [];
+        const lapses = personBgVerdict(p, today, thisYearThreshold) === "FRESH" && personBgVerdict(p, nextStart, nextYearThreshold) !== "FRESH";
+        if (!lapses || !p.lastBackgroundCheck) return [];
         return [{
             personId: p.id,
             name: p.name || `Person #${p.id}`,
             householdId: p.householdId,
             lastBackgroundCheck: p.lastBackgroundCheck.toISOString(),
-            lapsesOn: lapsesOn.toISOString(),
+            lapsesOn: nextStart.toISOString(),
         }];
     });
     return { policySet: true, boundary: nextStart.toISOString(), people };

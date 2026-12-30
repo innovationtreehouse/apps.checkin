@@ -5,17 +5,35 @@ name: Vendor live checks
 # pre-commit. The plan of record is docs/ops/vendor-assumptions.md, "How the
 # checks run"; the Shopify suite is docs/ops/shopify-live-tests.md.
 #
-# Shopify is DEV STORE ONLY, by construction:
-#   - SHOPIFY_STORE_DOMAIN is pinned to the dev store below;
-#   - the suite's guard (shopify-live/guard.ts, unit-tested in normal CI)
-#     additionally requires the SHOPIFY_LIVE_ALLOWED_DOMAIN repo variable to
-#     match, and hard-refuses the production domain no matter what.
+# Every target comes from a repo variable: this file names no store, realm,
+# client id or address.
+#
+# Shopify is DEV STORE ONLY: SHOPIFY_STORE_DOMAIN is the SHOPIFY_LIVE_ALLOWED_DOMAIN
+# repo variable, and the suite's guard (shopify-live/guard.ts, unit-tested in
+# normal CI) refuses an unset domain, the production domain whatever the
+# variable says, and any domain that is not *.myshopify.com.
 #
 # Each vendor job is dormant until provisioned (repo Settings). Shopify:
 #   variables: SHOPIFY_LIVE_ENABLED=true,
-#              SHOPIFY_LIVE_ALLOWED_DOMAIN=treehouse-dev-4folhtgx.myshopify.com
+#              SHOPIFY_LIVE_ALLOWED_DOMAIN (the dev store's domain)
 #   secrets:   SHOPIFY_LIVE_CLIENT_ID / SHOPIFY_LIVE_CLIENT_SECRET — the DEV
-#              store app's credentials (same app the ops-dev deploy uses).
+#              store app's credentials (same app the ops-dev deploy uses);
+#              SHOPIFY_LIVE_STOREFRONT_PASSWORD — the dev storefront's password.
+#
+# QuickBooks is SANDBOX ONLY: it holds no refresh token, only an access token
+# the dev refresher Lambda hands the checkin-ci-vendor-live-dev role, which
+# trusts only jobs in the vendor-live environment (main only). Its guards
+# (packages/quickbooks/live/target.ts, unit-tested) admit only the
+# QBO_SANDBOX_REALM_ALLOWED realm and the QBO_DEV_CLIENT_ID keys.
+#   variables: QBO_LIVE_ENABLED=true, QBO_SANDBOX_REALM_ALLOWED,
+#              QBO_DEV_CLIENT_ID, QBO_LIVE_REFRESHER_FN
+#
+# Gmail is the DEV RECEIPT MAILBOX ONLY, read-only, by the same OIDC role and the
+# dev Gmail refresher. Its guards (packages/receipt/live/target.ts, unit-tested)
+# admit only a token for the GMAIL_LIVE_ALLOWED_MAILBOX mailbox, which must be set
+# and differ from RECEIPT_PROD_MAILBOX_ADDRESS, carrying exactly gmail.readonly.
+#   variables: GMAIL_LIVE_ENABLED=true, GMAIL_LIVE_ALLOWED_MAILBOX,
+#              RECEIPT_PROD_MAILBOX_ADDRESS, GMAIL_LIVE_REFRESHER_FN
 
 on:
   schedule:
@@ -33,10 +51,10 @@ jobs:
   shopify:
     if: vars.SHOPIFY_LIVE_ENABLED == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       CHECKIN_ENV: dev # real-store code paths; never the local mock
-      SHOPIFY_STORE_DOMAIN: treehouse-dev-4folhtgx.myshopify.com
+      SHOPIFY_STORE_DOMAIN: ${{ vars.SHOPIFY_LIVE_ALLOWED_DOMAIN }}
       SHOPIFY_LIVE_ALLOWED_DOMAIN: ${{ vars.SHOPIFY_LIVE_ALLOWED_DOMAIN }}
       SHOPIFY_CLIENT_ID: ${{ secrets.SHOPIFY_LIVE_CLIENT_ID }}
       SHOPIFY_CLIENT_SECRET: ${{ secrets.SHOPIFY_LIVE_CLIENT_SECRET }}
@@ -69,7 +87,22 @@ jobs:
         run: npx tsx scripts/shopify-live-janitor.ts
 
       - name: Run live contract suite
+        id: suite
         run: npm run test:shopify-live -- --json --outputFile=report.json
+
+      # The checkout runs whenever the suite ran, red or green; a guard refusal
+      # in the janitor stops the job before either.
+      - name: Install Chromium
+        id: chromium
+        if: ${{ !cancelled() && (steps.suite.outcome == 'success' || steps.suite.outcome == 'failure') }}
+        run: npx playwright install --with-deps chromium
+
+      - name: Run live checkout
+        id: checkout
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        env:
+          SHOPIFY_LIVE_STOREFRONT_PASSWORD: ${{ secrets.SHOPIFY_LIVE_STOREFRONT_PASSWORD }}
+        run: npx playwright test --config playwright.shopify-live.config.ts
 
       # Sweep again even on failure — a red run must not leak catalog objects.
       # 0-hour cutoff: everything citest-tagged goes, including this run's.
@@ -86,14 +119,172 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: vendor-report-shopify
-          path: checkin-app/report.json
+          path: |
+            checkin-app/report.json
+            checkin-app/checkout-report.json
+          if-no-files-found: ignore
+          retention-days: 90
+
+      # The checkout page's aria snapshot at failure. The storefront password is
+      # posted by page.request and never typed into a page, so no snapshot holds it.
+      # Not named vendor-report-*, which the report job downloads.
+      - name: Upload checkout failure context
+        if: always() && steps.checkout.outcome == 'failure'
+        uses: actions/upload-artifact@v6
+        with:
+          name: shopify-checkout-error-context
+          path: checkin-app/test-results/**/error-context.md
+          if-no-files-found: ignore
+          retention-days: 14
+
+  quickbooks:
+    if: vars.QBO_LIVE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: vendor-live # the role trusts only this environment, limited to main
+    permissions:
+      contents: read
+      id-token: write # assume the vendor-live role via OIDC
+    env:
+      CHECKIN_ENV: dev # the guard admits only the sandbox API on dev
+      QBO_SANDBOX_REALM_ALLOWED: ${{ vars.QBO_SANDBOX_REALM_ALLOWED }}
+      QBO_DEV_CLIENT_ID: ${{ vars.QBO_DEV_CLIENT_ID }}
+    defaults:
+      run:
+        working-directory: packages/quickbooks
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        working-directory: .
+        run: npm ci
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::639595353568:role/checkin-ci-vendor-live-dev
+          aws-region: us-east-2
+
+      # The answer goes to a file only: neither the token nor a refresher error is printed.
+      - name: Fetch an access token from the dev refresher
+        env:
+          REFRESHER_FN: ${{ vars.QBO_LIVE_REFRESHER_FN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          QBO_LIVE_TOKEN_FILE="$RUNNER_TEMP/qbo-token.json"
+          echo "QBO_LIVE_TOKEN_FILE=$QBO_LIVE_TOKEN_FILE" >> "$GITHUB_ENV"
+          error=$(aws lambda invoke --function-name "$REFRESHER_FN" \
+            --cli-binary-format raw-in-base64-out --payload '{"action":"current"}' \
+            --query FunctionError --output text "$QBO_LIVE_TOKEN_FILE")
+          if [ "$error" != "None" ]; then
+            rm -f "$QBO_LIVE_TOKEN_FILE"
+            echo "::error::the QuickBooks refresher answered an error"
+            exit 1
+          fi
+
+      - name: Guards
+        run: npx tsx live/guard.ts
+
+      - name: Run live checks
+        run: npx vitest run --config vitest.live.config.ts --reporter=default --reporter=json --outputFile.json=report.json
+
+      - name: Remove the token
+        if: always()
+        run: rm -f "$RUNNER_TEMP/qbo-token.json"
+
+      # A missing report is how the report job tells "could not run" from a red check.
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: vendor-report-quickbooks
+          path: packages/quickbooks/report.json
+          if-no-files-found: ignore
+          retention-days: 90
+
+  gmail:
+    if: vars.GMAIL_LIVE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: vendor-live # the role trusts only this environment, limited to main
+    permissions:
+      contents: read
+      id-token: write # assume the vendor-live role via OIDC
+    env:
+      GMAIL_LIVE_ALLOWED_MAILBOX: ${{ vars.GMAIL_LIVE_ALLOWED_MAILBOX }}
+      RECEIPT_PROD_MAILBOX_ADDRESS: ${{ vars.RECEIPT_PROD_MAILBOX_ADDRESS }}
+    defaults:
+      run:
+        working-directory: packages/receipt
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        working-directory: .
+        run: npm ci
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::639595353568:role/checkin-ci-vendor-live-dev
+          aws-region: us-east-2
+
+      # The answer goes to a file only: neither the token nor a refresher error is printed.
+      - name: Fetch an access token from the dev refresher
+        env:
+          REFRESHER_FN: ${{ vars.GMAIL_LIVE_REFRESHER_FN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          GMAIL_LIVE_TOKEN_FILE="$RUNNER_TEMP/gmail-token.json"
+          echo "GMAIL_LIVE_TOKEN_FILE=$GMAIL_LIVE_TOKEN_FILE" >> "$GITHUB_ENV"
+          error=$(aws lambda invoke --function-name "$REFRESHER_FN" \
+            --cli-binary-format raw-in-base64-out --payload '{"action":"current"}' \
+            --query FunctionError --output text "$GMAIL_LIVE_TOKEN_FILE")
+          if [ "$error" != "None" ]; then
+            rm -f "$GMAIL_LIVE_TOKEN_FILE"
+            echo "::error::the Gmail refresher answered an error"
+            exit 1
+          fi
+          echo "::add-mask::$(jq -r .accessToken "$GMAIL_LIVE_TOKEN_FILE")"
+
+      - name: Guards
+        run: npx tsx live/guard.ts
+
+      - name: Run live checks
+        run: npx vitest run --config vitest.live.config.ts --reporter=default --reporter=json --outputFile.json=report.json
+
+      - name: Remove the token
+        if: always()
+        run: rm -f "$RUNNER_TEMP/gmail-token.json"
+
+      # A missing report is how the report job tells "could not run" from a red check.
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: vendor-report-gmail
+          path: packages/receipt/report.json
           if-no-files-found: ignore
           retention-days: 90
 
   # One issue per failing assumption ID, one per vendor that could not run; see
   # "Failure path" in docs/ops/vendor-assumptions.md. Only a scheduled run writes.
   report:
-    needs: [shopify]
+    needs: [shopify, quickbooks, gmail]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -108,12 +299,14 @@ jobs:
             .github/scripts
             docs/ops
 
+      # gh nests each artifact in reports/<name>/ even when one matches;
+      # download-artifact unpacks a lone match into reports/ itself.
       - name: Download this run's reports
-        uses: actions/download-artifact@v7
         continue-on-error: true
-        with:
-          pattern: vendor-report-*
-          path: reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh run download "${{ github.run_id }}" -p 'vendor-report-*' -D reports
 
       - name: Open, update or close issues
         env:

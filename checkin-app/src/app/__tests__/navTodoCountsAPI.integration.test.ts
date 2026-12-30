@@ -13,14 +13,19 @@
  */
 
 import { GET } from '@/app/api/nav/todo-counts/route';
+import { GET as PROGRAM_GET } from '@/app/api/programs/[id]/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { getCronJobStatuses } from '@/lib/cronRuns';
+import { PROBLEMS_COUNT_TTL_MS } from '@/lib/problems';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
@@ -31,6 +36,7 @@ describe('Nav todo-counts API', () => {
     let leadId: number;
     let secondMemberId: number;
     let boardId: number;
+    let programLeaderId: number;
     let householdAId: number;
     let householdBId: number;
     let orgMembershipId: number;
@@ -52,11 +58,10 @@ describe('Nav todo-counts API', () => {
         // Household A: a lead with a full slate of *member-actionable* todos, plus
         // one reviewer-owned membership state that must NOT count for the member.
         const lead = await fixtureClient.person.create({
-            data: { email: `lead-${TAG}@example.com`, name: 'Lead A', dateOfBirth: new Date('1985-01-01'), phone: '555-0001', household: { create: { name: "Test HH" } } },
+            data: { email: `lead-${TAG}@example.com`, name: 'Lead A', dateOfBirth: new Date('1985-01-01'), phone: '555-0001', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         leadId = lead.id;
         householdAId = lead.householdId;
-        await prisma.person.update({ where: { id: leadId }, data: { isHouseholdLead: true } });
 
         const second = await fixtureClient.person.create({
             data: { email: `member2-${TAG}@example.com`, name: 'Member A2', dateOfBirth: new Date('1987-01-01'), householdId: householdAId },
@@ -69,7 +74,7 @@ describe('Nav todo-counts API', () => {
             data: { memberSince: new Date("2026-01-01"), householdId: householdAId, status: 'ACTIVE' },
         });
         orgMembershipId = membership.id;
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date() } });
+        await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), contractSignedAt: new Date() } });
         // Reviewer-owned state, kind RENEWAL (not INITIAL) so it doesn't collide with
         // the membership_one_inflight_initial partial unique index above — a
         // membership can hold only one in-flight INITIAL process at a time.
@@ -112,14 +117,15 @@ describe('Nav todo-counts API', () => {
 
         // Two pending program enrollments for household members. One has a payment
         // plan requested (finance's approval queue), one does not.
-        const program1 = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Prog1 ${TAG}`) } });
-        const program2 = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Prog2 ${TAG}`) } });
+        programLeaderId = await createFixtureLeader(fixtureClient, `Leader ${TAG}`);
+        const program1 = await prisma.program.create({ data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Prog1 ${TAG}`) } });
+        const program2 = await prisma.program.create({ data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Prog2 ${TAG}`) } });
         program1Id = program1.id;
         program2Id = program2.id;
         await fixtureClient.programParticipant.create({ data: { programId: program1Id, personId: leadId, status: 'PENDING' } });
         // A genuine held scholarship request (held seat) — the paymentPlanPending badge
         // counts only these, mirroring the scholarship-queue filter (held != null).
-        await fixtureClient.programParticipant.create({ data: { programId: program2Id, personId: secondMemberId, status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date() } });
+        await fixtureClient.programParticipant.create({ data: { programId: program2Id, personId: secondMemberId, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date() } });
 
         // The lead also *runs* a program (leadMentorId). Three events: one ended
         // and unconfirmed (the inbox item), one ended but already confirmed, one
@@ -141,7 +147,7 @@ describe('Nav todo-counts API', () => {
 
         // Household B: a board member with no household todos of their own.
         const board = await fixtureClient.person.create({
-            data: { email: `board-${TAG}@example.com`, name: 'Board B', dateOfBirth: new Date('1980-01-01'), phone: '555-0000', isBoardMember: true, household: { create: { name: "Test HH" } } },
+            data: { email: `board-${TAG}@example.com`, name: 'Board B', dateOfBirth: new Date('1980-01-01'), phone: '555-0000', isBoardMember: true, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) },
         });
         boardId = board.id;
         householdBId = board.householdId;
@@ -155,8 +161,9 @@ describe('Nav todo-counts API', () => {
         await prisma.program.deleteMany({ where: { id: { in: [program1Id, program2Id, ledProgramId] } } });
         await deleteProcessesWithDependents(fixtureClient, { where: { orgMembershipId } });
         await deleteMembershipsWithDependents(fixtureClient, { id: orgMembershipId });
-        await prisma.person.deleteMany({ where: { id: { in: [leadId, secondMemberId, boardId] } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { id: { in: [leadId, secondMemberId, boardId] } } } } } });
         await prisma.household.deleteMany({ where: { id: { in: [householdAId, householdBId] } } });
+        await deleteFixtureLeader(fixtureClient, programLeaderId);
     });
 
     const callAs = async (user: object | null) => {
@@ -312,6 +319,62 @@ describe('Nav todo-counts API', () => {
         );
     });
 
+    it('gives the lead the total the program page shows, with unpaid and reserved places in it', async () => {
+        const statuses = ['ACTIVE', 'ACTIVE', 'PENDING', 'RESERVED', 'WITHDRAWN'] as const;
+        const people: number[] = [];
+        for (const [i, status] of statuses.entries()) {
+            const person = await fixtureClient.person.create({ data: { name: `Place ${i} ${TAG}`, dateOfBirth: new Date('2012-01-01'), householdId: householdAId } });
+            people.push(person.id);
+            await fixtureClient.programParticipant.create({
+                data: {
+                    programId: ledProgramId, personId: person.id, status,
+                    pendingSince: status === 'PENDING' ? new Date() : null,
+                    ...(status === 'RESERVED' && { reservedAt: new Date() }),
+                    ...(status === 'WITHDRAWN' && { endedAt: new Date() }),
+                },
+            });
+        }
+        try {
+            const data = await (await callAs({ id: leadId, householdId: householdAId })).json();
+            const led = data.lead.programs.find((p: { id: number }) => p.id === ledProgramId);
+            expect(led).toMatchObject({ totalEnrolled: 4, unpaid: 1, reserved: 1 });
+
+            const page = await PROGRAM_GET(
+                new Request(`http://localhost:4000/api/programs/${ledProgramId}`) as unknown as import('next/server').NextRequest,
+                { params: Promise.resolve({ id: String(ledProgramId) }) },
+            );
+            expect((await page.json())._count.participants).toBe(led.totalEnrolled);
+        } finally {
+            await fixtureClient.programParticipant.deleteMany({ where: { programId: ledProgramId } });
+            await prisma.person.deleteMany({ where: { id: { in: people } } });
+        }
+    });
+
+    it('counts a running members-only program only for a viewer who can see it', async () => {
+        const outsiderHouseholdId = await householdWithLead(fixtureClient, { name: 'Test HH' });
+        const outsider = await fixtureClient.person.create({ data: { name: `Outsider ${TAG}`, dateOfBirth: new Date('1985-01-01'), householdId: outsiderHouseholdId } });
+        const activeFor = async (user: object): Promise<number> => (await (await callAs(user)).json()).activePrograms;
+        const viewers = [
+            { id: outsider.id, householdId: outsiderHouseholdId },
+            { id: leadId, householdId: householdAId },
+            { id: boardId, householdId: householdBId, isBoardMember: true },
+        ];
+        const counts = async () => [await activeFor(viewers[0]), await activeFor(viewers[1]), await activeFor(viewers[2])];
+        const before = await counts();
+        const program = await prisma.program.create({
+            data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), phase: 'RUNNING', orgMemberOnly: true, ...fixtureProgramName(`Members ${TAG}`) },
+        });
+        try {
+            expect(await counts()).toEqual([before[0], before[1] + 1, before[2] + 1]);
+            await prisma.program.update({ where: { id: program.id }, data: { publiclyVisible: true } });
+            expect(await counts()).toEqual(before.map((n) => n + 1));
+        } finally {
+            await prisma.program.delete({ where: { id: program.id } });
+            await prisma.person.deleteMany({ where: { householdId: outsiderHouseholdId } });
+            await prisma.household.delete({ where: { id: outsiderHouseholdId } });
+        }
+    });
+
     it('omits the lead bucket for a caller who leads no program', async () => {
         const res = await callAs({ id: secondMemberId, householdId: householdAId });
         const data = await res.json();
@@ -357,12 +420,20 @@ describe('Nav todo-counts API', () => {
     });
 
     it('zeroes the payment-problems count for a finance sysadmin who is not on the Board', async () => {
-        const res = await callAs({ id: leadId, householdId: householdAId, isSysadmin: true, isFinance: true });
-        expect(res.status).toBe(200);
-        const data = await res.json();
-        expect(data.admin).toBeDefined();
-        expect(data.admin.openPaymentExceptions).toBe(0);
-        expect(data.finance).toBeDefined(); // finance still gets its own queue
+        const problem = await prisma.paymentException.create({ data: { kind: 'ACTIVE_WITHOUT_PAYMENT', evidence: TAG } });
+        try {
+            const board = await (await callAs({ id: boardId, householdId: householdBId, isBoardMember: true })).json();
+            expect(board.admin.openPaymentExceptions).toBeGreaterThanOrEqual(1);
+
+            const res = await callAs({ id: leadId, householdId: householdAId, isSysadmin: true, isFinance: true });
+            expect(res.status).toBe(200);
+            const data = await res.json();
+            expect(data.admin).toBeDefined();
+            expect(data.admin.openPaymentExceptions).toBe(0);
+            expect(data.finance).toBeDefined(); // finance still gets its own queue
+        } finally {
+            await prisma.paymentException.delete({ where: { id: problem.id } });
+        }
     });
 
     it('gives the payment-plan queue to finance, not to a Board member who is not finance', async () => {
@@ -381,7 +452,7 @@ describe('Nav todo-counts API', () => {
         };
         const before = await boardMembershipCount();
 
-        // Reviewer (RBAC) work — surfaced by the reviewer notifications badge, not the
+        // Reviewer (RBAC) work — surfaced by the reviewer queue count, not the
         // board badge. Adding these must NOT move the board count. Anchored to a fresh
         // membership (householdB's first) rather than the shared
         // `orgMembershipId` — that one already holds an in-flight INITIAL and an in-flight
@@ -395,7 +466,7 @@ describe('Nav todo-counts API', () => {
         expect(await boardMembershipCount()).toBe(before);
 
         // BLOCKED is the board's one actionable state (override/reset) → +1.
-        const blocked = await prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'BLOCKED' } });
+        const blocked = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'BLOCKED') } });
         expect(await boardMembershipCount()).toBe(before + 1);
 
         await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: [...reviewerProcs.map((p) => p.id), blocked.id] } } });
@@ -444,6 +515,48 @@ describe('Nav todo-counts API', () => {
 
             await prisma.boardSettings.update({ where: { id: 1 }, data: UNSET });
             expect(await openIssues()).toBe(allSet + 5);
+        });
+    });
+
+    describe('stuck Problems items', () => {
+        const DAY_MS = 24 * 60 * 60 * 1000;
+        // Date faked only (timers real) so Prisma's pg pool keeps working; the clock moves past the shared count's reuse window.
+        const DATE_ONLY: Parameters<typeof jest.useFakeTimers>[0] = {
+            doNotFake: [
+                'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
+                'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask',
+                'requestAnimationFrame', 'cancelAnimationFrame', 'hrtime', 'performance',
+            ],
+        };
+        const flagged: number[] = [];
+
+        afterEach(async () => {
+            jest.useRealTimers();
+            await prisma.person.deleteMany({ where: { id: { in: flagged.splice(0) } } });
+        });
+
+        const stuckProblems = async (user: object) => {
+            jest.setSystemTime(Date.now() + PROBLEMS_COUNT_TTL_MS);
+            const data = await (await callAs(user)).json();
+            return data.configHealth?.stuckProblems as number | undefined;
+        };
+
+        it('counts an item stuck more than a day for the board, not one stuck an hour, and gives a non-admin no count', async () => {
+            jest.useFakeTimers({ ...DATE_ONLY, now: new Date() });
+            const board = { id: boardId, householdId: householdBId, isBoardMember: true };
+            const before = (await stuckProblems(board))!;
+
+            const flag = async (name: string, ageMs: number) => {
+                const p = await fixtureClient.person.create({
+                    data: { email: `${name}-${TAG}@example.com`, name, householdId: householdBId, emailUndeliverableAt: new Date(Date.now() - ageMs) },
+                });
+                flagged.push(p.id);
+            };
+            await flag('stuck-day', 2 * DAY_MS);
+            await flag('stuck-hour', 60 * 60 * 1000);
+
+            expect(await stuckProblems(board)).toBe(before + 1);
+            expect(await stuckProblems({ id: leadId, householdId: householdAId })).toBeUndefined();
         });
     });
 

@@ -2,7 +2,16 @@ import { beforeAll, beforeEach, expect, it } from "vitest";
 import { describeDb, resetDb } from "../helpers/db";
 import { initDb, prisma } from "../../db";
 import { buildGtin13 } from "../../lib/gtin";
-import { getActiveItem, getItem, getOrgProvisionalItem, searchItems, searchOrgProvisionalItems } from "../../services/readService";
+import {
+  getActiveItem,
+  getItem,
+  getItemNames,
+  getOrgProvisionalItem,
+  listCategories,
+  listSubcategories,
+  searchItems,
+  searchOrgProvisionalItems,
+} from "../../services/readService";
 
 beforeAll(async () => { await initDb(); });
 
@@ -30,6 +39,33 @@ describeDb("readService (X3/X10)", () => {
   it("getItem includes the name beside the category ids", async () => {
     expect(await getItem(DRILL)).toMatchObject({ gtin13: DRILL, name: "Cordless Drill" });
     expect(await getItem("0000000000000")).toBeNull();
+  });
+
+  it("listCategories and listSubcategories offer only active ones", async () => {
+    const tools = await prisma.category.findFirstOrThrow({ where: { name: "Tools" } });
+    const lumber = await prisma.category.create({ data: { name: "Lumber", letter: "L" } });
+    await prisma.category.create({ data: { name: "Retired", letter: "R", archivedAt: new Date() } });
+    const subcategory = (name: string, number: number, categoryId: number, archivedAt: Date | null = null) =>
+      prisma.subcategory.create({ data: { name, number, categoryId, archivedAt } });
+    await subcategory("Boards", 1, lumber.id);
+    await subcategory("Hand", 3, tools.id);
+    await subcategory("Scrap", 2, tools.id, new Date());
+
+    expect(await listCategories()).toEqual([
+      { id: lumber.id, name: "Lumber", letter: "L" },
+      { id: tools.id, name: "Tools", letter: "T" },
+    ]);
+    expect((await listSubcategories()).map((s) => [s.categoryId, s.number, s.name])).toEqual([
+      [tools.id, 1, "Power"],
+      [tools.id, 3, "Hand"],
+      [lumber.id, 1, "Boards"],
+    ]);
+  });
+
+  it("getItemNames names the known GTINs, archived ones too, and leaves out unknown ones", async () => {
+    const found = await getItemNames([OLD_DRILL, "0000000000000", HAMMER]);
+    expect(new Map(found.map((i) => [i.gtin13, i.name]))).toEqual(new Map([[OLD_DRILL, "Old Drill"], [HAMMER, "Hammer"]]));
+    expect(await getItemNames([])).toEqual([]);
   });
 
   it("getActiveItem returns an approved item and null for an archived or unknown GTIN", async () => {

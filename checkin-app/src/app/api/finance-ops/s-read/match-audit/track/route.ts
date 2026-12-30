@@ -1,4 +1,4 @@
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { ApiResponseError, handler } from "@/security/handler";
 import prisma from "@/lib/prisma";
 import { personActor, recordAudit } from "@/lib/auditActor";
@@ -11,6 +11,7 @@ import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { PAYMENT_BASIS_AUDITED_STATUSES } from "@/lib/membership/lifecycle";
 import { isPaid } from "@/lib/finance/reconcile/orderStatus";
 import { explain } from "@/lib/finance/reconcile/reasons";
+import type { TrackBody } from "@/types/matchAudit";
 
 /**
  * POST /api/finance-ops/s-read/match-audit/track — promote ONE match-audit gap
@@ -34,11 +35,6 @@ import { explain } from "@/lib/finance/reconcile/reasons";
  * ACTIVE_WITHOUT_PAYMENT (no payment on record), an unclaimed paid order is
  * UNMATCHED_ORDER.
  */
-
-export type TrackBody =
-    | { kind: "order"; shopifyOrderId: string }
-    | { kind: "membership"; processId: number }
-    | { kind: "enrollment"; programId: number; personId: number };
 
 function parseTrackBody(raw: unknown): TrackBody | null {
     if (!raw || typeof raw !== "object") return null;
@@ -180,6 +176,7 @@ export const POST = handler(
         } catch (error) {
             if (error instanceof ApiResponseError) throw error;
             logger.error("Failed to track match-audit gap:", error);
+            await logBackendError(error, "POST /api/finance-ops/s-read/match-audit/track");
             throw new ApiResponseError(500, "Failed to track the gap");
         }
         return { MatchAuditTrackResult: { tracked: true } };

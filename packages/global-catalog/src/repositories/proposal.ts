@@ -1,36 +1,30 @@
 import { parseGtinInput } from "@checkin/gtin";
-import type { PrismaClient, Prisma } from "../generated/prisma/client";
+import type { Client, Tx } from "../db";
+import type { Prisma } from "../generated/prisma/client";
+import { ItemReferenceProposalStatus, ProvisionalItemStatus } from "../db/schema";
 
-type Tx = Prisma.TransactionClient;
-
-export function createProposalRepository(db: PrismaClient) {
+export function createProposalRepository(db: Client) {
   return {
     // ── Item Reference Proposals ──────────────────────────────────────────────
 
     findItemReferenceProposalById: (id: number) =>
       db.itemReferenceProposal.findFirst({ where: { id } }),
 
-    createItemReferenceProposal: (data: Prisma.ItemReferenceProposalUncheckedCreateInput) =>
-      db.itemReferenceProposal.create({ data }),
-
-    /** Moves the proposal on only if it is still in `fromStatus`; returns the rows changed (0 or 1). */
-    transitionItemReferenceProposal: async (tx: Tx, id: number, fromStatus: string, data: Prisma.ItemReferenceProposalUncheckedUpdateInput) =>
-      (await tx.itemReferenceProposal.updateMany({ where: { id, status: fromStatus }, data })).count,
-
-    updateManyItemReferenceProposals: (tx: Tx, where: Prisma.ItemReferenceProposalWhereInput, data: Prisma.ItemReferenceProposalUncheckedUpdateInput) =>
-      tx.itemReferenceProposal.updateMany({ where, data }),
-
     findManyItemReferenceProposalsToSupersede: (tx: Tx, where: Prisma.ItemReferenceProposalWhereInput) =>
-      tx.itemReferenceProposal.findMany({ where, select: { id: true, orgId: true } }),
+      tx.itemReferenceProposal.findMany({ where, select: { id: true, orgId: true }, orderBy: { id: "asc" } }),
 
-    createItemReferenceProposalInTx: (tx: Tx, data: Prisma.ItemReferenceProposalUncheckedCreateInput) =>
-      tx.itemReferenceProposal.create({ data }),
+    /**
+     * Holds these proposals' rows until `tx` ends. Approving a proposal writes its rivals' rows too, so it
+     * locks them all first, in id order: two approvals that supersede each other then queue, not deadlock.
+     */
+    lockItemReferenceProposals: (tx: Tx, ids: number[]) =>
+      tx.$queryRaw`SELECT 1 FROM item_reference_proposals WHERE id = ANY(${ids}) ORDER BY id FOR UPDATE`,
 
     countPendingItemReferenceProposals: () =>
-      db.itemReferenceProposal.count({ where: { status: "pending" } }),
+      db.itemReferenceProposal.count({ where: { status: ItemReferenceProposalStatus.pending } }),
 
     async listPendingItemReferenceProposalsPaginated(page: number, limit: number) {
-      const where = { status: "pending" as const };
+      const where = { status: ItemReferenceProposalStatus.pending };
       const [total, rows] = await Promise.all([
         db.itemReferenceProposal.count({ where }),
         db.itemReferenceProposal.findMany({
@@ -60,7 +54,7 @@ export function createProposalRepository(db: PrismaClient) {
       db.provisionalItem.findMany({
         where: {
           orgId,
-          status: { in: ["pending", "rejected"] },
+          status: { in: [ProvisionalItemStatus.pending, ProvisionalItemStatus.rejected] },
           OR: [{ proposedName: { contains: q, mode: "insensitive" } }, { provisionalGtin13: parseGtinInput(q) ?? q }],
         },
         select: { provisionalGtin13: true, proposedName: true, status: true },
@@ -68,15 +62,8 @@ export function createProposalRepository(db: PrismaClient) {
         take,
       }),
 
-    createProvisionalItem: (data: Prisma.ProvisionalItemUncheckedCreateInput) =>
-      db.provisionalItem.create({ data }),
-
-    /** Moves the provisional on only if it is still in `fromStatus`; returns the rows changed (0 or 1). */
-    transitionProvisionalItem: async (tx: Tx, id: number, fromStatus: string, data: Prisma.ProvisionalItemUncheckedUpdateInput) =>
-      (await tx.provisionalItem.updateMany({ where: { id, status: fromStatus }, data })).count,
-
     countPendingProvisionalItems: () =>
-      db.provisionalItem.count({ where: { status: "pending" } }),
+      db.provisionalItem.count({ where: { status: ProvisionalItemStatus.pending } }),
 
     async listProvisionalItemsPaginated(page: number, limit: number) {
       const [total, rows] = await Promise.all([

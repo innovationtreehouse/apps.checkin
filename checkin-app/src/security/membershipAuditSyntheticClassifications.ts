@@ -10,7 +10,13 @@
  *
  * MissingContactHousehold — GET /api/membership-audit/households-missing-contact:
  * a household with no valid emergency contact, Household's id and name, and its
- * `leads`.
+ * `leads` and `contacts`.
+ *
+ * MissingContactReason — one of that household's contacts, and why it isn't
+ * valid: its name and whether it has no phone number (`isPhoneMissing`) at
+ * EmergencyContact's `personal`, and the name of the household member it matches
+ * (`memberName`), which shows the contact's `internal` conflict flag, so
+ * `internal`. The contact's own phone and email are not declared, so never leave.
  *
  * UnclaimedHousehold — GET /api/membership-audit/unclaimed-households: a
  * household no lead has claimed, or one with no lead, Household's id and name
@@ -43,6 +49,12 @@ export const classifications = {
     id: "public",
     name: "public",
   },
+  MissingContactReason: {
+    id: "public",
+    name: "personal",
+    isPhoneMissing: "personal",
+    memberName: "internal",
+  },
   UnclaimedHousehold: {
     id: "public",
     name: "public",
@@ -58,6 +70,7 @@ export const classifications = {
 export const relations = {
   MissingContactHousehold: {
     leads: { model: "HouseholdContactPerson", isList: true },
+    contacts: { model: "MissingContactReason", isList: true },
   },
   UnclaimedHousehold: {
     members: { model: "HouseholdContactPerson", isList: true },

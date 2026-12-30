@@ -4,7 +4,8 @@
  * its line to a catalog part (the last line resolved applies it, adding it to org stock), FINANCE
  * puts the expense line in a bucket, the bucket's owner approves it, FINANCE signs it as
  * Treasurer, and sees the line in its expense review. The purchase is a card charge, so no
- * reimbursee is named, and QuickBooks is not wired here, so the expense stops before posting.
+ * reimbursee is named, and the seed maps no QuickBooks account to its part, so the expense is
+ * held before posting.
  * A second receipt's line, proposed as a new item, resolves against that item once the catalog
  * approves it. Every page on the way must show no error.
  */
@@ -170,9 +171,9 @@ test("a receipt goes from upload to an approved line in finance review", async (
     const base = `/api/expense/expenses/${encodeURIComponent(receiptId)}`;
     const signoffs = await api<Array<{ missing: string[] }>>(finance.session, `${base}/signoffs`);
     expect(signoffs.json.map((s) => s.missing)).toEqual([[]]);
-    // A fresh seed leaves the capital thresholds unset, so every expense waits at capital review before posting.
+    // $12.50 is under the seed's capital thresholds, so the expense skips capital review and is held for a QuickBooks account.
     const expense = await api<{ Expense: { state: string } }>(finance.session, base);
-    expect(expense.json.Expense.state).toBe("capital_review");
+    expect(expense.json.Expense.state).toBe("qb_on_hold");
     await noProblems(watch, "the signed expense");
   });
 

@@ -132,9 +132,11 @@ const householdList = {
         awaitingPayment: false,
         applicationStep: null,
         settledForComingYear: true,
+        reactivatesYear: 2026,
         bgValidUntil: '2027-09-01T00:00:00.000Z',
         notRenewing: null,
         validUntil: '2027-09-01T00:00:00.000Z',
+        lastRevoke: { at: '2026-12-20T18:00:00.000Z', by: 'Pat Board', reason: 'payment lapsed' },
     }],
     grantYears: [{ year: 2026, label: '2026-2027' }],
     renewalProductMissing: null,
@@ -158,6 +160,7 @@ const householdDetail = {
             lastBackgroundCheck: '2025-02-01T00:00:00.000Z',
             dateOfBirth: '1980-01-01',
             isDeclaredAdult: false,
+            ageToCome: null,
             programParticipants: [{ status: 'ENROLLED', program: { id: 3, name: 'Robotics' } }],
             bgValidUntil: '2027-09-01T00:00:00.000Z',
             disputed: false,
@@ -165,6 +168,7 @@ const householdDetail = {
         orgMembership: { id: 11, status: 'ACTIVE', memberSince: '2024-09-01T00:00:00.000Z', isVolunteerFamily: false },
         emergencyContactName: 'Ana Rivera',
         emergencyContactPhone: '555-0101',
+        emergencyContactEmail: 'ana@x.test',
         householdLeads: [{ personId: 20 }],
         bgValidUntil: '2027-09-01T00:00:00.000Z',
     },
@@ -323,6 +327,7 @@ describe('mirrored fields keep their schema tiers', () => {
         expect(tierOf('CompliancePositionHolder', 'positions')).toBe(tierOf('BudgetOwner', 'name'));
         expect(tierOf('CompliancePositionHolder', 'year')).toBe(tierOf('Program', 'appliesToYear'));
         expect(tierOf('CompliancePositionHolder', 'lastBackgroundCheck')).toBe(tierOf('Person', 'lastBackgroundCheck'));
+        expect(tierOf('CompliancePositionHolder', 'standing')).toBe(tierOf('Person', 'dateOfBirth'));
         expectMirrored('ComplianceUpcomingLapse', 'CompliancePerson', ['personId', 'name', 'householdId']);
         expect(tierOf('ComplianceUpcomingLapse', 'lastBackgroundCheck')).toBe(tierOf('Person', 'lastBackgroundCheck'));
         expect(tierOf('ComplianceUpcomingLapse', 'lapsesOn')).toBe(tierOf('Person', 'lastBackgroundCheck'));
@@ -338,15 +343,20 @@ describe('mirrored fields keep their schema tiers', () => {
     it('on the household ops models', () => {
         expectMirrored('OpsHousehold', 'Household', ['id', 'name', 'archivedAt', 'line1', 'line2', 'city', 'state', 'postalCode']);
         expectMirrored('OpsHouseholdMember', 'Person', ['id', 'name', 'email', 'isBoardMember', 'emailUndeliverableAt', 'isHouseholdLead', 'lastBackgroundCheck', 'dateOfBirth', 'isDeclaredAdult']);
+        expect(tierOf('OpsHouseholdMember', 'ageToCome')).toBe(tierOf('Person', 'dateOfBirth'));
         expectMirrored('OpsHouseholdMembership', 'OrgMembership', ['id', 'status', 'memberSince', 'isVolunteerFamily']);
         expectMirrored('OpsMemberEnrollment', 'ProgramParticipant', ['status']);
         expectMirrored('OpsEnrollmentProgram', 'Program', ['id', 'name']);
         expect(tierOf('OpsHousehold', 'emergencyContactName')).toBe(tierOf('EmergencyContact', 'name'));
         expect(tierOf('OpsHousehold', 'emergencyContactPhone')).toBe(tierOf('EmergencyContact', 'phone'));
+        expect(tierOf('OpsHousehold', 'emergencyContactEmail')).toBe(tierOf('EmergencyContact', 'email'));
         expect(tierOf('OpsHousehold', 'notRenewing')).toBe(tierOf('OrgMembership', 'notRenewingYear'));
         expect(tierOf('OpsHousehold', 'awaitingPayment')).toBe(tierOf('OrgMembershipProcess', 'status'));
         expect(tierOf('OpsHousehold', 'awaitingPaymentYear')).toBe(tierOf('OrgMembershipProcess', 'appliesToYear'));
+        expect(tierOf('OpsHousehold', 'reactivatesYear')).toBe(tierOf('OrgMembershipProcess', 'status'));
+        expect(tierOf('OpsHousehold', 'reactivatesYear')).toBe(tierOf('Person', 'lastBackgroundCheck'));
         expect(tierOf('OpsHousehold', 'validUntil')).toBe(tierOf('OrgMembership', 'status'));
+        expect(tierOf('OpsHousehold', 'lastRevoke')).toBe(tierOf('AuditLog', 'newData'));
         expect(tierOf('OpsHouseholdsPage', 'renewalProductMissing')).toBe(tierOf('MembershipYearVariant', 'shopifyVariantId'));
         expect(tierOf('OpsHouseholdsPage', 'grantYears')).toBe(tierOf('BoardSettings', 'orgMembershipYearBoundary'));
         expect(tierOf('OpsHouseholdSigning', 'processId')).toBe(tierOf('OrgMembershipProcess', 'id'));

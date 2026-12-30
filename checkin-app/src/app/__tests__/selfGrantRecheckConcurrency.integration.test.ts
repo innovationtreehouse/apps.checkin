@@ -15,6 +15,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { Client } from 'pg';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -58,8 +59,8 @@ async function joinWhileWaiting<T>(householdId: number, actorId: number, act: ()
 /** A sysadmin in a household of their own, signed in. */
 async function joiner() {
     const n = seq++;
-    const household = await prisma.household.create({ data: { name: `${TAG} joiner ${n}` } });
-    const id = (await fixtureClient.person.create({ data: { name: `Joiner ${n}`, email: `joiner-${n}-${TAG}@example.com`, householdId: household.id, isSysadmin: true } })).id;
+    const householdId = await householdWithLead(fixtureClient, { name: `${TAG} joiner ${n}` });
+    const id = (await fixtureClient.person.create({ data: { name: `Joiner ${n}`, email: `joiner-${n}-${TAG}@example.com`, householdId, isSysadmin: true } })).id;
     jest.mocked(getServerSession).mockResolvedValue({ user: { id, isSysadmin: true, isBoardMember: false } });
     return id;
 }

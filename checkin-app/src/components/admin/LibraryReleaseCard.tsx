@@ -5,7 +5,6 @@ import { Card, Checkbox, Stack, Text, Title } from "@mantine/core";
 import { errorMessage, showError } from "@checkin/component-ui";
 import { api } from "@/lib/api";
 import { LIBRARY_KEYS, LIBRARY_LABELS, type LibraryKey } from "@/lib/libraryRelease";
-import { notifyNavRefresh } from "@/lib/nav-refresh";
 
 /** Board-only: release a library's nav entries to everyone. Each toggle saves immediately. */
 export function LibraryReleaseCard({ initial }: { initial: readonly string[] }) {
@@ -20,7 +19,6 @@ export function LibraryReleaseCard({ initial }: { initial: readonly string[] }) 
         body: JSON.stringify({ perYearVariantClient: true, releaseLibrary: { library: lib, released: on } }),
       });
       setReleased(settings.releasedLibraries);
-      notifyNavRefresh();
     } catch (e) {
       showError(errorMessage(e));
     } finally {

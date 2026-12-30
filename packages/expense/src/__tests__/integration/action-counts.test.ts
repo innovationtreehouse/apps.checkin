@@ -11,6 +11,7 @@ import { expenseActionCounts, qbPendingActionCount } from "../../services/badgeC
 import { financeQueueCounts } from "../../services/financeQueueService";
 import type { ExpensePrincipal } from "../../contract";
 import type { Seat } from "../../lib/signoff";
+import type { LineItemOwnerApprovalStatus } from "../../generated/prisma/enums";
 
 // submitter 1 · approvers 2 and 9 (bucket 100), 6 (bucket 200) · finance 3 and 8 · board 5 · 8 and 9 in the submitter's household
 const FINANCE = principal(3, { isFinance: true });
@@ -31,7 +32,7 @@ const NONE = {
 
 const counts = (p: ExpensePrincipal) => expenseActionCounts(p);
 
-async function seedLine(state: string, approval: { budgetOwnerId?: number | null; status?: string } = {}, opts: Parameters<typeof seedExpense>[0] = {}) {
+async function seedLine(state: string, approval: { budgetOwnerId?: number | null; status?: LineItemOwnerApprovalStatus } = {}, opts: Parameters<typeof seedExpense>[0] = {}) {
   const id = await seedExpense({ state, submitterId: 1, ...opts });
   const li = await seedLineItem(id);
   await seedApproval(id, li, approval);

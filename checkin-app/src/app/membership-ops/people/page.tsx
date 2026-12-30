@@ -1,11 +1,13 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { Box, Button, Card, Group, Stack, Text, TextInput } from "@mantine/core";
+import { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Box, Button, Card, Checkbox, Group, Stack, Text, TextInput } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
+import { SAME_NAME_CODE } from "@checkin/component-kit/sameName";
 import { clearError, errorMessage, HttpError, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { AdminEditHouseholdModal } from "@/components/admin/AdminEditHouseholdModal";
+import { PageLoader } from "@/components/ui/PageLoader";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { api, useLoad } from "@/lib/api";
 import { MEMBERSHIP_PEOPLE_ROLES } from "@/lib/nav/sections/membershipOps";
@@ -18,6 +20,16 @@ import type { EditForm, PersonRow, SortColumn } from "./participants";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 export default function AdminParticipantsIndex() {
+  return (
+    <Suspense fallback={<PageLoader />}>
+      <PeopleDirectory />
+    </Suspense>
+  );
+}
+
+function PeopleDirectory() {
+  const searchParams = useSearchParams();
+  const [noAgeChecked, setNoAgeChecked] = useState(searchParams.get("filter") === "noAge");
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<SortColumn>("id");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
@@ -33,15 +45,18 @@ export default function AdminParticipantsIndex() {
   // The email decides who signs in as a person, so only the board changes it (with a reason).
   const canEditEmail = !!me?.isBoardMember;
 
+  // Operations never sees an age, so the filter is not theirs; the route refuses it too.
+  const noAgeOnly = noAgeChecked && isSysAdminOrBoard;
+
   const [debouncedQuery] = useDebouncedValue(searchQuery, 250);
   const search = useLoad<{ people?: PersonRow[] }>(
-    ready ? `/api/people/search?q=${encodeURIComponent(debouncedQuery)}` : null,
+    ready ? `/api/people/search?q=${encodeURIComponent(debouncedQuery)}${noAgeOnly ? "&filter=noAge" : ""}` : null,
     { keepPrevious: true },
   );
-  // A contact added here shows first even when the search would not find it.
+  // A contact added here shows first even when the search would not find it, unless the age filter is on.
   const [added, setAdded] = useState<PersonRow[]>([]);
   const found = search.data?.people ?? [];
-  const results = [
+  const results = noAgeOnly ? found : [
     ...added.map((a) => found.find((p) => p.id === a.id) ?? a),
     ...found.filter((p) => !added.some((a) => a.id === p.id)),
   ];
@@ -76,8 +91,13 @@ export default function AdminParticipantsIndex() {
   const [addContactOpen, setAddContactOpen] = useState(false);
   const [addContactName, setAddContactName] = useState("");
   const [addContactEmail, setAddContactEmail] = useState("");
+  const [addContactDob, setAddContactDob] = useState("");
+  const [addContactOver25, setAddContactOver25] = useState(false);
+  const [addContactAdultToCome, setAddContactAdultToCome] = useState(false);
   const [addContactSaving, setAddContactSaving] = useState(false);
-  const [addContactFieldErrors, setAddContactFieldErrors] = useState<{ email?: string }>({});
+  // The name the server found on file, with its words; typing another name hides the warning.
+  const [addContactSameName, setAddContactSameName] = useState<{ name: string; message: string } | null>(null);
+  const [addContactFieldErrors, setAddContactFieldErrors] = useState<{ email?: string; dob?: string }>({});
 
   const closeAssign = () => {
     setAssignModalOpen(false);
@@ -165,24 +185,30 @@ export default function AdminParticipantsIndex() {
     setAddContactOpen(false);
     setAddContactName("");
     setAddContactEmail("");
+    setAddContactDob("");
+    setAddContactOver25(false);
+    setAddContactAdultToCome(false);
+    setAddContactSameName(null);
     setAddContactFieldErrors({});
   };
 
-  const handleAddContact = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const saveContact = async (acknowledgeSameName: boolean) => {
     setAddContactSaving(true);
+    setAddContactSameName(null);
     setAddContactFieldErrors({});
     clearError("add-contact");
     try {
       const { participant } = await api<{ participant: PersonRow }>('/api/membership-ops/contacts', {
         method: 'POST',
-        body: JSON.stringify({ name: addContactName, email: addContactEmail }),
+        body: JSON.stringify({ name: addContactName, email: addContactEmail, dob: addContactOver25 ? null : addContactDob || null, over25: addContactOver25, ...(addContactAdultToCome && { ageToCome: "ADULT" }), ...(acknowledgeSameName && { acknowledgeSameName }) }),
       });
       setAdded((a) => [participant, ...a]);
       showSuccess("Contact added.");
       closeAddContact();
     } catch (e) {
-      if (e instanceof HttpError && e.fields.includes("email")) setAddContactFieldErrors({ email: e.message });
+      if (e instanceof HttpError && e.code === SAME_NAME_CODE) setAddContactSameName({ name: addContactName, message: e.message });
+      else if (e instanceof HttpError && e.fields.includes("email")) setAddContactFieldErrors({ email: e.message });
+      else if (e instanceof HttpError && e.fields.includes("dob")) setAddContactFieldErrors({ dob: e.message });
       else showError(errorMessage(e), { key: "add-contact" });
     } finally {
       setAddContactSaving(false);
@@ -210,6 +236,16 @@ export default function AdminParticipantsIndex() {
           onChange={(e) => setSearchQuery(e.currentTarget.value)}
         />
 
+        {isSysAdminOrBoard && (
+          <Checkbox
+            mt="sm"
+            label="No age on file"
+            description="People with neither a birth date nor the over-25 mark."
+            checked={noAgeChecked}
+            onChange={(e) => setNoAgeChecked(e.currentTarget.checked)}
+          />
+        )}
+
         <Box mt="lg">
           {search.error ? (
             <LoadError what="people" message={search.error} onRetry={search.reload} />
@@ -220,6 +256,7 @@ export default function AdminParticipantsIndex() {
               sortDir={sortDir}
               onToggleSort={toggleSort}
               isSysAdminOrBoard={isSysAdminOrBoard}
+              showLeads={noAgeOnly}
               onEditHousehold={setEditHouseholdId}
               onAssign={(p) => { setSelectedParticipant(p); setAssignModalOpen(true); }}
               onDetails={(p) => {
@@ -228,7 +265,7 @@ export default function AdminParticipantsIndex() {
                 setEditModalOpen(true);
               }}
             />
-          ) : searchQuery && search.data && !search.loading ? (
+          ) : (searchQuery || noAgeOnly) && search.data && !search.loading ? (
             <Text ta="center" c="dimmed">No people found.</Text>
           ) : null}
         </Box>
@@ -238,11 +275,19 @@ export default function AdminParticipantsIndex() {
       <AddContactModal
         opened={addContactOpen}
         onClose={closeAddContact}
-        onSubmit={handleAddContact}
+        onSubmit={(e) => { e.preventDefault(); void saveContact(false); }}
+        sameName={addContactSameName?.name === addContactName ? addContactSameName.message : null}
+        onAddAnyway={() => void saveContact(true)}
         name={addContactName}
         setName={setAddContactName}
         email={addContactEmail}
         setEmail={setAddContactEmail}
+        dob={addContactDob}
+        setDob={setAddContactDob}
+        over25={addContactOver25}
+        setOver25={setAddContactOver25}
+        adultToCome={addContactAdultToCome}
+        setAdultToCome={setAddContactAdultToCome}
         fieldErrors={addContactFieldErrors}
         setFieldErrors={setAddContactFieldErrors}
         saving={addContactSaving}

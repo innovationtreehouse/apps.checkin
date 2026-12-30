@@ -15,12 +15,15 @@ import { archiveHousehold } from '@/lib/household/archiveAction';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 import { getServerSession } from 'next-auth/next';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { Client } from 'pg';
 
 import { testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue([]), notifyBoardCheckRejected: jest.fn().mockResolvedValue([]), enqueueBoardPaymentException: jest.fn().mockResolvedValue([]), notifyBoardOfYouthLeads: jest.fn().mockResolvedValue([]) }));
@@ -86,8 +89,8 @@ const holdMembership = (householdId: number) => (holder: Holder) => holder.query
 const holdPerson = (personId: number) => (holder: Holder) => holder.query('SELECT id FROM "Person" WHERE id = $1 FOR UPDATE', [personId]);
 
 async function staff(label: string, flags: { isBoardMember?: boolean; isSysadmin?: boolean; isBackgroundCheckReviewer?: boolean }) {
-    const household = await prisma.household.create({ data: { name: `${TAG} ${label} HH` } });
-    return (await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, ...flags } })).id;
+    const householdId = await householdWithLead(fixtureClient, { name: `${TAG} ${label} HH` });
+    return (await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId, ...flags, roles: roleRows(flags) } })).id;
 }
 
 /** A family (a lead and an adult, with a membership), a second household, and an open check review of the adult. */
@@ -100,14 +103,14 @@ async function fixture() {
     await fixtureClient.person.create({ data: { name: `Away lead ${n}`, email: `away-lead-${n}-${TAG}@example.com`, householdId: away.id, isHouseholdLead: true, isDeclaredAdult: true } });
     const subject = await fixtureClient.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: home.id, isDeclaredAdult: true } });
     const lead = await prisma.person.findFirstOrThrow({ where: { householdId: home.id, isHouseholdLead: true } });
-    const review = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: subject.id, status: 'PENDING_BG_REVIEW', bgConsentAt: new Date() } });
+    const review = await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: subject.id, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), bgConsentAt: new Date() } });
     return { homeId: home.id, awayId: away.id, leadId: lead.id, subjectId: subject.id, reviewId: review.id };
 }
 
 /** A household application at `status` on the family's membership. */
 async function application(householdId: number, status: 'BLOCKED' | 'PENDING_EXTERNAL_ACTION') {
     const membership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId } });
-    return (await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, status, contractSignedAt: new Date() } })).id;
+    return (await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, ...applicationTracks('INITIAL', status), contractSignedAt: new Date() } })).id;
 }
 
 function moveReq(personId: number, householdId: number) {
@@ -130,7 +133,7 @@ async function wipe() {
     await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
     await prisma.personMerge.deleteMany({ where: { OR: [{ toId: { in: personIds } }, { fromId: { in: personIds } }] } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
-    await prisma.person.deleteMany({ where: { id: { in: personIds } } });
+    await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });
 }
 
@@ -190,7 +193,7 @@ describe('Board acts on a check review against a household move', () => {
 
     it('a reopen and a first decision naming the lead on the same unnamed review both complete', async () => {
         const f = await fixture();
-        const unnamed = (await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: f.homeId, status: 'PENDING_BG_REVIEW', bgConsentAt: new Date() } })).id;
+        const unnamed = (await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: f.homeId, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), bgConsentAt: new Date() } })).id;
         await boardResetReview(unnamed, board, { reason: 'opened by mistake', closeAsWrongPerson: true });
 
         const [reopened, decided] = await race(

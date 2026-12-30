@@ -19,13 +19,16 @@ Different paths write them, and each leaves a different audit row.
 `clearBackgroundCheck` in `checkin-app/src/lib/membership/review.ts`, which
 writes three things in one transaction:
 
-- `Person.lastBackgroundCheck` on the subject;
-- `bgClearedAt` on the application;
+- `Person.lastBackgroundCheck` on the subject, the organization's calendar day;
+- `bgClearedAt` on the application, the moment itself;
 - an `AuditLog` row on the application (`tableName` `OrgMembershipProcess`,
   `affectedEntityId` the application's id), whose `newData` carries
   `bgCleared: true` and the `subjectPersonId` it cleared.
 
-This is the only path that writes a check date from a check.
+This is the only path that writes a check date from a check. Some stored dates are
+the clearance's UTC day instead, a day later for an evening clearance, so the
+Compliance page's blanket-stamp list (`stampedLeads` in
+`checkin-app/src/lib/membership/compliance/unnamedChecks.ts`) matches either day.
 
 **A household application qualifies on its people's checks.** An `INITIAL` or
 `RENEWAL` application clears when its people's check dates already qualify; this

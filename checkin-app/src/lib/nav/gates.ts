@@ -1,17 +1,10 @@
 import type { RoleFlag } from "@/lib/roles";
 import { isLibraryVisible } from "@/lib/libraryRelease";
+import { hasAnyRole } from "@/lib/roleChecks";
 import type { TodoCounts } from "@/lib/nav/todoCounts";
 import type { NavGate, NavSection, NavUser, SectionLink, SubLink } from "@/lib/nav/types";
 
-/** True when the user holds one of `roles`. A flag counts only when it is exactly `true`. */
-export const hasAnyRole = (
-  user: Partial<Record<RoleFlag, boolean>> | undefined,
-  roles: readonly RoleFlag[],
-): boolean => roles.some((r) => user?.[r] === true);
-
-export const SYSADMIN_OR_BOARD = ["isSysadmin", "isBoardMember"] as const satisfies readonly RoleFlag[];
-/** The finance areas admit FINANCE or BOARD; sysadmin has no access. */
-export const FINANCE_OR_BOARD = ["isFinance", "isBoardMember"] as const satisfies readonly RoleFlag[];
+export { FINANCE_OR_BOARD, SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/roleChecks";
 
 export const everyone: NavGate = () => true;
 export const signedIn: NavGate = (u) => !!u;

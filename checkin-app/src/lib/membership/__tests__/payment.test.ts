@@ -21,6 +21,7 @@ import { GRANT_NEEDS_LEAD_EMAIL, hasLeadWithEmail } from '@/lib/household/leads'
 import { HOUSEHOLD_CHANGED } from '@/lib/membership/grantRefusals';
 import { settleAfterEvent } from '@/lib/membership/settleHouseholdBg';
 import { apply } from '@/lib/lifecycle/machine';
+import { refreshCheckGates } from '@/lib/membership/checkGate';
 
 jest.mock('@/lib/membership/paymentRows');
 jest.mock('@/lib/prisma', () => {
@@ -554,6 +555,23 @@ describe('the year a settlement records', () => {
     it('a Shopify payment records the year of its line', async () => {
         await activateByProcessId(PROCESS_ID, 'order-7', { appliesToYear: 2031 });
         expect(recordedYear()).toBe(2031);
+    });
+
+    it("a Shopify payment whose line names no year records the application's year, and judges the check gate by it", async () => {
+        await activateByProcessId(PROCESS_ID, 'order-no-year', { appliesToYear: null });
+        expect(recordedYear()).toBe(2026);
+        expect(refreshCheckGates).toHaveBeenCalledWith(expect.anything(), [expect.any(Number)], { processId: PROCESS_ID, appliesToYear: 2026 });
+    });
+
+    it("a payment that names no year records the application's year", async () => {
+        await activate(PROCESS_ID, { via: 'payment', shopifyOrderId: 'order-unnamed' });
+        expect(recordedYear()).toBe(2026);
+    });
+
+    it("a payment on a BLOCKED application that names no year records the application's year", async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ ...awaiting, status: 'BLOCKED' });
+        expect((await activateByProcessId(PROCESS_ID, 'order-blocked-no-year', { appliesToYear: null })).outcome).toBe('paid_while_blocked');
+        expect(recordedYear()).toBe(2026);
     });
 
     it('a board certify records the year it is given', async () => {

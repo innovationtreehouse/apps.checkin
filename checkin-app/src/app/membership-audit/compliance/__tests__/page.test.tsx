@@ -46,13 +46,28 @@ describe("membership-audit/compliance page", () => {
     expect(container.textContent).not.toContain("8/14/2024");
   });
 
+  it("labels each reason a household is listed, and shows its last check only when expired", async () => {
+    mockFetchJson({
+      "/api/membership-audit/compliance": {
+        households: [{ id: 1, name: "The Days", reasons: ["BG_AWAITING_REVIEWER", "BG_DISPUTED"], lastBackgroundCheck: "2026-08-15T00:00:00.000Z", leads: [] }],
+      },
+    });
+    renderPage();
+    await screen.findByText("The Days");
+
+    expect(screen.getByText("Check waiting for a reviewer")).toBeInTheDocument();
+    expect(screen.getByText("Background check disputed")).toBeInTheDocument();
+    expect(screen.queryByText("Background check expired")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Last background check/)).not.toBeInTheDocument();
+  });
+
   it("lists each upcoming lapse by name, household and the day it lapses, under its own anchor", async () => {
     mockFetchJson({
       "/api/membership-audit/compliance": {
         upcomingLapses: {
           policySet: true,
           boundary: "2027-09-01T00:00:00.000Z",
-          people: [{ personId: 5, name: "Jo Lapse", householdId: 9, lastBackgroundCheck: "2025-07-10T00:00:00.000Z", lapsesOn: "2027-07-11T00:00:00.000Z" }],
+          people: [{ personId: 5, name: "Jo Lapse", householdId: 9, lastBackgroundCheck: "2025-07-10T00:00:00.000Z", lapsesOn: "2027-09-01T00:00:00.000Z" }],
         },
       },
     });
@@ -60,7 +75,8 @@ describe("membership-audit/compliance page", () => {
     await screen.findByText("Jo Lapse");
 
     expect(container.querySelector("#upcoming-lapses")).not.toBeNull();
-    expect(container.textContent).toContain("Lapses 7/11/2027 · Household #9");
+    expect(container.textContent).toContain("Checked 7/10/2025 · Household #9");
+    expect(screen.getByText("Lapses 9/1/2027")).toBeInTheDocument();
   });
 
   it("lists every program a person needing a check staffs, with their role on each", async () => {
@@ -103,6 +119,15 @@ describe("membership-audit/compliance page", () => {
 
     expect(container.textContent).toContain("Last free-time visit: Nov 30, 2026");
     expect(container.textContent).not.toContain("Nov 29, 2026");
+  });
+
+  it("dates a clearance in the organization's zone when the browser's is a day behind", async () => {
+    mockFetchJson({ "/api/membership-audit/compliance": { blanketStamped: [{ ...blanketStamped[0], bgClearedAt: "2026-07-14T20:00:00.000Z" }] } });
+    renderWithProviders(<ModalsProvider><CompliancePage /></ModalsProvider>, {
+      wrapper: ({ children }) => <TimezoneProvider value="Asia/Tokyo">{children}</TimezoneProvider>,
+    });
+
+    expect(await screen.findByText(/^Cleared \d/)).toHaveTextContent("Cleared 7/15/2026");
   });
 
   it("renders the everyone-in-compliance empty state", async () => {
@@ -200,17 +225,20 @@ describe("the Cleared since filter while the list reloads", () => {
       personId, name, householdId: 4, year: 2026, lastBackgroundCheck: null, standing,
       positions: [{ kind: "KEYHOLDER", label: "Role: Keyholder", year: 2026 }, { kind: "VOLUNTEER", label: "Volunteer: Robotics", year: 2026 }],
     });
-    mockFetchJson({ "/api/membership-audit/compliance": { positionHolders: [row(1, "Lapsed Lee", "NOT_CURRENT"), row(2, "Current Cam", "CURRENT")] } });
+    mockFetchJson({ "/api/membership-audit/compliance": { positionHolders: [row(1, "Lapsed Lee", "NOT_CURRENT"), row(2, "Current Cam", "CURRENT"), row(3, "Ageless Ash", "NO_AGE")] } });
     renderPage();
 
     expect(await screen.findByText("Lapsed Lee")).toBeInTheDocument();
-    expect(screen.getAllByText("Role: Keyholder · Volunteer: Robotics")).toHaveLength(1);
+    expect(screen.getByText("Ageless Ash")).toBeInTheDocument();
+    expect(screen.getByText("No age on file")).toBeInTheDocument();
+    expect(screen.getAllByText("Role: Keyholder · Volunteer: Robotics")).toHaveLength(2);
     expect(screen.queryByText("Current Cam")).not.toBeInTheDocument();
     expect(screen.queryByText(/Everyone is in compliance/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByText("Current"));
     expect(await screen.findByText("Current Cam")).toBeInTheDocument();
     expect(screen.queryByText("Lapsed Lee")).not.toBeInTheDocument();
+    expect(screen.queryByText("Ageless Ash")).not.toBeInTheDocument();
   });
 
   it("stays mounted and focused while the filtered list loads", async () => {

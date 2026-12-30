@@ -30,6 +30,7 @@ const ALLOWLIST: Record<string, { count: number; reason: string }> = {
     "lib/shopifyWebhookReceipt.ts": { count: 1, reason: "by design: inbound delivery receipt" },
     "app/api/dev/shopify/orders-paid/route.ts": { count: 1, reason: "by design: dev-only mock marker" },
     "lib/attendance/close.ts": { count: 3, reason: DB_PARAM },
+    "lib/attendance/scan.ts": { count: 1, reason: DB_PARAM },
     "lib/membership/review.ts": { count: 1, reason: DB_PARAM },
     "lib/trusted-adult/service.ts": { count: 1, reason: DB_PARAM },
 };

@@ -18,7 +18,7 @@ const { NextRequest } = jest.requireActual<{ NextRequest: typeof NextRequestType
 const mockAuth = authenticateRequest as jest.MockedFunction<typeof authenticateRequest>;
 
 const JSON_ENDPOINT = 'GET /api/__test__/error-code';
-const FILE_ENDPOINT = 'GET /api/__test__/error-code/file';
+const FILE_ENDPOINT = 'GET /api/__test__/error-code/[id]/file';
 defineRoute({
     endpoint: JSON_ENDPOINT,
     authorize: 'authenticated',

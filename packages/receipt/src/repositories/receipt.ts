@@ -23,10 +23,10 @@ export class ReceiptStateConflictError extends Error {
 
 /**
  * A receipt and its details, flattened, without the file or its failure record (read on its own, for its own page),
- * without the donor's email or no-email box (donations holds them for the gift's page), without `ocrQueuedAt`, which only the drain's own query orders by. Its `state` is the enum column `stage`; the text copy is left out.
+ * without the donor's email or no-email box (donations holds them for the gift's page), without `ocrQueuedAt`, which only the drain's own query orders by. Its `state` is the enum column `stage`.
  */
 type OmittedColumns = "fileBlob" | "fileKey" | "fileSize" | "donorSyncSeq" | "firstFailedAt" | "lastError" | "donorEmail" | "donorNoEmail";
-export type ReceiptRow = Omit<Receipt, OmittedColumns> & Omit<ReceiptDetail, "id" | "orgId" | "ocrQueuedAt" | "state" | "stage"> & { state: ReceiptDetail["stage"] };
+export type ReceiptRow = Omit<Receipt, OmittedColumns> & Omit<ReceiptDetail, "id" | "orgId" | "ocrQueuedAt" | "stage"> & { state: ReceiptDetail["stage"] };
 
 const listShape = {
   omit: { fileBlob: true, fileKey: true, fileSize: true, donorSyncSeq: true, firstFailedAt: true, lastError: true, donorEmail: true, donorNoEmail: true },
@@ -36,13 +36,13 @@ const listShape = {
 function flatten(r: Omit<Receipt, OmittedColumns> & { details: ReceiptDetail | null }): ReceiptRow {
   const { details, ...core } = r;
   if (!details) throw new Error(`receipt ${r.id} has no details row`);
-  const { id: _id, orgId: _orgId, ocrQueuedAt: _queuedAt, state: _text, stage, ...rest } = details;
+  const { id: _id, orgId: _orgId, ocrQueuedAt: _queuedAt, stage, ...rest } = details;
   return { ...core, ...rest, state: stage };
 }
 
 /** What a move writes beside the state: the details columns, the receipt's own columns, and its audit row. */
 export interface ReceiptMove {
-  detail?: ApplyOptions<ReceiptEngine, "ReceiptDetail", "state" | "stage">["with"];
+  detail?: ApplyOptions<ReceiptEngine, "ReceiptDetail", "stage">["with"];
   core?: ReceiptUpdate;
   /** The move's audit row; null writes none. */
   audit: AuditEntry | null;
@@ -51,7 +51,7 @@ export interface ReceiptMove {
 /** Marks the receipt stuck: keeps its first failure's time, and records this failure's error. */
 export async function recordFailure(client: Client, receiptId: string, err: unknown): Promise<void> {
   const lastError = err instanceof Error ? err.message : String(err);
-  await client.$executeRaw`UPDATE "receipts" SET "first_failed_at" = COALESCE("first_failed_at", NOW()), "last_error" = ${lastError} WHERE "id" = ${receiptId}`;
+  await client.$executeRaw`UPDATE "receipts" SET "first_failed_at" = COALESCE("first_failed_at", NOW() AT TIME ZONE 'UTC'), "last_error" = ${lastError} WHERE "id" = ${receiptId}`;
 }
 
 /** A discarded or rejected receipt drops its donor as a cleared in-kind mark does; `sendDonorSync` then withdraws it from donations. */
@@ -112,8 +112,11 @@ export const receiptRepo = {
     return r ? (await withLivePeople([flatten(r)]))[0] : undefined;
   },
 
-  async list(where: Prisma.ReceiptWhereInput): Promise<ReceiptRow[]> {
-    const rows = await db.receipt.findMany({ where, ...listShape, orderBy: { uploadedAt: "asc" } });
+  /** Oldest upload first; with `paging`, that one page, newest upload first. */
+  async list(where: Prisma.ReceiptWhereInput, paging?: { skip: number; take: number }): Promise<ReceiptRow[]> {
+    const rows = paging
+      ? await db.receipt.findMany({ where, ...listShape, orderBy: [{ uploadedAt: "desc" }, { id: "desc" }], ...paging })
+      : await db.receipt.findMany({ where, ...listShape, orderBy: { uploadedAt: "asc" } });
     return withLivePeople(rows.map(flatten));
   },
 

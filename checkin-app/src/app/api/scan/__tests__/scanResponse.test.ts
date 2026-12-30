@@ -8,9 +8,6 @@ const visit = {
     arrivedAt: new Date('2026-12-01T10:00:00Z'),
     departedAt: new Date('2026-12-01T12:00:00Z'),
     facilityCloseId: 4,
-    forceCloseToken: 'stored-token',
-    forceCloseWarnedAt: new Date('2026-12-01T11:59:00Z'),
-    forceCloseActorId: 2,
 } as Visit;
 
 const results: [string, ScanResult][] = [
@@ -22,8 +19,6 @@ const results: [string, ScanResult][] = [
 describe('toResponse', () => {
     it.each(results)('%s carries only the picked visit fields', async (_label, result) => {
         const body = await (await toResponse(result, { signedRequest: true })).json();
-
-        expect(JSON.stringify(body)).not.toContain('stored-token');
         expect(body.visit).toEqual({
             id: 9,
             arrivedAt: '2026-12-01T10:00:00.000Z',

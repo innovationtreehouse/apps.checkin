@@ -21,6 +21,7 @@ const prismaMock = {
     orgMembershipProcess: { findMany: jest.fn() },
     person: { findMany: jest.fn() },
     program: { findMany: jest.fn() },
+    personMerge: { findMany: jest.fn() },
 };
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
@@ -29,6 +30,7 @@ jest.mock('@/lib/prisma', () => ({
         orgMembershipProcess: { findMany: (...a: unknown[]) => prismaMock.orgMembershipProcess.findMany(...a) },
         person: { findMany: (...a: unknown[]) => prismaMock.person.findMany(...a) },
         program: { findMany: (...a: unknown[]) => prismaMock.program.findMany(...a) },
+        personMerge: { findMany: (...a: unknown[]) => prismaMock.personMerge.findMany(...a) },
     },
 }));
 
@@ -111,6 +113,8 @@ it('returns the queue with live mirror amounts for a board member, and no buyer 
             programId: 3,
             personId: 4,
             detectedAt: detectedAt.toISOString(),
+            claimedByName: null,
+            claimedAt: null,
             familyName: 'Pat',
             familyEmail: 'pat@example.com',
             programName: 'Robotics',
@@ -133,6 +137,19 @@ it('returns the same queue to finance', async () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(board);
     expect(board[0].familyEmail).toBe('pat@example.com');
+});
+
+it('names who claimed a claimed problem, and no one on an open one', async () => {
+    mockSession.mockResolvedValue({ user: { id: 5, isBoardMember: true } });
+    const claimedAt = new Date('2026-10-02T12:00:00Z');
+    const claimed = { id: 1, kind: 'REFUND', severity: 'WARN', status: 'ACKNOWLEDGED', shopifyOrderId: null, processId: null, programId: null, personId: null, detectedAt, evidence: null, reason: 'Refunded.', claimedById: 8, claimedAt };
+    prismaMock.paymentException.findMany.mockResolvedValue([claimed, { ...claimed, id: 2, status: 'OPEN' }]);
+    prismaMock.person.findMany.mockResolvedValue([{ id: 8, name: 'Sam Lee' }]);
+    const rows = await (await GET(req())).json();
+    expect(rows.map((r: { claimedByName: string | null; claimedAt: string | null }) => [r.claimedByName, r.claimedAt])).toEqual([
+        ['Sam Lee', claimedAt.toISOString()],
+        [null, null],
+    ]);
 });
 
 it('works out a reason, labelled as of now, only for a row stored without one, and never sends the evidence', async () => {
@@ -171,5 +188,42 @@ it('lists the row without a live block when the mirror read fails', async () => 
     expect(row.live).toBeNull();
     expect(row.order).toBeNull();
     expect(errorSpy).toHaveBeenCalledWith('Failed to hydrate payment-exception order amounts:', expect.any(Error));
+    errorSpy.mockRestore();
+});
+
+describe('who a problem is about', () => {
+    const membershipProblem = { id: 1, kind: 'ACTIVE_WITHOUT_PAYMENT', severity: 'WARN', status: 'OPEN', shopifyOrderId: null, processId: 12, programId: null, personId: null, detectedAt, evidence: null, reason: 'No payment on record.' };
+
+    beforeEach(() => {
+        mockSession.mockResolvedValue({ user: { id: 5, isBoardMember: true } });
+        prismaMock.orgMembershipProcess.findMany.mockResolvedValue([
+            { id: 12, orgMembership: { household: { name: 'Rivera', householdMembers: [{ name: 'Lee Rivera', email: 'lead@example.com' }] } } },
+        ]);
+    });
+
+    it('names the household, with its lead to contact, for a membership problem', async () => {
+        prismaMock.paymentException.findMany.mockResolvedValue([membershipProblem]);
+        const [row] = await (await GET(req())).json();
+        expect([row.familyName, row.familyEmail]).toEqual(['Rivera', 'lead@example.com']);
+        expect(prismaMock.orgMembershipProcess.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [12] } } }));
+    });
+
+    it('keeps the name of a payer merged into someone else, and gives the household lead to contact', async () => {
+        prismaMock.paymentException.findMany.mockResolvedValue([{ ...membershipProblem, personId: 4 }]);
+        prismaMock.person.findMany.mockResolvedValue([]);
+        prismaMock.personMerge.findMany.mockResolvedValue([{ fromId: 4, toId: 9, snapshot: { name: 'Pat Rivera', email: 'old@example.com' } }]);
+        const [row] = await (await GET(req())).json();
+        expect([row.familyName, row.familyEmail]).toEqual(['Pat Rivera', 'lead@example.com']);
+    });
+});
+
+it('lists the row with its live amounts but no panel when building the panels fails', async () => {
+    mockSession.mockResolvedValue({ user: { id: 5, isBoardMember: true } });
+    orderPanelsMock.mockRejectedValue(new Error('mirror down'));
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const [row] = await (await GET(req())).json();
+    expect(row.order).toBeNull();
+    expect(row.live).toMatchObject({ financialStatus: 'REFUNDED', totalCents: 5000 });
+    expect(errorSpy).toHaveBeenCalledWith('Failed to build payment-exception order panels:', expect.any(Error));
     errorSpy.mockRestore();
 });

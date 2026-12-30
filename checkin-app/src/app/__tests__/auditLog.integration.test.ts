@@ -23,6 +23,7 @@ import { PATCH as updateHousehold } from '@/app/api/membership-ops/households/[i
 import { PATCH as updateVisit } from '@/app/api/facility/visits/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { signedIn } from '@/test-helpers/signedIn';
 import { getServerSession } from 'next-auth/next';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
@@ -35,8 +36,13 @@ jest.mock('next-auth/next', () => ({
 }));
 // Mock Notifications to avoid external calls
 jest.mock('@/lib/notifications', () => ({
-    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
     sendNotification: jest.fn()
+}));
+jest.mock('@/lib/changeNotices', () => ({
+    enqueueLeaderChange: jest.fn().mockResolvedValue([]),
+    enqueueNewProgramLeader: jest.fn().mockResolvedValue([]),
+    enqueueRoleChanges: jest.fn().mockResolvedValue([]),
+    enqueueCoreVolunteerChange: jest.fn().mockResolvedValue(0),
 }));
 
 describe('AuditLog Integration Tests', () => {
@@ -48,6 +54,7 @@ describe('AuditLog Integration Tests', () => {
     let testAdminId: number;
     let testParticipantId: number;
     let testLeadId: number;
+    let targetLeadId: number;
     let testProgramId: number;
     let testEventId: number;
     let testVisitId: number;
@@ -62,7 +69,7 @@ describe('AuditLog Integration Tests', () => {
     async function makeParticipant(suffix: string) {
         const p = await fixtureClient.person.create({
             // 'audit-test' substring also matches the beforeAll backstop sweep.
-            data: { email: `${TAG}-${suffix}-audit-test@example.com`, name: `${TAG} ${suffix}`, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
+            data: { ...signedIn(), email: `${TAG}-${suffix}-audit-test@example.com`, name: `${TAG} ${suffix}`, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
             select: { id: true, householdId: true },
         });
         createdParticipantIds.push(p.id);
@@ -86,17 +93,17 @@ describe('AuditLog Integration Tests', () => {
 
         // Setup mock database records
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-audit-test@example.com', name: 'Admin Test', isSysadmin: true, isDeclaredAdult: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
+            data: { email: 'admin-audit-test@example.com', name: 'Admin Test', isSysadmin: true, isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
         });
         testAdminId = admin.id;
 
         const participant = await fixtureClient.person.create({
-            data: { email: 'participant-audit-test@example.com', name: 'Participant Test', household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
+            data: { email: 'participant-audit-test@example.com', name: 'Participant Test', isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
         });
         testParticipantId = participant.id;
 
         const lead = await fixtureClient.person.create({
-            data: { email: 'lead-audit-test@example.com', name: 'Lead Test', isDeclaredAdult: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
+            data: { ...signedIn(), email: 'lead-audit-test@example.com', name: 'Lead Test', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
         });
         testLeadId = lead.id;
     });
@@ -130,7 +137,8 @@ describe('AuditLog Integration Tests', () => {
             await prisma.program.deleteMany({ where: { id: testProgramId } });
         }
 
-        const actorIds = [testAdminId, testParticipantId, testLeadId].filter(id => id !== undefined);
+        // The target lead goes in the same delete as the participant moved into their household.
+        const actorIds = [testAdminId, testParticipantId, testLeadId, targetLeadId].filter(id => id !== undefined);
         if (actorIds.length > 0) {
             await prisma.auditLog.deleteMany({
                 where: { actorId: { in: actorIds } }
@@ -167,7 +175,8 @@ describe('AuditLog Integration Tests', () => {
                 startAt: '2026-01-01',
                 endAt: '2026-06-30',
                 leadMentorId: testLeadId,
-                maxParticipants: 50
+                maxParticipants: 50,
+                free: true
             })
         });
 
@@ -326,7 +335,7 @@ describe('AuditLog Integration Tests', () => {
             data: { email: `${TAG}-target-lead-audit-test@example.com`, name: `${TAG} target lead`, isDeclaredAdult: true, isHouseholdLead: true, householdId: newHousehold.id },
             select: { id: true },
         });
-        createdParticipantIds.push(targetLead.id);
+        targetLeadId = targetLead.id;
 
         const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}/household`, {
             method: 'POST',

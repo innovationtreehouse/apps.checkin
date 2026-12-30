@@ -1,12 +1,11 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
+import { logBackendError } from "@/lib/logger";
 import { getIntakeState, startIntake } from "@/lib/membership/intake";
 import { intakeApiError, intakeErrorResponse } from "@/lib/membership/intakeResponse";
 import { handler, unauthorized } from "@/security/handler";
 
 export const dynamic = "force-dynamic";
-
-const handleError = (error: unknown) => intakeErrorResponse(error, "Membership route error");
 
 // GET /api/membership — the caller's current application state, prefilled.
 export const GET = handler('GET /api/membership', async ({ auth }) => {
@@ -29,6 +28,8 @@ export const POST = withAuth({}, async (_req, auth) => {
         const state = await getIntakeState(auth.user.id);
         return NextResponse.json({ state }, { status: 201 });
     } catch (error) {
-        return handleError(error);
+        const response = intakeErrorResponse(error, "Membership route error");
+        if (response.status === 500) await logBackendError(error, "POST /api/membership");
+        return response;
     }
 });

@@ -85,11 +85,9 @@ describe("provisional items queue", () => {
     ["Approve", "Approve & Create Item", null],
     ["Reject", "Reject", "Duplicate"],
     ["Map to existing item", "Map Item", null],
-  ])("reloads the queue and the nav counts after %s", async (action, confirm, reason) => {
+  ])("reloads the queue after %s", async (action, confirm, reason) => {
     setSession({ id: 3, isInventoryManager: true });
     const calls = serve();
-    const refreshed = jest.fn();
-    window.addEventListener("nav-counts-mutated", refreshed);
     renderWithProviders(<ProvisionalProposalsClient />);
     fireEvent.click(await screen.findByRole("button", { name: action }));
     const dialog = await screen.findByRole("dialog");
@@ -100,8 +98,6 @@ describe("provisional items queue", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: confirm }));
 
     await waitFor(() => expect(listLoads()).toBeGreaterThan(before));
-    expect(refreshed).toHaveBeenCalled();
-    window.removeEventListener("nav-counts-mutated", refreshed);
   });
 
   it("offers no actions to a viewer who cannot manage the catalog", async () => {

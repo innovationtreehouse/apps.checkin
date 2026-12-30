@@ -179,7 +179,7 @@ describeDb("going back clears every later step of the expense", () => {
     await db.expenseLineSignoff.createMany({ data: [["SUBMITTER", 1], ["TREASURER", 3]].map(([seat, signerUserId]) => ({ expenseId: id, lineItemId: li, seat: seat as string, signerUserId: signerUserId as number })) });
     if (capital) {
       await db.expenseLineItem.update({ where: { id: li }, data: { capitalBudgetOwnerId: 100, depreciationYears: 5 } });
-      await db.capitalAsset.create({ data: { orgId: ORG, assetNumber: "ITFA90", description: "Lathe", status: "tracked", sourceExpenseId: id, sourceLineItemId: li, seeded: false } });
+      await db.capitalAsset.create({ data: { orgId: ORG, assetNumber: "ITFA090", description: "Lathe", status: "tracked", sourceExpenseId: id, sourceLineItemId: li, seeded: false } });
     }
     await db.expenseHold.create({ data: { orgId: ORG, expenseId: id, lineItemId: li, reason: "NO_MATCH", matchedRows: "[]" } });
     await db.expenseEvent.create({ data: { orgId: ORG, expenseId: id } });

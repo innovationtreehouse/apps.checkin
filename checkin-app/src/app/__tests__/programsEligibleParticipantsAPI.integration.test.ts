@@ -12,6 +12,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -54,7 +55,7 @@ describe('Eligible Participants API Integration Tests', () => {
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: existingHouseholdIds } });
 
         await prisma.person.deleteMany({
-            where: { id: { in: existingUserIds } }
+            where: { household: { householdMembers: { some: { id: { in: existingUserIds } } } } }
         });
 
         await prisma.household.deleteMany({
@@ -67,19 +68,19 @@ describe('Eligible Participants API Integration Tests', () => {
 
         // Create Admin
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-elig-api-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'admin-elig-api-test@example.com', name: 'Admin', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         adminId = admin.id;
 
         // Create Lead
         const lead = await fixtureClient.person.create({
-            data: { email: 'lead-elig-api-test@example.com', name: 'Lead', household: { create: { name: "Test HH" } } }
+            data: { email: 'lead-elig-api-test@example.com', name: 'Lead', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         leadId = lead.id;
 
         // Create Common User
         const commonUser = await fixtureClient.person.create({
-            data: { email: 'common-elig-api-test@example.com', name: 'Common', household: { create: { name: "Test HH" } } }
+            data: { email: 'common-elig-api-test@example.com', name: 'Common', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         commonId = commonUser.id;
 
@@ -88,6 +89,7 @@ describe('Eligible Participants API Integration Tests', () => {
             data: {
                 email: 'active-member-elig-api-test@example.com',
                 name: 'Active Member Candidate',
+                isHouseholdLead: true,
                 household: {
                     create: {
                         name: "Test HH",
@@ -104,24 +106,21 @@ describe('Eligible Participants API Integration Tests', () => {
         activeMemberId = activeMember.id;
 
         // Create Household Member (indirect membership) — membership held by the household.
-        const household = await fixtureClient.household.create({
-            data: {
-                name: 'Elig API Test Household',
-                orgMembership: {
-                    create: {
-                        status: 'ACTIVE',
-                        memberSince: new Date()
-                    }
+        testHouseholdId = await householdWithLead(fixtureClient, {
+            name: 'Elig API Test Household',
+            orgMembership: {
+                create: {
+                    status: 'ACTIVE',
+                    memberSince: new Date()
                 }
             }
         });
-        testHouseholdId = household.id;
 
         const householdMember = await fixtureClient.person.create({
             data: { 
                 email: 'household-member-elig-api-test@example.com', 
                 name: 'Household Member Candidate',
-                householdId: household.id
+                householdId: testHouseholdId
             }
         });
         householdMemberId = householdMember.id;
@@ -131,7 +130,7 @@ describe('Eligible Participants API Integration Tests', () => {
             data: {
                 email: 'non-member-elig-api-test@example.com',
                 name: 'Non Member Candidate',
-                household: { create: { name: "Test HH" } }
+                householdId: await householdWithLead(fixtureClient, { name: "Test HH" })
             }
         });
         nonMemberId = nonMember.id;
@@ -152,7 +151,7 @@ describe('Eligible Participants API Integration Tests', () => {
             data: {
                 email: 'enrolled-elig-api-test@example.com',
                 name: 'Already Enrolled Candidate',
-                household: { create: { name: "Test HH" } },
+                householdId: await householdWithLead(fixtureClient, { name: "Test HH" }),
                 programParticipants: {
                     create: {
                         programId: publicProgramId
@@ -192,21 +191,21 @@ describe('Eligible Participants API Integration Tests', () => {
             }
         }
 
+        if (validProgramIds.length > 0) {
+            await prisma.program.deleteMany({
+                where: { id: { in: validProgramIds } }
+            });
+        }
+
         if (existingUserIds.length > 0) {
             await prisma.person.deleteMany({
-                where: { id: { in: existingUserIds } }
+                where: { household: { householdMembers: { some: { id: { in: existingUserIds } } } } }
             });
         }
 
         if (testHouseholdId) {
             await prisma.household.deleteMany({
                 where: { id: testHouseholdId }
-            });
-        }
-
-        if (validProgramIds.length > 0) {
-            await prisma.program.deleteMany({
-                where: { id: { in: validProgramIds } }
             });
         }
     });

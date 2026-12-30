@@ -22,7 +22,7 @@ import type {
   GroundTruthRecord,
 } from "./types";
 
-const MINOR_VERSION = "70";
+export const MINOR_VERSION = "75";
 const PAGE_SIZE = 1000; // QBO's MAXRESULTS ceiling
 /** Widest window a reader accepts, so a reader can never walk QuickBooks history. */
 export const MAX_WINDOW_DAYS = 93;
@@ -129,6 +129,9 @@ export function qboDate(value: string): string {
   return `'${value}'`;
 }
 
+/** What the sandbox setup creates with no test marker in a PrivateNote. */
+export type SandboxListEntity = "Class" | "Account" | "Customer";
+
 /**
  * The only entities the generic writer may create. A reimbursement is a Bill the app never pays;
  * BillPayment, Payment, JournalEntry and every other entity are refused. An in-kind gift's
@@ -197,31 +200,37 @@ export type TxnWrite =
 
 export type WriteRequest = TxnWrite | { entity: "Vendor"; fields: VendorFields };
 
-const KEY_PATTERN = /^[A-Za-z0-9._:/-]{1,50}$/;
-const KEY_MARKER = /\[checkin:([A-Za-z0-9._:/-]{1,50})\]/;
+// The longest `requestid`, counted as sent: URL-encoded, so `:` and `/` count 3 each. Hypothesis
+// (QBO-04): QBO limits the encoded value. 50 sent is the longest accepted so far (48 raw, one `:`);
+// 52 sent (48 raw, two `:`) was refused. The live probe measures each form up to this cap.
+export const MAX_KEY_SENT = 50;
+export const sentLength = (key: string) => encodeURIComponent(key).length;
+const KEY_CHARS = "[A-Za-z0-9._:/-]";
+const KEY_PATTERN = new RegExp(`^${KEY_CHARS}+$`);
+const isAppKey = (key: string) => KEY_PATTERN.test(key) && sentLength(key) <= MAX_KEY_SENT;
+const KEY_MARKER = new RegExp(`\\[checkin:(${KEY_CHARS}{1,${MAX_KEY_SENT}})\\]`);
 const KEY_MARKERS = new RegExp(KEY_MARKER.source, "g");
 const MAX_PRIVATE_NOTE = 4000;
 
 const LANE_PATTERN = /^[a-z][a-z0-9-]{0,14}$/;
-const HASH_HEX_CHARS = 32; // 128 bits of sha256
+// 128 bits of sha256 where the lane leaves room, else what fits the cap: 112 bits for a 15-char lane.
+const hashHexChars = (lane: string) => Math.min(32, MAX_KEY_SENT - sentLength(`${lane}:h:`));
 
 /**
- * The only way a lane builds its idempotency key: `<lane>:<sourceId>` when that fits
- * KEY_PATTERN, else `<lane>:h:<128-bit sha256 hex>` of it. Deterministic, so a retry
- * sends the same key. The 50-char cap is QBO's `requestid` limit as documented, not
- * verified live; this is the one place to change it.
+ * The only way a lane builds its idempotency key: `<lane>:<sourceId>` when it is an app key,
+ * else `<lane>:h:<sha256 hex>` of it. Deterministic, so a retry sends the same key.
  */
 export function qbKey(lane: string, sourceId: string): string {
   if (!LANE_PATTERN.test(lane)) throw new Error(`QBO key lane must match ${LANE_PATTERN}, got "${lane}"`);
   if (!sourceId) throw new Error("QBO key sourceId must not be empty");
   const plain = `${lane}:${sourceId}`;
-  if (KEY_PATTERN.test(plain)) return plain;
-  return `${lane}:h:${createHash("sha256").update(plain).digest("hex").slice(0, HASH_HEX_CHARS)}`;
+  if (isAppKey(plain)) return plain;
+  return `${lane}:h:${createHash("sha256").update(plain).digest("hex").slice(0, hashHexChars(lane))}`;
 }
 
 /** The caller's idempotency key (from qbKey), sent as QBO `requestid` and written into a created transaction's PrivateNote. */
 export function assertAppKey(key: string): void {
-  if (!KEY_PATTERN.test(key)) throw new Error(`QBO app key must be 1-50 of [A-Za-z0-9._:/-], got "${key}"`);
+  if (!isAppKey(key)) throw new Error(`QBO app key must be ${KEY_CHARS}, at most ${MAX_KEY_SENT} chars URL-encoded, got "${key}"`);
 }
 
 /**
@@ -350,9 +359,6 @@ export class QuickBooksClient {
     return this.realm.env;
   }
 
-  /** intuit_tid of the most recent API response — quote it when contacting Intuit support. */
-  lastTid: string | null = null;
-
   /** `pacer` defaults to the process's shared one; only a test passes its own. */
   constructor(tokens: AccessTokenSource, realm: QboRealm, private readonly pacer: Pacer = qbPacer) {
     assertRealmAllowed(realm);
@@ -365,11 +371,16 @@ export class QuickBooksClient {
    * An expired token is an error for the caller to retry; the client never refreshes.
    */
   async query<T>(sql: string): Promise<T[]> {
+    return (await this.queryWithTid<T>(sql)).rows;
+  }
+
+  /** A query's rows with its own response's intuit_tid. */
+  private async queryWithTid<T>(sql: string): Promise<{ rows: T[]; tid: string | null }> {
     const url = `${apiBase(this.realm.env)}/v3/company/${this.realm.realmId}/query?query=${encodeURIComponent(sql)}&minorversion=${MINOR_VERSION}`;
-    const body = (await this.send("query", url, {})) as { QueryResponse?: Record<string, T[]> };
-    const resp = body.QueryResponse ?? {};
+    const { body, tid } = await this.send("query", url, {});
+    const resp = (body as { QueryResponse?: Record<string, T[]> }).QueryResponse ?? {};
     const key = Object.keys(resp).find((k) => Array.isArray(resp[k]));
-    return key ? resp[key] : [];
+    return { rows: key ? resp[key] : [], tid };
   }
 
   private async paged<T>(select: string): Promise<T[]> {
@@ -441,8 +452,8 @@ export class QuickBooksClient {
 
   /** The books closing date (YYYY-MM-DD), or null when finance has set none (absent, null or empty). Throws when the read fails. */
   async bookCloseDate(): Promise<string | null> {
-    const [prefs] = await this.query<QboPreferences>("SELECT * FROM Preferences");
-    if (!prefs) throw new Error(`QBO Preferences read returned nothing (intuit_tid=${this.lastTid})`);
+    const { rows: [prefs], tid } = await this.queryWithTid<QboPreferences>("SELECT * FROM Preferences");
+    if (!prefs) throw new Error(`QBO Preferences read returned nothing (intuit_tid=${tid})`);
     const date = prefs.AccountingInfoPrefs?.BookCloseDate;
     if (!date) return null;
     parseDate(date);
@@ -500,6 +511,13 @@ export class QuickBooksClient {
     return a ?? null;
   }
 
+  /** The active account with this id, or null. The query names Active, so an inactive account reads as missing, as in accounts(). */
+  async accountById(id: string): Promise<QboAccount | null> {
+    if (!isQuickBooksId(id)) return null;
+    const [a] = await this.query<QboAccount>(`SELECT * FROM Account WHERE Id = ${qboString(id)} AND Active = true`);
+    return a ?? null;
+  }
+
   async classNamed(fullyQualifiedName: string): Promise<QboClass | null> {
     const [c] = await this.query<QboClass>(`SELECT * FROM Class WHERE FullyQualifiedName = ${qboString(fullyQualifiedName)}`);
     return c ?? null;
@@ -531,9 +549,10 @@ export class QuickBooksClient {
    * One QBO request through the shared pacer, with a timeout. A 429 starts the pacer's pause and
    * the request is tried once more after it; a second 429 throws QboThrottledError. An error names
    * the status, intuit_tid and QBO fault codes only; the fault text, which can echo names and
-   * memos, rides as a FaultText that never prints.
+   * memos, rides as a FaultText that never prints. Returns the body with this response's intuit_tid,
+   * Intuit's per-request trace id for support.
    */
-  private async send(what: string, url: string, init: { method?: "POST"; body?: string }): Promise<unknown> {
+  private async send(what: string, url: string, init: { method?: "POST"; body?: string }): Promise<{ body: unknown; tid: string | null }> {
     const token = await this.tokens.current();
     const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: "application/json" };
     if (init.body !== undefined) headers["Content-Type"] = "application/json";
@@ -546,21 +565,20 @@ export class QuickBooksClient {
         } catch (e) {
           throw new KindedError("system", `QBO ${what} failed: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
         }
-        // intuit_tid is Intuit's per-request trace id — capture it for support/debugging every call.
-        this.lastTid = res.headers.get("intuit_tid");
+        const tid = res.headers.get("intuit_tid");
         if (res.status === 429) {
           const resumeAt = this.pacer.throttle(res.headers.get("Retry-After"));
-          console.warn("[quickbooks] qb_throttled", { operation: what, resumeAt: resumeAt.toISOString(), requestId: this.lastTid });
+          console.warn("[quickbooks] qb_throttled", { operation: what, resumeAt: resumeAt.toISOString(), requestId: tid });
           if (attempt === 1) continue;
-          throw new QboThrottledError(`QBO ${what} failed 429 (intuit_tid=${this.lastTid})`, this.lastTid, resumeAt);
+          throw new QboThrottledError(`QBO ${what} failed 429 (intuit_tid=${tid})`, tid, resumeAt);
         }
         if (!res.ok) {
           const { codes, text } = await faultOf(res);
           const lane = new URL(url).searchParams.get("requestid")?.split(":")[0] ?? null;
-          console.warn("[quickbooks] request failed", { lane, operation: what, status: res.status, codes, requestId: this.lastTid });
-          throw new QboRequestError(`QBO ${what} failed ${res.status} (intuit_tid=${this.lastTid})`, res.status, this.lastTid, codes, text);
+          console.warn("[quickbooks] request failed", { lane, operation: what, status: res.status, codes, requestId: tid });
+          throw new QboRequestError(`QBO ${what} failed ${res.status} (intuit_tid=${tid})`, res.status, tid, codes, text);
         }
-        return await res.json();
+        return { body: await res.json(), tid };
       } finally {
         done();
       }
@@ -590,14 +608,14 @@ export class QuickBooksClient {
   /** The package's one QuickBooks POST; every caller checks the body first. */
   private async sendCreate(entity: string, body: Record<string, unknown>, query: string): Promise<{ Id: string }> {
     const url = `${apiBase(this.realm.env)}/v3/company/${this.realm.realmId}/${entity.toLowerCase()}?minorversion=${MINOR_VERSION}${query}`;
-    const res = await this.send(`create ${entity}`, url, { method: "POST", body: JSON.stringify(body) });
+    const { body: res, tid } = await this.send(`create ${entity}`, url, { method: "POST", body: JSON.stringify(body) });
     const created = (res as Record<string, { Id?: string } | undefined>)[entity];
-    if (!created?.Id) throw new Error(`QBO create ${entity} returned no Id (intuit_tid=${this.lastTid})`);
+    if (!created?.Id) throw new Error(`QBO create ${entity} returned no Id (intuit_tid=${tid})`);
     return { Id: created.Id };
   }
 
-  /** Creates one Class or Account in the sandbox; only ensureSandboxLists calls it. */
-  async [CREATE_SANDBOX_LIST](entity: "Class" | "Account", body: Record<string, unknown>): Promise<{ Id: string }> {
+  /** Creates one Class, Account or Customer in the sandbox; only the sandbox setup calls it. */
+  async [CREATE_SANDBOX_LIST](entity: SandboxListEntity, body: Record<string, unknown>): Promise<{ Id: string }> {
     assertRealmAllowed(this.realm);
     assertSandboxListWrite(this.realm.env, body);
     return this.sendCreate(entity, body, "");

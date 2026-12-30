@@ -12,6 +12,8 @@ import { PrismaClient } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
 import { localMockStock, setProgramInventory } from '@/lib/shopify/stock';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 
 const TAG = 'Store Recount Concurrency Test';
 
@@ -34,10 +36,14 @@ afterAll(async () => {
     process.env.CHECKIN_ENV = prevEnv;
 });
 
+let programLeaderId: number;
+beforeAll(async () => { programLeaderId = await createFixtureLeader(fixtureClient, 'Store Recount Leader'); });
+afterAll(() => deleteFixtureLeader(fixtureClient, programLeaderId));
+
 describe('store re-count under the Program row lock', () => {
     it('the re-count reads stock only once it holds the Program row lock, so a write landing before it is counted', async () => {
         const program = await prisma.program.create({
-            data: { appliesToYear: 2099, ...fixtureProgramName(TAG), startAt: new Date('2099-01-01'), endAt: new Date('2099-12-31'), offSaleAt: new Date('2098-01-01'), maxParticipants: 5, nonOrgMemberPriceCents: 1500, shopifyVariantId: `var-${TAG}-${Date.now()}` },
+            data: { leadMentorId: programLeaderId, appliesToYear: 2099, ...fixtureProgramName(TAG), startAt: new Date('2099-01-01'), endAt: new Date('2099-12-31'), offSaleAt: new Date('2098-01-01'), maxParticipants: 5, nonOrgMemberPriceCents: 1500, shopifyVariantId: `var-${TAG}-${Date.now()}` },
         });
         await setProgramInventory(program, async () => 3, 'initial-stock');
 

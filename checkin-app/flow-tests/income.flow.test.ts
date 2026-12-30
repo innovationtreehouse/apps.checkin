@@ -11,7 +11,7 @@ const FINANCE = "finance@example.com";
 const BOARD = "boardmember@example.com";
 const MEMBER = "parent.family@example.com";
 
-const SEED_PAYOUT = "gid://shopify/ShopifyPaymentsPayout/seed-1";
+const SEED_PAYOUT_PREFIX = "gid://shopify/ShopifyPaymentsPayout/s1";
 
 const READS = [
   "/api/income/payouts",
@@ -22,7 +22,7 @@ const READS = [
 ];
 const FINANCE_READS = ["/api/income/reconciliation/1/candidates"];
 const WRITES: Array<[string, string, unknown?]> = [
-  ["POST", "/api/income/reconciliation/1/resolve", { action: "dismiss", reason: "denied" }],
+  ["POST", "/api/income/reconciliation/1/resolve", { action: "dismiss", basis: "not_to_book", reason: "denied" }],
   ["POST", "/api/income/reconciliation/run", {}],
   ["PUT", "/api/income/items/4242/category", { budgetOwnerId: 1 }],
   ["DELETE", "/api/income/items/4242/category"],
@@ -96,11 +96,11 @@ describe("income — finance journey", () => {
     expect(run.status).toBe(200);
     expect(run.json).toMatchObject({ status: "unbound", matched: 0, opened: 0, drifted: 0 });
     expect((await api<unknown[]>(f, "/api/income/payouts")).json).toEqual([]);
-    expect((await api(f, `/api/income/payouts/${encodeURIComponent(SEED_PAYOUT)}`)).status).toBe(404);
 
     // The seeded OPEN NO_DEPOSIT row is in the queue and the count.
     const queue = await api<ReconRow[]>(f, "/api/income/reconciliation");
-    const seeded = queue.json.find((r) => r.payoutGid === SEED_PAYOUT)!;
+    const seeded = queue.json.find((r) => r.payoutGid.startsWith(SEED_PAYOUT_PREFIX))!;
+    expect((await api(f, `/api/income/payouts/${encodeURIComponent(seeded.payoutGid)}`)).status).toBe(404);
     expect(seeded).toMatchObject({ status: "OPEN", kind: "NO_DEPOSIT" });
     const before = (await api<{ total: number }>(f, "/api/income/reconciliation/count")).json.total;
     expect(before).toBeGreaterThan(0);
@@ -140,18 +140,19 @@ describe("income — finance journey", () => {
     const exclusions = await api<ExclusionRow[]>(f, "/api/income/qb-exclusions");
     expect(exclusions.json[0]).toMatchObject({ qbTxnId });
 
-    // Resolve: dismiss needs a reason, then the row leaves the queue for good.
+    // Resolve: dismiss needs a basis and a reason, then the row leaves the queue for good.
     expect((await send(f, "POST", `/api/income/reconciliation/${seeded.id}/resolve`, { action: "nope" })).status).toBe(400);
-    expect((await send(f, "POST", `/api/income/reconciliation/${seeded.id}/resolve`, { action: "dismiss" })).status).toBe(400);
+    expect((await send(f, "POST", `/api/income/reconciliation/${seeded.id}/resolve`, { action: "dismiss", basis: "booked_by_hand" })).status).toBe(400);
+    expect((await send(f, "POST", `/api/income/reconciliation/${seeded.id}/resolve`, { action: "dismiss", reason: "Booked by hand in 2026" })).status).toBe(400);
     expect((await send(f, "POST", `/api/income/reconciliation/${seeded.id}/resolve`, { action: "retry" })).status).toBe(409);
-    const dismissed = await send(f, "POST", `/api/income/reconciliation/${seeded.id}/resolve`, { action: "dismiss", reason: "Booked by hand in 2026" });
+    const dismissed = await send(f, "POST", `/api/income/reconciliation/${seeded.id}/resolve`, { action: "dismiss", basis: "booked_by_hand", reason: "Booked by hand in 2026" });
     expect(dismissed.status).toBe(200);
     expect(dismissed.json).toMatchObject({ id: seeded.id, status: "RESOLVED", reason: "Booked by hand in 2026" });
-    expect((await send(f, "POST", `/api/income/reconciliation/${seeded.id}/resolve`, { action: "dismiss", reason: "again" })).status).toBe(409);
+    expect((await send(f, "POST", `/api/income/reconciliation/${seeded.id}/resolve`, { action: "dismiss", basis: "not_to_book", reason: "again" })).status).toBe(409);
     expect((await api<ReconRow[]>(f, "/api/income/reconciliation")).json.some((r) => r.id === seeded.id)).toBe(false);
     expect((await api<{ total: number }>(f, "/api/income/reconciliation/count")).json.total).toBe(before - 1);
 
     // A missing row is a 404, not another org's data.
-    expect((await send(f, "POST", "/api/income/reconciliation/999999/resolve", { action: "dismiss", reason: "x" })).status).toBe(404);
+    expect((await send(f, "POST", "/api/income/reconciliation/999999/resolve", { action: "dismiss", basis: "not_to_book", reason: "x" })).status).toBe(404);
   });
 });

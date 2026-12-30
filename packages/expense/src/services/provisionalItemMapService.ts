@@ -1,3 +1,4 @@
+import { ProvisionalItemMapStatus } from "../generated/prisma/enums";
 import type { Db } from "../db";
 import { createPartOwnerRepository } from "../repositories/partOwner";
 import type { ProvisionalItemMapRepository } from "../repositories/provisionalItemMap";
@@ -34,11 +35,11 @@ export function createProvisionalItemMapService({
       // persisted above; reconcile-on-ingest will apply it when the row appears
       // (and a provisional may legitimately never exist here).
       if (!provisional) return;
-      if (provisional.status === "approved") return; // idempotent
+      if (provisional.status === ProvisionalItemMapStatus.approved) return; // idempotent
 
       await this.linkRealGtin(orgId, provisionalGtin13, realGtin13);
       await provisionalRepo.updateStatus(provisional.id, {
-        status: "approved",
+        status: ProvisionalItemMapStatus.approved,
         resolvedToGtin13: realGtin13,
         reviewedAt: new Date(),
       });
@@ -49,11 +50,11 @@ export function createProvisionalItemMapService({
 
       const provisional = await provisionalRepo.findByGtin(orgId, provisionalGtin13);
       if (!provisional) return; // benign no-op — fact persisted, nothing to apply yet
-      if (provisional.status === "mapped_to_existing") return; // idempotent
+      if (provisional.status === ProvisionalItemMapStatus.mapped_to_existing) return; // idempotent
 
       await this.linkRealGtin(orgId, provisionalGtin13, realGtin13);
       await provisionalRepo.updateStatus(provisional.id, {
-        status: "mapped_to_existing",
+        status: ProvisionalItemMapStatus.mapped_to_existing,
         resolvedToGtin13: realGtin13,
         reviewedAt: new Date(),
       });
@@ -64,10 +65,10 @@ export function createProvisionalItemMapService({
 
       const provisional = await provisionalRepo.findByGtin(orgId, provisionalGtin13);
       if (!provisional) return; // benign no-op — fact persisted, nothing to apply yet
-      if (provisional.status === "rejected") return; // idempotent
+      if (provisional.status === ProvisionalItemMapStatus.rejected) return; // idempotent
 
       await provisionalRepo.updateStatus(provisional.id, {
-        status: "rejected",
+        status: ProvisionalItemMapStatus.rejected,
         rejectionReason: rejectionReason ?? null,
         reviewedAt: new Date(),
       });

@@ -71,12 +71,12 @@ describe("PATCH /api/household/settings — Direction A: reject a member as prim
             data: {
                 email: `lead-A-${TAG}@example.com`,
                 name: "Lead A",
+                isHouseholdLead: true,
                 household: { create: { name: `HH-A ${TAG}` } },
             },
         });
         leadId = lead.id;
         householdId = lead.householdId!;
-        await prisma.person.update({ where: { id: leadId }, data: { isHouseholdLead: true } });
         const member = await fixtureClient.person.create({
             data: {
                 email: `member-A-${TAG}@example.com`,
@@ -139,12 +139,12 @@ describe("PATCH /api/household — Direction B: adding a member that collides wi
             data: {
                 email: `lead-B-${TAG}@example.com`,
                 name: "Lead B",
+                isHouseholdLead: true,
                 household: { create: { name: `HH-B ${TAG}` } },
             },
         });
         leadId = lead.id;
         householdId = lead.householdId!;
-        await prisma.person.update({ where: { id: leadId }, data: { isHouseholdLead: true } });
         // A pre-existing VALID emergency contact (not yet a member).
         const contact = await prisma.emergencyContact.create({
             data: { householdId, name: "Grandma Ext", phone: "555-1111", phoneDigits: "5551111", priority: 0 },

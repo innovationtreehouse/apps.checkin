@@ -3,11 +3,16 @@ jest.mock("next/navigation", () => require("@/test-helpers/rtl").navMock());
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 
-import { act, screen, fireEvent, waitFor } from "@testing-library/react";
+jest.mock("@mantine/modals", () => ({ modals: { openConfirmModal: jest.fn() } }));
+
+import { modals } from "@mantine/modals";
+import { act, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { notifications, notificationsStore } from "@mantine/notifications";
-import { renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
+import { pressFromKeyboard, renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
 import { jsonBody } from "@/test-helpers/jsonBody";
 import { settleAfter } from "@/test-helpers/settle";
+import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
+import { LAST_CERTIFIER_CODE } from "@/lib/shop/lastCertifierCode";
 import { ToolManagementPanel } from "../ToolManagementPanel";
 
 // Note: GrantForm's member/tool Select mounts its option list in the DOM even
@@ -37,7 +42,10 @@ function pickOption(input: HTMLElement, label: string) {
   fireEvent.click(screen.getByText(label, { selector: '[role="option"] span' }));
 }
 
-beforeEach(() => resetRtl());
+beforeEach(() => {
+  resetRtl();
+  jest.mocked(modals.openConfirmModal).mockReset();
+});
 afterEach(() => act(() => notifications.clean()));
 
 const shown = () => notificationsStore.getState().notifications;
@@ -273,6 +281,87 @@ describe("ToolManagementPanel", () => {
     );
   });
 
+  describe("a level holder whose household is not active", () => {
+    const optionLabels = () => screen.queryAllByRole("option", { hidden: true }).map(o => o.textContent);
+
+    async function openTableSaw(level: string, orgMembers: object | null = { orgMembers: MEMBERS }) {
+      setSession({ id: 1, isBoardMember: true });
+      const fetchMock = mockFetchJson({
+        "/api/shop/certifications?toolId=1": [
+          { personId: 10, toolId: 1, level: "BASIC", person: { id: 10, name: "Alice" } },
+          { personId: 20, toolId: 1, level, person: { id: 20, name: "Carol" } },
+        ],
+        "/api/shop/certifications": { success: true },
+        "/api/shop/tools": [TABLE_SAW],
+        ...(orgMembers && { "/api/shop/org-members": orgMembers }),
+      });
+      renderWithProviders(<ToolManagementPanel />);
+      fireEvent.click(await screen.findByText("Table Saw"));
+      return { fetchMock, personInput: await screen.findByPlaceholderText("-- Person --") };
+    }
+
+    it("is listed, marked, and can be lowered; the confirmation names the level", async () => {
+      const { fetchMock, personInput } = await openTableSaw("MAY_CERTIFY_OTHERS");
+      pickOption(personInput, "Carol (household not active)");
+      pickOption(screen.getByLabelText("Level", { selector: "input" }), "DoF");
+      fireEvent.click(screen.getByRole("button", { name: "Grant" }));
+
+      expect(await screen.findByText("DoF", { selector: "strong" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith("/api/shop/certifications", expect.objectContaining({
+          method: "POST", body: JSON.stringify({ toolId: 1, personId: 20, level: "DOF" }),
+        })),
+      );
+    });
+
+    it("is listed under the tool and not under By Person", async () => {
+      await openTableSaw("DOF");
+      expect(await screen.findByText("Carol", { selector: "p" })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("tab", { name: "By Person" }));
+      const byPerson = within(await screen.findByRole("tabpanel", { name: "By Person" }));
+      expect(await byPerson.findByText("Alice")).toBeInTheDocument();
+      expect(byPerson.queryByText(/Carol/)).not.toBeInTheDocument();
+    });
+
+    it("is offered only lower levels", async () => {
+      const { personInput } = await openTableSaw("DOF");
+      pickOption(personInput, "Carol (household not active)");
+      expect(optionLabels()).toEqual(expect.arrayContaining(["Basic", "Certified"]));
+      expect(optionLabels()).not.toEqual(expect.arrayContaining(["DoF"]));
+      expect(optionLabels()).not.toEqual(expect.arrayContaining(["Instructor"]));
+      expect(optionLabels()).not.toEqual(expect.arrayContaining(["Certifier"]));
+    });
+
+    it("needs a level picked when the default level is not lower than the one held", async () => {
+      const { personInput } = await openTableSaw("CERTIFIED");
+      pickOption(personInput, "Carol (household not active)");
+      expect(screen.getByRole("button", { name: "Grant" })).toBeDisabled();
+      pickOption(screen.getByLabelText("Level", { selector: "input" }), "Basic");
+      expect(screen.getByRole("button", { name: "Grant" })).toBeEnabled();
+    });
+
+    it("has nothing to grant at the lowest level", async () => {
+      const { personInput } = await openTableSaw("BASIC");
+      pickOption(personInput, "Carol (household not active)");
+      expect(screen.getByPlaceholderText("No lower level")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Grant" })).toBeDisabled();
+    });
+
+    it("is the only addition: active members are unmarked and nobody without a level is added", async () => {
+      const { personInput } = await openTableSaw("DOF");
+      fireEvent.click(personInput);
+      expect(optionLabels().filter(l => /Alice|Bob|Carol|household/.test(l ?? ""))).toEqual(["Alice", "Bob", "Carol (household not active)"]);
+    });
+
+    it("marks nobody when the active-member list failed to load", async () => {
+      const { personInput } = await openTableSaw("DOF", null);
+      fireEvent.click(personInput);
+      expect(optionLabels().filter(l => l?.includes("household"))).toEqual([]);
+    });
+  });
+
   it("GrantForm: Cancel in the confirm modal closes it without submitting", async () => {
     setSession({ id: 1, isSysadmin: true });
     const fetchMock = mockFetchJson({
@@ -489,6 +578,61 @@ describe("ToolManagementPanel", () => {
   });
 });
 
+describe("ToolManagementPanel warnings", () => {
+  const WARNINGS = [
+    ["the background check", "Certifier", "MAY_CERTIFY_OTHERS", CHECK_ACKNOWLEDGEMENT_CODE, "acknowledgeCheck", "Alice isn't current on their background check", "Got it"],
+    ["the last certifier", "Basic", "BASIC", LAST_CERTIFIER_CODE, "acknowledgeLastCertifier", "Table Saw will have no working certifier", "Lower anyway"],
+  ] as const;
+
+  /** Grants Alice `label` on Table Saw; the route warns with `code` until the body carries `field`. */
+  async function grantUntilWarned(label: string, code: string, field: string) {
+    setSession({ id: 1, isBoardMember: true });
+    const posted: Record<string, unknown>[] = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "POST") {
+        const body = JSON.parse(init.body as string);
+        posted.push(body);
+        return (body[field] ? { ok: true, status: 200, ...jsonBody({ success: true }) } : { ok: false, status: 409, ...jsonBody({ error: "The warning.", code }) }) as Response;
+      }
+      if (url.includes("/api/shop/certifications")) return { ok: true, ...jsonBody([]) } as Response;
+      if (url.includes("/api/shop/tools")) return { ok: true, ...jsonBody([TABLE_SAW]) } as Response;
+      return { ok: true, ...jsonBody({ orgMembers: MEMBERS }) } as Response;
+    }) as unknown as typeof fetch;
+    renderWithProviders(<ToolManagementPanel />);
+    fireEvent.click(await screen.findByText("Table Saw"));
+    pickOption(await screen.findByPlaceholderText("-- Person --"), "Alice");
+    pickOption(screen.getByLabelText("Level", { selector: "input" }), label);
+    fireEvent.click(screen.getByRole("button", { name: "Grant" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(modals.openConfirmModal).toHaveBeenCalledTimes(1));
+    return { posted, dialog: jest.mocked(modals.openConfirmModal).mock.calls[0][0] };
+  }
+
+  it.each(WARNINGS)("asks about %s, then resends the grant with the acknowledgement", async (_what, label, level, code, field, title, confirm) => {
+    const { posted, dialog } = await grantUntilWarned(label, code, field);
+    expect(dialog.title).toBe(title);
+    expect(dialog.labels).toEqual({ confirm, cancel: "Cancel" });
+    expect(shown()).toEqual([]);
+
+    await act(async () => dialog.onConfirm?.());
+    await waitFor(() => expect(posted).toEqual([
+      { toolId: 1, personId: 10, level },
+      { toolId: 1, personId: 10, level, [field]: true },
+    ]));
+    await waitFor(() => expect(shown()).toEqual([expect.objectContaining({ color: "green", message: "Certification updated for Alice on Table Saw." })]));
+  });
+
+  it.each(WARNINGS)("sends nothing more when %s warning is cancelled, and keeps the picks", async (_what, label, _level, code, field) => {
+    const { posted, dialog } = await grantUntilWarned(label, code, field);
+    await act(async () => dialog.onCancel?.());
+    expect(posted).toHaveLength(1);
+    expect(shown()).toEqual([]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Grant" })).toBeEnabled());
+    expect(screen.getByPlaceholderText("-- Person --")).toHaveValue("Alice");
+  });
+});
+
 describe("ToolManagementPanel failed load", () => {
   it("shows an error with a retry, never the empty state, when the tools fail to load", async () => {
     setSession({ id: 1, isSysadmin: true });
@@ -539,5 +683,30 @@ describe("ToolManagementPanel failed load", () => {
     await settleAfter("/api/shop/certifications?all=true");
     expect(screen.queryByText("No assignments found.")).not.toBeInTheDocument();
     expect(await screen.findByText("Couldn't load assignments")).toBeInTheDocument();
+  });
+
+  it("opens a tool and a person from the keyboard", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    mockFetchJson({
+      "/api/shop/certifications": [],
+      "/api/shop/tools": [LASER],
+      "/api/shop/org-members": { orgMembers: MEMBERS },
+    });
+    renderWithProviders(<ToolManagementPanel />);
+
+    const tool = await screen.findByRole("button", { name: "Laser Cutter" });
+    expect(tool).toHaveAttribute("aria-expanded", "false");
+    pressFromKeyboard(tool);
+    expect(tool).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("No certifications yet.")).toBeInTheDocument();
+
+    // The row's other controls act alone.
+    fireEvent.click(screen.getByRole("button", { name: "Edit guide" }));
+    expect(tool).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(screen.getByRole("tab", { name: "By Person", hidden: true }));
+    const person = await screen.findByRole("button", { name: "Bob", hidden: true });
+    pressFromKeyboard(person);
+    expect(person).toHaveAttribute("aria-expanded", "true");
   });
 });

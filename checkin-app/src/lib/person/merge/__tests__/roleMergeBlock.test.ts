@@ -5,11 +5,7 @@ describe("roleMergeBlock", () => {
     const sysadminOnly = { isBoardMember: false };
 
     it("allows a merge that moves no roles, whoever the actor is", () => {
-        expect(roleMergeBlock(null, [], ["BOARD"], "DENIED")).toBeNull();
-    });
-
-    it("refuses to move roles without a session actor", () => {
-        expect(roleMergeBlock(null, ["KEYHOLDER"], [], "NONE")?.status).toBe(403);
+        expect(roleMergeBlock(sysadminOnly, [], ["BOARD"], "DENIED")).toBeNull();
     });
 
     it("lets a sysadmin who is not on the board move non-board roles", () => {

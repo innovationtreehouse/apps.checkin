@@ -86,7 +86,7 @@ describe("MembershipAuditLayout role gate", () => {
 
 describe("MembershipAuditLayout tab badges", () => {
   it("shows 99+ above the badge ceiling", () => {
-    mockCounts = { admin: { householdsMissingContact: 250, unclaimedHouseholds: 0, brokenHouseholds: 0 } };
+    mockCounts = { admin: { householdsMissingContact: 250, unclaimedHouseholds: 0 } };
     renderLayout("/membership-audit/emergency-contacts", {
       data: { user: { id: 1, isBoardMember: true } },
       status: "authenticated",

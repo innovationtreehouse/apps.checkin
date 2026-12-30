@@ -2,6 +2,7 @@ import prisma from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import { handler, badRequest } from "@/security/handler";
 import { getAppSettings } from "@/lib/appSettings";
+import { parseDateOnly } from "@/lib/time";
 import { getPeriodStart, type PeriodType } from "@/lib/timePeriods";
 import { MAX_ROWS } from "@/lib/corrections";
 import { SYSTEM_ACTOR } from "@/lib/auditActor";
@@ -45,9 +46,8 @@ function pickVisit(blob: Prisma.JsonValue | null): Record<string, unknown> | nul
 }
 
 function parseDate(value: string | null, label: string): Date | null {
-    if (!value) return null;
-    const d = new Date(value);
-    if (isNaN(d.getTime())) throw badRequest(`Invalid ${label} date.`);
+    const d = parseDateOnly(value);
+    if (d && isNaN(d.getTime())) throw badRequest(`Invalid ${label} date.`);
     return d;
 }
 

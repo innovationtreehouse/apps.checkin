@@ -64,7 +64,8 @@ import { authOptions } from '@/lib/auth-options';
 const prismaMockTx = {
     household: { create: jest.fn() },
     person: { create: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
-    personMailAlias: { findMany: jest.fn().mockResolvedValue([]) },
+    personMailAlias: { findMany: jest.fn().mockResolvedValue([]), delete: jest.fn() },
+    auditLog: { create: jest.fn() },
     $executeRaw: jest.fn(),
     $queryRaw: jest.fn().mockResolvedValue([{ value: 2503 }]),
 };
@@ -139,6 +140,24 @@ describe('PrismaAdapter user-model shim (auth-options.ts)', () => {
         );
         expect(addFoundingHouseholdLead).toHaveBeenCalledWith(expect.anything(), 9, 7);
         expect(created).toEqual(expect.objectContaining({ id: '7', email: 'new@example.com' }));
+    });
+
+    test('createUser files a mail alias it removes under the Google sign-in', async () => {
+        prismaMockTx.household.create.mockResolvedValue({ id: 9 });
+        prismaMockTx.person.create.mockResolvedValue({ id: 7, email: 'alias@example.com' });
+        prismaMockTx.personMailAlias.findMany.mockResolvedValueOnce([{ id: 31, personId: 4, addedById: 4, approvedById: null }]);
+        await adapter.createUser({ email: 'alias@example.com', name: 'New Person' });
+        expect(prismaMockTx.personMailAlias.delete).toHaveBeenCalledWith({ where: { id: 31 } });
+        expect(prismaMockTx.auditLog.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({
+                actorId: 0,
+                actorSystem: 'system:google-sign-in',
+                action: 'DELETE',
+                tableName: 'PersonMailAlias',
+                affectedEntityId: 31,
+                newData: { reason: 'sign_in_email_change', cause: 'first_sign_in' },
+            }),
+        });
     });
 
     // The OAuth path must pass an explicit

@@ -4,11 +4,10 @@
  */
 import { beforeEach, expect, it } from "vitest";
 import { describeDb } from "../helpers/db";
-import { bindPorts, catalogResolving, principal, seedExpense, seedHold, seedLineItem, ORG } from "../helpers/seed";
+import { bindPorts, catalogResolving, principal, seedAccountMapping, seedExpense, seedHold, seedLineItem, ORG } from "../helpers/seed";
 import { db } from "../../db";
 import { expenses, finance } from "../../routes";
 import { resubmitHeldExpense, setHeldLineAccount } from "../../services/holdService";
-import { seedCapitalAssets } from "../../services/capitalService";
 import { excludeQbTxn } from "../../services/qbMatchService";
 import type { ExpenseRouteHandler } from "../../contract";
 
@@ -142,16 +141,6 @@ describeDb("FINANCE writes are audited", () => {
     expect(JSON.parse(row.after!)).toEqual({ budgetOwnerId: 101 });
   });
 
-  it("the capital seed records one row per created asset and none for a skipped one", async () => {
-    await seedCapitalAssets(FINANCE, [{ assetNumber: "ITFA0001", description: "Lathe" }]);
-    const rows = await db.expenseOrgAuditLog.findMany();
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ entityType: "capital_asset", action: "seeded", ...ACTOR });
-
-    await seedCapitalAssets(FINANCE, [{ assetNumber: "ITFA0001", description: "Lathe" }]);
-    expect(await db.expenseOrgAuditLog.count()).toBe(1);
-  });
-
   it("excluding a QuickBooks entry records its id and reason; a repeat answers 409 and writes nothing", async () => {
     const row = await auditOf(() => excludeQbTxn(FINANCE, "Purchase", "qb-9", "  hand-booked, no receipt "));
     expect(row).toMatchObject({ entityType: "qb_txn", entityId: "Purchase:qb-9", action: "excluded", before: null });
@@ -167,5 +156,29 @@ describeDb("FINANCE writes are audited", () => {
 
     expect(await db.expenseQbMatchExclusion.count()).toBe(0);
     expect(await db.expenseOrgAuditLog.count()).toBe(0);
+  });
+});
+
+describeDb("removing a QuickBooks account from the list", () => {
+  it("leaves the account rule and the held line that name it as they were", async () => {
+    bindPorts({});
+    caller = FINANCE;
+    const { id } = await db.expenseQbAccount.create({ data: { orgId: ORG, name: "Supplies", qbAccount: "5100" } });
+    await seedAccountMapping({ qbAccount: "5100" });
+    const expenseId = await seedExpense({ state: "qb_on_hold" });
+    const lineId = await seedLineItem(expenseId, { manualQbAccount: "5100" });
+    await seedHold(expenseId, lineId);
+    const naming = async () => ({
+      rules: await db.accountMapping.findMany(),
+      lines: await db.expenseLineItem.findMany({ where: { expenseId } }),
+      holds: await db.expenseHold.findMany({ where: { expenseId } }),
+    });
+    const before = await naming();
+    expect(before).toMatchObject({ rules: [{ qbAccount: "5100" }], lines: [{ manualQbAccount: "5100" }], holds: [{ status: "PENDING" }] });
+
+    await call(finance.deleteQbAccount, "DELETE", { id: String(id) });
+
+    expect(await db.expenseQbAccount.count({ where: { orgId: ORG } })).toBe(0);
+    expect(await naming()).toEqual(before);
   });
 });

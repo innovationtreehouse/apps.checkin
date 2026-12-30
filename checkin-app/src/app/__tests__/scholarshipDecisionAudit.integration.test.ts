@@ -27,6 +27,7 @@ describe('scholarship decisions and their audit rows', () => {
     let refusedActorId: number;
     let actorId: number;
     let applicantId: number;
+    let leaderId: number;
     let programId: number;
     const householdIds: number[] = [];
 
@@ -34,7 +35,7 @@ describe('scholarship decisions and their audit rows', () => {
     const signInAs = (id: number) =>
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id, isBoardMember: true, isFinance: true } });
     const request = (inventoryHeldAt: Date | null) => fixtureClient.programParticipant.create({
-        data: { programId, personId: applicantId, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt },
+        data: { programId, personId: applicantId, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt },
     });
     const auditFor = (actor: number) => prisma.auditLog.findFirstOrThrow({
         where: { actorId: actor, tableName: 'ProgramParticipant', affectedEntityId: applicantId, secondaryAffectedEntity: programId },
@@ -44,7 +45,7 @@ describe('scholarship decisions and their audit rows', () => {
     beforeAll(async () => {
         const makePerson = async (label: string, isBoardMember: boolean) => {
             const person = await fixtureClient.person.create({
-                data: { email: `${label}-${TAG}@example.com`, name: label, isBoardMember, household: { create: { name: 'Test HH' } } },
+                data: { email: `${label}-${TAG}@example.com`, name: label, isBoardMember, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
             });
             householdIds.push(person.householdId);
             return person.id;
@@ -52,9 +53,10 @@ describe('scholarship decisions and their audit rows', () => {
         refusedActorId = await makePerson('refused', true);
         actorId = await makePerson('actor', true);
         applicantId = await makePerson('applicant', false);
+        leaderId = await makePerson('leader', false);
 
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01') },
+            data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01') },
         });
         programId = program.id;
 
@@ -78,7 +80,7 @@ describe('scholarship decisions and their audit rows', () => {
         await prisma.$executeRawUnsafe('DROP FUNCTION scholarship_audit_refuse()');
         await prisma.auditLog.deleteMany({ where: { actorId: { in: [refusedActorId, actorId] } } });
         await prisma.program.delete({ where: { id: programId } });
-        await prisma.person.deleteMany({ where: { id: { in: [refusedActorId, actorId, applicantId] } } });
+        await prisma.person.deleteMany({ where: { id: { in: [refusedActorId, actorId, applicantId, leaderId] } } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
     });
 
@@ -102,7 +104,7 @@ describe('scholarship decisions and their audit rows', () => {
             const row = await prisma.programParticipant.findUniqueOrThrow({ where: key() });
             expect(row).toMatchObject({
                 status: 'PENDING',
-                isPaymentPlanRequested: true,
+                isPaymentPlanRequested: true, feeHelpRequest: 'OPEN',
                 inventoryHeldAt,
                 paymentPlanDeniedAt: null,
                 seatTakenWithoutSaleAt: null,

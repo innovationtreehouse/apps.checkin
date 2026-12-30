@@ -13,7 +13,7 @@ A year is named by the calendar year its boundary opens in: 2026 is 2026-2027.
 | Field | Meaning | Written |
 |---|---|---|
 | `membershipYear` | The year the application, renewal or agreement is for | Once, in the same `create` that opens the row |
-| `appliesToYear` | The year a payment bought | By the payment step: the Shopify line's year, or the Board's year on a manual payment |
+| `appliesToYear` | The year a payment bought | By the payment step: the Shopify line's year, or the Board's year on a manual payment. A payment that names no year records the application's `membershipYear` |
 
 They usually match. They differ when the Board records a payment for a
 different year than the application's, which needs an explicit acknowledgement
@@ -55,6 +55,9 @@ year isn't set up yet; contact the Board."), and the renewal sweep does nothing.
 - **Checkout**: sells the variant for the application's year, never another
   year's. No link when that year has ended, has no product, or its product is
   archived or deleted in Shopify; the Board sees a red chip per affected year.
+  A volunteer family also gets no link while its fee differs from the standard
+  fee and no volunteer discount code is set. When the two fees are equal, its
+  link carries no code.
 - **Payment-plan request**: records the application's year; approval certifies
   that year and refuses it once ended.
 - **Closing an earlier renewal**: opening a renewal closes the household's

@@ -51,7 +51,7 @@ const ITEM = {
   id: 3,
   receivedAt: "2026-10-15T00:00:00.000Z",
   senderAddress: "stranger@elsewhere.test",
-  status: "held",
+  status: "held" as const,
   holdReason: "unverified_sender",
   dmarcVerdict: "fail",
   mimeType: "application/pdf",

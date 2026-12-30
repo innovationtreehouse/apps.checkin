@@ -89,6 +89,18 @@ async function flaggedRecipient(to: string): Promise<boolean> {
     }
 }
 
+/** Second-level domains reserved for examples (RFC 2606); they accept no mail. */
+const RESERVED_DOMAINS = ['example.com', 'example.net', 'example.org'];
+/** Top-level domains reserved for testing (RFC 2606, RFC 6761); they accept no mail. */
+const RESERVED_TLDS = ['example', 'test', 'invalid', 'localhost'];
+
+/** Whether an address is at a domain reserved for examples or testing, which can never receive mail. */
+export function isReservedTestAddress(address: string): boolean {
+    const domain = normalizeEmail(address).split('@').pop() ?? '';
+    return RESERVED_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`))
+        || RESERVED_TLDS.some((tld) => domain === tld || domain.endsWith(`.${tld}`));
+}
+
 /** A Reply-To header, in any case, taken out of the other headers. */
 export function splitReplyTo(headers: Record<string, string> | undefined): { replyTo: string | undefined; rest: Record<string, string> | undefined } {
     if (!headers) return { replyTo: undefined, rest: undefined };
@@ -110,7 +122,8 @@ export interface DeliverOptions {
  * Send an email via Resend and say how it went. Never rejects. An address the mail provider
  * reported as bounced or complained is not sent to, and not logged: System Status lists the flag.
  * Without an API key or a From address nothing is sent: dev captures it at /dev/sent-mail and
- * answers sent, prod answers failed.
+ * answers sent, prod answers failed. Dev also captures, never sends, mail with any recipient at
+ * a reserved test domain (isReservedTestAddress).
  *
  * The From (and optional Reply-To) come from getEmailSenderIdentity(): the board
  * can override the EMAIL_FROM env value and set a Reply-To in Settings → Email.
@@ -131,11 +144,14 @@ export async function deliverEmail(to: string, rawSubject: string, html: string,
             return { outcome: "undeliverable", reason: UNDELIVERABLE_REASON };
         }
         const { from, replyTo } = await getEmailSenderIdentity();
+        // On dev, mail to a seeded test address would only bounce and flag the persona, so it is captured instead.
+        const toTestDomain = config.devToolsActive() && to.split(',').some(isReservedTestAddress);
 
         // Nothing can be delivered without a key, and nothing may be sent without a
         // sender — an unverified From is rejected by Resend for every recipient.
-        if (!resend || !from) {
-            console.log(`[Email (${resend ? 'no From address' : 'no RESEND_API_KEY'})] To: ${maskRecipient(to)} | Subject: ${subject}`);
+        if (!resend || !from || toTestDomain) {
+            const why = !resend ? 'no RESEND_API_KEY' : !from ? 'no From address' : 'test domain';
+            console.log(`[Email (${why})] To: ${maskRecipient(to)} | Subject: ${subject}`);
             // Dev/local: capture the email so link/token flows are retrievable at /dev/sent-mail,
             // and report success so gating callers follow the prod happy-path. devToolsActive
             // fails safe to prod, so a prod box that somehow lost its key still fails loud.
@@ -146,8 +162,6 @@ export async function deliverEmail(to: string, rawSubject: string, html: string,
             }
             if (!from) {
                 const reason = 'No From address configured — set EMAIL_FROM or the From address in Settings → Email.';
-                // A missing key is reported by the config-health check; a missing sender is
-                // not, so put it on System Status > Link Status instead of dropping silently.
                 await logFailure(reason);
                 return { outcome: "failed", reason };
             }

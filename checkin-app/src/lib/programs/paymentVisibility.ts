@@ -20,7 +20,7 @@ export async function seesHouseholdPaymentStatus(personId: number): Promise<bool
 export async function householdPaymentViewer(personId: number): Promise<{ householdId: number } | null> {
     const lead = await prisma.person.findFirst({
         where: { id: personId, ...leadMembersWhere() },
-        select: { dateOfBirth: true, isDeclaredAdult: true, householdId: true },
+        select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, householdId: true },
     });
     return lead && ageBand(lead, await orgToday()) === "adult" ? { householdId: lead.householdId } : null;
 }

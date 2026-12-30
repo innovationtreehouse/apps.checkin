@@ -1,4 +1,4 @@
-import { sendNotification, notifyNewProgramAnnounced, notifyLeaderChange, sendCheckinNotifications } from '../notifications';
+import { sendNotification, sendHandEnrollmentConfirmation, notifyNewProgramAnnounced, sendCheckinNotifications } from '../notifications';
 import { sendEmail } from '../email';
 import { logIntegrationError } from '../logger';
 import { isActiveOrgMemberThrough } from '../orgMembership';
@@ -13,6 +13,7 @@ jest.mock('../orgMembership', () => ({
     programCoverageDate: () => new Date('2026-12-01'),
     isActiveOrgMemberThrough: jest.fn(),
 }));
+jest.mock('../appSettings', () => ({ ...jest.requireActual('../appSettings'), orgToday: async () => new Date('2026-12-20T00:00:00Z') }));
 jest.mock('../logger', () => ({ ...jest.requireActual('../logger'), logIntegrationError: jest.fn() }));
 jest.mock('../prisma', () => ({
     __esModule: true,
@@ -24,18 +25,21 @@ const mockIsActiveOrgMemberThrough = isActiveOrgMemberThrough as jest.Mock;
 const mockFindUnique = (prisma as unknown as { person: { findUnique: jest.Mock } }).person.findUnique;
 const mockFindMany = (prisma as unknown as { person: { findMany: jest.Mock } }).person.findMany;
 
+const ADULT = { dateOfBirth: new Date('1980-01-01T00:00:00Z'), isDeclaredAdult: false, householdId: 4 };
+const YOUTH = { email: 'kid@b.com', name: 'Sam', dateOfBirth: new Date('2015-01-01T00:00:00Z'), isDeclaredAdult: false, householdId: 4 };
+
 describe('sendNotification return contract', () => {
     beforeEach(() => jest.clearAllMocks());
 
     it('sends despite a stored all-email switch, which no longer exists', async () => {
-        mockFindUnique.mockResolvedValue({ email: 'a@b.com', name: 'A', notificationSettings: { email: false } });
+        mockFindUnique.mockResolvedValue({ email: 'a@b.com', name: 'A', ...ADULT, notificationSettings: { email: false } });
         mockSendEmail.mockResolvedValue(true);
         await expect(sendNotification(1, 'PROGRAM_ENROLLMENT', { programName: 'Robotics' })).resolves.toBe(true);
         expect(mockSendEmail).toHaveBeenCalledTimes(1);
     });
 
     it('returns sendEmail boolean when enabled', async () => {
-        mockFindUnique.mockResolvedValue({ email: 'a@b.com', name: 'A', notificationSettings: {} });
+        mockFindUnique.mockResolvedValue({ email: 'a@b.com', name: 'A', ...ADULT, notificationSettings: {} });
         mockSendEmail.mockResolvedValue(true);
         await expect(sendNotification(1, 'PROGRAM_ENROLLMENT', { programName: 'Robotics' })).resolves.toBe(true);
 
@@ -44,7 +48,7 @@ describe('sendNotification return contract', () => {
     });
 
     it('returns false when sendEmail throws (retryable)', async () => {
-        mockFindUnique.mockResolvedValue({ email: 'a@b.com', name: 'A', notificationSettings: {} });
+        mockFindUnique.mockResolvedValue({ email: 'a@b.com', name: 'A', ...ADULT, notificationSettings: {} });
         mockSendEmail.mockRejectedValue(new Error('boom'));
         jest.spyOn(console, 'error').mockImplementation(() => {});
         await expect(sendNotification(1, 'PROGRAM_ENROLLMENT', { programName: 'Robotics' })).resolves.toBe(false);
@@ -55,60 +59,81 @@ describe('sendNotification return contract', () => {
         await expect(sendNotification(1, 'PROGRAM_ENROLLMENT', { programName: 'Robotics' })).resolves.toBe(true);
         expect(mockSendEmail).not.toHaveBeenCalled();
     });
-
-    it('PROGRAM_ASSIGNMENT sends the welcome email with a manage link, not the generic "System Action" copy', async () => {
-        mockFindUnique.mockResolvedValue({ email: 'lead@b.com', name: 'Lead', notificationSettings: {} });
-        mockSendEmail.mockResolvedValue(true);
-
-        await sendNotification(7, 'PROGRAM_ASSIGNMENT', { programName: 'FLL Team A', programId: 42 });
-
-        expect(mockSendEmail).toHaveBeenCalledTimes(1);
-        const [to, subject, html] = mockSendEmail.mock.calls[0];
-        expect(to).toBe('lead@b.com');
-        expect(subject).toBe('Your Innovation Treehouse Program has been Created!');
-        expect(html).not.toContain('System Action');
-        expect(html).toContain('FLL Team A');
-        expect(html).toContain('/program-ops/programs/42');
-        expect(html).toContain('href=');
-    });
 });
 
-describe('notifyLeaderChange', () => {
-    const program = { id: 42, name: 'FLL Team A' };
-    const people: Record<number, { email: string; name: string; notificationSettings: object }> = {
-        7: { email: 'old@b.com', name: 'Old Lead', notificationSettings: {} },
-        9: { email: 'new@b.com', name: 'New Lead', notificationSettings: {} },
-    };
-
+describe('enrollment confirmations for a youth', () => {
     beforeEach(() => {
         jest.clearAllMocks();
         mockSendEmail.mockResolvedValue(true);
-        mockFindUnique.mockImplementation(({ where }: { where: { id: number } }) => Promise.resolve(people[where.id] ?? null));
     });
 
-    const sentTo = (to: string) => mockSendEmail.mock.calls.find(([addr]) => addr === to);
+    const leads = [
+        { email: 'lead1@b.com', name: 'Lead One', notificationSettings: {} },
+        { email: 'lead2@b.com', name: 'Lead Two', notificationSettings: null },
+    ];
 
-    it('emails the new leader the program link and the previous leader that they no longer lead it', async () => {
-        await notifyLeaderChange(program, 7, 9);
-
-        expect(mockSendEmail).toHaveBeenCalledTimes(2);
-        const [, newSubject, newHtml] = sentTo('new@b.com')!;
-        expect(newSubject).toBe('You now lead FLL Team A');
-        expect(newHtml).toContain('/program-ops/programs/42');
-        expect(newHtml).not.toMatch(/Created|initialized|first couple of events/);
-        const [, oldSubject, oldHtml] = sentTo('old@b.com')!;
-        expect(oldSubject).toBe('You no longer lead FLL Team A');
-        expect(oldHtml).toContain('Old Lead');
-        expect(oldHtml).not.toContain('/program-ops/programs/42');
+    it('sends the enrollment confirmation to each lead, never the youth', async () => {
+        mockFindUnique.mockResolvedValue({ ...YOUTH, notificationSettings: {} });
+        mockFindMany.mockResolvedValue(leads);
+        await expect(sendNotification(20, 'PROGRAM_ENROLLMENT', { programName: 'Robotics' })).resolves.toBe(true);
+        expect(mockSendEmail.mock.calls.map((c) => c[0]).sort()).toEqual(['lead1@b.com', 'lead2@b.com']);
+        expect(mockFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ householdId: 4, id: { not: 20 } }) }));
+        expect(JSON.stringify(mockSendEmail.mock.calls[0])).toContain('Sam');
     });
 
-    it('emails only the new leader when the program had none', async () => {
-        await notifyLeaderChange(program, null, 9);
-        expect(mockSendEmail.mock.calls.map(([to]) => to)).toEqual(['new@b.com']);
+    it('treats a person of unknown age as a youth', async () => {
+        mockFindUnique.mockResolvedValue({ ...YOUTH, dateOfBirth: null, notificationSettings: {} });
+        mockFindMany.mockResolvedValue([leads[0]]);
+        await sendNotification(20, 'PROGRAM_ENROLLMENT', { programName: 'Robotics' });
+        expect(mockSendEmail.mock.calls.map((c) => c[0])).toEqual(['lead1@b.com']);
     });
 
-    it('sends nothing when the leader stays the same', async () => {
-        await notifyLeaderChange(program, 7, 7);
+    it('sends nothing for a youth with no household', async () => {
+        mockFindUnique.mockResolvedValue({ ...YOUTH, householdId: null, notificationSettings: {} });
+        await expect(sendNotification(20, 'PROGRAM_ENROLLMENT', { programName: 'Robotics' })).resolves.toBe(true);
+        expect(mockSendEmail).not.toHaveBeenCalled();
+    });
+
+    it('sends the hand-enrollment confirmation only to leads who keep the kind on', async () => {
+        mockFindUnique.mockResolvedValue({ ...YOUTH, notificationSettings: { emailHandEnrollments: true } });
+        mockFindMany.mockResolvedValue([leads[0], { ...leads[1], notificationSettings: { emailHandEnrollments: false } }]);
+        await sendHandEnrollmentConfirmation(20, 'Robotics', 'COMP');
+        expect(mockSendEmail.mock.calls.map((c) => c[0])).toEqual(['lead1@b.com']);
+        expect(JSON.stringify(mockSendEmail.mock.calls[0])).toContain('a free place');
+    });
+
+    it('sends nothing when the only lead turned the kind off', async () => {
+        mockFindUnique.mockResolvedValue({ ...YOUTH, notificationSettings: {} });
+        mockFindMany.mockResolvedValue([{ ...leads[0], notificationSettings: { emailHandEnrollments: false } }]);
+        await sendHandEnrollmentConfirmation(20, 'Robotics', 'COMP');
+        expect(mockSendEmail).not.toHaveBeenCalled();
+    });
+});
+
+describe('sendHandEnrollmentConfirmation for an adult', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockSendEmail.mockResolvedValue(true);
+    });
+
+    it.each([[{}], [null], [{ emailHandEnrollments: true }]])('sends one confirmation naming the basis to the adult when settings are %p', async (notificationSettings) => {
+        mockFindUnique.mockResolvedValue({ email: 'a@b.com', name: 'A', ...ADULT, notificationSettings });
+        await sendHandEnrollmentConfirmation(1, 'Robotics', 'OUTSIDE_PAYMENT');
+        expect(mockSendEmail).toHaveBeenCalledTimes(1);
+        expect(mockSendEmail.mock.calls[0][0]).toBe('a@b.com');
+        expect(JSON.stringify(mockSendEmail.mock.calls[0])).toContain('paid outside the store');
+        expect(mockFindMany).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing when the adult turned the kind off', async () => {
+        mockFindUnique.mockResolvedValue({ email: 'a@b.com', name: 'A', ...ADULT, notificationSettings: { emailHandEnrollments: false } });
+        await sendHandEnrollmentConfirmation(1, 'Robotics', 'COMP');
+        expect(mockSendEmail).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing to an adult with no address', async () => {
+        mockFindUnique.mockResolvedValue({ email: null, name: 'A', ...ADULT, notificationSettings: {} });
+        await sendHandEnrollmentConfirmation(1, 'Robotics', 'COMP');
         expect(mockSendEmail).not.toHaveBeenCalled();
     });
 });

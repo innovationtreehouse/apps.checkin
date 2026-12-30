@@ -71,14 +71,32 @@ describe("PaymentProblemsTable", () => {
         expect(screen.queryByText("Robotics Fall")).not.toBeInTheDocument();
     });
 
-    it("offers Dispute won on a chargeback only", () => {
-        const actions = { onAcknowledge: jest.fn(), onResolve: jest.fn(), onDisputeWon: jest.fn() };
+    it("offers Record dispute won on a chargeback only", () => {
+        const actions = { onClaim: jest.fn(), onUnclaim: jest.fn(), onResolve: jest.fn(), onDisputeWon: jest.fn() };
         const chargeback = { ...base, id: 2, kind: "CHARGEBACK" };
         renderWithProviders(<PaymentProblemsTable rows={[base, chargeback]} busyId={null} actions={actions} />);
-        const buttons = screen.getAllByRole("button", { name: "Dispute won" });
+        const buttons = screen.getAllByRole("button", { name: "Record dispute won" });
         expect(buttons).toHaveLength(1);
         fireEvent.click(buttons[0]);
         expect(actions.onDisputeWon).toHaveBeenCalledWith(chargeback);
+    });
+
+    it("shows who claimed a problem and offers Unclaim in place of Claim", () => {
+        const actions = { onClaim: jest.fn(), onUnclaim: jest.fn(), onResolve: jest.fn(), onDisputeWon: jest.fn() };
+        const claimed: PaymentException = { ...base, id: 2, status: "ACKNOWLEDGED", claimedByName: "Sam Lee", claimedAt: "2026-12-01T10:00:00.000Z" };
+        renderWithProviders(<PaymentProblemsTable rows={[base, claimed]} busyId={null} actions={actions} />);
+        expect(screen.getByText("Not claimed")).toBeInTheDocument();
+        expect(screen.getByText("Claimed by Sam Lee")).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Claim" }));
+        expect(actions.onClaim).toHaveBeenCalledWith(1);
+        fireEvent.click(screen.getByRole("button", { name: "Unclaim" }));
+        expect(actions.onUnclaim).toHaveBeenCalledWith(2);
+        expect(screen.getAllByRole("button", { name: "Mark as handled" })).toHaveLength(2);
+    });
+
+    it("shows a claimed problem with no recorded claimer as claimed", () => {
+        renderWithProviders(<PaymentProblemsTable rows={[{ ...base, status: "ACKNOWLEDGED" }]} busyId={null} actions={null} />);
+        expect(screen.getByText("Claimed")).toBeInTheDocument();
     });
 
     it("offers no details for a row with no order panel", () => {

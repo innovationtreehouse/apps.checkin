@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { BulkSendItemStatus } from "@/generated/prisma/client";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
 import { deliverOutbox, enqueueKeyed } from "@/lib/emailOutbox";
@@ -48,7 +49,7 @@ export const POST = withAuth({ roles: ROLES }, async (req) => {
     const audience = await outreachAudienceAt(bulkSend.emailType as EmailType, now);
 
     const candidates = await prisma.bulkSendItem.findMany({
-        where: { bulkSendId: bulkSend.id, status: "queued" },
+        where: { bulkSendId: bulkSend.id, status: BulkSendItemStatus.queued },
         orderBy: { id: "asc" },
         take: BATCH_SIZE,
     });
@@ -57,11 +58,11 @@ export const POST = withAuth({ roles: ROLES }, async (req) => {
     for (const item of candidates) {
         const to = await outreachRecipient(item.personId, audience);
         if ("skip" in to) {
-            await prisma.bulkSendItem.updateMany({ where: { id: item.id, status: "queued" }, data: { status: to.skip } });
+            await prisma.bulkSendItem.updateMany({ where: { id: item.id, status: BulkSendItemStatus.queued }, data: { status: to.skip } });
             continue;
         }
         const outboxId = await prisma.$transaction(async (tx) => {
-            const claim = await tx.bulkSendItem.updateMany({ where: { id: item.id, status: "queued" }, data: { status: "sending" } });
+            const claim = await tx.bulkSendItem.updateMany({ where: { id: item.id, status: BulkSendItemStatus.queued }, data: { status: BulkSendItemStatus.sending } });
             if (claim.count === 0) return null;
             return enqueueKeyed(tx, {
                 key,
@@ -76,7 +77,7 @@ export const POST = withAuth({ roles: ROLES }, async (req) => {
         processed++;
     }
 
-    const remaining = await prisma.bulkSendItem.count({ where: { bulkSendId: bulkSend.id, status: "queued" } });
+    const remaining = await prisma.bulkSendItem.count({ where: { bulkSendId: bulkSend.id, status: BulkSendItemStatus.queued } });
     if (remaining === 0) {
         await prisma.bulkSend.update({ where: { id: bulkSend.id }, data: { completedAt: new Date() } });
     }

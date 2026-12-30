@@ -76,6 +76,36 @@ describe("membership-ops/people/new page", () => {
     expect(screen.queryByLabelText("Date of Birth")).not.toBeInTheDocument();
   });
 
+  it("offers a sysadmin off the Board no age to come", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    mockFetchJson({});
+    renderWithProviders(<NewParticipantPage />);
+    await screen.findByText("Register New User");
+    expect(screen.queryByLabelText(/to come/)).not.toBeInTheDocument();
+  });
+
+  it("submits a Board member's child with the birthdate to come, and a new parent with the age to come", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const fetchMock = mockFetchJson({ "/api/membership-ops/people": { participant: { email: null } } });
+    renderWithProviders(<NewParticipantPage />);
+    await screen.findByText("Register New User");
+
+    fireEvent.change(screen.getByPlaceholderText("e.g. Jane Doe"), { target: { value: "Kid Name" } });
+    fireEvent.click(screen.getByLabelText("Child, birthdate to come"));
+    expect(screen.queryByLabelText("Date of Birth")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Parent \/ Guardian Google Email/), { target: { value: "parent@example.com" } });
+    fireEvent.change(screen.getByPlaceholderText("e.g. John Doe"), { target: { value: "Parent Name" } });
+    fireEvent.click(screen.getByLabelText("Parent / guardian is an adult, exact age to come"));
+    fireEvent.click(screen.getByRole("button", { name: "Create Participant" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/membership-ops/people", expect.objectContaining({
+      body: JSON.stringify({
+        name: "Kid Name", email: null, parentEmail: "parent@example.com", parentName: "Parent Name", parentDob: null, parentOver25: false,
+        parentAgeToCome: "ADULT", dob: null, over25: false, ageToCome: "CHILD", householdId: null,
+      }),
+    })));
+  });
+
   it("requires a parent email once a student DOB is entered", async () => {
     setSession({ id: 1, isSysadmin: true });
     mockFetchJson({});

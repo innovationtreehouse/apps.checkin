@@ -54,7 +54,8 @@ export default function AddMemberForm({ members, onClearMessage, onContactWarnin
       setAddingHouseholdMember(false);
       if (!onContactWarning(data?.warning)) showSuccess(data?.message || "Household member added successfully!");
       const added = data?.member;
-      if (added && secondLeadQuestionDue([...members.filter((m) => m.id !== added.id), added], added.id, orgTime.today())) setAskAbout(added);
+      const withAge = (m: HouseholdMember) => ({ ...m, dateOfBirth: m.dateOfBirth ?? null, ageToCome: m.ageToCome });
+      if (added && secondLeadQuestionDue([...members.filter((m) => m.id !== added.id), added].map(withAge), added.id, orgTime.today())) setAskAbout(added);
     } catch (e) {
       showError(errorMessage(e));
     } finally {

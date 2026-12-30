@@ -2,9 +2,11 @@
  * @jest-environment node
  */
 import type { NextRequest } from 'next/server';
+import { logBackendError } from '@/lib/logger';
 import { GET } from '../route';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
+jest.mock('@/lib/logger', () => ({ ...jest.requireActual('@/lib/logger'), logBackendError: jest.fn() }));
 
 const isConfiguredMock = jest.fn(() => true);
 const syncStatusMock = jest.fn();
@@ -91,5 +93,6 @@ describe('GET /api/finance-ops/s-read/sync/status', () => {
 
         const res = await GET(getReq());
         expect(res.status).toBe(500);
+        expect(logBackendError).toHaveBeenCalledWith(new Error('db down'), 'GET /api/finance-ops/s-read/sync/status');
     });
 });

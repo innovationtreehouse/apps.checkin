@@ -10,10 +10,10 @@ import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { POST } from '../route';
 
+jest.mock('@/lib/supervisionHistory', () => ({ correctionSpan: () => null, twoDeepProbe: async () => ({ after: async () => ({}) }) }));
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/attendanceTransitions', () => ({ findAssociatedEventAt: jest.fn().mockResolvedValue(null) }));
-jest.mock('@/lib/household/archiveGuard', () => ({ lockLiveHouseholdsOf: jest.fn().mockResolvedValue(undefined) }));
-jest.mock('@/lib/getFullAttendance', () => ({ invalidateAttendanceCache: jest.fn() }));
+jest.mock('@/lib/visit/scope', () => ({ assertStaffMayChangeVisitsOf: jest.fn().mockResolvedValue(undefined) }));
 
 const tx = {
     $executeRaw: jest.fn(),
@@ -43,7 +43,7 @@ beforeEach(() => {
     jest.mocked(getServerSession).mockResolvedValue({ user: { id: 5, isBoardMember: true } });
     tx.visit.findMany.mockResolvedValue([]);
     tx.visit.create.mockImplementation(async (args: { data: Record<string, unknown> }) => ({
-        id: 31, deletedAt: null, deletedById: null, forceCloseWarnedAt: null, forceCloseToken: null, ...args.data,
+        id: 31, deletedAt: null, deletedById: null, ...args.data,
     }));
     tx.presenceEvent.create.mockResolvedValue({});
     tx.auditLog.create.mockResolvedValue({});

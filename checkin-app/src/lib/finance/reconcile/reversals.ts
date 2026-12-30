@@ -11,30 +11,15 @@ import { recordBlockedStoreRefund, recordDeniedStoreRefund } from "@/lib/members
 import { ReviewError } from "@/lib/membership/review";
 import { refundableApplication } from "@/lib/membership/lifecycle";
 import { raisePaymentException, recordReversal, recordSettledPaymentException, type PaymentExceptionKind } from "./exceptions";
-import { isFullyRefunded, isReversed } from "./orderStatus";
-import { membershipVariantYears, usesVolunteerCodeUnentitled, VOLUNTEER_CODE_UNENTITLED } from "./membership";
-import { formatCents } from "@checkin/money";
+import { isFullyRefunded } from "./orderStatus";
+import { membershipVariantYears } from "./membership";
 import { orgToday } from "@/lib/appSettings";
+import {
+    awaitsCheck, classifyReversal, HELD_STEP_UNKNOWN_REASON, ITEM_AUDITED_STATUSES, judgeMembershipPayment, publicSeats, restockedSeats,
+    reversalEvidence, reversalReason, underSeatedOrders,
+} from "./rules/reversals";
 
-function classifyReversal(o: MirrorOrder, disputed: boolean): PaymentExceptionKind | null {
-    if (o.cancelledAt) return "CANCELLED";
-    if (disputed) return "CHARGEBACK";
-    if (isReversed(o)) return "REFUND";
-    return null;
-}
-
-/** The same string for every reversal kind, so a further refund on a cancelled or disputed order still reads as new. */
-function reversalEvidence(o: MirrorOrder, disputes: number): string {
-    return `refunded=${o.totalRefundedCents};disputes=${disputes};cancelled=${o.cancelledAt?.toISOString() ?? ""}`;
-}
-
-/** What the Board reads on a reversal; `o` is the mirror's order when the raiser has it. */
-export function reversalReason(kind: PaymentExceptionKind, o?: MirrorOrder, disputes = 0): string {
-    if (kind === "CANCELLED") return "Shopify shows the order cancelled after it paid for this.";
-    if (kind === "CHARGEBACK") return `The buyer disputed the payment with their bank${disputes > 1 ? ` (${disputes} disputes)` : ""}.`;
-    if (o && o.totalRefundedCents > 0) return `Shopify shows ${formatCents(o.totalRefundedCents)} refunded on the order after it paid for this.`;
-    return "Shopify shows a refund on the order after it paid for this.";
-}
+export { HELD_STEP_UNKNOWN_REASON, membershipReversalVerdict, reversalReason } from "./rules/reversals";
 
 /** A refunded order line Shopify put back in stock (refund_line_items with a restock_type other than no_restock). */
 export interface RestockedLine {
@@ -98,11 +83,6 @@ export async function raiseReversalByOrderId(
         await settleUnrecordedRestock(orderLegacyId, refundId, programIds, restocked);
     }
     return matched;
-}
-
-/** Seats on `program`'s public variant among these lines. */
-function publicSeats(program: { shopifyVariantId: string | null }, lines: { variantId: string; quantity: number }[]): number {
-    return lines.filter((l) => program.shopifyVariantId && l.variantId === program.shopifyVariantId).reduce((n, l) => n + l.quantity, 0);
 }
 
 /**
@@ -276,19 +256,9 @@ async function settleRestockedSeats(
     const seats = (await mirror.orderLines(`gid://shopify/Order/${orderLegacyId}`))
         .filter((l) => variantIds.has(l.variantId))
         .reduce((n, l) => n + l.quantity, 0);
-    let held = 0;
-    if (seats > 0 && k >= seats && personIds.length <= k) {
-        for (const personId of personIds) held += await keepRefundedEnrollment(programId, personId, orderLegacyId);
-    } else {
-        for (const l of lines) {
-            const named = [...new Set(l.personIds ?? [])].filter((id) => personIds.includes(id));
-            if (l.quantity === l.lineQuantity && named.length === l.quantity) {
-                for (const personId of named) held += await keepRefundedEnrollment(programId, personId, orderLegacyId);
-            } else {
-                held += l.quantity;
-            }
-        }
-    }
+    const { returned, named } = restockedSeats(lines, k, seats, personIds);
+    let held = k - returned;
+    for (const personId of named) held += await keepRefundedEnrollment(programId, personId, orderLegacyId);
     const variant = { id: programId, shopifyVariantId: program.shopifyVariantId };
     if (isSaleEnded(program, await orgToday())) {
         await takeBackAfterSale(orderLegacyId, variant, k);
@@ -326,9 +296,6 @@ async function keepRefundedEnrollment(programId: number, personId: number, order
     const active = await prisma.programParticipant.count({ where: { ...where, status: "ACTIVE" } });
     return active > 0 ? 1 : 0;
 }
-
-/** The reason on a store refund the app could not record because the application's held step can't be read. */
-export const HELD_STEP_UNKNOWN_REASON = "The store refunded this order, but the application's held step can't be read, so the refund was not recorded. The Board must record it once the step is fixed.";
 
 /**
  * Records a denied household's store refund, as `recordDeniedStoreRefund` does. An
@@ -409,26 +376,6 @@ async function recordDeniedStoreRefunds(): Promise<{ raised: number; handled: Se
     return { raised, handled };
 }
 
-/**
- * Paid and still waiting on its check, so it must not activate, or paid and owed a
- * refund: the Board hears at once.
- */
-function awaitsCheck(status: string): boolean {
-    return status === "PENDING_BG_CLEARANCE" || status === "PENDING_BG_REVIEW" || status === "PENDING_REFUND";
-}
-
-/**
- * What a reversed membership payment means for its application. On a BLOCKED one a
- * full refund is the fix the Board asked for; anything else goes to the Board.
- */
-export function membershipReversalVerdict(status: string, kind: PaymentExceptionKind, o: MirrorOrder): "EXPECTED" | "CRITICAL" | "RAISE" {
-    if (status === "BLOCKED" && kind === "REFUND" && isFullyRefunded(o)) return "EXPECTED";
-    return awaitsCheck(status) ? "CRITICAL" : "RAISE";
-}
-
-/** The steps whose paid order is also audited for a dropped membership item and an unentitled volunteer code. */
-const ITEM_AUDITED_STATUSES = new Set(["ACTIVE", "PENDING_BG_CLEARANCE", "PENDING_REFUND"]);
-
 export async function reconcileReversals(): Promise<number> {
     const denied = await recordDeniedStoreRefunds();
     // Every recorded membership payment, whatever its step; a recorded refund has cleared paidAt.
@@ -473,40 +420,29 @@ export async function reconcileReversals(): Promise<number> {
     for (const proc of procs) {
         const o = byLegacy.get(proc.shopifyOrderId!);
         if (!o) continue; // pre-cutover / not yet mirrored — can't judge.
-        let kind = classifyReversal(o, disputes.has(o.orderGid));
-        // Judged by item, never by total.
-        if (!kind && droppedMembership.has(o.orderGid)) {
+        const finding = judgeMembershipPayment(proc.status, o, disputes.get(o.orderGid), {
+            membershipLineDropped: droppedMembership.has(o.orderGid),
+            volunteerCode: settings?.volunteerFamilyDiscountCode,
+            isVolunteerFamily: isVolunteerFamilyById.get(proc.orgMembershipId ?? -1) ?? false,
+        });
+        if (!finding) continue;
+        const { kind, verdict, evidence, reason } = finding;
+        if (kind === "AMOUNT_MISMATCH") {
             logger.warn(`[reconcile] activated order ${proc.shopifyOrderId} no longer carries the membership item (process ${proc.id})`);
-            kind = "AMOUNT_MISMATCH";
-        }
-        if (!kind && ITEM_AUDITED_STATUSES.has(proc.status) && usesVolunteerCodeUnentitled(o, settings?.volunteerFamilyDiscountCode, isVolunteerFamilyById.get(proc.orgMembershipId ?? -1) ?? false)) {
-            // Coupon entitlement, shared with the forward pass — and load-bearing here:
-            // orders the webhook activated in real time never reach the forward pass
-            // (already recorded on the process → early return), so this loop over
-            // activated memberships is the daily audit that catches a volunteer code
-            // a non-volunteer family redeemed. Order + volunteer flag already in hand.
+        } else if (kind === "DISCOUNT_UNAUTHORIZED") {
             logger.warn(`[reconcile] volunteer discount code on non-volunteer activated order ${proc.shopifyOrderId} (process ${proc.id})`);
-            kind = "DISCOUNT_UNAUTHORIZED";
+        } else {
+            await recordReversal(proc.shopifyOrderId!, kind);
         }
-        if (kind) {
-            const reversed = kind !== "AMOUNT_MISMATCH" && kind !== "DISCOUNT_UNAUTHORIZED";
-            if (reversed) await recordReversal(proc.shopifyOrderId!, kind);
-            const verdict = reversed ? membershipReversalVerdict(proc.status, kind, o) : "RAISE";
-            if (verdict === "EXPECTED") {
-                // False when the Board recorded it first: nothing is left to settle.
-                if (await recordBlockedStoreRefund(proc.id, proc.shopifyOrderId!)) {
-                    await recordSettledPaymentException("REFUND", { shopifyOrderId: proc.shopifyOrderId!, processId: proc.id, evidence: reversalEvidence(o, disputes.get(o.orderGid) ?? 0), reason: BLOCKED_REFUND_NOTE }, BLOCKED_REFUND_NOTE);
-                }
-                continue;
+        if (verdict === "EXPECTED") {
+            // False when the Board recorded it first: nothing is left to settle.
+            if (await recordBlockedStoreRefund(proc.id, proc.shopifyOrderId!)) {
+                await recordSettledPaymentException("REFUND", { shopifyOrderId: proc.shopifyOrderId!, processId: proc.id, evidence, reason: BLOCKED_REFUND_NOTE }, BLOCKED_REFUND_NOTE);
             }
-            const waiting = verdict === "CRITICAL";
-            const evidence = reversed ? reversalEvidence(o, disputes.get(o.orderGid) ?? 0) : undefined;
-            const reason = kind === "AMOUNT_MISMATCH" ? MEMBERSHIP_LINE_DROPPED
-                : kind === "DISCOUNT_UNAUTHORIZED" ? VOLUNTEER_CODE_UNENTITLED
-                : reversalReason(kind, o, disputes.get(o.orderGid) ?? 0);
-            await raisePaymentException(kind, { shopifyOrderId: proc.shopifyOrderId, processId: proc.id, evidence, reason, ...(waiting ? { severity: "CRITICAL" as const } : {}) });
-            raised++;
+            continue;
         }
+        await raisePaymentException(kind, { shopifyOrderId: proc.shopifyOrderId, processId: proc.id, evidence, reason, ...(verdict === "CRITICAL" ? { severity: "CRITICAL" as const } : {}) });
+        raised++;
     }
     const unreversed = new Map<string, MirrorOrder>();
     for (const e of enrolls) {
@@ -528,8 +464,6 @@ export async function reconcileReversals(): Promise<number> {
     raised += await raiseUnderSeatedOrders(enrolls.filter((e) => e.status === "ACTIVE" && unreversed.has(e.shopifyOrderId!)), unreversed);
     return raised;
 }
-
-const MEMBERSHIP_LINE_DROPPED = "An edit took the membership product off this order after it paid for the membership.";
 
 /**
  * Orders whose membership line an edit removed or took to zero: the mirror shows a
@@ -564,36 +498,17 @@ async function raiseUnderSeatedOrders(
 ): Promise<number> {
     if (enrolls.length === 0) return 0;
     const lines = await mirror.incomeOrderLines([...orders.values()].map((o) => o.orderGid));
-    const linesByGid = new Map<string, { variantId: string; currentQuantity: number }[]>();
-    for (const l of lines) {
-        if (!l.variantId) continue;
-        linesByGid.set(l.orderGid, [...(linesByGid.get(l.orderGid) ?? []), { variantId: l.variantId, currentQuantity: l.currentQuantity }]);
-    }
     const programs = await prisma.program.findMany({
         where: { id: { in: [...new Set(enrolls.map((e) => e.programId))] } },
         select: { id: true, shopifyVariantId: true, claimantShopifyVariantId: true },
     });
     const variantsByProgram = new Map(programs.map((p) => [p.id, new Set(programVariantIds(p))]));
 
-    const holders = new Map<string, { orderId: string; programId: number; personIds: number[] }>();
-    for (const e of enrolls) {
-        const key = `${e.shopifyOrderId}:${e.programId}`;
-        const group = holders.get(key) ?? { orderId: e.shopifyOrderId!, programId: e.programId, personIds: [] };
-        group.personIds.push(e.personId);
-        holders.set(key, group);
-    }
-
-    let raised = 0;
-    for (const { orderId, programId, personIds } of holders.values()) {
-        const orderLines = linesByGid.get(orders.get(orderId)!.orderGid);
-        if (!orderLines) continue;
-        const variants = variantsByProgram.get(programId) ?? new Set<string>();
-        const seats = orderLines.filter((l) => variants.has(l.variantId)).reduce((n, l) => n + l.currentQuantity, 0);
-        if (seats >= personIds.length) continue;
+    const short = underSeatedOrders(enrolls, orders, lines, variantsByProgram);
+    for (const { orderId, programId, personIds, seats } of short) {
         logger.warn(`[reconcile] program order ${orderId} pays for ${seats} seat(s) of program ${programId} but ${personIds.length} people hold them — raised, nobody removed`);
         const reason = `The order now pays for ${seats} seat${seats === 1 ? "" : "s"}, but ${personIds.length} people hold seats on it; nobody was removed.`;
         await raisePaymentException("AMOUNT_MISMATCH", { shopifyOrderId: orderId, programId, personId: Math.min(...personIds), evidence: `seats=${seats}`, reason });
-        raised++;
     }
-    return raised;
+    return short.length;
 }

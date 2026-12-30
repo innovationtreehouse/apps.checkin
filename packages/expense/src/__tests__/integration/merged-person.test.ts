@@ -197,6 +197,13 @@ describeDb("a party naming nobody live", () => {
     await expect(submitterConfirmations.confirm(id, UNRELATED, { id: UNRELATED, name: "u" }, null)).rejects.toMatchObject({ status: 403 });
   });
 
+  it("finance links the reimbursee's Vendor when the submitter names nobody, and the confirmation stays refused", async () => {
+    const id = await seed({ submitterId: GONE, reimburseePersonId: UNRELATED, needsReimbursement: true });
+    await linkReimburseeVendor(ORG, id, { qbVendorId: "58" }, principal(FINANCE, { isFinance: true }));
+    expect(await reimburseeVendorId(UNRELATED)).toBe("58");
+    await expect(submitterConfirmations.confirm(id, UNRELATED, { id: UNRELATED, name: "u" }, null)).rejects.toMatchObject({ status: 403 });
+  });
+
   it("a party that names nobody keeps its stored id on the API", async () => {
     const id = await seed({ submitterId: GONE });
     const { Expense } = await expenses.detail({ req: new Request("http://test"), params: { id }, principal: principal(FINANCE, { isFinance: true }) });

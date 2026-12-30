@@ -1,7 +1,10 @@
-/** Finance's release of a fees-only hold: only a pending FEES_ONLY hold of that org and disbursement is released. */
+/**
+ * Finance's two ways out of a hold: only a pending FEES_ONLY hold of that org and disbursement is
+ * released, and only a held disbursement is resubmitted.
+ */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const calls = vi.hoisted(() => ({ hold: null as unknown, updates: [] as string[], cycle: vi.fn(), handOver: vi.fn(), events: [] as string[] }));
+const calls = vi.hoisted(() => ({ hold: null as unknown, snapshot: null as unknown, updates: [] as string[], cycle: vi.fn(), handOver: vi.fn(), events: [] as string[] }));
 const tx = {
   disbursementHold: {
     findFirst: vi.fn(async () => calls.hold),
@@ -11,7 +14,10 @@ const tx = {
 };
 vi.mock("../../db", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../db")>()),
-  db: { $transaction: (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) },
+  db: {
+    $transaction: (fn: (t: typeof tx) => Promise<unknown>) => fn(tx),
+    disbursementSnapshot: { findFirst: async () => calls.snapshot },
+  },
 }));
 vi.mock("../../workflows/disbursement.actor", () => ({
   lockDisbursementTx: async () => {},
@@ -66,5 +72,18 @@ describe("releaseFeesOnlyHold", () => {
     expect(calls.events).toEqual(["HOLD_RELEASED"]);
     expect(calls.cycle).toHaveBeenCalledWith(tx, "org-1", "d1", { type: "HOLD_RESUBMITTED" }, audit);
     expect(calls.handOver).toHaveBeenCalledWith("org-1", "d1");
+  });
+});
+
+describe("resubmitHold", () => {
+  it.each([
+    ["with no snapshot, so waiting for owners or completed", null],
+    ["waiting for owners", { state: "awaiting_ownership" }],
+  ])("refuses a disbursement %s with a 409 and changes nothing", async (_name, snapshot) => {
+    calls.snapshot = snapshot;
+    await expect(disbursementService.resubmitHold("org-1", "d1", audit)).rejects.toMatchObject({ status: 409 });
+    expect(calls.events).toEqual([]);
+    expect(calls.cycle).not.toHaveBeenCalled();
+    expect(calls.handOver).not.toHaveBeenCalled();
   });
 });

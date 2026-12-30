@@ -31,8 +31,8 @@ describe('reconciliation overlap check', () => {
 
     beforeAll(async () => {
         const [board, member] = await Promise.all([
-            fixtureClient.person.create({ data: { name: 'Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: 'Test HH' } } } }),
-            fixtureClient.person.create({ data: { name: 'Member', email: `member-${TAG}@example.com`, household: { create: { name: 'Test HH' } } } }),
+            fixtureClient.person.create({ data: { name: 'Board', email: `board-${TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: 'Test HH' } } } }),
+            fixtureClient.person.create({ data: { name: 'Member', email: `member-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: 'Test HH' } } } }),
         ]);
         boardId = board.id;
         memberId = member.id;

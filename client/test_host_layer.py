@@ -123,6 +123,11 @@ class HostLayerCase(unittest.TestCase):
             "KIOSK_UID=1000\n"
         ))
 
+    def drop_health_line(self):
+        with open(self.conf) as f:
+            kept = [line for line in f if not line.startswith("KIOSK_HEALTH_CMD=")]
+        self.write(self.fake, "host.conf", "".join(kept))
+
     def set_hour(self, hour):
         self.write(self.fake, "hour", hour + "\n")
 
@@ -305,6 +310,22 @@ class KioskctlTest(HostLayerCase):
         self.set_tag("kiosk-release", B)
         self.assertEqual(self.run_ctl("check-release"), 1)
         self.assertEqual(self.log(), [])
+
+    def test_missing_health_line_moves_nothing_and_says_why(self):
+        self.drop_health_line()
+        self.set_tag("kiosk-release", B)
+        result = subprocess.run([KIOSKCTL, "check-release"], env=self.env(), capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"KIOSK_HEALTH_CMD is not set in {self.conf}", result.stderr)
+        self.assertNotIn("unbound variable", result.stderr)
+        self.assertEqual(self.log(), [])
+
+    def test_status_with_missing_health_line_reports_failing(self):
+        self.drop_health_line()
+        result = subprocess.run([KIOSKCTL, "status"], env=self.env(), capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("health:   FAILING", result.stdout)
+        self.assertNotIn("unbound variable", result.stderr)
 
     def test_tag_name_comes_from_host_config(self):
         self.write_conf(release_tag="kiosk-canary")
@@ -510,6 +531,26 @@ class InstallTest(HostLayerCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("install systemd-timesyncd, then run: timedatectl set-ntp true", result.stderr)
         self.assertIn("Installed.", result.stdout)
+
+    def test_install_with_a_health_command_does_not_warn(self):
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("KIOSK_HEALTH_CMD", result.stderr)
+
+    def test_install_keeping_a_conf_without_a_health_command_warns_and_finishes(self):
+        self.write_conf(health="")
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"KIOSK_HEALTH_CMD is not set in {self.conf}", result.stderr)
+        self.assertIn("check-release, check-urgent, deploy and back refuse to run", result.stderr)
+        self.assertIn('KIOSK_HEALTH_CMD="python /app/healthcheck.py"', result.stderr)
+        self.assertIn("Installed.", result.stdout)
+
+    def test_install_keeping_a_conf_that_lacks_the_health_line_warns(self):
+        self.drop_health_line()
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"KIOSK_HEALTH_CMD is not set in {self.conf}", result.stderr)
 
 
 class GenerateKeysTest(unittest.TestCase):

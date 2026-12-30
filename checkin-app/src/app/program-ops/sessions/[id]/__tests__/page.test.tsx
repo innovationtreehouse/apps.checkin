@@ -5,6 +5,8 @@ jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 import { notifications } from "@mantine/notifications";
 import { renderWithProviders, mockFetchJson, setSession, setSearchParams, router, resetRtl } from "@/test-helpers/rtl";
+import { pinTimezone } from "@/test-helpers/tz";
+import { TimezoneProvider } from "@/components/TimezoneProvider";
 import EventAdminPage from "../page";
 import { PAST_EVENT_CODE } from "@/lib/programs/eventRefusalCodes";
 
@@ -491,5 +493,51 @@ describe("EventAdminPage", () => {
         renderPage(params);
 
         expect(await screen.findAllByText("No roster found for this program.")).toHaveLength(2);
+    });
+});
+
+describe("EventAdminPage in a browser outside the organization's zone", () => {
+    pinTimezone("Asia/Tokyo");
+
+    const patchBody = (fetchMock: jest.Mock) => {
+        const patch = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH");
+        return JSON.parse(patch?.[1].body);
+    };
+    const renderInOrgZone = () => renderWithProviders(
+        <TimezoneProvider value="America/New_York"><EventAdminPage params={paramsFor("5")} /></TimezoneProvider>,
+    );
+
+    it("fills the session's edit boxes with the organization's time and saves what is typed as that time", async () => {
+        setSession({ id: 1, isSysadmin: true });
+        const fetchMock = mockFetchJson({
+            "/api/events/5": baseEvent({ startAt: "2999-01-01T23:00:00.000Z", endAt: "2999-01-02T01:00:00.000Z" }),
+        });
+        renderInOrgZone();
+
+        fireEvent.click(await screen.findByRole("button", { name: "Edit Date / Time" }));
+        expect(screen.getByLabelText("Start Time")).toHaveValue("2999-01-01T18:00");
+        expect(screen.getByLabelText("End Time")).toHaveValue("2999-01-01T20:00");
+
+        fireEvent.change(screen.getByLabelText("Start Time"), { target: { value: "2999-01-01T17:30" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save Time Changes" }));
+        await waitFor(() => expect(notifications.show).toHaveBeenCalled());
+        expect(patchBody(fetchMock)).toMatchObject({ startAt: "2999-01-01T22:30:00.000Z", endAt: "2999-01-02T01:00:00.000Z" });
+    });
+
+    it("shows the roster's times and the confirmation day in the organization's zone, as the manual edit boxes do", async () => {
+        setSession({ id: 1, isSysadmin: true });
+        mockFetchJson({
+            "/api/events/5": baseEvent({
+                attendanceConfirmedAt: "2020-01-02T02:00:00.000Z",
+                visits: [{ id: 1, personId: 3, arrivedAt: "2020-01-01T18:05:00.000Z", departedAt: "2020-01-01T19:00:00.000Z" }],
+            }),
+        });
+        renderInOrgZone();
+
+        const arrived = await screen.findByText(/Arrived: 01:05 PM \| Left: 02:00 PM/);
+        expect(screen.getByText(/Confirmed on 1\/1\/2020/)).toBeInTheDocument();
+        fireEvent.click(within(arrived.closest("tr")!).getByRole("button", { name: "Manual Edit" }));
+        expect(await screen.findByLabelText("Arrived Time")).toHaveValue("2020-01-01T13:05");
+        expect(screen.getByLabelText("Departed Time")).toHaveValue("2020-01-01T14:00");
     });
 });

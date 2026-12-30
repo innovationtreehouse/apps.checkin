@@ -42,6 +42,21 @@ describeDb("expense outcomes for the receipt port", () => {
     expect((await expenseOutcomes.forReceipts([id])).get(id)).toEqual({ status: "line_rejected", notes: ["Not a program cost", "Duplicate"] });
   });
 
+  it("reads the latest skip's basis, and never its reason", async () => {
+    const skipped = async (...bases: string[]) => {
+      const id = await seedExpense({ state: "qb_complete" });
+      await db.expense.update({ where: { id }, data: { qbMatchState: "SKIPPED" } });
+      for (const valueAfter of bases) await db.expenseAuditLog.create({ data: { expenseId: id, userId: 3, action: "qb_skipped", valueAfter, notes: "Finance's reason" } });
+      return id;
+    };
+    const byHand = await skipped("SKIPPED:not_to_book", "SKIPPED:booked_by_hand");
+    const notToBook = await skipped("SKIPPED:booked_by_hand", "SKIPPED:not_to_book");
+
+    const outcomes = await expenseOutcomes.forReceipts([byHand, notToBook]);
+    expect(outcomes.get(byHand)).toEqual({ status: "complete", notes: [] });
+    expect(outcomes.get(notToBook)).toEqual({ status: "not_posted", notes: [] });
+  });
+
   it("answers only for the asked receipts in the bound org", async () => {
     const mine = await seedExpense({ state: "qb_complete" });
     await seedExpense({ state: "qb_complete" });

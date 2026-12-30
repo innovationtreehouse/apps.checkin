@@ -12,10 +12,13 @@ jest.mock("@aws-sdk/client-s3", () => {
             this.name = "NoSuchKey";
         }
     }
+    class NotFound extends Error {}
     return {
         S3Client: jest.fn().mockImplementation(() => ({ send: sendMock })),
         GetObjectCommand: jest.fn().mockImplementation((input) => ({ input })),
+        HeadObjectCommand: jest.fn().mockImplementation((input) => ({ input })),
         NoSuchKey,
+        NotFound,
     };
 });
 
@@ -24,7 +27,7 @@ jest.mock("@/lib/membership/agreementVersions", () => ({
     currentAgreementVersion: (...args: unknown[]) => currentVersionMock(...args),
 }));
 
-import { loadCurrentAgreementVersion, AgreementUnavailableError } from "@/lib/membership/contract/agreementDocument";
+import { currentAgreementFileInPlace, loadCurrentAgreementVersion, AgreementUnavailableError } from "@/lib/membership/contract/agreementDocument";
 
 const MEMBERSHIP_8 = { document: "MEMBERSHIP", version: 8, s3Key: "agreements/membership/8.pdf", minimumVersion: 7 };
 
@@ -90,5 +93,41 @@ describe("loadCurrentAgreementVersion", () => {
         expect(res.lastPageNo).toBe(1);
         expect(res.pageWidth).toBe(612);
         expect(res.pageHeight).toBe(792);
+    });
+});
+
+describe("currentAgreementFileInPlace", () => {
+    const prevBucket = process.env.AGREEMENT_PDF_S3_BUCKET;
+    beforeEach(() => {
+        process.env.AGREEMENT_PDF_S3_BUCKET = "checkin-assets-test";
+        currentVersionMock.mockResolvedValue(MEMBERSHIP_8);
+    });
+    afterEach(() => sendMock.mockReset());
+    afterAll(() => {
+        process.env.AGREEMENT_PDF_S3_BUCKET = prevBucket;
+    });
+
+    it("is true when the current version's own key holds a file", async () => {
+        sendMock.mockResolvedValueOnce({});
+        await expect(currentAgreementFileInPlace("MEMBERSHIP")).resolves.toBe(true);
+        expect(sendMock.mock.calls[0][0].input).toEqual({ Bucket: "checkin-assets-test", Key: "agreements/membership/8.pdf" });
+    });
+
+    it("is false when the file is missing", async () => {
+        sendMock.mockRejectedValueOnce(Object.assign(new Error("404"), { name: "NotFound" }));
+        await expect(currentAgreementFileInPlace("MEMBERSHIP")).resolves.toBe(false);
+    });
+
+    it("is false with no bucket or no adopted version, without asking S3", async () => {
+        currentVersionMock.mockResolvedValueOnce(null);
+        await expect(currentAgreementFileInPlace("MEMBERSHIP")).resolves.toBe(false);
+        delete process.env.AGREEMENT_PDF_S3_BUCKET;
+        await expect(currentAgreementFileInPlace("MEMBERSHIP")).resolves.toBe(false);
+        expect(sendMock).not.toHaveBeenCalled();
+    });
+
+    it("does not call a refused read a missing file", async () => {
+        sendMock.mockRejectedValueOnce(new Error("AccessDenied"));
+        await expect(currentAgreementFileInPlace("MEMBERSHIP")).rejects.toThrow("AccessDenied");
     });
 });

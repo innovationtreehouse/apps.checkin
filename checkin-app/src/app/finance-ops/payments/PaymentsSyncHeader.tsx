@@ -18,13 +18,14 @@ export function PaymentsSyncHeader({ checkOwed, checking, syncing, syncStatus, c
         {canResolve ? (
           <Text c="dimmed">
             Reconciler-detected Shopify payment problems awaiting board review. Nothing here is changed
-            automatically — acknowledge to mark a problem as seen, or resolve once you&apos;ve handled it
-            (e.g. in Shopify or on the membership record).
+            automatically. Claim a problem to show others you&apos;re handling it, or unclaim it if you stop.
+            Once you&apos;ve dealt with it (e.g. in Shopify or on the membership record), mark it as handled
+            with a note saying what was done.
           </Text>
         ) : (
           <Text c="dimmed">
             Reconciler-detected Shopify payment problems awaiting board review. Nothing here is changed
-            automatically; the Board acknowledges and resolves each problem.
+            automatically; the Board claims each problem and marks it as handled with a note.
           </Text>
         )}
         <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>

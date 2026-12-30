@@ -1,7 +1,7 @@
 /**
  * The Finance section: the finance queue, the expense list and the receipt flow
  * status, the bookkeeping setup screens, budgets, the held-mail queue (FINANCE alone: it shows
- * sender addresses), and the receipt settings. FINANCE or BOARD. The expense settings sit
+ * sender addresses), and every receipt with the receipt settings. FINANCE or BOARD. The expense settings sit
  * under Settings.
  */
 import { EXPENSE_FINANCE_TABS, FINANCE_QUEUE_COUNT_KEY } from "@checkin/expense/nav";

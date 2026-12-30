@@ -21,6 +21,15 @@ describe("household detail page", () => {
     expect(screen.getByText("Sam Rivera")).toBeInTheDocument();
   });
 
+  it("links each enrollment to its program", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    mockFetchJson({ [ROUTE]: { household: { id: 7, name: "Rivera", householdMembers: [
+      { id: 9, name: "Sam Rivera", programParticipants: [{ status: "PENDING", program: { id: 12, name: "Robotics" } }] },
+    ] } } });
+    renderWithProviders(<HouseholdDetailPage params={params} />);
+    expect(await screen.findByRole("link", { name: "Robotics (pending)" })).toHaveAttribute("href", "/program-ops/programs/12");
+  });
+
   it("shows a rejection that counts against a member of an active household", async () => {
     setSession({ id: 1, isBoardMember: true });
     mockFetchJson({ [ROUTE]: { household: { id: 7, name: "Rivera", orgMembership: { status: "ACTIVE" }, householdMembers: [
@@ -41,6 +50,18 @@ describe("household detail page", () => {
 
     expect(await screen.findByText("Sam Rivera")).toBeInTheDocument();
     expect(screen.queryByText("A background-check rejection counts against this household")).not.toBeInTheDocument();
+  });
+
+  it("labels the day each background check stops counting as its lapse date, past or future", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    mockFetchJson({ [ROUTE]: { household: { id: 7, name: "Rivera", bgValidUntil: "2099-09-01T00:00:00.000Z", householdMembers: [
+      { id: 9, name: "Sam Rivera", programParticipants: [], bgValidUntil: "2020-09-01T00:00:00.000Z" },
+    ] } } });
+    renderWithProviders(<HouseholdDetailPage params={params} />);
+
+    expect(await screen.findByText(/^BG check lapse date: .*2099/)).toBeInTheDocument();
+    expect(screen.getByText(/^BG check lapse date: .*2020/)).toBeInTheDocument();
+    expect(screen.queryByText(/BG valid until/)).not.toBeInTheDocument();
   });
 
   it("says when the household does not exist", async () => {

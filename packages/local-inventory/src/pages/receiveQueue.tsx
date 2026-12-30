@@ -4,14 +4,16 @@ import { ActionIcon, Button, Checkbox, Group, Modal, Table, Text, Textarea, Titl
 import { IconCheck, IconTrash } from "@tabler/icons-react";
 import { formatGtinDisplay } from "../lib/gtin";
 import {
-  api, CatalogNamesUnavailable, errorMessage, notifyNavCounts, useCanManage, useCatalogNames, useLoad, withProvisionalNames, type ProvisionalName,
+  api, CatalogNamesUnavailable, errorMessage, useCanManage, useCatalogNames, useLoad, withProvisionalNames, type ProvisionalName,
 } from "../components/api";
-import { LoadError, showError, showSuccess } from "@checkin/component-ui";
+import { LoadError, showError, showSuccess, useOrgTimeFormat } from "@checkin/component-ui";
 
 interface QueueRow {
   id: number;
   gtin13: string;
   quantity: number;
+  /** Set when `quantity` is the line's stock units instead of the receipt's quantity. */
+  receiptQuantity?: number | null;
   retailer: string;
   queuedAt: string;
   fulfilledAt: string | null;
@@ -22,6 +24,7 @@ interface QueueBag { ReceiveQueue: QueueRow[]; InventoryProvisionalItem: Provisi
 
 /** /inventory/receive-queue — backordered lines waiting to be received into stock. */
 export default function ReceiveQueuePage() {
+  const { formatDateTime } = useOrgTimeFormat();
   const canManage = useCanManage();
   const [includeFulfilled, setIncludeFulfilled] = useState(false);
   const queue = useLoad<QueueBag>(`/receive-queue?includeFulfilled=${includeFulfilled}`);
@@ -36,7 +39,6 @@ export default function ReceiveQueuePage() {
     setBusy(true);
     try {
       await api(path, init);
-      notifyNavCounts();
       showSuccess(message);
       queue.reload();
       return true;
@@ -89,9 +91,12 @@ export default function ReceiveQueuePage() {
                   <Table.Td>{item.retailer || "—"}</Table.Td>
                   <Table.Td>{names.get(item.gtin13) ?? <Text span c="dimmed" size="sm">Unknown</Text>}</Table.Td>
                   <Table.Td ff="monospace">{formatGtinDisplay(item.gtin13)}</Table.Td>
-                  <Table.Td>{item.quantity}</Table.Td>
-                  <Table.Td>{new Date(item.queuedAt).toLocaleString()}</Table.Td>
-                  <Table.Td>{item.fulfilledAt ? new Date(item.fulfilledAt).toLocaleString() : item.cancelledAt ? `Cancelled: ${item.cancelReason ?? "no reason recorded"}` : "—"}</Table.Td>
+                  <Table.Td>
+                    {item.receiptQuantity ?? item.quantity}
+                    {item.receiptQuantity != null && <Text size="xs" c="dimmed">adds {item.quantity} to stock</Text>}
+                  </Table.Td>
+                  <Table.Td>{formatDateTime(item.queuedAt)}</Table.Td>
+                  <Table.Td>{item.fulfilledAt ? formatDateTime(item.fulfilledAt) : item.cancelledAt ? `Cancelled: ${item.cancelReason ?? "no reason recorded"}` : "—"}</Table.Td>
                   {canManage && (
                     <Table.Td>
                       {!item.fulfilledAt && !item.cancelledAt && (

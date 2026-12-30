@@ -74,7 +74,8 @@ export const LIBRARY_COUNT_PROVIDERS: LibraryCountProvider[] = [
     library: "receipt",
     // An uploader counts their own receipts; anyone who may be named as reimbursee (an adult) counts
     // the confirmations waiting on them, and a Board member also those it alone gives, for a
-    // reimbursee with no account. FINANCE counts its queues, less the receipts it is conflicted on, and
+    // reimbursee with no account. An adult who cannot submit receipts confirms their own uploads
+    // there too. FINANCE counts its queues, less the receipts it is conflicted on, and
     // the held mail and unprocessed captured emails due to be lost within the warning window;
     // BOARD reads the queues but cannot act on them, so it gets no queue count.
     visible: (u) => canSubmitReceipts(u) || u.ageBand === "adult" || u.isFinance === true || u.isBoardMember === true,
@@ -85,7 +86,7 @@ export const LIBRARY_COUNT_PROVIDERS: LibraryCountProvider[] = [
       const board = u.isBoardMember === true;
       const { finance, ...counts } = await settleCounts("receipt", {
         ...(canSubmitReceipts(u) ? { awaitingMe: () => receiptService.countAwaitingSubmitter(id) } : {}),
-        ...(u.ageBand === "adult" || board ? { toConfirm: () => receiptService.countToConfirm(id, board) } : {}),
+        ...(u.ageBand === "adult" || board ? { toConfirm: () => receiptService.countToConfirm(id, board, !canSubmitReceipts(u)) } : {}),
         ...(u.isFinance === true
           ? {
               finance: () => receiptService.countAwaitingFinance(id),

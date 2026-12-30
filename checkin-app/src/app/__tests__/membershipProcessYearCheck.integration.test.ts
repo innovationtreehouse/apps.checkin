@@ -46,7 +46,7 @@ describe('membership year check migration', () => {
 
             const household = await tx.household.create({ data: { name: `${TAG} household` } });
             const membership = await tx.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: 'ACTIVE' } });
-            const personId = (await tx.person.create({ data: { name: `${TAG} adult`, email: `adult-${TAG}@example.com`, householdId: household.id } })).id;
+            const personId = (await tx.person.create({ data: { name: `${TAG} adult`, email: `adult-${TAG}@example.com`, isHouseholdLead: true, householdId: household.id } })).id;
             const app = (data: Omit<Row, 'orgMembershipId'>) => tx.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, ...data } });
             const perPerson = (data: Omit<Row, 'subjectPersonId'>) => tx.orgMembershipProcess.create({ data: { subjectPersonId: personId, ...data } });
 

@@ -19,24 +19,24 @@ describe("bgStatus", () => {
 
     it("expires before the upcoming year just under the threshold", () => {
         expect(bgStatus(new Date(day(2025, 9, 1).getTime() - 1), settings, MARCH)).toBe("EXPIRES_BEFORE_NEXT_YEAR");
-        expect(bgStatus(day(2024, 9, 2), settings, MARCH)).toBe("EXPIRES_BEFORE_NEXT_YEAR");
+        expect(bgStatus(day(2024, 9, 1), settings, MARCH)).toBe("EXPIRES_BEFORE_NEXT_YEAR");
     });
 
-    it("is EXPIRED once it no longer covers the boundary just passed", () => {
-        expect(bgStatus(day(2024, 9, 1), settings, MARCH)).toBe("EXPIRED");
+    it("is EXPIRED once it no longer counts at the boundary just passed", () => {
+        expect(bgStatus(day(2024, 8, 31), settings, MARCH)).toBe("EXPIRED");
         expect(bgStatus(day(2020, 1, 1), settings, MARCH)).toBe("EXPIRED");
     });
 
-    it("still counts on the boundary day it covers, and is EXPIRED the day after", () => {
+    it("still counts the day before the boundary it does not cover, and is EXPIRED on the boundary day", () => {
         const check = day(2024, 8, 15);
-        expect(bgStatus(check, settings, new Date(Date.UTC(2025, 8, 1, 18)))).toBe("EXPIRES_BEFORE_NEXT_YEAR");
-        expect(bgStatus(check, settings, new Date(Date.UTC(2025, 8, 2, 18)))).toBe("EXPIRED");
+        expect(bgStatus(check, settings, new Date(Date.UTC(2025, 7, 31, 18)))).toBe("EXPIRES_BEFORE_NEXT_YEAR");
+        expect(bgStatus(check, settings, new Date(Date.UTC(2025, 8, 1, 18)))).toBe("EXPIRED");
     });
 
     it("expires on the org zone's day, not Chicago's", () => {
-        // Valid until the 1 Sept 2025 boundary; 12:30 AM on 2 Sept in New York, 11:30 PM on 1 Sept in Chicago.
+        // Stops counting on 1 Sept 2025; 12:30 AM on 1 Sept in New York, 11:30 PM on 31 Aug in Chicago.
         const check = day(2024, 8, 15);
-        const instant = new Date("2025-09-02T04:30:00Z");
+        const instant = new Date("2025-09-01T04:30:00Z");
         expect(bgStatusIn(check, settings, calendarDayIn(instant, "America/New_York"))).toBe("EXPIRED");
         expect(bgStatusIn(check, settings, calendarDayIn(instant, "America/Chicago"))).toBe("EXPIRES_BEFORE_NEXT_YEAR");
     });

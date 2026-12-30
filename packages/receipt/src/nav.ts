@@ -1,7 +1,7 @@
 /**
  * Nav descriptors for the receipt screens. The library declares them; the host
  * places them. `RECEIPT_SUBMITTER_NAV` is "My receipts" (anyone who may upload);
- * `RECEIPT_FINANCE_NAV` is the finance side's settings (the host's Finance review hosts the
+ * `RECEIPT_FINANCE_NAV` is the finance side's searchable list of every receipt and its settings (the host's Finance review hosts the
  * queue); `RECEIPT_MAIL_NAV` is the held-mail queue, FINANCE only.
  */
 import type { ReceiptState } from "@checkin/receipt-types";
@@ -25,6 +25,7 @@ export const RECEIPT_SUBMITTER_NAV: readonly ReceiptNavLink[] = [
 export const RECEIPT_CONFIRM_NAV: ReceiptNavLink = { name: "To confirm", href: "/receipts/confirm", icon: "✅" };
 
 export const RECEIPT_FINANCE_NAV: readonly ReceiptNavLink[] = [
+  { name: "All receipts", href: "/receipts/all", icon: "🗂️" },
   { name: "Receipt settings", href: "/receipts/settings", icon: "⚙️" },
 ];
 

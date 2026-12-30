@@ -35,9 +35,9 @@ export function tallyExpenseStates(rows: readonly { state: string; _count: { _al
 export async function expenseStateCounts(): Promise<ExpenseStateCount[]> {
   const orgId = await getOrgId();
   const [rows, pending] = await Promise.all([
-    db.expense.groupBy({ by: ["state"], where: { orgId }, _count: { _all: true } }),
-    db.expense.findMany({ where: { orgId, state: "qb_pending" }, select: OUTBOX_HOLD_FIELDS }),
+    db.expense.groupBy({ by: ["stage"], where: { orgId }, _count: { _all: true } }),
+    db.expense.findMany({ where: { orgId, stage: "qb_pending" }, select: OUTBOX_HOLD_FIELDS }),
   ]);
   const holds = await outboxHolds(db, pending, { readOnly: true });
-  return tallyExpenseStates(rows, [...holds.values()].filter(holdsOutbox).length);
+  return tallyExpenseStates(rows.map((r) => ({ state: r.stage, _count: r._count })), [...holds.values()].filter(holdsOutbox).length);
 }

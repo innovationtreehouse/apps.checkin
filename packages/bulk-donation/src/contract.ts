@@ -260,6 +260,8 @@ export interface BulkDonationConfig {
   partAccounts?: InKindAccounts;
   /** Unbound, no donor letter is handed over; owed letters wait for the binding. */
   donorLetters?: DonorLetterMail;
+  /** The YYYY-MM-DD day `at` falls on in the org's time zone. Unbound, the UTC day. */
+  orgDay?: (at: Date) => Promise<string>;
 }
 
 /** The slice of a route context a factory consumes: request + path params. */

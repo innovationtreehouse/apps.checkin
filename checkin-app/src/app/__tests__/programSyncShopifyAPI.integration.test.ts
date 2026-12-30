@@ -24,6 +24,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -50,15 +51,15 @@ describe('POST /api/programs/[id]/sync-shopify', () => {
         process.env.CHECKIN_ENV = 'local';
 
         const admin = await fixtureClient.person.create({
-            data: { email: `admin-${TAG}@example.com`, name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } },
+            data: { email: `admin-${TAG}@example.com`, name: 'Admin', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         adminId = admin.id;
         const board = await fixtureClient.person.create({
-            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: "Test HH" } } },
+            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         boardId = board.id;
         const common = await fixtureClient.person.create({
-            data: { email: `common-${TAG}@example.com`, name: 'Common', household: { create: { name: "Test HH" } } },
+            data: { email: `common-${TAG}@example.com`, name: 'Common', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) },
         });
         commonId = common.id;
     });
@@ -67,7 +68,7 @@ describe('POST /api/programs/[id]/sync-shopify', () => {
         const ids = [adminId, boardId, commonId];
         await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
         await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
-        await prisma.person.deleteMany({ where: { id: { in: ids } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { id: { in: ids } } } } } });
         process.env.CHECKIN_ENV = prevCheckinEnv;
     });
 
@@ -76,6 +77,7 @@ describe('POST /api/programs/[id]/sync-shopify', () => {
     const makeBrokenProgram = () =>
         prisma.program.create({
             data: {
+                leadMentorId: adminId,
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
@@ -132,6 +134,19 @@ describe('POST /api/programs/[id]/sync-shopify', () => {
         expect(errLogsAfter).toBe(errLogsBefore);
     });
 
+    it('fills a members-only program\'s missing full price from its member price, and audits it', async () => {
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        const program = await makeBrokenProgram();
+        await prisma.program.update({ where: { id: program.id }, data: { orgMemberOnly: true, nonOrgMemberPriceCents: null } });
+
+        expect((await POST(req(), params(program.id))).status).toBe(200);
+        const after = await prisma.program.findUniqueOrThrow({ where: { id: program.id } });
+        expect(after).toMatchObject({ orgMemberPriceCents: 5000, nonOrgMemberPriceCents: 5000, shopifyVariantId: expect.stringMatching(/^dev-mock-variant-/) });
+        const audit = await prisma.auditLog.findFirstOrThrow({ where: { actorId: boardId, tableName: 'Program', affectedEntityId: program.id, action: 'EDIT' } });
+        expect(audit.oldData).toMatchObject({ nonOrgMemberPriceCents: null });
+        expect(audit.newData).toMatchObject({ nonOrgMemberPriceCents: 5000 });
+    });
+
     it('starts the new variant at capacity less the seats already taken, dropping bookkeeping owed to the old one', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const program = await makeBrokenProgram();
@@ -185,6 +200,7 @@ describe('POST /api/programs/[id]/sync-shopify', () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
         const program = await prisma.program.create({
             data: {
+                leadMentorId: adminId,
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
@@ -213,6 +229,7 @@ describe('POST /api/programs/[id]/sync-shopify', () => {
         // Priced AND has both variants -> nothing to mint.
         const program = await prisma.program.create({
             data: {
+                leadMentorId: adminId,
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),

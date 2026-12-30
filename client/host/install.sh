@@ -63,3 +63,12 @@ echo "Installed. Before starting, put client.key and config.json in /etc/kiosk."
 [ -f "$KEY" ] || echo "After placing client.key, run: chown $KIOSK_UID $KEY && chmod 600 $KEY"
 echo "Stop the old kiosk loop and comment out its line in $AUTOSTART; going back during the soak restores it."
 echo "Then: systemctl enable --now kiosk-client.service kiosk-update.timer kiosk-urgent.timer kiosk-reboot.timer"
+
+# A kept host.conf may predate the health command; kioskctl refuses to move an image without it.
+if [ -z "${KIOSK_HEALTH_CMD:-}" ]; then
+  {
+    echo "WARNING: KIOSK_HEALTH_CMD is not set in $CONF."
+    echo "Until it is, kioskctl check-release, check-urgent, deploy and back refuse to run, so this kiosk takes no updates."
+    echo "Add this line to $CONF (as in host.conf.example): KIOSK_HEALTH_CMD=\"python /app/healthcheck.py\""
+  } >&2
+fi

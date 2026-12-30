@@ -1,6 +1,8 @@
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { describeDb, resetDb } from "../helpers/db";
 import { prisma } from "../../db";
+import { reject } from "../../routes/provisionalItems";
+import { configureCatalog } from "../../runtime";
 import { buildGtin13, buildProvisionalGtin13 } from "../../lib/gtin";
 import {
   allocateNextProvisionalGtin,
@@ -112,6 +114,33 @@ describeDb("provisional review actions", () => {
     expect(fulfilled).toHaveLength(1);
     expect(rejected[0].reason).toMatchObject({ status: 409 });
     expect(await prisma.provisionalItemMappingLog.count()).toBe(1);
+  });
+});
+
+const rejectWith = (id: number, rejectionReason: string) =>
+  reject({ req: new Request("http://test/api/catalog/provisional-items", { method: "POST", body: JSON.stringify({ rejectionReason }) }), params: { id: String(id) } });
+
+describe("rejecting a provisional item without a reason", () => {
+  it("is a 400 naming the reason", async () => {
+    await expect(rejectWith(1, "")).rejects.toMatchObject({ status: 400, fields: ["rejectionReason"] });
+  });
+});
+
+describeDb("rejecting a pending provisional item with a reason", () => {
+  it("marks it rejected and keeps the reason", async () => {
+    configureCatalog({
+      auth: { getPrincipal: async () => ({ id: 7, name: "Reviewer" }) },
+      org: async () => ({ id: ORG.orgId, name: ORG.orgName }),
+    });
+    const proposal = await seedPendingProvisional();
+
+    await rejectWith(proposal.id, "Already in the catalog");
+
+    expect(await prisma.provisionalItem.findUniqueOrThrow({ where: { id: proposal.id } })).toMatchObject({
+      status: "rejected",
+      rejectionReason: "Already in the catalog",
+      reviewedByUserId: 7,
+    });
   });
 });
 

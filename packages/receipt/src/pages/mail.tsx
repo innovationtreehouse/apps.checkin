@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Alert, Button, Group, Modal, Paper, Stack, Table, Text, TextInput, Title } from "@mantine/core";
-import { HttpError, showError, showSuccess, showWarning } from "@checkin/component-ui";
+import { HttpError, showError, showSuccess, showWarning, useOrgTimeFormat } from "@checkin/component-ui";
 import MailCatchUp from "../components/MailCatchUp";
 import ReceiptFile from "../components/ReceiptFile";
 import { api, BASE, errorMessage, send, useLoad } from "../components/api";
@@ -22,10 +22,17 @@ interface MailItem {
   heldAt: string | null;
 }
 
+/** An address a person added as theirs that finance has not yet approved. */
+interface Claim {
+  address: string;
+  person: { id: number; name: string };
+}
+
 const MAILBOX_KEEPS_ORIGINAL = "A discarded item's original email stays in the org mailbox, findable by its sender and date.";
 
 /** Held items the daily run discards within the warning window, soonest first, each with its sender, arrival and discard date. */
 function DiscardWarning({ items }: { items: MailItem[] }) {
+  const { formatDate } = useOrgTimeFormat();
   const due = heldMailDueForDiscard(items);
   if (due.length === 0) return null;
   return (
@@ -39,8 +46,8 @@ function DiscardWarning({ items }: { items: MailItem[] }) {
           {due.map((i) => (
             <Table.Tr key={i.id}>
               <Table.Td>{i.senderAddress || "Unknown sender"}</Table.Td>
-              <Table.Td>{new Date(i.receivedAt).toLocaleDateString()}</Table.Td>
-              <Table.Td>{i.discardAt.toLocaleDateString()}</Table.Td>
+              <Table.Td>{formatDate(i.receivedAt)}</Table.Td>
+              <Table.Td>{formatDate(i.discardAt)}</Table.Td>
             </Table.Tr>
           ))}
         </Table.Tbody>
@@ -111,7 +118,32 @@ function ReleaseAllButton({ ids, label, onDone }: { ids: number[]; label: string
   );
 }
 
-function MailItemCard({ item, onDone }: { item: MailItem; onDone: () => void }) {
+/** Who claimed a held item's sender address: one press approves it from this mail, or says it is not theirs. */
+function ClaimActions({ item, claim, act }: { item: MailItem; claim: Claim; act: (verb: string, body: unknown, success: string, failed: string) => Promise<void> }) {
+  const passed = item.dmarcVerdict === "pass";
+  return (
+    <Alert color="blue" title={`${claim.person.name} added this address as theirs`}>
+      <Stack gap="xs">
+        <Text size="sm">
+          {passed
+            ? "Approve makes this mail their receipt and confirms the address as theirs. Not theirs discards this mail and removes their claim. They are emailed either way."
+            : "Its sender check did not pass, so this mail can't confirm the address. Assign it below to make it a receipt without confirming the address, or say it is not theirs."}
+        </Text>
+        <Group>
+          {passed && (
+            <Button onClick={() => act("assign", { claimed: true }, `Receipt created; this address is now ${claim.person.name}'s`, "Couldn't approve this address")}>Approve</Button>
+          )}
+          <Button color="red" variant="light" onClick={() => act("discard", { reason: "Not the claimant's", notTheirs: true }, "Discarded; their claim is removed", "Couldn't discard this mail and remove the claim")}>
+            Not theirs
+          </Button>
+        </Group>
+      </Stack>
+    </Alert>
+  );
+}
+
+function MailItemCard({ item, claim, onDone }: { item: MailItem; claim: Claim | undefined; onDone: () => void }) {
+  const { formatDate, formatDateTime } = useOrgTimeFormat();
   const [email, setEmail] = useState("");
   const [reason, setReason] = useState("");
   const path = `/mail-items/${item.id}`;
@@ -123,13 +155,14 @@ function MailItemCard({ item, onDone }: { item: MailItem; onDone: () => void }) 
       <Stack>
         <Group justify="space-between">
           <Text fw={500}>{item.senderAddress || "Unknown sender"}</Text>
-          <Text c="dimmed">{new Date(item.receivedAt).toLocaleString()}</Text>
+          <Text c="dimmed">{formatDateTime(item.receivedAt)}</Text>
         </Group>
         {item.status === "held" && <Text size="sm">{HOLD_REASONS[item.holdReason ?? ""] ?? "Reason not recorded"}</Text>}
         {item.status === "held" && item.heldAt && (
-          <Text size="sm" c="dimmed">Discarded automatically on {heldMailDiscardAt(item.heldAt).toLocaleDateString()} unless assigned or discarded first.</Text>
+          <Text size="sm" c="dimmed">Discarded automatically on {formatDate(heldMailDiscardAt(item.heldAt))} unless assigned or discarded first.</Text>
         )}
         <Text size="sm">{DMARC_VERDICTS[item.dmarcVerdict ?? ""] ?? "Sender check: not recorded"}</Text>
+        {claim && item.status === "held" && !item.refusal && <ClaimActions item={item} claim={claim} act={act} />}
         {item.refusal ? (
           <Stack gap={4}>
             {item.refusal.map((r) => (
@@ -182,6 +215,7 @@ function MailItemCard({ item, onDone }: { item: MailItem; onDone: () => void }) 
 
 /** The ignore list: files mail intake skips. Removing one lets intake read that file in mail it has not yet skipped. */
 function IgnoredFiles({ entries, onDone }: { entries: IgnoredFile[]; onDone: () => void }) {
+  const { formatDate } = useOrgTimeFormat();
   if (entries.length === 0) return null;
   const remove = async (id: number) => {
     if (await send(`/ignored-files/${id}`, "DELETE", undefined, "Removed from the ignore list", "Couldn't remove the file from the ignore list")) onDone();
@@ -199,7 +233,7 @@ function IgnoredFiles({ entries, onDone }: { entries: IgnoredFile[]; onDone: () 
             <Table.Tr key={e.id}>
               <Table.Td>{e.reason}</Table.Td>
               <Table.Td><Text ff="monospace" size="sm" title={e.fileHash}>{e.fileHash.slice(0, 12)}</Text></Table.Td>
-              <Table.Td>{new Date(e.createdAt).toLocaleDateString()}</Table.Td>
+              <Table.Td>{formatDate(e.createdAt)}</Table.Td>
               <Table.Td>
                 <Button size="compact-xs" variant="subtle" color="red" onClick={() => void remove(e.id)}>Remove</Button>
               </Table.Td>
@@ -236,6 +270,7 @@ function replayRefusal(err: unknown): string {
 
 /** Captured emails not yet processed; each one inside retention can be processed again from its stored copy. */
 function CapturedEmails({ emails, onDone }: { emails: CapturedEmail[]; onDone: () => void }) {
+  const { formatDate, formatDateTime } = useOrgTimeFormat();
   const [busy, setBusy] = useState<number | null>(null);
   if (emails.length === 0) return null;
   const replay = async (id: number) => {
@@ -266,9 +301,9 @@ function CapturedEmails({ emails, onDone }: { emails: CapturedEmail[]; onDone: (
         <Table.Tbody>
           {emails.map((e) => (
             <Table.Tr key={e.id}>
-              <Table.Td>{new Date(e.receivedAt).toLocaleString()}</Table.Td>
-              <Table.Td>{new Date(e.capturedAt).toLocaleString()}</Table.Td>
-              <Table.Td>{new Date(e.expiresAt).toLocaleDateString()}</Table.Td>
+              <Table.Td>{formatDateTime(e.receivedAt)}</Table.Td>
+              <Table.Td>{formatDateTime(e.capturedAt)}</Table.Td>
+              <Table.Td>{formatDate(e.expiresAt)}</Table.Td>
               <Table.Td>{e.processError && <Text size="sm" c="red">{e.processError}</Text>}</Table.Td>
               <Table.Td>
                 {e.expired ? (
@@ -294,16 +329,20 @@ function CapturedEmails({ emails, onDone }: { emails: CapturedEmail[]; onDone: (
  * discarded automatically, and those due within the warning window are listed at the top. Discarding can also add
  * the file to the ignore list, listed below the queue. "Catch up now" reads the mailbox without
  * waiting for the daily run. Captured emails not yet processed are listed first, each with
- * "Process again" until its stored copy expires. FINANCE only.
+ * "Process again" until its stored copy expires. Held mail from an address a person added as theirs
+ * names them, with "Approve" and "Not theirs". FINANCE only.
  */
 export default function ReceiptMailQueuePage() {
   const items = useLoad<MailItem[]>("/mail-items");
   const ignored = useLoad<IgnoredFile[]>("/ignored-files");
   const captured = useLoad<CapturedEmail[]>("/mail-messages");
+  const claims = useLoad<Claim[]>("/mail-items/claims");
   const reload = () => {
     items.reload();
     ignored.reload();
+    claims.reload();
   };
+  const claimOf = new Map((claims.data ?? []).map((c) => [c.address, c]));
   const reloadMail = () => {
     captured.reload();
     items.reload();
@@ -312,7 +351,7 @@ export default function ReceiptMailQueuePage() {
   const held = items.data?.filter((i) => i.status !== "deferred") ?? [];
   const bySender = new Map<string, MailItem[]>();
   for (const i of deferred) bySender.set(i.senderAddress, [...(bySender.get(i.senderAddress) ?? []), i]);
-  const card = (item: MailItem) => <MailItemCard key={item.id} item={item} onDone={reload} />;
+  const card = (item: MailItem) => <MailItemCard key={item.id} item={item} claim={claimOf.get(item.senderAddress.toLowerCase())} onDone={reload} />;
   return (
     <>
       <Title order={3} mb="md">Incoming receipt queue</Title>
@@ -320,6 +359,7 @@ export default function ReceiptMailQueuePage() {
       {items.error && <Alert color="red" mb="md">{items.error}</Alert>}
       {ignored.error && <Alert color="red" mb="md">{ignored.error}</Alert>}
       {captured.error && <Alert color="red" mb="md">{captured.error}</Alert>}
+      {claims.error && <Alert color="red" mb="md">{claims.error}</Alert>}
       <DiscardWarning items={items.data ?? []} />
       <CapturedEmails emails={captured.data ?? []} onDone={reloadMail} />
       {items.data?.length === 0 && <Text c="dimmed">No held mail.</Text>}

@@ -36,10 +36,10 @@ describe('cancelling a session races a visit write linking to it', () => {
 
     beforeAll(async () => {
         const actor = await fixtureClient.person.create({
-            data: { name: 'Cancel Actor', email: `actor-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
+            data: { name: 'Cancel Actor', email: `actor-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         const p = await fixtureClient.person.create({
-            data: { name: 'Cancel Attendee', email: `attendee-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
+            data: { name: 'Cancel Attendee', email: `attendee-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         actorId = actor.id;
         participantId = p.id;

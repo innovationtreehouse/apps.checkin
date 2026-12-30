@@ -1,7 +1,7 @@
 export type HouseholdRef = {
   id: number;
   name: string | null;
-  householdMembers: { id: number; name: string | null; email: string | null }[];
+  householdMembers: { id: number; name: string | null; email: string | null; isHouseholdLead?: boolean }[];
 };
 
 export type PersonRow = {

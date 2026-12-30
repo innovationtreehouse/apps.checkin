@@ -31,6 +31,19 @@ describe("facility-ops/corrections page", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("period=week"), expect.anything()));
   });
 
+  it("links each row to its visit in Visit History, with removed visits shown", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    mockFetchJson({ [ROUTE]: {
+      ...payload,
+      AuditLog: [...payload.AuditLog, { ...payload.AuditLog[0], id: 2, action: "DELETE", affectedEntityId: 9, newData: { type: "staff_removal" } }],
+      Visit: [[null, null], [null, null]],
+    } });
+    renderWithProviders(<CorrectionsPage />);
+
+    expect(await screen.findByRole("link", { name: "#8" })).toHaveAttribute("href", "/facility-ops/visits?visit=8&removed=1");
+    expect(screen.getByRole("link", { name: "#9" })).toHaveAttribute("href", "/facility-ops/visits?visit=9&removed=1");
+  });
+
   it("marks a person the merge archive names as merged", async () => {
     setSession({ id: 1, isBoardMember: true });
     mockFetchJson({ [ROUTE]: {

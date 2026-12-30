@@ -3,12 +3,13 @@ import { useState } from "react";
 import { Button, Stack, Table, Text, Title } from "@mantine/core";
 import { formatGtinDisplay } from "../lib/gtin";
 import { api, useLoad } from "./api";
-import { errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
+import { errorMessage, LoadError, showError, showSuccess, useOrgTimeFormat } from "@checkin/component-ui";
 import type { ConversionChallengeRow } from "./viewTypes";
 
 const PAGE_LIMIT = 200;
 
 export default function ConversionChallengesClient() {
+  const { formatDate } = useOrgTimeFormat();
   const { data: challenges, error, reload } = useLoad<ConversionChallengeRow[]>(`/conversion-challenges?page=1&limit=${PAGE_LIMIT}`);
   const [acting, setActing] = useState<number | null>(null);
 
@@ -71,7 +72,7 @@ export default function ConversionChallengesClient() {
                 <Table.Td><Text size="sm">{c.currentFactor}x</Text></Table.Td>
                 <Table.Td><Text size="sm" fw={600} c="blue">{c.proposedFactor}x</Text></Table.Td>
                 <Table.Td maw={200}><Text size="sm" style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{c.reason}</Text></Table.Td>
-                <Table.Td>{new Date(c.createdAt).toLocaleDateString()}</Table.Td>
+                <Table.Td>{formatDate(c.createdAt)}</Table.Td>
                 <Table.Td>
                   <Stack gap={4}>
                     <Button size="xs" color="green" loading={acting === c.id} onClick={() => handleAccept(c.id)}>Accept</Button>

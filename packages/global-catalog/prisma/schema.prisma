@@ -206,7 +206,7 @@ model ItemReferenceProposal {
   /// @sensitivity:public
   proposedAt             DateTime  @default(now()) @map("proposed_at")
   /// @sensitivity:public
-  status                 String    @default("pending")
+  status                 ItemReferenceProposalStatus @default(pending)
   /// @sensitivity:internal
   reviewedByUserId       Int?      @map("reviewed_by_user_id")
   /// @sensitivity:public
@@ -221,6 +221,13 @@ model ItemReferenceProposal {
   item Item @relation(fields: [gtin13], references: [gtin13], onDelete: Cascade)
 
   @@map("item_reference_proposals")
+}
+
+enum ItemReferenceProposalStatus {
+  pending
+  approved
+  rejected
+  superseded
 }
 
 model ConversionChallenge {
@@ -241,7 +248,7 @@ model ConversionChallenge {
   /// @sensitivity:internal
   reason           String
   /// @sensitivity:public
-  status           String    @default("pending")
+  status           ConversionChallengeStatus @default(pending)
   /// @sensitivity:internal
   reviewedByUserId Int?      @map("reviewed_by_user_id")
   /// @sensitivity:public
@@ -252,6 +259,12 @@ model ConversionChallenge {
   itemReference ItemReference @relation(fields: [itemReferenceId], references: [id], onDelete: Cascade)
 
   @@map("conversion_challenges")
+}
+
+enum ConversionChallengeStatus {
+  pending
+  accepted
+  rejected
 }
 
 model ProvisionalPartSequence {
@@ -289,7 +302,7 @@ model ProvisionalItem {
   /// @sensitivity:public
   proposedAt            DateTime  @default(now()) @map("proposed_at")
   /// @sensitivity:public
-  status                String    @default("pending")
+  status                ProvisionalItemStatus @default(pending)
   /// @sensitivity:internal
   reviewedByUserId      Int?      @map("reviewed_by_user_id")
   /// @sensitivity:public
@@ -308,6 +321,13 @@ model ProvisionalItem {
   resultItem          Item?        @relation("ResultItem", fields: [resultGtin13], references: [gtin13])
 
   @@map("provisional_items")
+}
+
+enum ProvisionalItemStatus {
+  pending
+  approved
+  rejected
+  mapped_to_existing
 }
 
 model ProvisionalItemMappingLog {

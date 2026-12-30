@@ -104,14 +104,14 @@ async function recordDonor(orgId: string, receiptId: string, donor: InKindDonor,
     if (!(await claimSyncMark(tx, orgId, receiptId, seq))) return;
     const written = await tx.$executeRaw`
       INSERT INTO in_kind_donations (org_id, receipt_id, donor_first_name, donor_last_name, donor_company_name, donor_email, donor_no_email, donor_recorded_at)
-      VALUES (${orgId}, ${receiptId}, ${donor.firstName}, ${donor.lastName}, ${donor.companyName}, ${donor.email}, ${donor.noEmail}, now())
+      VALUES (${orgId}, ${receiptId}, ${donor.firstName}, ${donor.lastName}, ${donor.companyName}, ${donor.email}, ${donor.noEmail}, now() AT TIME ZONE 'UTC')
       ON CONFLICT (org_id, receipt_id) DO UPDATE SET
         donor_replaced_at = CASE
           WHEN in_kind_donations.donor_recorded_at IS NOT NULL AND (
             in_kind_donations.donor_first_name IS DISTINCT FROM EXCLUDED.donor_first_name OR
             in_kind_donations.donor_last_name IS DISTINCT FROM EXCLUDED.donor_last_name OR
             in_kind_donations.donor_company_name IS DISTINCT FROM EXCLUDED.donor_company_name)
-          THEN now() ELSE in_kind_donations.donor_replaced_at END,
+          THEN now() AT TIME ZONE 'UTC' ELSE in_kind_donations.donor_replaced_at END,
         donor_first_name = EXCLUDED.donor_first_name,
         donor_last_name = EXCLUDED.donor_last_name,
         donor_company_name = EXCLUDED.donor_company_name,

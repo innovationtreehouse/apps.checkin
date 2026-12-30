@@ -12,7 +12,7 @@ const BASE = "/api/inventory";
 export const { api, useLoad } = createClient(BASE);
 
 export {
-  CatalogNamesUnavailable, errorMessage, lastPage, notifyNavCounts, PAGE_SIZE, withProvisionalNames, type CatalogNames, type Loaded, type ProvisionalName,
+  CatalogNamesUnavailable, errorMessage, lastPage, PAGE_SIZE, withProvisionalNames, type CatalogNames, type Loaded, type ProvisionalName,
 } from "@checkin/component-ui";
 
 /** Whether the viewer may write inventory. Mirrors the routes' INVENTORY_MANAGER gate. */

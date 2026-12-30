@@ -996,8 +996,8 @@ export async function setProgramInventory(
  * without a product, or whose product Shopify no longer has (404), has nothing
  * to take down and succeeds.
  *
- * Called by the sale sweep (lib/programs/saleSweep.ts) on the off-sale date for
- * programs that have a reserved-seat product. Nothing re-lists it automatically.
+ * Called by the sale sweep (lib/programs/saleSweep.ts) and when a paid program
+ * is made free. Nothing re-lists the public product automatically.
  *
  * Never throws: logs + emails the sysadmin list via reportShopifyFailure and returns
  * false, so the sweep retries on its next run.
@@ -1020,7 +1020,7 @@ export async function setProgramProductOffSale(
             "setProgramProductOffSale",
             new Error("Shopify credentials missing or access token unavailable"),
             { shopifyProductId: productId },
-            `Failed to take a program's Shopify product off sale after its off-sale date. It will be retried on the next daily run.`,
+            `Failed to take a program's Shopify product off sale. It will be retried on the next daily run.`,
         );
         return false;
     }
@@ -1052,7 +1052,7 @@ export async function setProgramProductOffSale(
             "setProgramProductOffSale",
             error,
             { shopifyProductId: productId },
-            `Failed to take a program's Shopify product off sale after its off-sale date. It will be retried on the next daily run.`,
+            `Failed to take a program's Shopify product off sale. It will be retried on the next daily run.`,
         );
         return false;
     }

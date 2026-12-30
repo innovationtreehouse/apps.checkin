@@ -15,6 +15,7 @@ import { retryStuckSettle, settleAfterEvent, settleApplicationsAwaitingCheck, st
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/emailOutbox', () => ({ ...jest.requireActual('@/lib/emailOutbox'), enqueueToList: jest.fn().mockResolvedValue(-1) }));
@@ -41,7 +42,7 @@ async function waitingFamily(fields: { contractSignedAt?: Date; paidAt?: Date } 
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
     await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: new Date() } });
     const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: 'NONE' } });
-    const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION', ...fields } });
+    const app = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_EXTERNAL_ACTION'), ...fields } });
     return { householdId: household.id, appId: app.id };
 }
 
@@ -157,5 +158,28 @@ describe('a Board settings change that moves the check yardstick', () => {
         await prisma.boardSettings.update({ where: { id: 1 }, data: { bgRecheckMonths: 29 } });
         await settleApplicationsAwaitingCheck('a Board settings change');
         expect((await row(f.appId)).bgClearedAt).not.toBeNull();
+    });
+
+    it('settles the rest when one household fails, and lists that one as stuck', async () => {
+        const ids = [(await waitingFamily()).appId, (await waitingFamily()).appId];
+        // Whichever of the two is settled first fails, so the other always comes after a failure.
+        const reached: number[] = [];
+        const real = jest.requireActual<typeof import('@/lib/membership/checkStanding')>('@/lib/membership/checkStanding').checkValidForApplication;
+        jest.mocked(checkValidForApplication).mockImplementation(async (app, db) => {
+            if (ids.includes(app.id) && !reached.includes(app.id)) reached.push(app.id);
+            if (app.id === reached[0]) throw new Error('settle lost');
+            return real(app, db);
+        });
+        try {
+            expect(await settleApplicationsAwaitingCheck('a Board settings change')).toMatchObject({ failed: 1 });
+        } finally {
+            jest.mocked(checkValidForApplication).mockImplementation(real);
+        }
+
+        expect(reached).toHaveLength(2);
+        const [broken, other] = reached;
+        expect(await row(broken)).toMatchObject({ bgClearedAt: null, bgSettleError: 'settle lost' });
+        expect((await stuckSettles()).map((i) => i.id)).toContain(String(broken));
+        expect((await row(other)).bgClearedAt).not.toBeNull();
     });
 });

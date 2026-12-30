@@ -62,15 +62,15 @@ export const GET = handler<{ id: string }>('GET /api/programs/[id]/eligible-part
 
     const members = await prisma.person.findMany({
         where: { AND: andClauses },
-        select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true },
+        select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true },
         orderBy: { name: 'asc' },
         take: 50
     });
 
     const bounds = { minAge: currentProgram.minAge, maxAge: currentProgram.maxAge, asOf: currentProgram.startAt };
     return {
-        EligibleCandidate: members.map(({ id, name, dateOfBirth, isDeclaredAdult }) => {
-            const fit = checkProgramAge({ dateOfBirth, isDeclaredAdult }, bounds);
+        EligibleCandidate: members.map(({ id, name, ...age }) => {
+            const fit = checkProgramAge(age, bounds);
             return { id, name, ageWarning: fit.ok ? null : fit.label };
         }),
     };

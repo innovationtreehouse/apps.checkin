@@ -10,7 +10,7 @@ import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { POST } from "@/app/api/profile/onboarding/route";
-import { EmergencyContactError } from "@/lib/emergencyContacts/service";
+import { EmergencyContactError, reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { PHONE_ERROR } from "@/lib/phone";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
@@ -19,13 +19,13 @@ jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn() } }));
 jest.mock("@/lib/emergencyContacts/service", () => ({
     ...jest.requireActual("@/lib/emergencyContacts/service"),
     upsertPrimaryContact: jest.fn(),
+    reconcileHouseholdConflicts: jest.fn(),
 }));
-jest.mock("@/lib/prisma", () => ({
-    __esModule: true,
-    default: {
-        person: { findUnique: jest.fn(), update: jest.fn() },
-    },
-}));
+jest.mock("@/lib/prisma", () => {
+    const person = { findUnique: jest.fn(), update: jest.fn() };
+    const tx = { person, $queryRaw: jest.fn() };
+    return { __esModule: true, default: { person, tx, $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)) } };
+});
 
 const mockSession = getServerSession as jest.Mock;
 const findPerson = prisma.person.findUnique as jest.Mock;
@@ -65,6 +65,13 @@ describe("POST /api/profile/onboarding — youth self-edit", () => {
         const res = await post({ phone: "5125551234" });
         expect(res.status).toBe(200);
         expect(updatePerson).toHaveBeenCalledWith(expect.objectContaining({ where: { id: ME } }));
+    });
+
+    it("re-checks the household's emergency contacts after storing the phone", async () => {
+        findPerson.mockResolvedValue({ householdId: 10, isHouseholdLead: false, dateOfBirth: ADULT_DOB });
+        await post({ phone: "5125551234" });
+        expect(reconcileHouseholdConflicts).toHaveBeenCalledWith((prisma as unknown as { tx: unknown }).tx, 10);
+        expect(updatePerson.mock.invocationCallOrder[0]).toBeLessThan(jest.mocked(reconcileHouseholdConflicts).mock.invocationCallOrder[0]);
     });
 
     it("still saves a youth lead's household emergency contact", async () => {

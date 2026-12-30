@@ -71,6 +71,15 @@ export const classifications = {
     name: "public",
     status: "public",
   },
+  // A vendor whose receipts skip receiving as non-inventory. vendorName is the
+  // name as a receipt gave it and addedByName the manager who listed it, both
+  // `internal` like WorkflowAuditLog.actorUsername; the matching key stays server-side.
+  WorkflowNonInventoryVendor: {
+    id: "public",
+    vendorName: "internal",
+    addedByName: "internal",
+    createdAt: "public",
+  },
 } as const;
 
 export const relations = {

@@ -19,8 +19,8 @@ const allowedLinks = (section: NavSection, user: NavUser | undefined) =>
 
 /**
  * /receipts hosts My Receipts (the list, upload and a receipt's detail at
- * /receipts/[id]) and two Finance pages (receipt settings and the held-mail
- * queue). The tab strip is the section the page belongs to; /receipts/[id]
+ * /receipts/[id]) and three Finance pages (every receipt, receipt settings and
+ * the held-mail queue). The tab strip is the section the page belongs to; /receipts/[id]
  * shows Finance to a reviewer who cannot submit, or when opened from the queue.
  */
 export default function ReceiptsLayout({ children }: { children: React.ReactNode }) {

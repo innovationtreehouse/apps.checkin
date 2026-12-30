@@ -7,7 +7,7 @@
 import { beforeEach, expect, it } from "vitest";
 import { qbKey } from "@checkin/quickbooks";
 import { describeDb } from "../helpers/db";
-import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, ORG } from "../helpers/seed";
+import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, seedSubmitterSeat, ORG } from "../helpers/seed";
 import { db } from "../../db";
 import { expenses } from "../../routes";
 import { SIGNOFF_BADGE_EXPENSE_CAP, signoffsAwaitingCount } from "../../services/badgeCounts";
@@ -145,9 +145,39 @@ describeDb("approver routes filter to the caller's buckets", () => {
     await expect(call(expenses.sign, "/x", { id: closed, lineItemId: String(closedLine) }, { seat: "SUBMITTER" })).rejects.toMatchObject({ status: 404, message: "Line item not found" });
   });
 
+  it("POST …/line-items/[lineItemId]/signoffs: the submitter holds no seat this route signs, so it is the same 404", async () => {
+    as(1);
+    for (const seat of ["SUBMITTER", "TREASURER"]) {
+      await expect(call(expenses.sign, "/x", ids(), { seat })).rejects.toMatchObject({ status: 404, message: "Line item not found" });
+    }
+  });
+
   it("POST …/line-items/[lineItemId]/signoffs: no program-approver seat to sign", async () => {
     as(APPROVER);
     await expect(call(expenses.sign, "/x", ids(), { seat: "PROGRAM_APPROVER" })).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+describeDb("finance and the Board read every expense", () => {
+  it.each([
+    ["finance", principal(3, { isFinance: true })],
+    ["a Board member", principal(6, { isBoard: true })],
+  ])("%s, who has no part in them", async (_who, viewer) => {
+    as(APPROVER);
+    const inBucket = await seedExpense({ state: "owner_approval", submitterId: 1 });
+    await seedApproval(inBucket, await seedLineItem(inBucket), { budgetOwnerId: OWN_BUCKET });
+    const reimbursement = await seedExpense({ state: "qb_pending", submitterId: 1, needsReimbursement: true, reimburseePersonId: 4 });
+    const lineItem = await seedLineItem(reimbursement);
+    await seedSubmitterSeat(lineItem, 4);
+
+    caller = viewer;
+    const { Expense: listed } = (await call(expenses.list, "/expenses")) as { Expense: { id: string; submitterId: number }[] };
+    expect(listed.map(({ id, submitterId }) => ({ id, submitterId })).sort((a, b) => a.id.localeCompare(b.id))).toEqual(
+      [inBucket, reimbursement].sort((a, b) => a.localeCompare(b)).map((id) => ({ id, submitterId: 1 })),
+    );
+    expect(await call(expenses.detail, `/expenses/${reimbursement}`, { id: reimbursement })).toMatchObject({
+      Expense: { submitterId: 1, reimburseePersonId: 4, lineItems: [{ id: lineItem, signoffs: [{ seat: "SUBMITTER", signerUserId: 4 }] }] },
+    });
   });
 });
 

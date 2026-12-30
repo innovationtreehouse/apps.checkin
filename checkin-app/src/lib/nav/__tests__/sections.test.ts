@@ -46,7 +46,7 @@ const counts: TodoCounts = {
   buildingReachable: true,
   activePrograms: 0,
   releasedLibraries: [...LIBRARY_KEYS],
-  lead: { programs: [{ id: 9, name: "P", totalEnrolled: 0, pending: [], upcoming: [] }] },
+  lead: { programs: [{ id: 9, name: "P", totalEnrolled: 0, unpaid: 0, reserved: 0, pending: [], upcoming: [] }] },
 };
 
 describe.each(SECTIONS.map((s) => [s.id, s] as const))("section %s", (_id, section) => {
@@ -119,7 +119,6 @@ const TABS: Record<string, string[][]> = {
   "membership-audit": [
     ["/membership-audit/emergency-contacts"],
     ["/membership-audit/unclaimed"],
-    ["/membership-audit/broken"],
     ["/membership-audit/compliance"],
     ["/membership-audit/bg-attestations"],
     ["/membership-audit/turning-18"],
@@ -145,10 +144,10 @@ const TABS: Record<string, string[][]> = {
     ["/expense/account-mapping"],
     ["/expense/qb-accounts"],
     ["/expense/ownership-map"],
-    ["/expense/capital-seed"],
     ["/budgets"],
     ["/books-map"],
     ["/receipts/mail"],
+    ["/receipts/all"],
     ["/receipts/settings"],
     ["/finance/mail-aliases"],
   ],
@@ -234,10 +233,10 @@ describe("the Receipts split", () => {
     expect(list?.badge?.(counts)).toBeNull();
   });
 
-  it("Finance holds the queue, flow status, mail and receipt settings for FINANCE or BOARD; mail for FINANCE alone", () => {
+  it("Finance holds the queue, flow status, mail, all receipts and receipt settings for FINANCE or BOARD; mail for FINANCE alone", () => {
     const hrefs = (user: NavUser) => visibleLinks(FINANCE, user, counts).map((l) => l.href);
-    expect(hrefs(PERSONAS.finance)).toEqual(expect.arrayContaining(["/finance/review", "/receipt-flow", "/receipts/mail", "/receipts/settings"]));
-    expect(hrefs(PERSONAS.board)).toEqual(expect.arrayContaining(["/finance/review", "/receipt-flow", "/receipts/settings"]));
+    expect(hrefs(PERSONAS.finance)).toEqual(expect.arrayContaining(["/finance/review", "/receipt-flow", "/receipts/mail", "/receipts/all", "/receipts/settings"]));
+    expect(hrefs(PERSONAS.board)).toEqual(expect.arrayContaining(["/finance/review", "/receipt-flow", "/receipts/all", "/receipts/settings"]));
     expect(hrefs(PERSONAS.board)).not.toContain("/receipts/mail");
     expect(linkGate(FINANCE, "/receipts/settings")(PERSONAS.board, counts)).toBe(true);
     for (const name of ["member", "sysadmin", "operations"]) {
@@ -296,7 +295,7 @@ describe("tab badge sources", () => {
     activePrograms: 0,
     admin: {
       membership: 1, applicationsTotal: 1, applicationsIncomplete: 0, applicationsAwaitingRefund: 1, trustedAdults: 1, householdsMissingContact: 1,
-      unclaimedHouseholds: 1, brokenHouseholds: 1, brokenEmails: 1, settingsMisconfig: 1, programsMisconfig: 1, openPaymentExceptions: 1,
+      unclaimedHouseholds: 1, brokenEmails: 1, settingsMisconfig: 1, programsMisconfig: 1, openPaymentExceptions: 1,
     },
     finance: { paymentPlanPending: 1, membershipPaymentPlanPending: 1, qbPostingAged: 1, qbWaitWarningDays: 7 },
   };

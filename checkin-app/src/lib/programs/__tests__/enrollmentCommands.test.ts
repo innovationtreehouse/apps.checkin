@@ -8,7 +8,7 @@ type Call = { model: string; method: string; args: unknown };
  * pending place, and whose re-read returns `row`; records every call.
  */
 function tx(row: { shopifyOrderId: string | null }, calls: Call[]): TxClient {
-    const place = { programId: 7, personId: 3, status: "PENDING", inventoryHeldAt: new Date(), isPaymentPlanRequested: true, paymentPlanDeniedAt: null, ...row };
+    const place = { programId: 7, personId: 3, status: "PENDING", inventoryHeldAt: new Date(), feeHelpRequest: "OPEN", ...row };
     const model = (name: string) => new Proxy({}, {
         get: (_t, method: string) => jest.fn(async (args: unknown) => {
             calls.push({ model: name, method, args });

@@ -80,7 +80,7 @@ describeDb("automatic reading switch", () => {
     const extract = withOcr();
     await turnOcrOff();
     const id = await intakeMailedReceipt(ALICE, textFile(), "text/plain", async () => undefined);
-    expect(await db.receiptDetail.findUnique({ where: { id } })).toMatchObject({ state: "ocr_queued", validationNotes: OCR_PAUSED_NOTE });
+    expect(await db.receiptDetail.findUnique({ where: { id } })).toMatchObject({ stage: "ocr_queued", validationNotes: OCR_PAUSED_NOTE });
     expect(extract).not.toHaveBeenCalled();
     expect(await ocrCalls()).toBe(0);
   });
@@ -91,7 +91,7 @@ describeDb("automatic reading switch", () => {
     expect(await stateOf(id)).toBe("ocr_queued");
     await turnOcrOff();
     expect(await readQueued(id, ALICE)).toBe("paused");
-    expect(await db.receiptDetail.findUnique({ where: { id } })).toMatchObject({ state: "ocr_queued", validationNotes: OCR_PAUSED_NOTE });
+    expect(await db.receiptDetail.findUnique({ where: { id } })).toMatchObject({ stage: "ocr_queued", validationNotes: OCR_PAUSED_NOTE });
     expect(extract).not.toHaveBeenCalled();
     expect(await ocrCalls()).toBe(0);
   });
@@ -130,7 +130,7 @@ describeDb("automatic reading switch", () => {
     actAs(FINANCE);
     await orgSettingsService.setOcrSwitch({ ocrEnabled: true });
     await drainOcrQueue(Date.now() + 60_000);
-    expect(await db.receiptDetail.findUnique({ where: { id } })).toMatchObject({ state: "submitter_review", retailer: "Typed Store", receiptTotalCents: 500 });
+    expect(await db.receiptDetail.findUnique({ where: { id } })).toMatchObject({ stage: "submitter_review", retailer: "Typed Store", receiptTotalCents: 500 });
   });
 
   it("while off, finance's \"Read this one\" reads only that receipt, charged to its uploader", async () => {
@@ -142,7 +142,7 @@ describeDb("automatic reading switch", () => {
     await receiptService.retryOcr(chosen, "finance");
     await settleReads();
     expect(await stateOf(chosen)).toBe("submitter_review");
-    expect(await db.receiptDetail.findUnique({ where: { id: other } })).toMatchObject({ state: "ocr_queued", validationNotes: OCR_PAUSED_NOTE });
+    expect(await db.receiptDetail.findUnique({ where: { id: other } })).toMatchObject({ stage: "ocr_queued", validationNotes: OCR_PAUSED_NOTE });
     expect(extract).toHaveBeenCalledTimes(1);
     expect(await db.receiptAuditLog.findMany({ where: { action: "ocr_call" }, select: { userId: true } })).toEqual([{ userId: ALICE.id }]);
     expect(await db.receiptAuditLog.count({ where: { action: "ocr_read_one", receiptId: chosen, userId: FINANCE.id } })).toBe(1);
@@ -156,7 +156,7 @@ describeDb("automatic reading switch", () => {
     actAs(FINANCE);
     await receiptService.retryOcr(id, "finance");
     await settleReads();
-    expect(await db.receiptDetail.findUnique({ where: { id } })).toMatchObject({ state: "ocr_queued", validationNotes: expect.stringMatching(/allowance is used up/) });
+    expect(await db.receiptDetail.findUnique({ where: { id } })).toMatchObject({ stage: "ocr_queued", validationNotes: expect.stringMatching(/allowance is used up/) });
     expect(extract).toHaveBeenCalledTimes(1);
   });
 

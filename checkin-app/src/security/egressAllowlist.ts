@@ -24,7 +24,7 @@ export const PACKAGE_EGRESS_FILES: ReadonlyMap<string, readonly string[]> = new 
     ['packages/quickbooks/src/client.ts', ['quickbooks.query', 'quickbooks.create', 'quickbooks.vendor']],
     ['packages/quickbooks/src/oauth.ts', ['quickbooks.oauth']],
     ['packages/receipt/src/lib/ocr.ts', ['anthropic.receipt-ocr']],
-    ['packages/receipt/src/lib/gmail.ts', ['gmail.read']],
+    ['packages/receipt/src/lib/gmail.ts', ['gmail.read', 'gmail.oauth']],
     // Builds the endpoint; s-read-function makes the call.
     ['packages/s-ingest-core/src/config.ts', ['shopify.admin-read']],
     ['s-read-function/src/shopify/token.ts', ['shopify.oauth']],

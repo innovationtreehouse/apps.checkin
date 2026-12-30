@@ -1,8 +1,9 @@
 import type { OrgItem, Prisma } from "../../generated/prisma/client";
-import { isRecordNotFoundError, type Db } from "../db/index";
+import { isRecordNotFoundError, isUniqueConstraintError, type Db } from "../db/index";
 import type { InventoryChangeType } from "../db/schema";
 import type { InventoryRepository } from "../repositories/inventoryRepository";
 import { ServiceError } from "@checkin/component-kit";
+import { NEEDS_STOCK_COUNT, stockUnits } from "@checkin/receipt-types";
 
 export type QtyChangeMeta = {
   userId: number | null;
@@ -14,7 +15,16 @@ export type QtyChangeMeta = {
   // in the audit log only. Defaults to 1 ("each") for plain deltas.
   conversionFactor?: number;
   conversionVersion?: number;
+  // The count a person chose, added in place of rawQuantity * conversionFactor.
+  stockCount?: number | null;
 };
+
+/** A receipt quantity as the log stores it: whole in rawQuantity, a part unit in receiptQuantity. */
+export function loggedQuantity(quantity: number): { rawQuantity: number | null; receiptQuantity: number | null } {
+  return Number.isInteger(quantity) ? { rawQuantity: quantity, receiptQuantity: null } : { rawQuantity: null, receiptQuantity: quantity };
+}
+
+const ALREADY_ADDED = "Organization entry already exists for this GTIN-13. Use PUT to update.";
 
 /** Refuse a location id that names no location of this org; null and undefined pass. */
 async function assertOwnLocations(
@@ -39,7 +49,9 @@ export async function applyQtyChangeIn(
 ): Promise<number> {
   const conversionFactor = meta.conversionFactor ?? 1;
   const conversionVersion = meta.conversionVersion ?? 1;
-  const derived = rawQuantity * conversionFactor;
+  const stockCount = meta.stockCount ?? null;
+  const derived = stockUnits({ quantity: rawQuantity, conversionFactor, stockCount });
+  if (derived === null) throw new ServiceError(400, NEEDS_STOCK_COUNT);
   // One atomic upsert-increment, so concurrent writers to one GTIN never lose an add.
   const { existingQuantity: newQty } = await tx.orgItem.upsert({
     where: { orgGtin: { orgId, gtin13 } },
@@ -59,9 +71,10 @@ export async function applyQtyChangeIn(
       valueBefore: String(newQty - derived),
       valueAfter: String(newQty),
       receiptId: meta.receiptId,
-      rawQuantity,
+      ...loggedQuantity(rawQuantity),
       conversionFactor,
       conversionVersion,
+      stockCount,
     },
   });
 
@@ -130,7 +143,7 @@ export function createInventoryService({
       const backstockLocationId = data.backstockLocationId ?? null;
       if (sameLocations(locationId, backstockLocationId)) throw new ServiceError(400, SAME_LOCATIONS);
       const existing = await inventoryRepo.findOne(orgId, data.gtin13);
-      if (existing) throw new ServiceError(409, "Organization entry already exists for this GTIN-13. Use PUT to update.");
+      if (existing) throw new ServiceError(409, ALREADY_ADDED);
 
       const now = new Date();
       const exQty = data.existingQuantity ?? 0;
@@ -147,6 +160,8 @@ export function createInventoryService({
             locationId,
             backstockLocationId,
           },
+        }).catch((err: unknown) => {
+          throw isUniqueConstraintError(err) ? new ServiceError(409, ALREADY_ADDED) : err;
         });
         await tx.inventoryLog.create({
           data: {

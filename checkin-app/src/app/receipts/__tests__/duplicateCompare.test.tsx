@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import ReceiptDetailPage from "@checkin/receipt/pages/detail";
+import { TimezoneProvider } from "@/components/TimezoneProvider";
 
 const mockPush = jest.fn();
 const mockReload = jest.fn();
@@ -136,6 +137,16 @@ describe("the N-way compare", () => {
     await waitFor(() => expect(mockReload).toHaveBeenCalled());
     expect(mockSend).toHaveBeenCalledWith("/r1/not-this-one", "POST", { otherId: "r2" }, "Dismissed as a different purchase", "Couldn't dismiss this match");
     expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it("leaves the decision to someone else in finance when the receipt pays the viewer back", async () => {
+    mockLoads["/r1"] = { ...flagged, needsReimbursement: true, reimburseePersonId: 2 };
+    mockLoads["/r1/duplicate-group"] = group([r0, r1], ["r2"]);
+    await wrap();
+    expect(screen.getByText("Someone else in finance decides whether a receipt that pays you back is a duplicate.")).toBeInTheDocument();
+    for (const name of [/^Not this one/, /^Reject/, "Undo", "Keep this one", "Different purchases"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
   });
 
   it("lists dismissed matches in a strip with Undo, which deletes that decision", async () => {
@@ -315,6 +326,16 @@ describe("the badge and the submitter's message", () => {
     expect(screen.getByRole("link", { name: "3 Oct" })).toHaveAttribute("href", "/receipts/r0");
     expect(screen.queryByText("Finance will check this for a possible duplicate.")).toBeNull();
     expect(screen.getByRole("button", { name: "Discard" })).toBeInTheDocument();
+  });
+
+  it("dates the submitter's earlier copy, sent in the evening, by the organization's day", async () => {
+    mockRoles = { isFinance: false, isBoard: false };
+    mockUserId = 1;
+    mockLoads["/r1"] = { ...flagged, duplicateNotice: { matchId: "r0", uploadedAt: "2026-12-23T01:30:00Z" } };
+    await act(async () => {
+      render(<TimezoneProvider value="America/Chicago">{page()}</TimezoneProvider>);
+    });
+    expect(screen.getByRole("link", { name: "22 Dec" })).toHaveAttribute("href", "/receipts/r0");
   });
 
   it("says nothing to a submitter whose open receipt is not held and has no copy of their own", async () => {

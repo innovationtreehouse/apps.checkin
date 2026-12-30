@@ -214,6 +214,8 @@ describe('mirror registry — stripping', () => {
             orderName: '#1042',
             reason: 'Bought straight from the store, not through a checkout link.',
             reasonAsOfNow: false,
+            claimedByName: 'Sam Lee',
+            claimedAt: '2026-12-01T10:00:00.000Z',
             order: {
                 customerEmail: 'buyer@example.com',
                 processedAt: '2026-11-30T10:00:00.000Z',

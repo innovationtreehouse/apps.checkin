@@ -1,6 +1,7 @@
 import type { ReceiptState } from "@checkin/receipt-types";
 import { beforeEach, expect, it } from "vitest";
 import { db } from "../../db";
+import { DEFAULT_RECEIPT_SETTINGS } from "../../lib/receipt-flow";
 import { orgSettingsService } from "../../services/orgSettingsService";
 import { receiptService } from "../../services/receiptService";
 import { describeDb, placeIn } from "../helpers/db";
@@ -104,10 +105,19 @@ describeDb("settings changes", () => {
     expect(await orgSettingsService.get()).toMatchObject({ orgId: TEST_ORG_ID, taxExempt: true, receiptAgeLimitDays: 30 });
   });
 
-  it("concurrent first reads of an org's settings all get the one default row", async () => {
+  it("reads the defaults without creating a row, and the first save creates it with the column defaults", async () => {
     actAs(FINANCE);
-    const all = await Promise.all(Array.from({ length: 8 }, () => orgSettingsService.get()));
-    expect(all.every((s) => s.orgId === TEST_ORG_ID && s.receiptAgeLimitDays === 90)).toBe(true);
+    expect(await orgSettingsService.get()).toEqual({ orgId: TEST_ORG_ID, ...DEFAULT_RECEIPT_SETTINGS });
+    expect(await orgSettingsService.ocrSwitch()).toEqual({ ocrEnabled: true });
+    expect(await db.receiptOrgSettings.count()).toBe(0);
+
+    await orgSettingsService.update({ receiptAgeLimitDays: 30 });
+    expect(await db.receiptOrgSettings.findMany()).toEqual([{ orgId: TEST_ORG_ID, ...DEFAULT_RECEIPT_SETTINGS, receiptAgeLimitDays: 30 }]);
+  });
+
+  it("concurrent first saves of an org's settings share the one row", async () => {
+    actAs(FINANCE);
+    await Promise.all(Array.from({ length: 4 }, () => orgSettingsService.update({ taxExempt: true })));
     expect(await db.receiptOrgSettings.count()).toBe(1);
   });
 });

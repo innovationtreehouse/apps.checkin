@@ -1,5 +1,5 @@
 import { resetTokenCache, SHOPIFY_INVENTORY_API_VERSION } from '../shopify/client';
-import { adjustProgramInventory, changeProgramStock, changeProgramStockWith, healProgramStock, listUnconfirmedStock, programStockTiming, setProgramInventory, settleUnconfirmedStock, STOCK_BOOKKEEPING_RESET } from '../shopify/stock';
+import { adjustProgramInventory, changeProgramStock, changeProgramStockWith, healProgramStock, listUnconfirmedStock, nudgeProgramStock, programStockTiming, setProgramInventory, settleUnconfirmedStock, STOCK_BOOKKEEPING_RESET } from '../shopify/stock';
 import { emailListDecision } from '../emailOutbox';
 import prisma from '../prisma';
 import crypto from 'crypto';
@@ -360,6 +360,20 @@ describe('adjustProgramInventory (the one program-stock writer)', () => {
         expect(await changeProgramStock(program, -1, 'comp')).toEqual({ recorded: true, landed: false });
     });
 
+    it('a database failure during the push leaves the recorded delta owed and alerts; the daily heal lands it once', async () => {
+        const s = shopify({ ProgramStockRead: [readReply(5)], ProgramStockAdjust: [adjustOk] });
+        jest.mocked(prisma.program.updateMany).mockRejectedValueOnce(new Error('connection reset'));
+
+        expect(await changeProgramStock(program, -1, 'comp')).toEqual({ recorded: true, landed: false });
+        expect(s.calls).toHaveLength(0);
+        expect(after()).toMatchObject({ carry: -1, pending: null, leased: false });
+        emailed('connection reset');
+
+        expect(await healProgramStock()).toEqual({ checked: 1, settled: 1 });
+        expect(s.adjusts().map((c) => c.variables.input!.changes[0].delta)).toEqual([-1]);
+        expect(after()).toEqual(clean);
+    });
+
     it('changeProgramStock: a delta the DB could not record is neither', async () => {
         db.__state.row = null; // the record step's update fails
         shopify({});
@@ -705,6 +719,35 @@ describe('healProgramStock (daily reconcile-shopify)', () => {
     });
 });
 
+describe('nudgeProgramStock (a refund put a seat back in the store)', () => {
+    /** The nudge runs in the background; let it finish. */
+    const nudge = async () => {
+        await nudgeProgramStock(program);
+        await new Promise((r) => setTimeout(r, 50));
+    };
+
+    it('takes the restocked seat back off sale to pay down an over-capacity shortfall', async () => {
+        setRow({ shopifyStockCarry: -1 });
+        const s = shopify({ ProgramStockRead: [readReply(1)], ProgramStockAdjust: [adjustOk] });
+
+        await nudge();
+
+        expect(s.adjusts().map((c) => c.variables.input!.changes[0].delta)).toEqual([-1]);
+        expect(after()).toEqual(clean);
+    });
+
+    it('keeps the shortfall owed, without a second over-capacity alert, while the store still shows 0', async () => {
+        setRow({ shopifyStockCarry: -1 });
+        const s = shopify({ ProgramStockRead: [readReply(0)] });
+
+        await nudge();
+
+        expect(s.adjusts()).toHaveLength(0);
+        expect(after()).toMatchObject({ carry: -1, flagged: true });
+        expect(alerts()).toEqual([]);
+    });
+});
+
 describe('parked (unconfirmed) stock writes', () => {
     const DAY_AGO = () => new Date(Date.now() - 25 * 60 * 60_000).toISOString();
 
@@ -741,6 +784,25 @@ describe('parked (unconfirmed) stock writes', () => {
         db.__state.row!.shopifyVariantId = null; // nothing to nudge
         expect(await settleUnconfirmedStock(42, 1, since('program-42-comp-b'), 'notLanded', 9)).toEqual({ carry: 1 });
         expect(after()).toMatchObject({ carry: 1, parked: [] });
+    });
+
+    it('"not landed" puts the seat back on sale right away, not at the daily heal', async () => {
+        setRow({ shopifyVariantId: '67890' });
+        await park(pendingWrite({ key: 'program-42-release', delta: 1, owedPart: 1, sentAt: DAY_AGO() }));
+        const s = shopify({ ProgramStockRead: [readReply(3)], ProgramStockAdjust: [adjustOk] });
+
+        expect(await settleUnconfirmedStock(42, 1, since('program-42-release'), 'notLanded', 9)).toEqual({ carry: 1 });
+        await new Promise((r) => setTimeout(r, 50));
+
+        expect(s.adjusts().map((c) => c.variables.input!.changes[0].delta)).toEqual([1]);
+        expect(after()).toEqual(clean);
+    });
+
+    it('still lists a parked write when Shopify cannot be read, with its stock unknown rather than 0', async () => {
+        await park(pendingWrite({ sentAt: DAY_AGO() }));
+        shopify({ ProgramStockRead: [{ data: { locations: { nodes: [] }, productVariant: null } }] });
+
+        expect(await listUnconfirmedStock()).toEqual([expect.objectContaining({ programId: 42, unconfirmed: -1, shopifyAvailable: null })]);
     });
 
     it('a re-arm sets the store from scratch, which resolves parked writes: a later "not landed" is refused', async () => {

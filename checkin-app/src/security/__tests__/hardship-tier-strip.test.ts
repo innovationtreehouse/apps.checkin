@@ -55,6 +55,7 @@ const HARDSHIP_FIELDS = {
         'feeHelpRequest',
         'seatTakenWithoutSaleAt',
         'enrollmentBasis',
+        'claimedAtZeroPrice',
     ],
     ProgramPaymentPlanDecision: ['outcome', 'decidedAt'],
     MembershipPaymentPlanDecision: ['outcome', 'decidedAt'],
@@ -89,6 +90,7 @@ const participantRow = {
     feeHelpRequest: 'OPEN',
     seatTakenWithoutSaleAt: '2026-01-09T00:00:00.000Z',
     enrollmentBasis: 'OUTSIDE_PAYMENT',
+    claimedAtZeroPrice: true,
     shopifyOrderId: '1001',
 };
 

@@ -24,7 +24,6 @@ jest.mock('@/lib/prisma', () => ({
     },
 }));
 
-jest.mock('@/lib/getFullAttendance', () => ({ invalidateAttendanceCache: jest.fn() }));
 jest.mock('@/lib/appSettings', () => ({ resolveDisplayTimezone: jest.fn().mockResolvedValue('UTC') }));
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -99,4 +98,10 @@ it('lets the lead mentor cancel a future session', async () => {
     tx.visit.findMany.mockResolvedValue([visitTo(FUTURE.id)]);
     expect(await cancel(FUTURE, 'lead')).toEqual({ ok: true, value: {} });
     expect(tx.event.deleteMany).toHaveBeenCalledWith({ where: { id: { in: [FUTURE.id] } } });
+});
+
+it.each(['cancel', 'editTime'] as const)('refuses a core volunteer the %s action', async action => {
+    const ctx = { ...ctxFor(FUTURE, 'lead'), isLeadMentor: false, isCoreVolunteer: true };
+    expect(await editEventTime(ctx, { action, startAt: new Date(Date.now() + DAY).toISOString() })).toMatchObject({ ok: false, refusal: 'forbidden' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
 });

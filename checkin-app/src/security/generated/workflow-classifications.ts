@@ -43,6 +43,7 @@ export const classifications = {
         proposedName: 'public',
         conversionFactor: 'public',
         conversionVersion: 'public',
+        stockCount: 'public',
         updatedAt: 'public',
     },
     WorkflowAuditLog: {
@@ -56,6 +57,15 @@ export const classifications = {
         fromState: 'public',
         toState: 'public',
         details: 'internal',
+        createdAt: 'public',
+    },
+    NonInventoryVendor: {
+        id: 'public',
+        orgId: 'internal',
+        vendorName: 'internal',
+        vendorKey: 'internal',
+        addedByUserId: 'internal',
+        addedByName: 'internal',
         createdAt: 'public',
     },
 } as const;
@@ -72,6 +82,8 @@ export const relations = {
         receivedReceipt: { model: 'ReceivedReceipt', isList: false },
     },
     WorkflowAuditLog: {
+    },
+    NonInventoryVendor: {
     },
 } as const;
 

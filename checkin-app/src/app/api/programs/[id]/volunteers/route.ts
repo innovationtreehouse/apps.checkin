@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { orgToday } from "@/lib/appSettings";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
@@ -14,6 +14,8 @@ import { emailAfterAssignment, gatePositionCheck } from "@/lib/membership/positi
 import { parsePersonId, readObjectBody } from "@/app/api/programs/[id]/requestBody";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+import { enqueueCoreVolunteerChange } from "@/lib/changeNotices";
+import { deliverOutbox } from "@/lib/emailOutbox";
 
 /** A ServiceError's answer, keeping its code so the picker can ask for the check acknowledgement. */
 function serviceErrorResponse(error: ServiceError) {
@@ -102,6 +104,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             return apiError("Participant not found", 400);
         }
         logger.error("Volunteer assignment error:", error);
+        await logBackendError(error, "POST /api/programs/[id]/volunteers");
         return apiError("Failed to assign volunteer", 500);
     }
 });
@@ -128,7 +131,7 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
             return apiError("Forbidden: Not authorized to remove volunteers", 403);
         }
 
-        const assignment = await prisma.$transaction(async (tx) => {
+        const { assignment, emails } = await prisma.$transaction(async (tx) => {
             const removed = await tx.programVolunteer.delete({
                 where: {
                     programId_personId: {
@@ -137,15 +140,17 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
                     }
                 }
             });
-            await recordAudit(tx, personActor(currentUserId), {
+            const audit = await recordAudit(tx, personActor(currentUserId), {
                 action: 'DELETE',
                 tableName: 'ProgramVolunteer',
                 affectedEntityId: personId,
                 secondaryAffectedEntity: programId,
                 oldData: removed
             });
-            return removed;
+            const emails = removed.isCore ? [await enqueueCoreVolunteerChange(tx, currentProgram, personId, false, audit.id)] : [];
+            return { assignment: removed, emails };
         });
+        await deliverOutbox(emails);
 
         return NextResponse.json({ success: true, assignment });
     } catch (error) {
@@ -153,6 +158,7 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
             return apiError(error.message, error.status);
         }
         logger.error("Volunteer removal error:", error);
+        await logBackendError(error, "DELETE /api/programs/[id]/volunteers");
         return apiError("Failed to remove volunteer", 500);
     }
 });
@@ -194,14 +200,14 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
             if (refused) return refused;
             const person = await prisma.person.findUnique({
                 where: { id: personId },
-                select: { dateOfBirth: true, isDeclaredAdult: true }
+                select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true }
             });
             if (!person || !isKnownAdult(person, today)) {
                 return apiError("A core volunteer must be an adult.", 400);
             }
         }
 
-        const { assignment, ackId } = await prisma.$transaction(async (tx) => {
+        const { assignment, ackId, emails } = await prisma.$transaction(async (tx) => {
             if (isCore) await lockLiveHouseholdsOf(tx, [personId]);
             const before = await tx.programVolunteer.findUnique({
                 where: { programId_personId: { programId, personId } },
@@ -218,7 +224,7 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
                     isCore
                 }
             });
-            await recordAudit(tx, personActor(currentUserId), {
+            const audit = await recordAudit(tx, personActor(currentUserId), {
                 action: 'EDIT',
                 tableName: 'ProgramVolunteer',
                 affectedEntityId: personId,
@@ -229,9 +235,12 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
             const ackId = becameCore
                 ? await gatePositionCheck(tx, { personId, position: 'CORE_VOLUNTEER', programId, actorId: currentUserId, acknowledged: acknowledgeCheck === true, today })
                 : null;
-            return { assignment: updated, ackId };
+            const coreChanged = before !== null && before.isCore !== isCore;
+            const emails = coreChanged ? [await enqueueCoreVolunteerChange(tx, currentProgram, personId, isCore, audit.id)] : [];
+            return { assignment: updated, ackId, emails };
         });
         await emailAfterAssignment(ackId === null ? [] : [ackId], currentUserId);
+        await deliverOutbox(emails);
 
         return NextResponse.json({ success: true, assignment });
     } catch (error) {
@@ -242,6 +251,7 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
             return serviceErrorResponse(error);
         }
         logger.error("Volunteer toggle error:", error);
+        await logBackendError(error, "PATCH /api/programs/[id]/volunteers");
         return apiError("Failed to toggle volunteer", 500);
     }
 });

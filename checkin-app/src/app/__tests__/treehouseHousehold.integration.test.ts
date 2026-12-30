@@ -48,7 +48,7 @@ async function cleanup() {
 beforeEach(async () => {
     await cleanup();
     const board = await fixtureClient.person.create({
-        data: { email: `board-${TAG}@example.com`, name: `${TAG} Board`, isDeclaredAdult: true, isBoardMember: true, household: { create: { name: `${TAG} board` } } },
+        data: { email: `board-${TAG}@example.com`, name: `${TAG} Board`, isDeclaredAdult: true, isBoardMember: true, isHouseholdLead: true, household: { create: { name: `${TAG} board` } } },
     });
     boardId = board.id;
     const staff = await fixtureClient.person.create({
@@ -62,7 +62,7 @@ beforeEach(async () => {
     familyLeadId = lead.id;
     familyHouseholdId = lead.householdId;
     const lone = await fixtureClient.person.create({
-        data: { name: `${TAG} Lone`, isDeclaredAdult: true, household: { create: { name: `${TAG} lone` } } },
+        data: { name: `${TAG} Lone`, isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: `${TAG} lone` } } },
     });
     loneId = lone.id;
     session.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isSysadmin: false } });

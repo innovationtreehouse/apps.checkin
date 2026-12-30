@@ -60,6 +60,14 @@ describe("expense detail fields", () => {
     }
   });
 
+  it("shows the printed amount of a receipt in another currency, and who entered its dollars", () => {
+    loadExpense({ originalCurrency: "EUR", originalTotalCents: 10000 });
+    mockLoads["/expenses/e1"] = { Expense: mockLoads["/expenses/e1"], ExpenseDollarEntry: { enteredByName: "Pat Example" } };
+    wrap(<ExpenseDetailPage id="e1" />);
+    expect(screen.getByText("100.00 EUR")).toBeInTheDocument();
+    expect(screen.getByText("Pat Example")).toBeInTheDocument();
+  });
+
   it("shows a dash for a line with no part #, manufacturer or GTIN", () => {
     loadExpense({}, [{ ...line, partNumber: null, manufacturer: null, gtin13: null }]);
     wrap(<ExpenseDetailPage id="e1" />);

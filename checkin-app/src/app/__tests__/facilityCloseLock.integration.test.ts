@@ -56,13 +56,13 @@ describe('POST /api/scan facility-close lock', () => {
         (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'kiosk' });
 
         const kh = await fixtureClient.person.create({
-            data: { name: 'KH', email: `kh-${TAG}@example.com`, isKeyholder: true, household: { create: { name: 'HH' } } },
+            data: { name: 'KH', email: `kh-${TAG}@example.com`, isKeyholder: true, isHouseholdLead: true, household: { create: { name: 'HH' } } },
         });
         const other = await fixtureClient.person.create({
-            data: { name: 'Other', email: `other-${TAG}@example.com`, household: { create: { name: 'HH' } } },
+            data: { name: 'Other', email: `other-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: 'HH' } } },
         });
         const racer = await fixtureClient.person.create({
-            data: { name: 'Racer', email: `racer-${TAG}@example.com`, household: { create: { name: 'HH' } } },
+            data: { name: 'Racer', email: `racer-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: 'HH' } } },
         });
         keyholderId = kh.id;
         otherId = other.id;

@@ -75,6 +75,7 @@ function receipt(receiptId: string): CompletedReceipt {
     currency: "USD",
     taxCents: 0,
     shippingCents: 0,
+    tipCents: 0, feeCents: 0,
     discountCents: 0,
     receiptTotalCents: 2500,
     receiptDate: "2026-09-01",
@@ -236,10 +237,11 @@ describeDb("settle and QuickBooks resolve", () => {
     await expect(inKind.settleReceipt({ req: post({ kind: "replay" }), params: { id: String(id) } })).rejects.toMatchObject({ status: 409 });
   });
 
-  it("refuses a skip without a reason with 400, and an unknown gift with 404", async () => {
+  it("refuses a skip without a reason or a basis with 400, and an unknown gift with 404", async () => {
     const id = await receiptGift();
-    await expect(inKind.qbResolve("receipt")({ req: post({ action: "skip", reason: " " }), params: { id: String(id) } })).rejects.toMatchObject({ status: 400 });
-    await expect(inKind.qbResolve("receipt")({ req: post({ action: "skip", reason: "Booked by hand" }), params: { id: "424242" } })).rejects.toMatchObject({ status: 404 });
+    await expect(inKind.qbResolve("receipt")({ req: post({ action: "skip", basis: "booked_by_hand", reason: " " }), params: { id: String(id) } })).rejects.toMatchObject({ status: 400 });
+    await expect(inKind.qbResolve("receipt")({ req: post({ action: "skip", reason: "Booked by hand" }), params: { id: String(id) } })).rejects.toMatchObject({ status: 400 });
+    await expect(inKind.qbResolve("receipt")({ req: post({ action: "skip", basis: "booked_by_hand", reason: "Booked by hand" }), params: { id: "424242" } })).rejects.toMatchObject({ status: 404 });
   });
 });
 

@@ -43,10 +43,12 @@ beforeEach(() => {
   qbo = new FakeQbo();
   vi.stubGlobal("fetch", vi.fn(qbo.handle));
   bindPorts({
+    orgDay: async (at) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(at),
     quickbooks: {
       posting: async () => ({
         client: new QuickBooksClient({ current: async () => "tok" }, { env: "sandbox", realmId: "123" }, new Pacer({ perSecond: 1e6, maxInFlight: 1e6 })),
         paymentAccountId: "41",
+        tipAccountId: null, feeAccountId: null,
         paymentType: "CreditCard",
         prod: false,
         sweepIncomplete: async () => {},
@@ -336,6 +338,16 @@ describeDb("QB-3 drift", () => {
     expect(await db.expenseAuditLog.count({ where: { expenseId: id, action: "flag_checked_off", valueAfter: "QB_DRIFT", userId: 0 } })).toBe(1);
 
     expect(await checkQbDrift()).toMatchObject({ resolved: 0 });
+  });
+
+  it("dates an evening close by the org's day, not the UTC day", async () => {
+    const { id, entry } = await created("2026-09-10");
+    entry.TotalAmt = 12;
+    await checkQbDrift();
+    entry.TotalAmt = 10;
+
+    await checkQbDrift(new Date("2026-12-23T01:30:00Z"));
+    expect(await driftFlag(id)).toMatchObject({ notes: "Resolved in QuickBooks 2026-12-22" });
   });
 
   it("reopens a system-closed flag when the same drift returns", async () => {

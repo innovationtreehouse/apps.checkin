@@ -1,5 +1,6 @@
 import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import { db } from "./db";
+import type { Prisma } from "./generated/prisma/client";
 import { MATCHING_PENDING_REASON, type MatchingPendingReason } from "./db/schema";
 import { executePushAndSettle } from "./lib/apply-receipt";
 import { getOrgId, requireActor } from "./runtime";
@@ -12,17 +13,24 @@ const CATALOG_EVENT = "catalog event";
 const FAILED_AGAIN = "The retry failed again; the item stays stuck";
 
 /** A receipt whose apply failed, or one left applying with a recorded failure (a lost stamp, a push that threw). */
-const STUCK_RECEIPT = { OR: [{ state: "apply_failed" }, { state: "applying", applyFirstFailedAt: { not: null } }] };
+const STUCK_RECEIPT = { OR: [{ state: "apply_failed" }, { state: "applying", applyFirstFailedAt: { not: null } }] } satisfies Prisma.ReceivedReceiptWhereInput;
 
 /** Stuck receipts and catalog events whose reaction failed, each timed by its first failure. */
 export async function stuckItems(): Promise<StuckItem[]> {
   const orgId = await getOrgId();
   const [receipts, events] = await Promise.all([
-    db.receivedReceipt.findMany({ where: { orgId, ...STUCK_RECEIPT }, select: { receiptId: true, applyFirstFailedAt: true, updatedAt: true } }),
+    db.receivedReceipt.findMany({ where: { orgId, ...STUCK_RECEIPT }, select: { receiptId: true, state: true, applyFirstFailedAt: true, updatedAt: true } }),
     db.workflowFailedOrgEvent.findMany({ where: { orgId }, select: { id: true, failedAt: true } }),
   ]);
   return [
-    ...receipts.map((r) => ({ id: r.receiptId, step: APPLY, href: `/inventory/receiving/${r.receiptId}`, failedAt: r.applyFirstFailedAt ?? r.updatedAt })),
+    ...receipts.map((r) => ({
+      id: r.receiptId,
+      step: APPLY,
+      href: `/inventory/receiving/${r.receiptId}`,
+      failedAt: r.applyFirstFailedAt ?? r.updatedAt,
+      // Only an apply_failed receipt can be closed out by hand.
+      ...(r.state === "apply_failed" ? { settledOnPage: true as const } : {}),
+    })),
     ...events.map((e) => ({ id: String(e.id), step: CATALOG_EVENT, href: null, failedAt: e.failedAt })),
   ];
 }

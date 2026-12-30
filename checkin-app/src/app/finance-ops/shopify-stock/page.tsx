@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Button, Group, Modal, Stack, Text } from '@mantine/core';
-import { errorMessage, HttpError, LoadError, showError, showSuccess } from '@checkin/component-ui';
+import { errorMessage, HttpError, showError, showSuccess } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
 import { DataTable, type DataTableColumn } from '@/components/admin/DataTable';
 import { useRequireRole } from '@/hooks/useRequireRole';
@@ -94,10 +94,11 @@ export default function UnconfirmedShopifyStockPage() {
       </Text>
 
 
-      {loadError ? <LoadError what="unconfirmed Shopify stock" message={loadError} onRetry={reload} /> : !rows ? <PageLoader /> : (
+      {!rows && !loadError ? <PageLoader /> : (
         <DataTable
           columns={columns}
-          rows={rows}
+          rows={rows ?? []}
+          error={loadError ? { what: 'unconfirmed Shopify stock', message: loadError, onRetry: reload } : null}
           getRowKey={(r) => `${r.programId}-${r.unconfirmedSince ?? 'earlier'}-${r.unconfirmed}`}
           emptyMessage="No unconfirmed Shopify stock changes."
         />

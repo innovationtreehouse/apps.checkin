@@ -3,7 +3,8 @@
  * exhaustively: every state, every old event, and every combination of the five flags the old
  * machine could read (32): the four its events carried and the context's `hasCapital`, which no
  * guard read. `OLD_MACHINE` is the old definition's table, copied as data: the old machine's
- * events, and for its three guarded events their guards in order.
+ * events, and for its three guarded events their guards in order. `NEW_EDGES` are the moves the
+ * engine's machine has and the old one never did.
  */
 import { route, transitionsOf } from "@checkin/lifecycle";
 import { describe, expect, it } from "vitest";
@@ -44,6 +45,9 @@ const OLD_MACHINE: Record<ExpenseState, Partial<Record<OldEvent, Target>>> = {
   qb_skipped: {},
   rejected: {},
 };
+
+/** Finance's match or skip of an expense that could not be prepared. */
+const NEW_EDGES = ["qb_error -> qb_complete"];
 
 /** Where the old machine sent an expense; an event it did not handle left the state as it was. */
 function oldNext(state: ExpenseState, event: OldEvent, flags: Flags): ExpenseState {
@@ -135,7 +139,7 @@ describe("expense machine equivalence", () => {
     }
   });
 
-  it("has exactly the old machine's edges, and no move that stays put", () => {
+  it("has exactly the old machine's edges and the new ones, and no move that stays put", () => {
     const edge = (from: string, to: string) => `${from} -> ${to}`;
     const oldEdges = new Set(
       EXPENSE_STATES.flatMap((state) =>
@@ -143,7 +147,7 @@ describe("expense machine equivalence", () => {
       ),
     );
     const newEdges = new Set(transitionsOf(expenseMachine).filter((t) => t.from !== "∅").map((t) => edge(t.from, t.to)));
-    expect([...newEdges].filter((e) => !oldEdges.has(e))).toEqual([]);
+    expect([...newEdges].filter((e) => !oldEdges.has(e))).toEqual(NEW_EDGES);
     expect([...oldEdges].filter((e) => !newEdges.has(e))).toEqual([]);
     for (const spec of Object.values(expenseMachine.events)) expect(spec.from).not.toContain(spec.to);
   });

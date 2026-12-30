@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import { ReviewError } from "@/lib/membership/review";
 import { archiveApplication } from "@/lib/membership/archive";
@@ -29,6 +29,7 @@ export const POST = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (
             return reviewErrorResponse(error);
         }
         logger.error("Close application error:", error);
+        await logBackendError(error, "POST /api/membership-ops/applications/archive");
         return apiError("Internal Server Error", 500);
     }
 });

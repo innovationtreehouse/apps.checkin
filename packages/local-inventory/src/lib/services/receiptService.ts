@@ -1,11 +1,13 @@
 import { z } from "zod";
 import type { Prisma } from "../../generated/prisma/client";
 import { isRecordNotFoundError, isUniqueConstraintError, type Db } from "../db/index";
+import { InventoryProvisionalItemStatus, ReceivedInventoryDeltaStatus } from "../db/schema";
 import type { InventoryRepository } from "../repositories/inventoryRepository";
 import { formatGtinDisplay, isProvisionalGtin13 } from "../gtin";
 import { applyQtyChangeIn } from "./inventoryService";
 import { receivingGtin13, reconcileRecorded, type ProvisionalItemService } from "./provisionalItemService";
 import { ServiceError } from "@checkin/component-kit";
+import { NEEDS_STOCK_COUNT, stockCountSchema, stockUnits } from "@checkin/receipt-types";
 import { FAILED_AGAIN } from "../retry";
 
 export type ApplyLineItem = {
@@ -17,6 +19,8 @@ export type ApplyLineItem = {
   provisionalName?: string;
   conversionFactor?: number;
   conversionVersion?: number;
+  /** The count a person chose, added in place of quantityDelta × conversionFactor. */
+  stockCount?: number;
 };
 
 /** In-kind goods are in hand, so a donation line is never delayed into the receive queue. */
@@ -46,6 +50,23 @@ function assertProvisionalGtin(gtin13: string): void {
   if (!isProvisionalGtin13(gtin13)) throw new ServiceError(400, `Not a provisional Part ID: ${formatGtinDisplay(gtin13)}`);
 }
 
+/** The stock a line adds, or null when it isn't whole and carries no count. */
+function lineUnits(li: Pick<ApplyLineItem, "quantityDelta" | "conversionFactor" | "stockCount">): number | null {
+  return stockUnits({ quantity: li.quantityDelta, conversionFactor: li.conversionFactor ?? 1, stockCount: li.stockCount });
+}
+
+/**
+ * A backordered line's queue columns. A part-unit quantity or a chosen count is queued as its stock
+ * units at factor 1, so quantity × factor is always the stock to add.
+ */
+function queuedQuantity(li: ApplyLineItem) {
+  const conversionFactor = li.conversionFactor ?? 1;
+  if (li.stockCount === undefined && Number.isInteger(li.quantityDelta)) return { quantity: li.quantityDelta, conversionFactor };
+  const units = lineUnits(li);
+  if (units === null) throw new ServiceError(400, NEEDS_STOCK_COUNT);
+  return { quantity: units, conversionFactor: 1, receiptQuantity: li.quantityDelta, receiptFactor: conversionFactor, stockCount: li.stockCount ?? null };
+}
+
 const positiveInt = z.number().int().positive();
 const nonEmpty = z.string().trim().min(1);
 
@@ -58,14 +79,15 @@ const applyInputSchema = z.object({
   lineItems: z.array(
     z.object({
       gtin13: z.string(),
-      quantityDelta: positiveInt,
+      quantityDelta: z.number().positive(),
       isDelayed: z.boolean().optional(),
       lineItemId: z.number().int().optional(),
       isProvisional: z.boolean().optional(),
       provisionalName: z.string().optional(),
       conversionFactor: positiveInt.optional(),
       conversionVersion: positiveInt.optional(),
-    }),
+      stockCount: stockCountSchema.optional(),
+    }).refine((li) => lineUnits(li) !== null, { path: ["quantityDelta"], error: NEEDS_STOCK_COUNT }),
   ),
 });
 
@@ -86,6 +108,7 @@ const storedDeltaSchema = z.object({
       provisionalName: nullable(z.string()),
       conversionFactor: z.number(),
       conversionVersion: z.number(),
+      stockCount: z.number().optional(),
     }),
   ),
 });
@@ -102,7 +125,11 @@ function sourceKey(source: ApplySource): string {
   return source.kind === "receipt" ? `receipt:${source.receiptId}` : `donation:${source.donationId}`;
 }
 
-/** Canonical delta JSON: defaults filled in and keys in a fixed order, so equal payloads compare equal. */
+/**
+ * Canonical delta JSON: defaults filled in and keys in a fixed order, so equal payloads compare
+ * equal. A stockCount appears only when set, so a line without one matches a stored delta that
+ * has no such key.
+ */
 function normalisedDeltaJson(source: ApplySource, lineItems: ApplyLineItem[]): string {
   const src =
     source.kind === "receipt"
@@ -117,6 +144,7 @@ function normalisedDeltaJson(source: ApplySource, lineItems: ApplyLineItem[]): s
     provisionalName: li.provisionalName ?? null,
     conversionFactor: li.conversionFactor ?? 1,
     conversionVersion: li.conversionVersion ?? 1,
+    ...(li.stockCount === undefined ? {} : { stockCount: li.stockCount }),
   }));
   return JSON.stringify({ source: src, lineItems: lines });
 }
@@ -126,10 +154,10 @@ function normalisedDeltaJson(source: ApplySource, lineItems: ApplyLineItem[]): s
  * different delta is a 409: the stock already reflects the first delta and must not silently stay stale.
  */
 function replayOf(
-  row: { status: string; deltaJson: string; resultJson: string | null } | null,
+  row: { status: ReceivedInventoryDeltaStatus; deltaJson: string; resultJson: string | null } | null,
   deltaJson: string,
 ): ApplyResult | null {
-  if (row?.status !== "applied") return null;
+  if (row?.status !== ReceivedInventoryDeltaStatus.applied) return null;
   if (row.deltaJson !== deltaJson) {
     throw new ServiceError(409, "This source was already applied with a different inventory delta.");
   }
@@ -161,11 +189,11 @@ export function createReceiptService({
     const failureReason = err instanceof Error ? err.message : String(err);
     try {
       await db.receivedInventoryDelta.create({
-        data: { orgId, sourceKey: key, receiptId, deltaJson, status: "failed", failureReason, firstFailedAt: new Date() },
+        data: { orgId, sourceKey: key, receiptId, deltaJson, status: ReceivedInventoryDeltaStatus.failed, failureReason, firstFailedAt: new Date() },
       });
     } catch (createErr) {
       if (!isUniqueConstraintError(createErr)) return;
-      const failed = { orgId, sourceKey: key, status: "failed" };
+      const failed = { orgId, sourceKey: key, status: ReceivedInventoryDeltaStatus.failed };
       await db.receivedInventoryDelta.updateMany({ where: failed, data: { deltaJson, failureReason } }).catch(() => undefined);
       await db.receivedInventoryDelta.updateMany({ where: { ...failed, firstFailedAt: null }, data: { firstFailedAt: new Date() } }).catch(() => undefined);
     }
@@ -225,7 +253,7 @@ export function createReceiptService({
                   name: provisionalItemName(li.gtin13, li.provisionalName),
                   usageBehavior: "Unknown",
                   orgId,
-                  status: "pending",
+                  status: InventoryProvisionalItemStatus.pending,
                   proposedAt: new Date(),
                   // Remember the factor this provisional's stock was counted under,
                   // so a later map-to-existing can detect a unit mismatch.
@@ -241,8 +269,7 @@ export function createReceiptService({
               data: {
                 orgId,
                 gtin13: li.gtin13,
-                quantity: li.quantityDelta,
-                conversionFactor: li.conversionFactor ?? 1,
+                ...queuedQuantity(li),
                 conversionVersion: li.conversionVersion ?? 1,
                 retailer: source.retailer ?? "",
                 receiptId: source.receiptId,
@@ -260,13 +287,14 @@ export function createReceiptService({
             receiptId,
             conversionFactor: li.conversionFactor ?? 1,
             conversionVersion: li.conversionVersion ?? 1,
+            stockCount: li.stockCount,
           });
           updatedItems.push({ gtin13, newQuantity });
         }
 
-        const applied = { status: "applied", deltaJson, resultJson: JSON.stringify(updatedItems), failureReason: null, firstFailedAt: null };
+        const applied = { status: ReceivedInventoryDeltaStatus.applied, deltaJson, resultJson: JSON.stringify(updatedItems), failureReason: null, firstFailedAt: null };
         if (prior) {
-          await tx.receivedInventoryDelta.update({ where: { id: prior.id, status: "failed" }, data: applied });
+          await tx.receivedInventoryDelta.update({ where: { id: prior.id, status: ReceivedInventoryDeltaStatus.failed }, data: applied });
         } else {
           await tx.receivedInventoryDelta.create({ data: { orgId, sourceKey: key, receiptId, ...applied } });
         }
@@ -299,7 +327,7 @@ export function createReceiptService({
      * A failure is recorded on the row and answers 409 with no error text, so the error stays on the row.
      */
     async retryFailedDelta(orgId: string, where: Prisma.ReceivedInventoryDeltaWhereInput): Promise<void> {
-      const row = await db.receivedInventoryDelta.findFirst({ where: { orgId, status: "failed", ...where }, select: { deltaJson: true } });
+      const row = await db.receivedInventoryDelta.findFirst({ where: { orgId, status: ReceivedInventoryDeltaStatus.failed, ...where }, select: { deltaJson: true } });
       if (!row) throw new ServiceError(404, "No failed inventory delta for this item");
       const stored = storedDeltaSchema.safeParse(parseJson(row.deltaJson));
       if (!stored.success) throw new ServiceError(409, "The stored inventory delta can't be read");
@@ -318,7 +346,7 @@ export function createReceiptService({
         where: { orgId_sourceKey: { orgId, sourceKey: sourceKey({ kind: "donation", donationId }) } },
         select: { status: true, failureReason: true },
       });
-      return row?.status === "failed" ? row.failureReason : null;
+      return row?.status === ReceivedInventoryDeltaStatus.failed ? row.failureReason : null;
     },
 
     async getOrgItem(gtin13: string, orgId: string) {

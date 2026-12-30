@@ -1,3 +1,5 @@
+import { parseDateOnly } from "@/lib/time";
+
 export type VisitTimeResult = { ok: true; value: Date } | { ok: false; error: string };
 
 /**
@@ -12,8 +14,8 @@ export function parseVisitTime(
   field: "arrival" | "departure",
   now: Date,
 ): VisitTimeResult {
-  const d = new Date(input);
-  if (isNaN(d.getTime())) {
+  const d = parseDateOnly(input);
+  if (!d || isNaN(d.getTime())) {
     return { ok: false, error: `Invalid ${field} time` };
   }
   if (d.getTime() > now.getTime()) {
@@ -35,6 +37,9 @@ export const MAX_VISIT_MS = 24 * 60 * 60 * 1000;
 /** Kiosk-vs-server clock skew a close absorbs on the arrival side. */
 export const LATE_CLOSE_SKEW_MS = 2 * 60_000;
 
+/** A nightly run this soon after the last one is a second run on the same night. */
+export const SAME_NIGHT_MS = 12 * 60 * 60 * 1000;
+
 export function withinMaxDuration(arrived: Date, departed: Date): boolean {
   return departed.getTime() - arrived.getTime() <= MAX_VISIT_MS;
 }
@@ -46,8 +51,8 @@ export function visitSpanError(arrived: Date, departed: Date): string | undefine
   return undefined;
 }
 
-/** What is wrong with a typed departure given its arrival, or undefined when either is
- * blank or unparsable or the pair is fine. Forms check "required" themselves. */
+/** What is wrong with a departure given its arrival, both ISO instants, or undefined when either
+ * is blank or unparsable or the pair is fine. Forms check "required" themselves. */
 export function departureError(arrivedAt: string, departedAt: string): string | undefined {
   if (!arrivedAt || !departedAt) return undefined;
   const arrived = new Date(arrivedAt);

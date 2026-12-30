@@ -79,7 +79,7 @@ describeDb("the reading drain", () => {
     await queue("receipt read within the daily allowance", ALICE, new Date(Date.now() - 1_000));
     const over = await queue("receipt over the daily allowance");
     expect(await drainOcrQueue(later())).toEqual({ read: 1, failed: 0, waiting: 1 });
-    expect(await db.receiptDetail.findUnique({ where: { id: over } })).toMatchObject({ state: "ocr_queued", validationNotes: expect.stringMatching(/Will be read automatically tomorrow/) });
+    expect(await db.receiptDetail.findUnique({ where: { id: over } })).toMatchObject({ stage: "ocr_queued", validationNotes: expect.stringMatching(/Will be read automatically tomorrow/) });
     expect(await db.receiptAuditLog.count({ where: { action: "ocr_call", userId: ALICE.id } })).toBe(1);
 
     await nextDay();
@@ -111,7 +111,7 @@ describeDb("the reading drain", () => {
 
     await nextDay();
     await drainOcrQueue(later());
-    expect(await db.receiptDetail.findUnique({ where: { id: over } })).toMatchObject({ state: "submitter_review", retailer: "Typed Store", receiptTotalCents: 500 });
+    expect(await db.receiptDetail.findUnique({ where: { id: over } })).toMatchObject({ stage: "submitter_review", retailer: "Typed Store", receiptTotalCents: 500 });
   });
 
   it("gives the same receipt whether or not the allowance ran out first", async () => {
@@ -128,12 +128,12 @@ describeDb("the reading drain", () => {
         await nextDay();
         await drainOcrQueue(later());
       }
-      const r = await db.receiptDetail.findUniqueOrThrow({ where: { id }, select: { state: true, retailer: true, receiptDate: true, receiptTotalCents: true } });
+      const r = await db.receiptDetail.findUniqueOrThrow({ where: { id }, select: { stage: true, retailer: true, receiptDate: true, receiptTotalCents: true } });
       const lines = await db.receiptLineItem.findMany({ where: { receiptId: id }, select: { description: true, totalPriceCents: true } });
       return { ...r, lines };
     };
     const unhurried = await outcome(100);
-    expect(unhurried).toMatchObject({ state: "submitter_review", retailer: "Typed Store" });
+    expect(unhurried).toMatchObject({ stage: "submitter_review", retailer: "Typed Store" });
     expect(await outcome(1)).toEqual(unhurried);
   });
 

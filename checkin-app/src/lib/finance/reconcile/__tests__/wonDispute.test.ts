@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 /**
- * clearWonDispute: the Board's "Dispute won" resolves an open CHARGEBACK, clears the
+ * clearWonDispute: the Board's "Record dispute won" resolves an open CHARGEBACK, clears the
  * order's reversal row, unmarks the applications paid on it and settles a held one
  * again. It refuses anything that is not a dispute the Board can call won.
  */

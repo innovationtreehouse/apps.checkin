@@ -24,7 +24,7 @@ const HOUSEHOLD_ID = 7;
 const ADULT_DOB = new Date("1990-05-01T00:00:00Z");
 const YOUTH_DOB = new Date("2012-05-01T00:00:00Z");
 
-type Age = { dateOfBirth: Date | null; isDeclaredAdult: boolean };
+type Age = { dateOfBirth: Date | null; isDeclaredAdult: boolean; ageToCome?: "ADULT" | "CHILD" };
 
 function promotionTx(age: Age) {
     const tx = {
@@ -63,6 +63,18 @@ describe("making someone a household lead", () => {
         await expect(addHouseholdLead(client, HOUSEHOLD_ID, 4)).rejects.toBeInstanceOf(HouseholdLeadYouthError);
     });
 
+    test("an adult whose exact age is to come is made a lead", async () => {
+        const { client } = promotionTx({ dateOfBirth: null, isDeclaredAdult: false, ageToCome: "ADULT" });
+        await expect(addHouseholdLead(client, HOUSEHOLD_ID, 4)).resolves.toEqual({ created: true });
+    });
+
+    test("a child whose birthdate is to come is refused, as a founding lead too", async () => {
+        const { tx, client } = promotionTx({ dateOfBirth: null, isDeclaredAdult: false, ageToCome: "CHILD" });
+        await expect(addHouseholdLead(client, HOUSEHOLD_ID, 4)).rejects.toBeInstanceOf(HouseholdLeadYouthError);
+        await expect(addFoundingHouseholdLead(client, HOUSEHOLD_ID, 4)).rejects.toBeInstanceOf(HouseholdLeadYouthError);
+        expect(tx.person.update).not.toHaveBeenCalled();
+    });
+
     test("the founding lead of a new household needs no age yet", async () => {
         const { tx, client } = promotionTx({ dateOfBirth: null, isDeclaredAdult: false });
         await expect(addFoundingHouseholdLead(client, HOUSEHOLD_ID, 4)).resolves.toEqual({ created: true });
@@ -74,12 +86,13 @@ describe("hasAdultLead", () => {
     test.each<[string, Age[], boolean]>([
         ["a lead 18 or over by date of birth", [{ dateOfBirth: ADULT_DOB, isDeclaredAdult: false }], true],
         ["a lead declared over 25", [{ dateOfBirth: null, isDeclaredAdult: true }], true],
+        ["a lead recorded as an adult", [{ dateOfBirth: null, isDeclaredAdult: false, ageToCome: "ADULT" }], true],
         ["only an under-18 lead", [{ dateOfBirth: YOUTH_DOB, isDeclaredAdult: false }], false],
         ["only a lead with no age", [{ dateOfBirth: null, isDeclaredAdult: false }], false],
         ["a youth lead beside an adult lead", [{ dateOfBirth: YOUTH_DOB, isDeclaredAdult: false }, { dateOfBirth: null, isDeclaredAdult: true }], true],
         ["no leads", [], false],
     ])("%s → %s", (_label, leads, expected) => {
-        expect(hasAdultLead(leads, TODAY)).toBe(expected);
+        expect(hasAdultLead(leads.map((lead) => ({ ageToCome: null, ...lead })), TODAY)).toBe(expected);
     });
 });
 

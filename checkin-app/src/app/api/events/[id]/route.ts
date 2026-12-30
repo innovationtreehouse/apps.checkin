@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { orgToday } from "@/lib/appSettings";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { handler, notFound, badRequest } from "@/security/handler";
@@ -130,7 +130,8 @@ export const PATCH = withAuth({}, async (req: Request, auth, { params }: { param
     const resolvedParams = await params;
     const eventId = parseInt(resolvedParams.id, 10);
     if (isNaN(eventId)) return apiError("Invalid event ID", 400);
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") return apiError("Invalid JSON", 400);
 
     try {
         const ctx = await loadEventEditContext(eventId, auth.user);
@@ -159,6 +160,7 @@ export const PATCH = withAuth({}, async (req: Request, auth, { params }: { param
         return NextResponse.json({ success: true, ...result.value });
     } catch (error: unknown) {
         logger.error("Failed to update event:", error);
+        await logBackendError(error, "PATCH /api/events/[id]");
         return apiError("Failed to update event", 500);
     }
 });

@@ -4,7 +4,7 @@ import type { DbClient } from "@/lib/db-client";
 import { systemActor } from "@/lib/auditActor";
 import { config } from "@/lib/config";
 import { deliverOutbox, enqueueToList } from "@/lib/emailOutbox";
-import { message, type ConfigCheck } from "@/lib/configHealth";
+import { message, type ConfigCheck } from "@/lib/healthCheck";
 import { logger } from "@/lib/logger";
 import type { SavedClass } from "@/lib/finance/quickBooksLists";
 

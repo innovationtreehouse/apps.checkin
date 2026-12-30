@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import { decideReview, TrustedAdultError } from "@/lib/trusted-adult/service";
 import { apiError } from "@/lib/api-response";
@@ -37,6 +37,7 @@ export const POST = withAuth({ roles: ["isBoardMember", "isSysadmin"] }, async (
             return trustedAdultErrorResponse(error);
         }
         logger.error("Trusted adult decision error:", error);
+        await logBackendError(error, "POST /api/safety/trusted-adults/decision");
         return apiError("Internal Server Error", 500);
     }
 });

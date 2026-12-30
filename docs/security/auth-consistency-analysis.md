@@ -197,7 +197,7 @@ value:
   **RAW-ROW routes only.** *Hard constraint:* `handler()` emits only *classified model fields* +
   relations and **silently drops computed/derived response fields**. Reads returning a **computed
   envelope** the frontend depends on (e.g. `participants/search`'s `isMember`, `safety/emergency-contacts`'s
-  `isPresent`/back-compat names, `admin/broken-households`'s fallback name) **must not** be force-migrated
+  `isPresent`/back-compat names) **must not** be force-migrated
   — they stay on `withAuth` until the Step-6 `derive` hook. Verify each returns model rows before
   batching.
 - **5b — own-data reads → `handler()` + `self`/`their_own`** (`profile/*`, `membership/*`,

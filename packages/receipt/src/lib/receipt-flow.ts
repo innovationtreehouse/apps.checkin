@@ -1,5 +1,5 @@
-import { kindOf } from "@checkin/component-kit";
-import { CompletedReceiptSchema, type FinancialReviewReason } from "@checkin/receipt-types";
+import { KindedError, kindOf } from "@checkin/component-kit";
+import { CompletedReceiptSchema, DEFAULT_CURRENCY, type FinancialReviewReason } from "@checkin/receipt-types";
 import { db, type Db, type Tx } from "../db";
 import type { ReceiptOrgSettings } from "../generated/prisma/client";
 import { ingestResultSchema } from "../contract";
@@ -12,19 +12,10 @@ import { route } from "@checkin/lifecycle";
 import { NEUTRAL_CONTEXT, type ReceiptMachineContext } from "../workflows/receipt.guards";
 import type { ReceiptEvent } from "../workflows/receipt.machine";
 import { runPipeline } from "../workflows/receipt.routing";
-import { disagreementText, receiptMath, type StoredLine } from "./lineMath";
+import { disagreementText, receiptMath } from "./lineMath";
 import { missingDetails, missingDetailsNote } from "./missingDetails";
 import { describeCorrection, submitterCorrections } from "./submitterCorrections";
-
-export function validateLineItemMath(
-  lineItems: StoredLine[],
-  shippingCents: number,
-  taxCents: number,
-  discountCents: number,
-  receiptTotalCents: number,
-): boolean {
-  return receiptMath(lineItems, shippingCents, taxCents, discountCents, receiptTotalCents).balanced;
-}
+import { inUsDollars, isForeign, needsDollars } from "./usDollars";
 
 type ReviewSettings = Pick<ReceiptOrgSettings, "taxExempt" | "requireFinanceReviewWithTax" | "enforceReceiptAgeLimit" | "receiptAgeLimitDays">;
 
@@ -86,16 +77,22 @@ export async function financialReviewReasons(row: ReceiptRow, settings: ReceiptO
   if (ageReview && !row.qbTxnId) reasons.push("old_date");
   if (futureReview) reasons.push("future_date");
   if (corrected) reasons.push("submitter_correction");
+  if (isForeign(row)) reasons.push("foreign_currency");
   return reasons;
 }
 
-/**
- * The org's settings, created with defaults on first read. ON CONFLICT DO NOTHING (skipDuplicates)
- * lets concurrent first reads all succeed, where an upsert's find-then-create would race.
- */
+/** The column defaults; an org with no settings row reads as these. */
+export const DEFAULT_RECEIPT_SETTINGS: Omit<ReceiptOrgSettings, "orgId"> = {
+  taxExempt: false,
+  requireFinanceReviewWithTax: true,
+  enforceReceiptAgeLimit: true,
+  receiptAgeLimitDays: 90,
+  ocrEnabled: true,
+};
+
+/** The org's settings, or the defaults while it has no row. */
 export async function getOrgSettings(orgId: string, client: Db | Tx = db): Promise<ReceiptOrgSettings> {
-  await client.receiptOrgSettings.createMany({ data: [{ orgId }], skipDuplicates: true });
-  return client.receiptOrgSettings.findUniqueOrThrow({ where: { orgId } });
+  return (await client.receiptOrgSettings.findUnique({ where: { orgId } })) ?? { orgId, ...DEFAULT_RECEIPT_SETTINGS };
 }
 
 /** The audit action of a mailed body discarded as a copy of a receipt from its own message. */
@@ -191,7 +188,11 @@ async function deliver(tx: Tx, receiptId: string, orgId: string, actor: Actor | 
     await audit(db, receiptId, actor, { action: "push_deferred", valueAfter: "donor sync pending" });
     return false;
   }
-  const lineItems = await receiptRepo.listLineItems(receiptId);
+  if (needsDollars(row)) throw new KindedError("data", `receipt ${receiptId} is in ${row.currency} and has no US dollar total`);
+  const printedLines = await receiptRepo.listLineItems(receiptId);
+  // The dollar total finance entered; null on a receipt in US dollars.
+  const usdTotalCents = isForeign(row) ? row.usdTotalCents : null;
+  const { charges, lines } = usdTotalCents === null ? { charges: row, lines: printedLines } : inUsDollars(row, printedLines, usdTotalCents);
   const review = await db.receiptFinanceReview.findUnique({ where: { receiptId } });
   // Like the receipt's own person columns, an id naming nobody live goes as stored: expense keeps it as a record.
   const decider = review && (await liveIds([review.decidedByUserId])).get(review.decidedByUserId);
@@ -206,11 +207,14 @@ async function deliver(tx: Tx, receiptId: string, orgId: string, actor: Actor | 
     vendorName: row.retailer ?? null,
     receiptNumber: row.receiptNumber ?? null,
     orderNumber: row.orderNumber ?? null,
-    currency: row.currency,
-    taxCents: row.taxCents,
-    shippingCents: row.shippingCents,
-    discountCents: row.discountCents,
-    receiptTotalCents: row.receiptTotalCents,
+    currency: DEFAULT_CURRENCY,
+    taxCents: charges.taxCents,
+    shippingCents: charges.shippingCents,
+    tipCents: charges.tipCents,
+    feeCents: charges.feeCents,
+    discountCents: charges.discountCents,
+    receiptTotalCents: usdTotalCents ?? row.receiptTotalCents,
+    ...(usdTotalCents !== null && { originalCurrency: row.currency, originalTotalCents: row.receiptTotalCents }),
     receiptDate: row.receiptDate ?? null,
     needsReimbursement: row.needsReimbursement,
     reimbursementFor: row.reimbursementFor ?? null,
@@ -227,12 +231,13 @@ async function deliver(tx: Tx, receiptId: string, orgId: string, actor: Actor | 
             reasons: review.reasons,
             decidedByPersonId: decider ?? review.decidedByUserId,
             note: review.note,
-            taxCents: review.taxCents ?? undefined,
+            // Finance approved the printed tax, so the approval covers that tax in dollars.
+            taxCents: review.taxCents === row.taxCents ? charges.taxCents : (review.taxCents ?? undefined),
             decidedAt: review.decidedAt.toISOString(),
           }
         : undefined,
     taxReviewRequired: taxReview,
-    lineItems: lineItems.map((li) => ({
+    lineItems: lines.map((li) => ({
       receiptLineItemId: li.id,
       lineNumber: li.lineNumber,
       description: li.description,
@@ -323,9 +328,9 @@ export async function runFullFlow(receiptId: string, actor: Actor | null): Promi
     const settings = await getOrgSettings(orgId);
     // A receipt with no lines can balance, but delivery requires at least one line.
     const noLines = lineItems.length === 0;
-    const math = receiptMath(lineItems, row.shippingCents, row.taxCents, row.discountCents, total);
+    const math = receiptMath(lineItems, row, total);
     const valid = !noLines && math.balanced;
-    const disagreeing = math.disagreeing.map((i) => disagreementText(lineItems[i], i));
+    const disagreeing = math.disagreeing.map((i) => disagreementText(lineItems[i], i, row.currency));
     const { taxReview, ageReview, futureReview, corrected, corrections, ageLimitDays, diffDays } = await reviewFlags(row, settings);
 
     // QB-linked backfill is already reconciled in QuickBooks: the submitter step is implied and the
@@ -340,8 +345,8 @@ export async function runFullFlow(receiptId: string, actor: Actor | null): Promi
       cameByEmail: row.intakeSource === "email",
       readByOcr: row.ocrStartedAt !== null,
       submitterReviewed: !!row.reviewedAt || isQbLinked,
-      financialApproved: !!row.approvedAt,
-      needsFinancialReview: taxReview || futureReview || (ageReview && !isQbLinked) || corrected,
+      financialApproved: !!row.approvedAt && !needsDollars(row),
+      needsFinancialReview: taxReview || futureReview || (ageReview && !isQbLinked) || corrected || isForeign(row),
     };
 
     const event = route(runPipeline, row.state, context);
@@ -378,6 +383,7 @@ export async function runFullFlow(receiptId: string, actor: Actor | null): Promi
           ageReview && `age limit exceeded (${diffDays}d > ${ageLimitDays}d)`,
           futureReview && "future-dated receipt",
           corrected && corrections.map(describeCorrection).join("; "),
+          isForeign(row) && `receipt is in ${row.currency}, not US dollars`,
         ]
           .filter(Boolean)
           .join("; ");

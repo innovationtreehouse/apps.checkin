@@ -50,12 +50,12 @@ describe("a deposit handed over before rules named accounts", () => {
   });
 
   it("goes to finance rather than booking on the role's account", () => {
-    expect(expectedGap(legacy, () => undefined)).toMatch(/book it by hand or dismiss it/);
+    expect(expectedGap(legacy, () => undefined)).toMatch(/book it by hand or skip it/);
     expect(expectedGap(deposit, () => undefined)).toBeNull();
   });
 
   it("sends a stored fee line to finance rather than booking it on Benevity: fees", () => {
-    expect(expectedGap(feeLine, () => undefined)).toMatch(/book it by hand or dismiss it/);
+    expect(expectedGap(feeLine, () => undefined)).toMatch(/book it by hand or skip it/);
   });
 
   it("needs only the bank role for a deposit whose lines name their accounts", () => {

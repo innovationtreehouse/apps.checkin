@@ -3,6 +3,7 @@ import { db } from "../../db";
 import type { ReceivedReceiptLineStatus, ReceivedReceiptState } from "../../db/schema";
 import type { WorkflowPrincipal, WorkflowRuntimeConfig } from "../../contract";
 import { configureWorkflowMapping } from "../../runtime";
+import { unsealed } from "./db";
 
 export const TEST_ORG_ID = "00000000-0000-0000-0000-000000000001";
 export const OTHER_ORG_ID = "00000000-0000-0000-0000-000000000099";
@@ -60,6 +61,7 @@ export async function clearAll(): Promise<void> {
   await db.receivedReceipt.deleteMany({});
   await db.workflowFailedOrgEvent.deleteMany({});
   await db.workflowAppliedOrgEvent.deleteMany({});
+  await db.nonInventoryVendor.deleteMany({});
 }
 
 let seq = 0;
@@ -67,14 +69,14 @@ export function uid(): string {
   return `test-${Date.now()}-${++seq}`;
 }
 
-function buildLineItem(receiptLineItemId: number) {
+function buildLineItem(receiptLineItemId: number, quantity: number) {
   return {
     receiptLineItemId,
     lineNumber: receiptLineItemId,
     description: `Widget ${receiptLineItemId}`,
     partNumber: `PN-${receiptLineItemId}`,
     manufacturer: "Acme",
-    quantity: 1,
+    quantity,
     unitPriceCents: 10,
     totalPriceCents: 10,
     isDelayed: false,
@@ -82,19 +84,20 @@ function buildLineItem(receiptLineItemId: number) {
 }
 
 export function buildReceiptPayload(
-  opts: { orgId?: string; receiptId?: string; lineCount?: number; isInKind?: boolean } = {},
+  opts: { orgId?: string; receiptId?: string; lineCount?: number; isInKind?: boolean; vendorName?: string | null; quantity?: number } = {},
 ): CompletedReceipt {
   const lineCount = opts.lineCount ?? 1;
   return {
     receiptId: opts.receiptId ?? uid(),
     orgId: opts.orgId ?? TEST_ORG_ID,
     submitterId: 4242,
-    vendorName: "Acme Hardware",
+    vendorName: opts.vendorName === undefined ? "Acme Hardware" : opts.vendorName,
     receiptNumber: "R-1",
     orderNumber: null,
     currency: "USD",
     taxCents: 0,
     shippingCents: 0,
+    tipCents: 0, feeCents: 0,
     discountCents: 0,
     receiptTotalCents: 10 * lineCount,
     receiptDate: "2026-01-15",
@@ -103,20 +106,20 @@ export function buildReceiptPayload(
     submittedAt: new Date().toISOString(),
     backfill: false,
     isInKind: opts.isInKind ?? false,
-    lineItems: Array.from({ length: lineCount }, (_, i) => buildLineItem(i + 1)),
+    lineItems: Array.from({ length: lineCount }, (_, i) => buildLineItem(i + 1, opts.quantity ?? 1)),
   };
 }
 
 export async function makeReceipt(
-  opts: { orgId?: string; state?: ReceivedReceiptState; lineCount?: number; isInKind?: boolean } = {},
+  opts: { orgId?: string; state?: ReceivedReceiptState; lineCount?: number; isInKind?: boolean; vendorName?: string | null; quantity?: number } = {},
 ) {
   const orgId = opts.orgId ?? TEST_ORG_ID;
-  return db.receivedReceipt.create({
+  return unsealed().receivedReceipt.create({
     data: {
       orgId,
       receiptId: uid(),
       state: opts.state ?? "pending_review",
-      receiptJson: JSON.stringify(buildReceiptPayload({ orgId, lineCount: opts.lineCount, isInKind: opts.isInKind })),
+      receiptJson: JSON.stringify(buildReceiptPayload({ orgId, lineCount: opts.lineCount, isInKind: opts.isInKind, vendorName: opts.vendorName, quantity: opts.quantity })),
     },
   });
 }
@@ -129,6 +132,8 @@ export async function makeLineStatus(
     assignedGtin13?: string | null;
     provisionalItemGtin13?: string | null;
     proposedName?: string | null;
+    conversionFactor?: number;
+    stockCount?: number | null;
   } = {},
 ) {
   return db.receivedReceiptLineStatus.create({
@@ -139,6 +144,8 @@ export async function makeLineStatus(
       assignedGtin13: opts.assignedGtin13 ?? null,
       provisionalItemGtin13: opts.provisionalItemGtin13 ?? null,
       proposedName: opts.proposedName ?? null,
+      conversionFactor: opts.conversionFactor,
+      stockCount: opts.stockCount,
     },
   });
 }

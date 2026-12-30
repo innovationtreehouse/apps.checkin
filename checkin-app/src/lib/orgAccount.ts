@@ -1,7 +1,7 @@
 import { ORG_DOMAIN } from './config';
 
 /**
- * True when the acting user is an internal @innovationtreehouse.org staff account
+ * True when the acting user is an internal org-domain (ORG_DOMAIN) staff account
  * rather than a real member family. Prefer the verified Google hosted-domain (`hd`)
  * claim; fall back to the email suffix when `hd` isn't present (e.g. credential login).
  *

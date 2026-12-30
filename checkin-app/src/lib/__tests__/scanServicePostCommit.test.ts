@@ -99,6 +99,16 @@ describe("executePendingCloses", () => {
         expect(logBackendError).toHaveBeenCalledWith(err, "facility-close");
     });
 
+    it("logs a failed read of the recorded closes instead of failing the scan that already committed", async () => {
+        const err = new Error("connection dropped");
+        findMany.mockRejectedValueOnce(err);
+
+        await expect(executePendingCloses()).resolves.toBeUndefined();
+
+        expect(logBackendError).toHaveBeenCalledWith(err, "facility-close");
+        expect(tx).not.toHaveBeenCalled();
+    });
+
     it("a failing close does not hold up the closes after it, and is not retried on every scan", async () => {
         findMany.mockResolvedValue([{ id: 11 }, { id: 12 }]);
         const ran: number[] = [];

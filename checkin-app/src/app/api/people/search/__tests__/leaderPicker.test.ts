@@ -9,6 +9,7 @@ import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { GET } from '../route';
 import { leaderIneligibilities } from '@/lib/programs/leaderEligibility';
+import { SIGN_IN_FIRST } from '@/lib/person/positionEligibility';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/programs/leaderEligibility', () => ({ leaderIneligibilities: jest.fn() }));
@@ -25,7 +26,7 @@ jest.mock('@/lib/prisma', () => ({
 const checked = new Date('2099-06-01');
 const person = (id: number, status: string) => ({
     id, name: `P${id}`, nickname: null, email: `p${id}@example.com`, phone: null, dateOfBirth: null, isDeclaredAdult: true,
-    lastBackgroundCheck: checked, roles: [], household: { id, name: 'H', householdMembers: [], orgMembership: { status } },
+    lastBackgroundCheck: checked, householdJoinPending: false, _count: { accounts: 0 }, roles: [], household: { id, name: 'H', householdMembers: [], orgMembership: { status } },
 });
 
 const get = async (query: string) => (await (await GET(new Request(`http://localhost/api/people/search?${query}`) as unknown as NextRequest)).json()).people;
@@ -50,6 +51,12 @@ describe('GET /api/people/search — leader picker', () => {
     it("judges a program's picker for that program's membership year", async () => {
         await get('q=p&filter=adults&year=2031');
         expect(leaderIneligibilities).toHaveBeenCalledWith(expect.anything(), expect.anything(), 2031);
+    });
+
+    it('adds the sign-in reason for a Program Leader picker only, after the leader reasons', async () => {
+        const reasonsFor = async (query: string) => (await get(query)).map((p: { leaderIneligibility: string | null }) => p.leaderIneligibility);
+        expect(await reasonsFor('q=p&filter=adults&position=leader')).toEqual([SIGN_IN_FIRST, expect.stringMatching(/active Treehouse Membership/)]);
+        expect(await reasonsFor('q=p&filter=adults')).toEqual([null, expect.any(String)]);
     });
 
     it('leaves the plain directory search unmarked', async () => {

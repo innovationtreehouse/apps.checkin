@@ -2,9 +2,10 @@ type Rtl = typeof import("@/test-helpers/rtl");
 jest.mock("next/navigation", () => jest.requireActual<Rtl>("@/test-helpers/rtl").navMock());
 jest.mock("next-auth/react", () => jest.requireActual<Rtl>("@/test-helpers/rtl").authMock());
 
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { notifications, notificationsStore } from "@mantine/notifications";
-import { renderWithProviders, mockFetchJson, resetRtl, setCheckinEnv } from "@/test-helpers/rtl";
+import { pressFromKeyboard, renderWithProviders, mockFetchJson, resetRtl, setCheckinEnv } from "@/test-helpers/rtl";
+import { signIn } from "next-auth/react";
 import DevLoginPicker from "../DevLoginPicker";
 
 const persona = {
@@ -29,6 +30,13 @@ describe("DevLoginPicker", () => {
     mockFetchJson({ "/api/auth/dev-personas": { personas: [persona] } });
     renderWithProviders(<DevLoginPicker />);
     expect(await screen.findByText("Pat Parent")).toBeInTheDocument();
+  });
+
+  it("signs in as a persona from the keyboard", async () => {
+    mockFetchJson({ "/api/auth/dev-personas": { personas: [persona] } });
+    renderWithProviders(<DevLoginPicker />);
+    pressFromKeyboard(await screen.findByRole("button", { name: /Pat Parent/ }));
+    await waitFor(() => expect(signIn).toHaveBeenCalled());
   });
 
   it("shows a failed persona load, not an empty picker", async () => {
@@ -62,7 +70,7 @@ describe("DevLoginPicker", () => {
     ) as unknown as typeof fetch;
     renderWithProviders(<DevLoginPicker />);
 
-    fireEvent.click(await screen.findByText(/New registrant/));
+    pressFromKeyboard(await screen.findByRole("button", { name: /New registrant/ }));
     await waitFor(() =>
       expect(notificationsStore.getState().notifications[0]).toMatchObject({ message: "Local instance only", color: "red" }),
     );

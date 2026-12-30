@@ -3,11 +3,12 @@
 // daily upload limit, or a held mail item for finance.
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { isServiceError, KindedError, kindOf, ServiceError } from "@checkin/component-kit";
+import { isKindedError, isServiceError, KindedError, kindOf, ServiceError } from "@checkin/component-kit";
 import { isUniqueConstraintError } from "@checkin/pg-kit";
 import { db, type Db, type Tx } from "../db";
 import { isNoticeMessageId, MailMessageGone, type MailboxReader, type MailHistoryRecord, type MailMessage, type MailPart, type MailRefusal, type MailRefusalReason, type ReceiptPrincipal } from "../contract";
 import type { Prisma } from "../generated/prisma/client";
+import { ReceiptMailItemStatus } from "../generated/prisma/enums";
 import type { ReceiptState } from "@checkin/receipt-types";
 import { ACCEPTED_TYPES, checkReceiptFile, MAX_FILE_BYTES } from "../lib/file-type";
 import { deleteStoredFiles, newMailItemFileKey, newRawMailKey, readStoredFile, sha256Hex } from "../lib/fileStorage";
@@ -209,7 +210,7 @@ function lexAuthResults(value: string): AuthResToken[] | null {
   return tokens;
 }
 
-type ResInfo = { method: string; result: string; props: [string, string][] };
+export type ResInfo = { method: string; result: string; props: [string, string][] };
 
 /**
  * The authserv-id and method results of one `Authentication-Results` value; null when it does
@@ -273,7 +274,7 @@ export function dmarcAligned(headers: Headers | undefined, address: string): boo
 }
 
 /** The method results of the topmost `Authentication-Results`, when Google wrote it and it parses; else null. */
-function googleResults(headers: Headers | undefined): ResInfo[] | null {
+export function googleResults(headers: Headers | undefined): ResInfo[] | null {
   const topmost = headerValues(headers, "Authentication-Results")[0];
   if (topmost === undefined || !envelopeSafe(headers, topmost)) return null;
   const parsed = parseAuthResults(topmost);
@@ -429,7 +430,7 @@ export { isRefusalNote, REFUSAL_NOTE_KEY };
 const sameRefusal = (a: MailRefusal) => (b: MailRefusal) => a.file === b.file && a.reason === b.reason;
 
 /** The statuses whose items keep their file in the ledger, awaiting finance or a later run. */
-export const STORED_STATUSES = ["held", "deferred"];
+export const STORED_STATUSES: ReceiptMailItemStatus[] = [ReceiptMailItemStatus.held, ReceiptMailItemStatus.deferred];
 
 /** Receipt states that wait on reading or on the sender, never on finance: what a sender's cap counts. */
 const SENDER_WAITING_STATES: ReceiptState[] = ["ocr_queued", "auto_upload", "uploaded", "ocr_failed", "validation_failed", "submitter_review"];
@@ -451,8 +452,8 @@ export async function intakeDeferred(
     item.mimeType,
     async (tx, receiptId) => {
       const claimed = await tx.receiptMailItem.updateMany({
-        where: { id: item.id, status: "deferred" },
-        data: { status: "assigned", receiptId, fileKey: null },
+        where: { id: item.id, status: ReceiptMailItemStatus.deferred },
+        data: { status: ReceiptMailItemStatus.assigned, receiptId, fileKey: null },
       });
       if (claimed.count !== 1) throw new ServiceError(409, "This mail item was already handled. Refresh and retry.");
       await onClaim?.(tx, receiptId);
@@ -648,7 +649,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
   /** The sender's mailed receipts waiting on reading or on them, and their deferred files: never held items, which wait on finance. */
   async function senderWaiting(sender: ReceiptPrincipal, address: string): Promise<number> {
     const [deferred, receipts] = await Promise.all([
-      db.receiptMailItem.count({ where: { orgId, senderAddress: address, status: "deferred" } }),
+      db.receiptMailItem.count({ where: { orgId, senderAddress: address, status: ReceiptMailItemStatus.deferred } }),
       db.receiptDetail.count({ where: { orgId, stage: { in: SENDER_WAITING_STATES }, receipt: { uploadedByUserId: sender.id, intakeSource: "email" } } }),
     ]);
     return deferred + receipts;
@@ -666,18 +667,18 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
     const waiting = await senderWaiting(sender, address);
     if (waiting < cap) return null;
     const lastTaken = await db.receiptMailItem.findFirst({
-      where: { orgId, senderAddress: address, status: { in: ["assigned", "deferred"] } },
+      where: { orgId, senderAddress: address, status: { in: [ReceiptMailItemStatus.assigned, ReceiptMailItemStatus.deferred] } },
       orderBy: { createdAt: "desc" },
       select: { createdAt: true },
     });
     const alerted = await db.receiptMailItem.count({
-      where: { orgId, senderAddress: address, status: "refused", refusal: { path: ["reason"], equals: SENDER_CAP_REASON }, ...(lastTaken && { createdAt: { gt: lastTaken.createdAt } }) },
+      where: { orgId, senderAddress: address, status: ReceiptMailItemStatus.refused, refusal: { path: ["reason"], equals: SENDER_CAP_REASON }, ...(lastTaken && { createdAt: { gt: lastTaken.createdAt } }) },
     });
     if (alerted === 0) {
       await byDeadline(deadlines.read, "the mail sender cap alert", () => ports().alerts.mailSenderCapReached({ orgId, senderAddress: address, waiting, cap }));
     }
     const refusal: MailRefusal = { file, reason: SENDER_CAP_REASON, waiting };
-    await db.receiptMailItem.create({ data: { ...item, status: "refused", refusal: { ...refusal } } });
+    await db.receiptMailItem.create({ data: { ...item, status: ReceiptMailItemStatus.refused, refusal: { ...refusal } } });
     return refusal;
   }
 
@@ -703,10 +704,14 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
     if (files.length === 0 && refused.length === 0 && !sideCopy) {
       refused.push({ file: "your email", reason: "no_receipt" });
     }
-    // Every file already in the ledger: nothing to take.
+    // A file over the size limit is refused unread, so it never has a ledger row.
+    const readable = files.filter((f) => f.size <= MAX_FILE_BYTES);
+    const oversize = files.filter((f) => f.size > MAX_FILE_BYTES);
+    refused.push(...oversize.map((f) => ({ file: f.name, reason: "too_large" as const })));
+    // Every readable file already in the ledger: nothing to take.
     const rows = await db.receiptMailItem.findMany({ where: { gmailMessageId: msg.id }, select: { id: true, attachmentHash: true, status: true, refusal: true } });
     const note = rows.find(isRefusalNote);
-    const ledgered = files.length > 0 && rows.length - (note ? 1 : 0) >= files.length;
+    const ledgered = readable.length > 0 && rows.length - (note ? 1 : 0) >= readable.length;
     // A file refused on an earlier pass is never read again, so its row carries it into the notice.
     refused.push(...rows.flatMap((r) => (r.refusal && !isRefusalNote(r) ? [r.refusal as unknown as MailRefusal] : [])));
     const sender: ReceiptPrincipal | null = known !== undefined ? known : !ledgered || refused.length > 0 ? await submitter() : null;
@@ -741,7 +746,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
         : refused.filter((r) => HELD_REFUSALS.has(r.reason));
       const noted = (note?.refusal ?? []) as unknown as MailRefusal[];
       const fresh = toNote.filter((r, i) => !noted.some(sameRefusal(r)) && toNote.findIndex(sameRefusal(r)) === i);
-      if (fresh.length === 0 || (note && note.status !== "held")) return;
+      if (fresh.length === 0 || (note && note.status !== ReceiptMailItemStatus.held)) return;
       const refusal = [...noted, ...fresh] as unknown as Prisma.InputJsonValue;
       if (note) {
         await db.receiptMailItem.update({ where: { id: note.id }, data: { refusal } });
@@ -757,7 +762,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
           receivedAt: new Date(Number(msg.internalDate)),
           senderAddress: address ?? "",
           dmarcVerdict: verdict,
-          status: "held",
+          status: ReceiptMailItemStatus.held,
           heldAt: new Date(),
           holdReason: sender ? ("side_copy" satisfies HoldReason) : holdReason,
           refusal,
@@ -773,17 +778,15 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
       return;
     }
     counts.ignored += ignored;
+    counts.rejected += oversize.length;
     let putOff = false;
+    // Copies of each file read so far this pass: a second copy in one message is ledgered apart.
+    const copies = new Map<string, number>();
 
-    for (const file of files) {
+    for (const file of readable) {
       if (sender && capped()) {
         counts.deferred++;
         putOff = true;
-        continue;
-      }
-      if (file.size > MAX_FILE_BYTES) {
-        counts.rejected++;
-        refused.push({ file: file.name, reason: "too_large" });
         continue;
       }
       if (!sender && !roomToHold(file.size)) {
@@ -793,21 +796,31 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
       const bytes = await file.read();
       if (!sender) chargeHold(file, bytes);
       const key = { gmailMessageId: msg.id, attachmentHash: createHash("sha256").update(bytes).digest("hex") };
+      const item: MailItemKey = { orgId, ...key, receivedAt: new Date(Number(msg.internalDate)), senderAddress: address ?? "", dmarcVerdict: verdict };
+      const copy = copies.get(key.attachmentHash) ?? 0;
+      copies.set(key.attachmentHash, copy + 1);
       if (await db.receiptMailItem.findUnique({ where: { gmailMessageId_attachmentHash: key }, select: { id: true } })) {
+        // A later copy of a file in the same message gets its own discarded row, so the message counts as ledgered.
+        if (copy > 0) {
+          const copyHash = createHash("sha256").update(`${key.attachmentHash}\ncopy ${copy}`).digest("hex");
+          await db.receiptMailItem.createMany({ data: [{ ...item, attachmentHash: copyHash, status: ReceiptMailItemStatus.discarded }], skipDuplicates: true });
+        }
         counts.skipped++;
         continue;
       }
-      const item: MailItemKey = { orgId, ...key, receivedAt: new Date(Number(msg.internalDate)), senderAddress: address ?? "", dmarcVerdict: verdict };
       const check = ignoredHashes.has(key.attachmentHash) ? null : checkReceiptFile(bytes, file.declaredType);
       if (check && !check.ok) {
         counts.rejected++;
-        refused.push({ file: file.name, reason: bytes.length === 0 ? "empty" : bytes.length > MAX_FILE_BYTES ? "too_large" : "wrong_type" });
+        const refusal: MailRefusal = { file: file.name, reason: bytes.length === 0 ? "empty" : bytes.length > MAX_FILE_BYTES ? "too_large" : "wrong_type" };
+        refused.push(refusal);
+        // Its refused row keeps a later pass from reading it again and carries it into the sender's notice.
+        await db.receiptMailItem.createMany({ data: [{ ...item, status: ReceiptMailItemStatus.refused, refusal: { ...refusal } }], skipDuplicates: true });
         continue;
       }
       try {
         // An ignored file gets a discarded ledger row, so a replay skips it.
         if (!check) {
-          await db.receiptMailItem.create({ data: { ...item, status: "discarded" } });
+          await db.receiptMailItem.create({ data: { ...item, status: ReceiptMailItemStatus.discarded } });
           counts.ignored++;
           continue;
         }
@@ -824,7 +837,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
               bytes,
               check.mimeType,
               async (tx, newId) => {
-                await tx.receiptMailItem.create({ data: { ...item, status: "assigned", receiptId: newId } });
+                await tx.receiptMailItem.create({ data: { ...item, status: ReceiptMailItemStatus.assigned, receiptId: newId } });
                 await oweReply(tx);
               },
               { deadline: deadlines.read },
@@ -841,7 +854,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
           }
           chargeHold(file, bytes);
         }
-        const status = sender ? "deferred" : "held";
+        const status = sender ? ReceiptMailItemStatus.deferred : ReceiptMailItemStatus.held;
         const fileKey = newMailItemFileKey();
         await byDeadline(deadlines.read, "the file store", () => fileStore().put(fileKey, bytes, key.attachmentHash));
         try {
@@ -872,12 +885,13 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
    * Deferred items, oldest first, inside the run's receipt cap. A retry refused by the daily limit
    * spends no cap and no OCR call, and that sender's other deferred items wait for the next run;
    * the org-wide limit stops every retry for the run.
-   * A sender who is no longer a submitter has their items held for finance.
+   * A sender who is no longer a submitter has their items held for finance. A file whose stored
+   * copy is gone is refused, and its message's reply names it.
    */
   async function retryDeferred(): Promise<void> {
     const rows = await db.receiptMailItem.findMany({
-      where: { orgId, status: "deferred" },
-      select: { id: true, senderAddress: true },
+      where: { orgId, status: ReceiptMailItemStatus.deferred },
+      select: { id: true, senderAddress: true, gmailMessageId: true },
       orderBy: [{ receivedAt: "asc" }, { id: "asc" }],
     });
     const limited = new Set<string>();
@@ -887,15 +901,16 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
       try {
         const sender = await ports().people.submitterByEmail(row.senderAddress);
         if (!sender) {
-          await db.receiptMailItem.updateMany({ where: { id: row.id, status: "deferred" }, data: { status: "held", heldAt: new Date(), holdReason: "not_a_submitter" satisfies HoldReason } });
+          await db.receiptMailItem.updateMany({ where: { id: row.id, status: ReceiptMailItemStatus.deferred }, data: { status: ReceiptMailItemStatus.held, heldAt: new Date(), holdReason: "not_a_submitter" satisfies HoldReason } });
           continue;
         }
-        const item = await db.receiptMailItem.findFirst({ where: { id: row.id, status: "deferred" }, select: { id: true, fileKey: true, mimeType: true } });
+        const item = await db.receiptMailItem.findFirst({ where: { id: row.id, status: ReceiptMailItemStatus.deferred }, select: { id: true, fileKey: true, mimeType: true } });
         if (!item?.mimeType) continue;
         const fileBlob = await readStoredFile(item.fileKey, deadlines.read);
         if (!fileBlob) {
           counts.failed++;
           console.error("[receipt] a deferred mail item's file is missing");
+          await refuseLost(row.id, row.gmailMessageId);
           continue;
         }
         await intakeDeferred({ ...item, fileBlob, mimeType: item.mimeType }, sender, { uploadLimits: true, deadline: deadlines.read });
@@ -912,6 +927,21 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
     }
   }
 
+  /** Refuses a deferred item whose file can never be read, and adds it to its message's reply unless the sender's copy has gone. */
+  async function refuseLost(id: number, gmailMessageId: string): Promise<void> {
+    const refusal: MailRefusal = { file: "an attachment", reason: "lost" };
+    await db.$transaction(async (tx) => {
+      const moved = await tx.receiptMailItem.updateMany({ where: { id, status: ReceiptMailItemStatus.deferred }, data: { status: ReceiptMailItemStatus.refused, refusal: { ...refusal } } });
+      if (moved.count === 0) return;
+      const row = await tx.receiptMailReply.findUnique({ where: { gmailMessageId }, select: { refusals: true, senderSentAt: true, refusalSentAt: true, claimedAt: true, doneAt: true } });
+      if (!row || row.senderSentAt || row.refusalSentAt || (row.claimedAt && !row.doneAt)) return;
+      const known = row.refusals as unknown as MailRefusal[];
+      if (known.some(sameRefusal(refusal))) return;
+      const refusals = [...known, refusal] as unknown as Prisma.InputJsonValue;
+      await tx.receiptMailReply.update({ where: { gmailMessageId }, data: { refusals } });
+    });
+  }
+
   return { orgId, counts, deadlines, capped, outOfTime, stored, holdsSpent, readMessage, retryDeferred };
 }
 
@@ -923,7 +953,7 @@ export const copyExpired = (capturedAt: Date, now = Date.now()): boolean => now 
 
 /** The kind and a short reason of a processing failure; never message content. */
 function processErrorOf(err: unknown): string {
-  const reason = isServiceError(err) || err instanceof KindedError ? `: ${err.message.slice(0, 200)}` : "";
+  const reason = isServiceError(err) || isKindedError(err) ? `: ${err.message.slice(0, 200)}` : "";
   return `${kindOf(err)}${reason}`;
 }
 
@@ -1097,7 +1127,7 @@ async function readLeased(
       db.receiptMailMessage.findMany({ where: { orgId, gmailMessageId: { in: ids } }, select: { gmailMessageId: true, processedAt: true } }),
     ]);
     const atRisk = open.map((r) => r.gmailMessageId);
-    const unfinished = new Set([...atRisk, ...items.flatMap((r) => (r.status === "deferred" ? [r.gmailMessageId] : []))]);
+    const unfinished = new Set([...atRisk, ...items.flatMap((r) => (r.status === ReceiptMailItemStatus.deferred ? [r.gmailMessageId] : []))]);
     // A captured message still to process counts its skipped files when it is processed.
     const pending = new Set(capturedRows.flatMap((r) => (r.processedAt ? [] : [r.gmailMessageId])));
     const finishedFiles = new Map<string, number>();

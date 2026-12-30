@@ -21,7 +21,7 @@ describe("safety/pickup page", () => {
             trustedAdultPhone: "5551234567",
             trustedAdultEmail: "gary@example.com",
             household: { id: 5, name: "Guardian House" },
-            reviews: [{ id: 9, status: "APPROVED", sharedNote: "May pick up Bobby.", reviewBy: "2026-01-01T00:00:00.000Z" }],
+            reviews: [{ id: 9, status: "APPROVED", sharedNote: "May pick up Bobby.", reviewBy: "2027-03-11T02:00:00.000Z" }],
           },
         ],
       },
@@ -31,6 +31,8 @@ describe("safety/pickup page", () => {
     expect(await screen.findByText("Gary Guardian")).toBeInTheDocument();
     expect(screen.getByText("for Guardian House")).toBeInTheDocument();
     expect(screen.getByText("May pick up Bobby.")).toBeInTheDocument();
+    // 20:00 on 10 March in Chicago.
+    expect(screen.getByText("Approved through 2027-03-10")).toBeInTheDocument();
   });
 
   it("shows the empty state with no approved adults", async () => {

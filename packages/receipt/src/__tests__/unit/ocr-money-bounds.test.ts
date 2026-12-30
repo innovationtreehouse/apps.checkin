@@ -9,7 +9,7 @@ const line = (unitPrice: number, quantity = 1, totalPrice?: number) => ({
   description: "Lathe", quantity, unitPrice, ...(totalPrice === undefined ? {} : { totalPrice }), isDelayed: false,
 });
 
-const reading = (money: Partial<Record<"shipping" | "tax" | "discount" | "receiptTotal", number>>) => ({
+const reading = (money: Partial<Record<"shipping" | "tax" | "fee" | "discount" | "receiptTotal", number>>) => ({
   retailer: "Acme",
   receiptDate: "2026-10-01",
   currency: "USD",
@@ -39,7 +39,7 @@ describe("OCR money stops at the money column's limit", () => {
     expect(OcrLineItemSchema.safeParse(line(10737418.24, 2, 1)).success).toBe(true);
   });
 
-  it.each(["shipping", "tax", "discount", "receiptTotal"] as const)("takes %s up to 21,474,836.47", (field) => {
+  it.each(["shipping", "tax", "fee", "discount", "receiptTotal"] as const)("takes %s up to 21,474,836.47", (field) => {
     expect(OcrDataSchema.safeParse(reading({ [field]: LIMIT })).success).toBe(true);
     expect(OcrDataSchema.safeParse(reading({ [field]: OVER })).success).toBe(false);
   });

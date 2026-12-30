@@ -1,9 +1,11 @@
 "use client";
 
 import { Button, Group, Text } from "@mantine/core";
+import { modals } from "@mantine/modals";
 import type { NotePrompt, Review } from "./trustedAdults";
 
-export function OverrideControls({ latest, status, resettable, isSelf, unchecked, hasLivePriorApproval, busyId, override, openPrompt }: {
+export function OverrideControls({ adultName, latest, status, resettable, isSelf, unchecked, hasLivePriorApproval, busyId, override, openPrompt }: {
+    adultName: string;
     latest: Review;
     status: string;
     resettable: boolean;
@@ -14,6 +16,21 @@ export function OverrideControls({ latest, status, resettable, isSelf, unchecked
     override: (reviewId: number, action: string, extra?: Record<string, unknown>) => Promise<void>;
     openPrompt: (cfg: NotePrompt) => void;
 }) {
+    const revokeLabel = status === "DENIED" && hasLivePriorApproval ? "Revoke approval" : "Revoke";
+    const confirmRevoke = () => modals.openConfirmModal({
+        title: "Revoke this trusted adult?",
+        children: (
+            <Text size="sm">
+                {hasLivePriorApproval
+                    ? <>This ends <strong>{adultName}</strong>&apos;s approval as a trusted adult.</>
+                    : <><strong>{adultName}</strong> has no approval in force. This marks them revoked.</>}
+                {" "}The family is told by email. A revoke can&apos;t be undone: the family would have to resubmit them.
+            </Text>
+        ),
+        labels: { confirm: revokeLabel, cancel: "Cancel" },
+        confirmProps: { color: "red" },
+        onConfirm: () => void override(latest.id, "revoke"),
+    });
     return (
         <Group gap="xs" mt="md">
             <Text size="xs" c="dimmed">Override:</Text>
@@ -31,8 +48,8 @@ export function OverrideControls({ latest, status, resettable, isSelf, unchecked
                 Reset
             </Button>
             )}
-            <Button size="xs" fz={15} variant="subtle" color="gray" disabled={isSelf || unchecked} loading={busyId === latest.id} onClick={() => override(latest.id, "revoke")}>
-                {status === "DENIED" && hasLivePriorApproval ? "Revoke approval" : "Revoke"}
+            <Button size="xs" fz={15} variant="subtle" color="gray" disabled={isSelf || unchecked} loading={busyId === latest.id} onClick={confirmRevoke}>
+                {revokeLabel}
             </Button>
         </Group>
     );

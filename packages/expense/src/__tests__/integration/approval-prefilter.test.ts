@@ -12,6 +12,7 @@ import { signoffFactsForExpenses } from "../../lib/signoff-facts";
 import { allExpensesAwaitingMyApproval, approvalPoll, expenseActionCounts, signoffsAwaitingCount } from "../../services/badgeCounts";
 import { callerLines } from "../../services/signoffService";
 import type { ExpensePrincipal } from "../../contract";
+import type { LineItemOwnerApprovalStatus } from "../../generated/prisma/enums";
 
 // Households {1,2,12} {3,4,10} {6,7} {8,9}; 5 and 11 alone; 12 merged away into 1. Buckets 100, 200, 300 and org-level 7.
 const DIRECTORY = {
@@ -57,7 +58,7 @@ async function seedRandomExpenses(seed: number, count: number): Promise<void> {
     const lines = r.pick([1, 1, 2, 3]);
     for (let l = 0; l < lines; l++) {
       const lineItemId = await seedLineItem(id);
-      const status = r.pick(["pending", "pending", "pending", "finance_assigned", "approved", "exception_raised"]);
+      const status = r.pick<LineItemOwnerApprovalStatus>(["pending", "pending", "pending", "finance_assigned", "approved", "exception_raised"]);
       await seedApproval(id, lineItemId, {
         budgetOwnerId: r.chance(0.05) ? null : r.pick([100, 200, 300, 7]),
         status,
@@ -82,7 +83,8 @@ async function approvableByRule(p: ExpensePrincipal): Promise<Set<string>> {
   for (const e of expenses) {
     const { byLine, filled, approvals } = facts.get(e.id)!;
     for (const [lineId, f] of byLine) {
-      if (APPROVABLE_STATUSES.has(approvals.get(lineId)?.status ?? "") && !approvesAsStandIn(f, p.id) && approvalRefusal(f, filled.get(lineId) ?? [], p.id) === null) out.add(e.id);
+      const status = approvals.get(lineId)?.status;
+      if (status !== undefined && APPROVABLE_STATUSES.has(status) && !approvesAsStandIn(f, p.id) && approvalRefusal(f, filled.get(lineId) ?? [], p.id) === null) out.add(e.id);
     }
   }
   return out;

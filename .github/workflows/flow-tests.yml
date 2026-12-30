@@ -110,7 +110,17 @@ jobs:
 
       - name: Run flow tests (inside the app container)
         if: needs.changes.outputs.flow == 'true'
-        run: docker compose -f deploy/docker-compose.flow.yml exec -T app sh -lc "cd checkin-app && npm run test:flow"
+        run: docker compose -f deploy/docker-compose.flow.yml exec -T -e CI=true app sh -lc "cd checkin-app && npm run test:flow"
+
+      # The repo is bind-mounted, so the file the container writes lands in the workspace.
+      - name: Upload flow JUnit results
+        if: always() && needs.changes.outputs.flow == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: junit-flow
+          path: checkin-app/test-results/junit.xml
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: App logs on failure
         if: failure() && needs.changes.outputs.flow == 'true'

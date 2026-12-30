@@ -193,6 +193,17 @@ describe('verifyKioskSignature', () => {
         expect(res).toEqual({ ok: true, keyFingerprint: kioskKeyFingerprint(newKey.rawPublic) });
     });
 
+    it('a malformed key listed first does not lock out the kiosk whose key is good', () => {
+        const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        const good = makeKeypair();
+        const ts = String(nowSec());
+        const nonce = freshNonce();
+        const sig = good.sign(ts, nonce, 'POST', '/api/scan', '');
+        const res = verifyKioskSignature('POST', '/api/scan', '', ts, sig, nonce, [Buffer.from('a1b2', 'hex'), good.rawPublic]);
+        spy.mockRestore();
+        expect(res).toEqual({ ok: true, keyFingerprint: kioskKeyFingerprint(good.rawPublic) });
+    });
+
     it('fingerprints a key as the first 16 hex of SHA-256 over its raw bytes', () => {
         expect(kioskKeyFingerprint(Buffer.alloc(32, 1))).toBe('72cd6e8422c407fb');
     });

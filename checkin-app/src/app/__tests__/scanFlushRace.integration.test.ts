@@ -61,11 +61,11 @@ describe("Scan racing another check-in for the same person (real DB)", () => {
     beforeAll(async () => {
         (authenticateRequest as jest.Mock).mockResolvedValue({ type: "kiosk" });
         keyholder = await fixtureClient.person.create({
-            data: { name: "Race Key", email: `key-${TAG}@example.com`, isKeyholder: true, household: { create: { name: "Test HH" } } },
+            data: { name: "Race Key", email: `key-${TAG}@example.com`, isKeyholder: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         householdIds.push(keyholder.householdId);
         member = await fixtureClient.person.create({
-            data: { name: "Race Member", email: `member-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
+            data: { name: "Race Member", email: `member-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         householdIds.push(member.householdId);
     });
@@ -115,7 +115,7 @@ describe("uniqueViolationFields against the driver adapter's P2002 shape", () =>
 
     beforeAll(async () => {
         person = await fixtureClient.person.create({
-            data: { name: "P2002 Shape", email: `shape-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
+            data: { name: "P2002 Shape", email: `shape-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
     });
 

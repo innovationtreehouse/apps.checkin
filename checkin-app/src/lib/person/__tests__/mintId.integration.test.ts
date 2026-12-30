@@ -16,6 +16,7 @@
 import prisma from '@/lib/prisma';
 import { mintPersonId } from '@/lib/person/mintId';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 const TAG = 'mint-id-test';
 
@@ -32,7 +33,7 @@ let householdId: number;
 
 beforeAll(async () => {
     await cleanup();
-    householdId = (await prisma.household.create({ data: { name: `${TAG} household` } })).id;
+    householdId = await householdWithLead(fixtureClient, { name: `${TAG} household` }, { name: `lead ${TAG}` });
 });
 
 afterAll(async () => {

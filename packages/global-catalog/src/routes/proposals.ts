@@ -11,7 +11,7 @@ import { getDb, getPrincipal } from "../runtime";
 import type { CatalogRouteHandler } from "../contract";
 
 const repo = () => createProposalRepository(getDb());
-const rejectSchema = z.object({ rejectionReason: z.string().min(1, "rejectionReason is required") });
+const rejectSchema = z.object({ rejectionReason: z.string().trim().min(1, "rejectionReason is required") });
 
 export const list: CatalogRouteHandler = async ({ req }) => {
   const sp = query(req);

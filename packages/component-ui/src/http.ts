@@ -2,10 +2,11 @@ import { invalidateLoads } from "./loadCache";
 
 /**
  * A response that was not a usable answer. Its message is the route's `error` text, a gateway's, or `FAILURE_TEXT`.
- * `fields` names the inputs the route refused, so a form can highlight them; `code` is the route's error code, if it sent one.
+ * `fields` names the inputs the route refused, so a form can highlight them; `code` is the route's error code, if it sent one,
+ * and `body` is the whole parsed answer, for a route that says more than these. Narrow it before use.
  */
 export class HttpError extends Error {
-  constructor(message: string, readonly status: number, readonly fields: readonly string[] = [], readonly code: string | null = null) {
+  constructor(message: string, readonly status: number, readonly fields: readonly string[] = [], readonly code: string | null = null, readonly body: unknown = null) {
     super(message);
     this.name = "HttpError";
   }
@@ -80,6 +81,7 @@ export async function requestAnswer<T>(url: string, { invalidate = true, ...opti
       res.status,
       Array.isArray(fields) ? fields.filter((f): f is string => typeof f === "string") : [],
       typeof code === "string" ? code : null,
+      data,
     );
   }
   return { status: res.status, data: data as T };

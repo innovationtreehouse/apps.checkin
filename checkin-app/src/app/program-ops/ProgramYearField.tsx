@@ -5,16 +5,14 @@ import { LoadError } from '@checkin/component-ui';
 import { useLoad } from '@/lib/api';
 import { membershipYearLabel, programYearsTouched } from '@/lib/programYear';
 
-type BoundarySettings = { orgMembershipYearBoundary?: string | null };
-// A task on the previous release returns the settings row directly.
-type MembershipSettingsAnswer = { settings?: BoundarySettings & { BoardSettings?: BoundarySettings } };
+type MembershipSettingsAnswer = { settings?: { BoardSettings?: { orgMembershipYearBoundary?: string | null } } };
 
 export type YearBoundary = { boundary: Date | null; error: string | null; reload: () => Promise<void> };
 
 /** The Board's membership-year boundary, for a viewer who may read board settings. */
 export function useMembershipYearBoundary(enabled: boolean): YearBoundary {
   const { data, error, reload } = useLoad<MembershipSettingsAnswer>(enabled ? '/api/settings/membership' : null);
-  const b = (data?.settings?.BoardSettings ?? data?.settings)?.orgMembershipYearBoundary;
+  const b = data?.settings?.BoardSettings?.orgMembershipYearBoundary;
   return { boundary: b ? new Date(b) : null, error, reload };
 }
 

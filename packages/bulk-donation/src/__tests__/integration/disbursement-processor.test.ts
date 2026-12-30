@@ -2,6 +2,7 @@ import { it, expect, beforeEach } from 'vitest';
 import { describeDb } from "../helpers/db";
 import { db } from '../../db';
 import { sendDisbursementEvent } from '../../workflows/disbursement.actor';
+import { accountMapService } from '../../services/accountMapService';
 import { makeFile, makeTransaction, makeAccountMapRule, makeEvent, TEST_ORG_ID } from '../helpers/factories';
 
 const orgId = TEST_ORG_ID;
@@ -281,6 +282,37 @@ describeDb('hold resubmit lifecycle', () => {
     });
     const items = JSON.parse(event.payload).items.map((i: { type: string; amountCents: number }) => [i.type, i.amountCents]);
     expect(items).toEqual([['donation', 94]]);
+  });
+});
+
+// ── Account rule changes ──────────────────────────────────────────────────────
+
+describeDb('changing or deleting an account rule', () => {
+  it('leaves a finished disbursement\'s accounts and a held disbursement as they were', async () => {
+    const actor = { userId: 1, username: 'testfinance', correlationId: null };
+    const rule = await makeAccountMapRule(orgId);
+    await makeTransaction(orgId, fileId, { disbursementId: 'disb-finished' });
+    await makeTransaction(orgId, fileId, { disbursementId: 'disb-held', companyName: 'Unknown Corp' });
+    for (const disbursementId of ['disb-finished', 'disb-held']) {
+      await sendDisbursementEvent(orgId, disbursementId, { type: 'OWNER_ASSIGNED', allReady: true });
+    }
+    const stored = async () => ({
+      finished: await db.disbursementEvent.findMany({ where: { orgId } }),
+      held: await db.disbursementSnapshot.findMany({ where: { orgId } }),
+      holds: await db.disbursementHold.findMany({ where: { orgId } }),
+    });
+    const before = await stored();
+    expect(before.finished.map((e) => JSON.parse(e.payload).items[0].accountId)).toEqual(['60']);
+    expect(before.held).toMatchObject([{ disbursementId: 'disb-held', state: 'on_hold' }]);
+
+    // The changed rule matches the held gift, which only a resubmit may apply.
+    await accountMapService.updateAccountMap(
+      orgId, rule.id, { companyName: 'Unknown Corp', corporatePeerCampaign: '*', donationAccountId: '70', matchAccountId: '71' }, actor,
+    );
+    expect(await stored()).toEqual(before);
+
+    await accountMapService.deleteAccountMap(orgId, rule.id, actor);
+    expect(await stored()).toEqual(before);
   });
 });
 

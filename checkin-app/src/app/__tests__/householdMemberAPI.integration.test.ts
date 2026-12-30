@@ -12,6 +12,7 @@ import { AGE_REQUIRED_REFUSAL } from '@/lib/person/adultDob';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -57,11 +58,9 @@ describe('Household Member API Integration Tests', () => {
         householdId = household.id;
 
         const leadUser = await fixtureClient.person.create({
-            data: { email: 'lead-member-api-test@example.com', name: 'Lead User', householdId: household.id }
+            data: { email: 'lead-member-api-test@example.com', name: 'Lead User', isHouseholdLead: true, householdId: household.id }
         });
         testLeadId = leadUser.id;
-
-        await prisma.person.update({ where: { id: leadUser.id }, data: { isHouseholdLead: true } });
 
         const memberUser = await fixtureClient.person.create({
             data: { email: 'child-member-api-test@example.com', name: 'Child User', householdId: household.id }
@@ -73,13 +72,10 @@ describe('Household Member API Integration Tests', () => {
         });
         testNonLeadId = nonLeadUser.id;
 
-        const otherHousehold = await prisma.household.create({
-            data: { name: 'Other Member Test Household' }
-        });
-        otherHouseholdId = otherHousehold.id;
+        otherHouseholdId = await householdWithLead(fixtureClient, { name: 'Other Member Test Household' });
 
         const otherMember = await fixtureClient.person.create({
-            data: { email: 'other-child-member-api-test@example.com', name: 'Other Child', householdId: otherHousehold.id }
+            data: { email: 'other-child-member-api-test@example.com', name: 'Other Child', householdId: otherHouseholdId }
         });
         testOtherMemberId = otherMember.id;
     });
@@ -96,7 +92,7 @@ describe('Household Member API Integration Tests', () => {
 
         // RESTRICT: delete participants before their households
         await prisma.person.deleteMany({
-            where: { id: { in: currentIds } }
+            where: { householdId: { in: validHouseholdIds } }
         });
 
         await prisma.household.deleteMany({

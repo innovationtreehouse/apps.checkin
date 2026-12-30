@@ -43,13 +43,13 @@ import {
   IconUserSearch,
 } from '@tabler/icons-react';
 import { useSession, signIn, signOut } from 'next-auth/react';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Image from 'next/image';
 import Link from 'next/link';
 import { brand } from '@/brand';
 import { useIsDevInstance } from '@/components/EnvProvider';
 import { BuildInfoFooter } from '@/components/BuildInfoFooter';
-import { useTodoCounts } from '@/hooks/useTodoCounts';
+import { useTodoCounts, useTodoCountsRefresh } from '@/hooks/useTodoCounts';
 import { useConfirmNav } from '@/components/UnsavedChangesProvider';
 import { badgeText, sectionBadges } from '@/components/navBadges';
 import { CountBadge, badgeIntentFor } from '@/components/ui/CountBadge';
@@ -135,15 +135,17 @@ function AppFrameInner({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const isDevInstance = useIsDevInstance();
+  const router = useRouter();
   const confirmNav = useConfirmNav();
   // Shared chokepoint for every in-app link in the frame: if the current page has
-  // unsaved edits and the user declines the confirm, cancel the navigation.
-  const guardNav = (e: { preventDefault: () => void }) => {
-    if (!confirmNav()) e.preventDefault();
+  // unsaved edits, hold the navigation until the user confirms leaving.
+  const guardNav = (href: string) => (e: { preventDefault: () => void }) => {
+    if (!confirmNav(() => router.push(href))) e.preventDefault();
   };
   const [mobileOpened, { toggle: toggleMobile, close: closeMobile }] = useDisclosure(false);
   // Fetch before any early return so the hook order stays stable (rules of hooks).
   const todoCounts = useTodoCounts(!!session);
+  useTodoCountsRefresh(!!session);
 
   // Kiosk mode (mode=kiosk param or valid cert signature present): render full-screen,
   // no app chrome, cursor hidden — preserves the unattended Raspberry-Pi board behavior.
@@ -174,7 +176,7 @@ function AppFrameInner({ children }: { children: React.ReactNode }) {
   const onColoredSidebar = !!brand.nav.sidebar;
 
   const brandEl = (
-    <Link href="/" onNavigate={guardNav} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, textDecoration: 'none' }}>
+    <Link href="/" onNavigate={guardNav('/')} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, textDecoration: 'none' }}>
       {brand.logo ? (
         // The logo art ships with a baked-in white background, so in dark mode a
         // bare <Image> reads as a stark white rectangle. Framing it as a rounded
@@ -207,7 +209,7 @@ function AppFrameInner({ children }: { children: React.ReactNode }) {
       <Button
         component={Link}
         href="/profile"
-        onNavigate={guardNav}
+        onNavigate={guardNav('/profile')}
         variant="subtle"
         leftSection={<IconUser size={16} />}
       >
@@ -243,7 +245,7 @@ function AppFrameInner({ children }: { children: React.ReactNode }) {
         <Group h="100%" px="md" justify="space-between" wrap="nowrap">
           <Group gap="sm" wrap="nowrap">
             {showNav && (
-              <Burger opened={mobileOpened} onClick={toggleMobile} hiddenFrom="sm" size="sm" />
+              <Burger aria-label="Toggle navigation" aria-expanded={mobileOpened} opened={mobileOpened} onClick={toggleMobile} hiddenFrom="sm" size="sm" />
             )}
             {brandEl}
           </Group>
@@ -280,7 +282,7 @@ function AppFrameInner({ children }: { children: React.ReactNode }) {
                 key={section.id}
                 component={Link}
                 href={href}
-                onNavigate={guardNav}
+                onNavigate={guardNav(href)}
                 label={section.label}
                 leftSection={item.icon}
                 rightSection={

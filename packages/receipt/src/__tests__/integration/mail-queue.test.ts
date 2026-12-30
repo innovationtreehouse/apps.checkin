@@ -2,17 +2,18 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "../../db";
 import { ServiceError } from "@checkin/component-kit";
 import type { ReceiptPeople } from "../../contract";
-import { CANNOT_ASSIGN, CANNOT_REMEMBER, mailQueueService } from "../../services/mailQueueService";
+import { CANNOT_ASSIGN, CANNOT_CONFIRM, CANNOT_REMEMBER, mailQueueService, NO_CLAIM } from "../../services/mailQueueService";
 import { REFUSAL_NOTE_KEY } from "../../services/mailIntake";
 import { intakeMailedReceipt, receiptService } from "../../services/receiptService";
 import type { ReceiptLimits } from "../../lib/limits";
 import { describeDb, placeIn } from "../helpers/db";
+import type { ReceiptMailItemStatus } from "../../generated/prisma/enums";
 import { actAs, ALICE, BOB, clearAll, configure, FINANCE, okOcr, settleReads, stateOf, storeFile, TEST_ORG_ID, textFile } from "../helpers/setup";
 
 const PEOPLE: Record<string, typeof ALICE> = { "alice@example.org": ALICE, "bob@example.org": BOB, "finn@example.org": FINANCE };
 
 let seq = 0;
-async function holdItem(status = "held", senderAddress = "stranger@elsewhere.test", attachmentHash?: string, dmarcVerdict: string | null = null): Promise<number> {
+async function holdItem(status: ReceiptMailItemStatus = "held", senderAddress = "stranger@elsewhere.test", attachmentHash?: string, dmarcVerdict: string | null = null): Promise<number> {
   const n = ++seq;
   const item = await db.receiptMailItem.create({
     data: {
@@ -177,6 +178,75 @@ describeDb("finance mail queue", () => {
     it("rejects remember alongside release", async () => {
       const id = await holdItem("deferred", "alice@example.org", undefined, "pass");
       await expect(mailQueueService.assign(id, { release: true, remember: true })).rejects.toMatchObject({ status: 400 });
+    });
+  });
+
+  describe("a claimed sender address", () => {
+    const people = { submitterByEmail: async (address: string) => PEOPLE[address] ?? null };
+    const CLAIMED = "pat.work@elsewhere.test";
+    const claimant: NonNullable<ReceiptPeople["mailClaimant"]> = async (address) => (address === CLAIMED ? { personId: ALICE.id, email: "alice@example.org" } : null);
+    const bind = (extra: Partial<ReceiptPeople>) => {
+      configure({
+        ocr: okOcr(),
+        people: { ...people, mailClaimant: claimant, ...extra },
+        households: { householdOf: async (ids) => (ids.includes(FINANCE.id) ? [FINANCE.id, BOB.id] : []) },
+      });
+      actAs(FINANCE);
+    };
+
+    it("approves in one press: assigns to the claimant inside the host's alias approval", async () => {
+      const id = await holdItem("held", CLAIMED, undefined, "pass");
+      const calls: unknown[] = [];
+      bind({ rememberMailAlias: async (input, assign) => { calls.push(input); return assign(); } });
+      expect(await mailQueueService.assign(id, { claimed: true })).toMatchObject({ id, status: "assigned" });
+      expect(calls).toEqual([{ actorId: FINANCE.id, personId: ALICE.id, address: CLAIMED, mailItemId: id }]);
+      expect(await db.receipt.findFirstOrThrow()).toMatchObject({ uploadedByUserId: ALICE.id });
+    });
+
+    it.each([["fail"], ["none"], [null]])("refuses to approve from a %s sender check and assigns nothing", async (verdict) => {
+      const id = await holdItem("held", CLAIMED, undefined, verdict);
+      bind({ rememberMailAlias: async (_input, assign) => assign() });
+      await expect(mailQueueService.assign(id, { claimed: true })).rejects.toMatchObject({ status: 409, message: CANNOT_CONFIRM });
+      expect(await db.receipt.count()).toBe(0);
+    });
+
+    it("refuses to approve an address nobody claimed", async () => {
+      const id = await holdItem("held", "stranger@elsewhere.test", undefined, "pass");
+      bind({ rememberMailAlias: async (_input, assign) => assign() });
+      await expect(mailQueueService.assign(id, { claimed: true })).rejects.toMatchObject({ status: 409, message: NO_CLAIM });
+      expect(await db.receipt.count()).toBe(0);
+    });
+
+    it("refuses to approve a claim by the approver's own household", async () => {
+      const id = await holdItem("held", CLAIMED, undefined, "pass");
+      bind({
+        mailClaimant: async () => ({ personId: BOB.id, email: "bob@example.org" }),
+        rememberMailAlias: async (_input, assign) => assign(),
+      });
+      await expect(mailQueueService.assign(id, { claimed: true })).rejects.toMatchObject({ status: 403 });
+      expect(await db.receipt.count()).toBe(0);
+    });
+
+    it("discards as not theirs inside the host's claim drop", async () => {
+      const id = await holdItem("held", CLAIMED, undefined, "fail");
+      const calls: unknown[] = [];
+      bind({ dropMailClaim: async (input, discard) => { calls.push(input); return discard(); } });
+      expect(await mailQueueService.discard(id, { reason: "Not the claimant's", notTheirs: true })).toMatchObject({ id, status: "discarded" });
+      expect(calls).toEqual([{ actorId: FINANCE.id, address: CLAIMED, mailItemId: id }]);
+    });
+
+    it("keeps the mail when the host refuses the drop", async () => {
+      const id = await holdItem("held", CLAIMED, undefined, "pass");
+      bind({ dropMailClaim: async () => { throw new ServiceError(403, "refused"); } });
+      await expect(mailQueueService.discard(id, { reason: "x", notTheirs: true })).rejects.toMatchObject({ status: 403 });
+      expect(await db.receiptMailItem.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "held" });
+    });
+
+    it("refuses not theirs when the host binds no drop port", async () => {
+      const id = await holdItem("held", CLAIMED, undefined, "pass");
+      bind({});
+      await expect(mailQueueService.discard(id, { reason: "x", notTheirs: true })).rejects.toMatchObject({ status: 409 });
+      expect(await db.receiptMailItem.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "held" });
     });
   });
 

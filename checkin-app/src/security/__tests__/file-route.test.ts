@@ -103,15 +103,15 @@ describe('fileHandler — admission', () => {
 
     it('403s a session the authorize gate rejects', async () => {
         defineFileRoute({
-            endpoint: 'GET /api/__test__/board-file',
+            endpoint: 'GET /api/__test__/board-file/[id]',
             authorize: { anyRole: ['isBoardMember'] },
             orderedView: [['isBoardMember', ['everyones:pii']]],
             file: { model: 'Person', field: 'email' },
         });
         mockAuth.mockResolvedValue(session(7));
         const impl = jest.fn();
-        const res = await fileHandler('GET /api/__test__/board-file', impl)(
-            new NextRequest('http://localhost/api/__test__/board-file'),
+        const res = await fileHandler('GET /api/__test__/board-file/[id]', impl)(
+            new NextRequest('http://localhost/api/__test__/board-file/1'),
         );
         expect(res.status).toBe(403);
         expect(impl).not.toHaveBeenCalled();
@@ -209,7 +209,7 @@ describe('fileHandler — delivery headers', () => {
 
 describe('defineFileRoute — registration', () => {
     const base: FileRouteSpec = {
-        endpoint: 'GET /api/__test__/reg',
+        endpoint: 'GET /api/__test__/reg/[id]',
         authorize: 'authenticated',
         orderedView: [['authenticated', ['their_own:pii']]],
         file: { model: 'Person', field: 'phone' },
@@ -261,6 +261,15 @@ describe('defineFileRoute — registration', () => {
         expect(() =>
             defineFileRoute({ ...base, orderedView: [['bogus' as Role, ['public']]] }),
         ).toThrow("unknown role 'bogus'");
+    });
+
+    it.each([
+        'GET /api/__test__/no-id/file',
+        'GET /api/__test__/[personId]/file',
+        'GET /api/__test__/x[id]/file',
+    ])('rejects a path with no [id] segment: %p', endpoint => {
+        expect(() => defineFileRoute({ ...base, endpoint })).toThrow(/\[id\] segment/);
+        expect(getFileRoute(endpoint)).toBeUndefined();
     });
 
     it('shares one endpoint namespace with JSON routes', () => {

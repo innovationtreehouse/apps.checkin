@@ -2,6 +2,7 @@
 import { expect, it } from "vitest";
 import { describeDb } from "../helpers/db";
 import { db } from "../../lib/db/index";
+import { InventoryMergeConflictStatus } from "../../lib/db/schema";
 import { count as countItems } from "../../routes/orgItems";
 import { configureLocalInventory, getNavCounts } from "../../runtime";
 import { inertCatalogEventSource } from "../../contract";
@@ -10,7 +11,7 @@ import { TEST_ORG_ID, TEST_ORG_ID_2 } from "../helpers/seed";
 
 setupIntegrationDb();
 
-function mergeConflict(orgId: string, sourceEventId: number, status: string) {
+function mergeConflict(orgId: string, sourceEventId: number, status: InventoryMergeConflictStatus) {
   return db.inventoryMergeConflict.create({
     data: { orgId, sourceEventId, status, provisionalGtin13: "0200000000011", realGtin13: "0000000000031", conflictType: "uom_mismatch" },
   });
@@ -24,9 +25,9 @@ describeDb("local-inventory nav counts", () => {
       catalogEventSource: inertCatalogEventSource,
     });
 
-    await mergeConflict(TEST_ORG_ID, 1, "pending");
-    await mergeConflict(TEST_ORG_ID, 2, "resolved");
-    await mergeConflict(TEST_ORG_ID_2, 3, "pending");
+    await mergeConflict(TEST_ORG_ID, 1, InventoryMergeConflictStatus.pending);
+    await mergeConflict(TEST_ORG_ID, 2, InventoryMergeConflictStatus.resolved);
+    await mergeConflict(TEST_ORG_ID_2, 3, InventoryMergeConflictStatus.pending);
 
     const shelf = await db.location.create({ data: { orgId: TEST_ORG_ID, name: "Shelf" } });
     await db.orgItem.create({ data: { orgId: TEST_ORG_ID, gtin13: "0000000000031" } });

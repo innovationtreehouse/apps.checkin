@@ -1,10 +1,7 @@
 import { NextResponse } from "next/server";
 import { logIntegrationError } from "./logger";
 import { rateLimit } from "./rate-limit";
-
-export type WebhookVerifyResult =
-    | { ok: true }
-    | { ok: false; status: number; error: string };
+import type { WebhookVerifyResult } from "./signatureCompare";
 
 /**
  * Verify an inbound webhook against the raw request body BEFORE it is parsed or

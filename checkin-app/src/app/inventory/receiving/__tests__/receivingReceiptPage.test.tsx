@@ -41,7 +41,8 @@ let mockCatalogLists: Record<string, { data: unknown[] | null; error: string | n
 jest.mock("@checkin/workflow-mapping/components/api", () => ({
   ...jest.requireActual("@checkin/workflow-mapping/components/api"),
   api: (...args: unknown[]) => mockApi(...args),
-  useLoad: (path: string) => mockCatalogLists[path]
+  useLoad: (path: string | null) => path === null ? { data: null, error: null, reload: jest.fn() }
+    : mockCatalogLists[path]
     ? { ...mockCatalogLists[path], reload: jest.fn() }
     : { data: path === "/receipts/7" ? detail : path.startsWith("/audit-log") ? auditRows : [], error: null, reload: jest.fn() },
 }));
@@ -384,6 +385,68 @@ describe("the receiving page for one receipt", () => {
       await waitFor(() => expect(mockApi).toHaveBeenCalledWith("/receipts/7/lines/11/associate", expect.objectContaining({
         body: JSON.stringify({ gtin13: hub.gtin13, conversionFactor: 1 }),
       })));
+    });
+  });
+
+  describe("a line's stock count", () => {
+    const PART = "0011111111116";
+    const linked = (quantity: number, line: { conversionFactor: number; stockCount: number | null }) => {
+      const { lineItems } = baseDetail.WorkflowReceiptView;
+      detail = {
+        ...baseDetail,
+        WorkflowReceiptView: { ...baseDetail.WorkflowReceiptView, lineItems: [{ ...lineItems[0], quantity }, lineItems[1]] },
+        ReceivedReceiptLineStatus: [
+          { ...baseDetail.ReceivedReceiptLineStatus[0], recognitionStatus: "recognized", assignedGtin13: PART, ...line },
+          baseDetail.ReceivedReceiptLineStatus[1],
+        ],
+      };
+      mockApi.mockImplementation(async (path: string) => (path.startsWith("/api/catalog/items/") ? { gtin13: PART, name: "Fabric" } : null));
+    };
+    const form = () => within(screen.getByRole("region", { name: "Line 1 details" }));
+    const open = (button: string) => {
+      wrap();
+      fireEvent.click(within(screen.getByRole("row", { name: /Wood glue/ })).getByRole("button", { name: button }));
+    };
+    const saved = (body: object) => waitFor(() => expect(mockApi).toHaveBeenCalledWith("/receipts/7/lines/11/associate", expect.objectContaining({ body: JSON.stringify(body) })));
+
+    it("shows the math, suggests the nearest whole number and saves it as confirmed", async () => {
+      linked(2.5, { conversionFactor: 3, stockCount: null });
+      open("Set count");
+      expect(screen.getByText("Needs a stock count")).toBeInTheDocument();
+      expect(mappingCell(/Wood glue/)).toHaveTextContent("2.5 × 3 = 7.5");
+      expect(form().getByLabelText("Stock count")).toHaveValue("8");
+      fireEvent.click(form().getByRole("button", { name: "Save" }));
+      await saved({ gtin13: PART, conversionFactor: 3, stockCount: 8 });
+    });
+
+    it("can't be saved empty while the result isn't whole", async () => {
+      linked(2.5, { conversionFactor: 3, stockCount: null });
+      open("Set count");
+      fireEvent.change(form().getByLabelText("Stock count"), { target: { value: "" } });
+      expect(form().getByRole("button", { name: "Save" })).toBeDisabled();
+      await act(async () => {});
+    });
+
+    it("asks for no count when the result is whole, and takes one", async () => {
+      linked(2.5, { conversionFactor: 36, stockCount: null });
+      open("Change");
+      expect(screen.queryByText("Needs a stock count")).not.toBeInTheDocument();
+      expect(form().getByLabelText("Stock count")).toHaveValue("");
+      expect(form().getByRole("button", { name: "Save" })).toBeDisabled();
+      fireEvent.change(form().getByLabelText("Stock count"), { target: { value: "88" } });
+      fireEvent.click(form().getByRole("button", { name: "Save" }));
+      await saved({ gtin13: PART, conversionFactor: 36, stockCount: 88 });
+    });
+
+    it("drops the count when the factor changes", async () => {
+      linked(2.5, { conversionFactor: 3, stockCount: 9 });
+      open("Change");
+      expect(mappingCell(/Wood glue/)).toHaveTextContent("counted as 9");
+      expect(form().getByLabelText("Stock count")).toHaveValue("9");
+      fireEvent.change(form().getByLabelText("Units per receipt unit"), { target: { value: "36" } });
+      expect(form().getByLabelText("Stock count")).toHaveValue("");
+      fireEvent.click(form().getByRole("button", { name: "Save" }));
+      await saved({ gtin13: PART, conversionFactor: 36 });
     });
   });
 
@@ -805,5 +868,54 @@ describe("Close out", () => {
     expect(screen.getByText("Note: Entered in QuickBooks")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Close out" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry apply" })).not.toBeInTheDocument();
+  });
+});
+
+describe("This vendor is non-inventory", () => {
+  const button = () => screen.queryByRole("button", { name: "This vendor is non-inventory" });
+
+  it("asks first, then lists the vendor from this receipt", async () => {
+    mockApi.mockResolvedValue({ id: 7, state: "pending_review" });
+    wrap();
+    fireEvent.click(button()!);
+    expect(screen.getByText("Treat every receipt from Acme Supply as non-inventory?")).toBeInTheDocument();
+    expect(mockApi).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "List vendor" }));
+    await waitFor(() => expect(mockApi).toHaveBeenCalledWith("/receipts/7/non-inventory-vendor", { method: "POST" }));
+  });
+
+  it("says how many other waiting receipts from the vendor it changes, matching on the reduced name", () => {
+    mockCatalogLists["/receipts?state=pending_review"] = {
+      data: [{ id: 7, vendorName: "Acme Supply" }, { id: 8, vendorName: "ACME SUPPLY, INC." }, { id: 9, vendorName: "Acme Supply Co" }, { id: 10, vendorName: "Other Store" }],
+      error: null,
+    };
+    wrap();
+    fireEvent.click(button()!);
+    expect(screen.getByText(/Every line on this receipt and 2 other waiting receipts from this vendor is marked non-inventory, replacing any part match/)).toBeInTheDocument();
+  });
+
+  it("Cancel sends nothing", () => {
+    wrap();
+    fireEvent.click(button()!);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText(/Treat every receipt from/)).not.toBeInTheDocument();
+    expect(mockApi).not.toHaveBeenCalled();
+  });
+
+  it("is not offered to a viewer who isn't an inventory manager, on a receipt past mapping, or without a vendor name", () => {
+    mockIsManager = false;
+    const { unmount } = wrap();
+    expect(button()).not.toBeInTheDocument();
+    unmount();
+
+    mockIsManager = true;
+    detail = { ...baseDetail, ReceivedReceipt: { ...receipt, state: "resolved" } };
+    const second = wrap();
+    expect(button()).not.toBeInTheDocument();
+    second.unmount();
+
+    detail = { ...baseDetail, WorkflowReceiptView: { ...baseDetail.WorkflowReceiptView, vendorName: null as unknown as string } };
+    wrap();
+    expect(button()).not.toBeInTheDocument();
   });
 });

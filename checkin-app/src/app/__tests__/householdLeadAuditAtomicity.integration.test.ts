@@ -7,7 +7,6 @@
  */
 import { DELETE } from '@/app/api/household/lead/route';
 import prisma from '@/lib/prisma';
-import { logger } from '@/lib/logger';
 import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
@@ -15,10 +14,11 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 const TAG = 'lead-audit-atomicity-test';
+const AUDIT_FAILURE = `${TAG}: forced audit failure`;
 
 /** Make every audit write throw, on the root client and inside a transaction. */
 function breakAuditWrites() {
-    const fail = () => { throw new Error('forced audit failure'); };
+    const fail = () => { throw new Error(AUDIT_FAILURE); };
     jest.spyOn(prisma.auditLog, 'create').mockImplementation(fail as never);
     const realTransaction = prisma.$transaction.bind(prisma);
     const impl = (arg: unknown, opts?: unknown) => {
@@ -32,7 +32,8 @@ function breakAuditWrites() {
             },
         })), opts);
     };
-    jest.spyOn(prisma, '$transaction').mockImplementation(impl as unknown as typeof prisma.$transaction);
+    // Once: a nested transaction calls this spy too, and must stay a savepoint of the outer one.
+    jest.spyOn(prisma, '$transaction').mockImplementationOnce(impl as unknown as typeof prisma.$transaction);
 }
 
 function removeLead(participantId: number) {
@@ -49,6 +50,7 @@ describe('DELETE /api/household/lead — removal and audit row are atomic', () =
     let removedId = 0;
 
     async function wipe() {
+        await prisma.errorLog.deleteMany({ where: { message: AUDIT_FAILURE } });
         const households = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const ids = households.map((h) => h.id);
         if (!ids.length) return;
@@ -83,12 +85,12 @@ describe('DELETE /api/household/lead — removal and audit row are atomic', () =
 
     it('rolls the removal back when the audit write fails', async () => {
         breakAuditWrites();
-        const logged = jest.spyOn(logger, 'error').mockImplementation(() => {});
         const res = await removeLead(removedId);
         jest.restoreAllMocks();
 
         expect(res.status).toBe(500);
-        expect(logged).toHaveBeenCalled();
+        const logged = await prisma.errorLog.findMany({ where: { message: AUDIT_FAILURE }, select: { route: true } });
+        expect(logged).toEqual([{ route: 'DELETE /api/household/lead' }]);
         expect(await isLead()).toBe(true);
         expect(await auditRows()).toBe(0);
     });

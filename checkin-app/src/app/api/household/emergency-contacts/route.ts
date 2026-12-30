@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger, logBackendError } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { createContact, listContacts, present, EmergencyContactError } from "@/lib/emergencyContacts/service";
@@ -8,7 +8,6 @@ import { leadHousehold } from "@/lib/household/leads";
 import { apiError } from "@/lib/api-response";
 import { ArchivedHouseholdError } from "@/lib/household/archiveGuard";
 import { personActor, recordAudit } from "@/lib/auditActor";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { handler, ApiResponseError, unauthorized } from "@/security/handler";
 
 export const GET = handler('GET /api/household/emergency-contacts', async ({ auth }) => {
@@ -45,12 +44,11 @@ export const POST = withAuth({}, async (req, auth) => {
             });
             return contact;
         });
-        invalidateAttendanceCache();
         return NextResponse.json({ contact: present(contact) }, { status: 201 });
     } catch (error) {
         if (error instanceof EmergencyContactError) return apiError(error.message, 400);
         if (error instanceof ArchivedHouseholdError) return apiError(error.message, error.status);
-        logger.error("Emergency contact POST error:", error);
+        await logBackendError(error, "POST /api/household/emergency-contacts");
         return apiError("Internal Server Error", 500);
     }
 });

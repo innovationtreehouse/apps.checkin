@@ -13,6 +13,7 @@ import { getServerSession } from 'next-auth/next';
 import { formatInTimeZone } from 'date-fns-tz';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -45,22 +46,22 @@ describe('Events API Integration Tests', () => {
             where: { name: 'Events Test Program' }
         });
         await prisma.person.deleteMany({
-            where: { email: { contains: 'events-api-test' } }
+            where: { household: { householdMembers: { some: { email: { contains: 'events-api-test' } } } } }
         });
 
         // Setup mock database records
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-events-api-test@example.com', name: 'Admin Events Test', isSysadmin: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'admin-events-api-test@example.com', name: 'Admin Events Test', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testAdminId = admin.id;
 
         const user = await fixtureClient.person.create({
-            data: { email: 'user-events-api-test@example.com', name: 'User Events Test', household: { create: { name: "Test HH" } } }
+            data: { email: 'user-events-api-test@example.com', name: 'User Events Test', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         testUserId = user.id;
 
         const mentor = await fixtureClient.person.create({
-            data: { email: 'mentor-events-api-test@example.com', name: 'Mentor Events Test', household: { create: { name: "Test HH" } } }
+            data: { email: 'mentor-events-api-test@example.com', name: 'Mentor Events Test', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testLeadMentorId = mentor.id;
 
@@ -101,7 +102,7 @@ describe('Events API Integration Tests', () => {
             where: { actorId: { in: [testAdminId, testUserId, testLeadMentorId] } }
         });
         await prisma.person.deleteMany({
-            where: { id: { in: [testAdminId, testUserId, testLeadMentorId] } }
+            where: { household: { householdMembers: { some: { id: { in: [testAdminId, testUserId, testLeadMentorId] } } } } }
         });
         await prisma.household.deleteMany({
             where: { id: { in: householdIds } }

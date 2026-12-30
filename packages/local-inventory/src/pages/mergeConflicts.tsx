@@ -3,8 +3,8 @@ import { useEffect, useState } from "react";
 import { Badge, Button, Group, Table, Text, Title } from "@mantine/core";
 import { formatGtinDisplay } from "../lib/gtin";
 import { methodsFor, type QuantityMethod } from "../lib/mergeConflictMethods";
-import { api, errorMessage, notifyNavCounts, useLoad } from "../components/api";
-import { LoadError, showError, showSuccess } from "@checkin/component-ui";
+import { api, errorMessage, useLoad } from "../components/api";
+import { LoadError, showError, showSuccess, useOrgTimeFormat } from "@checkin/component-ui";
 
 interface ConflictRow {
   id: number;
@@ -48,6 +48,7 @@ function useProvisionalStock(rows: ConflictRow[] | null): ReadonlyMap<string, nu
  * manager picks the quantity to keep. A provisional with no stock has no count to pick.
  */
 export default function MergeConflictsPage() {
+  const { formatDateTime } = useOrgTimeFormat();
   const conflicts = useLoad<ConflictRow[]>("/inventory-merge-conflicts");
   const provisionalStock = useProvisionalStock(conflicts.data);
   const [busy, setBusy] = useState<number | null>(null);
@@ -56,7 +57,6 @@ export default function MergeConflictsPage() {
     setBusy(id);
     try {
       await api(`/inventory-merge-conflicts/${id}/resolve`, { method: "PUT", body: JSON.stringify({ quantityMethod }) });
-      notifyNavCounts();
       showSuccess("Conflict resolved");
       conflicts.reload();
     } catch (err) {
@@ -98,7 +98,7 @@ export default function MergeConflictsPage() {
                         ))}
                       </Group>
                     ) : (
-                      <Text size="sm" c="dimmed">{c.resolvedAt ? new Date(c.resolvedAt).toLocaleString() : "—"}</Text>
+                      <Text size="sm" c="dimmed">{c.resolvedAt ? formatDateTime(c.resolvedAt) : "—"}</Text>
                     )}
                   </Table.Td>
                 </Table.Tr>

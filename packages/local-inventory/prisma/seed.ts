@@ -6,6 +6,7 @@
  */
 import * as dotenv from "dotenv";
 import { getPrisma } from "../src/lib/db";
+import { InventoryProvisionalItemStatus } from "../src/lib/db/schema";
 
 dotenv.config();
 
@@ -46,7 +47,7 @@ async function main(): Promise<void> {
     where: { provisionalGtin13: PROVISIONAL_GTIN },
     create: {
       provisionalGtin13: PROVISIONAL_GTIN, name: "Seed bolt pack", usageBehavior: "Consumable", orgId: ORG_ID,
-      status: "approved", reviewedAt: new Date(), resolvedToGtin13: REAL_GTIN,
+      status: InventoryProvisionalItemStatus.approved, reviewedAt: new Date(), resolvedToGtin13: REAL_GTIN,
     },
     update: {},
   });

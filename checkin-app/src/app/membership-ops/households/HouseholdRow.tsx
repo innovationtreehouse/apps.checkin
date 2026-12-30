@@ -1,6 +1,7 @@
 "use client";
 
-import { Badge, Button, Group, List, Stack, Table, Text, Tooltip } from '@mantine/core';
+import Link from 'next/link';
+import { Anchor, Badge, Button, Group, List, Stack, Table, Text, Tooltip } from '@mantine/core';
 import { sharesHousehold } from '@/lib/conflictOfInterest';
 import { isOrgAccount } from '@/lib/orgAccount';
 import { formatDateOnly } from '@/lib/time';
@@ -13,8 +14,10 @@ const effectFor = (awaitingPayment: boolean, status?: string): GrantEffect =>
   awaitingPayment ? "grant" : status === "ACTIVE" ? "openRenewal" : "openApplication";
 
 // Why the server would refuse this click, so the control is shown disabled with it.
+// A reactivation is offered only where no open application stops it.
 const refusalFor = (effect: GrantEffect, applicationStep: string | null | undefined, renewalProductMissing: string | null | undefined): string | null =>
-  applicationStep ? applicationStepRefusal(applicationStep)
+  effect === "reactivate" ? null
+    : applicationStep ? applicationStepRefusal(applicationStep)
     : effect === "openRenewal" && renewalProductMissing ? renewalProductMissingMessage(renewalProductMissing)
       : null;
 
@@ -63,23 +66,31 @@ export function HouseholdRow({
   // Unpaid for the live year, which the grant opens a renewal for. Inside the renewal
   // window the live year is the coming one, which the coming-year control handles.
   const unpaidForLiveYear = !comingYear && lapsed;
-  const showGrantInProgress = !!yearInProgress && (isBoard || !awaitingPayment) &&
+  // Only the Board reactivates; the server refuses anyone else.
+  const reactivatesInProgress = !!yearInProgress && household.reactivatesYear === yearInProgress.year;
+  const reactivatesComing = !!comingYear && household.reactivatesYear === comingYear.year;
+  // With the coming year completed, the year in progress has a control only to pay its own application.
+  const offersInProgress = !!yearInProgress && (!reactivatesComing || awaitingPayment) && (isBoard || (!awaitingPayment && !reactivatesInProgress)) &&
     (!hasActiveMembership || (!isStaffHousehold && (awaitingPayment || unpaidForLiveYear)));
-  const inProgressEffect = effectFor(awaitingPayment, status);
+  const inProgressEffect = reactivatesInProgress ? "reactivate" : effectFor(awaitingPayment, status);
+  const opensApplication = offersInProgress && inProgressEffect === "openApplication";
+  // Inside the renewal window only. One control per year: a household set for the coming
+  // year shows that, unless an application for it can still be opened.
+  const showComing = !!comingYear && isBoard && !isDenied && !isStaffHousehold && !ownHouseholdConflict &&
+    (awaitingPayment || reactivatesComing || (settledForComingYear && !(opensApplication && !household.applicationStep)));
+  const showGrantInProgress = offersInProgress && !(opensApplication && showComing);
+  // A joining application opens for the coming year inside the renewal window. A renewal
+  // is offered here only outside it, so its year is the one in progress.
+  const controlYear = opensApplication && comingYear ? comingYear : yearInProgress;
   const inProgressRefusal = refusalFor(inProgressEffect, household.applicationStep, renewalProductMissing);
 
   return (
     <Table.Tr>
       <Table.Td>
         <Group gap="xs" wrap="nowrap">
-          <Text
-            fw={600}
-            c="blue"
-            style={{ cursor: "pointer" }}
-            onClick={() => navigate(`/membership-ops/households/${household.id}`)}
-          >
+          <Anchor component={Link} href={`/membership-ops/households/${household.id}`} fw={600} c="blue" underline="never">
             {householdName(household)}
-          </Text>
+          </Anchor>
           {archived && (
             <Badge color="gray" variant="filled" size="sm">Archived</Badge>
           )}
@@ -189,7 +200,7 @@ export function HouseholdRow({
               >
                 Revoke Membership
               </Button>}
-              {showGrantInProgress && <Button
+              {showGrantInProgress && controlYear && <Button
                 size="xs" fz={15}
                 variant="light"
                 color="treehouseGreen"
@@ -201,9 +212,9 @@ export function HouseholdRow({
                       ? ownHouseholdTitle
                       : inProgressRefusal ?? undefined
                 }
-                onClick={() => onOpenGrant(household.id, { effect: inProgressEffect, year: yearInProgress, expectedStatus, appliedFor: household.awaitingPaymentYear })}
+                onClick={() => onOpenGrant(household.id, { effect: inProgressEffect, year: controlYear, expectedStatus, appliedFor: household.awaitingPaymentYear, lastRevoke: household.lastRevoke })}
               >
-                {EFFECT_VERB[inProgressEffect]} {yearInProgress.label}
+                {EFFECT_VERB[inProgressEffect]} {controlYear.label}
               </Button>}
               <Button
                 size="xs" fz={15}
@@ -218,17 +229,18 @@ export function HouseholdRow({
             </>
           )}
         </Group>
-        {/* Inside the renewal window only. A settled live year shows as a disabled
-            confirmation; an application awaiting payment shows it live. */}
-        {comingYear && isBoard && !isDenied && !isStaffHousehold && !ownHouseholdConflict && (awaitingPayment || settledForComingYear) && (
+        {/* A settled live year shows as a disabled
+            confirmation; an application awaiting payment, or a revoked household that
+            completed only that year, shows it live. */}
+        {showComing && (
           <Button
             size="xs" fz={15}
             variant="light"
-            disabled={settledForComingYear}
-            title={settledForComingYear ? "This household is already set for this year." : undefined}
-            onClick={() => onOpenGrant(household.id, { effect: "grant", year: comingYear, expectedStatus, appliedFor: household.awaitingPaymentYear })}
+            disabled={!reactivatesComing && settledForComingYear}
+            title={!reactivatesComing && settledForComingYear ? "This household is already set for this year." : undefined}
+            onClick={() => onOpenGrant(household.id, { effect: reactivatesComing ? "reactivate" : "grant", year: comingYear, expectedStatus, appliedFor: household.awaitingPaymentYear, lastRevoke: household.lastRevoke })}
           >
-            {settledForComingYear ? "Granted" : "Grant"} {comingYear.label}
+            {reactivatesComing ? EFFECT_VERB.reactivate : settledForComingYear ? "Granted" : "Grant"} {comingYear.label}
           </Button>
         )}
         </Stack>

@@ -74,6 +74,10 @@ function RsvpRow({ label, tally }: { label: string; tally: RsvpTally }) {
 
 function ProgramSection({ program }: { program: LedProgram }) {
   const { formatDate } = useOrgTime();
+  const notConfirmed = [
+    program.unpaid > 0 && `${program.unpaid} unpaid`,
+    program.reserved > 0 && `${program.reserved} reserved`,
+  ].filter(Boolean).join(', ');
   return (
     <Card withBorder radius="md" padding="lg">
       <Group justify="space-between" align="flex-start" mb="sm">
@@ -84,7 +88,7 @@ function ProgramSection({ program }: { program: LedProgram }) {
       </Group>
 
       <Text ta="center" fw={600} mb="md">
-        Total Enrolled: {program.totalEnrolled}
+        Total Enrolled: {program.totalEnrolled}{notConfirmed && ` (includes ${notConfirmed})`}
       </Text>
 
       {program.upcoming.length > 0 && (

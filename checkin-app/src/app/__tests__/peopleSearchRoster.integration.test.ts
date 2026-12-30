@@ -87,6 +87,7 @@ describe('GET /api/people/search?roster=active', () => {
             data: {
                 name,
                 email: `${slug}-${TAG}@example.com`,
+                isHouseholdLead: true,
                 household: {
                     create: {
                         name: `HH ${slug} ${TAG}`,

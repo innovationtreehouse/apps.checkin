@@ -1,9 +1,4 @@
 import {
-    EXTERNAL_ERROR_STATUS,
-    PAYMENT_ERROR_STATUS,
-    RENEWAL_ERROR_STATUS,
-    REVIEW_ERROR_STATUS,
-    TRUSTED_ADULT_ERROR_STATUS,
     externalErrorResponse,
     paymentErrorResponse,
     renewalErrorResponse,
@@ -11,10 +6,15 @@ import {
     trustedAdultErrorResponse,
 } from "@/lib/domainErrorResponse";
 import { ExternalError } from "@/lib/membership/external";
+import { EXTERNAL_ERROR_STATUS } from "@/lib/membership/externalErrorStatus";
 import { PaymentError } from "@/lib/membership/payment";
+import { PAYMENT_ERROR_STATUS } from "@/lib/membership/paymentErrorStatus";
 import { RenewalError } from "@/lib/membership/renewal";
+import { RENEWAL_ERROR_STATUS } from "@/lib/membership/renewalErrorStatus";
 import { ReviewError } from "@/lib/membership/review";
+import { REVIEW_ERROR_STATUS } from "@/lib/membership/reviewErrorStatus";
 import { TrustedAdultError } from "@/lib/trusted-adult/service";
+import { TRUSTED_ADULT_ERROR_STATUS } from "@/lib/trusted-adult/trustedAdultErrorStatus";
 
 // The S3 client it loads does not parse under jsdom.
 jest.mock("@/lib/membership/contract/agreementDocument", () => ({}));

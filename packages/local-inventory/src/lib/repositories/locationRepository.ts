@@ -42,20 +42,6 @@ export function createLocationRepository(db: Db) {
       return db.location.update({ where: { id }, data: { name } });
     },
 
-    async delete(id: number, orgId: string): Promise<void> {
-      await db.location.delete({ where: { id, orgId } });
-    },
-
-    async checkInUse(id: number, orgId: string): Promise<boolean> {
-      const row = await db.orgItem.findFirst({
-        where: {
-          orgId,
-          OR: [{ locationId: id }, { backstockLocationId: id }],
-        },
-      });
-      return row != null;
-    },
-
     async reassign(sourceId: number, targetId: number, orgId: string): Promise<void> {
       await db.$transaction(async (tx) => {
         await tx.orgItem.updateMany({

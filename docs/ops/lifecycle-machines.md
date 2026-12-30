@@ -3,29 +3,31 @@
 Four machines are written down, each as one declarative definition with its
 legal states and its transition table:
 
-- **Enrollment** (`ProgramParticipant`: `status`, `inventoryHeldAt`,
-  `isPaymentPlanRequested`, `paymentPlanDeniedAt` and `feeHelpRequest`): a
+- **Enrollment** (`ProgramParticipant`: `status`, `inventoryHeldAt` and
+  `feeHelpRequest`): a
   participant's place in a program, from no place through payment or a scholarship
-  hold to active. Its state spans the first four columns; `feeHelpRequest` is
-  written beside them and does not yet decide the state. It is a step machine: each event is a sequence of
+  hold to active. Two `CHECK` constraints make every combination
+  outside its named states unstorable. The retired columns `isPaymentPlanRequested`
+  and `paymentPlanDeniedAt` are neither written nor part of the state. It is a step machine: each event is a sequence of
   compare-and-set steps, run in order by `applySteps` in
   `src/lib/lifecycle/machine.ts`, which locks the row first. A place is created by
   `createAs` and deleted by `remove`. The commands in
   `src/lib/programs/enrollmentCommands.ts` are the only callers. The sealed client
-  makes a write of any of the five columns, or a delete of a row, anywhere else a
+  makes a write of any of these five columns, or a delete of a row, anywhere else a
   compile error; raw SQL is left to the raw-SQL scan, as for household status.
 - **Membership process** (`OrgMembershipProcess.status`): one application or
   renewal, from intake through review and payment to active or archived.
 - **Household status** (`OrgMembership.status`): whether the household is a
-  member — NONE, ACTIVE, REVOKED or DENIED. Only a membership process converging
-  (paid and check cleared) makes it ACTIVE. Denying closes the household's
+  member — NONE, ACTIVE, REVOKED or DENIED. A membership process converging
+  (paid and check cleared) makes it ACTIVE, and the Board can reactivate a REVOKED
+  household for a year it already completed that way. Denying closes the household's
   unpaid applications in the same act; a paid one stays open until its refund
   is recorded, which closes it. The same act closes, unjudged, each waiting
   check review of its people, or requested for it and naming nobody yet,
   that no reviewer has rejected; a review carrying a rejection stays, since a check result follows
   the person. DENIED's one exit is the board's restore to NONE, which reopens
   nothing and is refused while a refund is owed.
-  Its four events (`converge`, `revoke`, `deny`, `restore`) are declared once
+  Its five events (`converge`, `reactivate`, `revoke`, `deny`, `restore`) are declared once
   and applied by the shared engine (`apply` in `src/lib/lifecycle/machine.ts`).
   The app's sealed database client makes a status write through a model method
   anywhere else a compile error. Raw SQL through `$executeRaw` still compiles;
@@ -40,7 +42,7 @@ legal states and its transition table:
   its own.
 
 Enrollment and the membership process also name the query filter for each state
-set and a `validate()` that flags rows sitting off the diagram.
+set. The membership process has a `validate()` that flags rows sitting off the diagram.
 
 **Not modelled: the grace layer (backlog M1).** Household status has no GRACE or
 INACTIVE state and nothing moves an ACTIVE household on when its year runs out
@@ -96,7 +98,8 @@ Eight guards cover this area, and each fails for a different reason:
   consuming a state set's query filter. Consume the definition, or add an
   allowlist entry with a justification.
 - **State-space safety** — the bounded state space is enumerated exhaustively and
-  `classify` and `validate` disagreed somewhere in it. One of the two is wrong.
+  `classify` disagreed somewhere in it with `validate` (membership) or with the state
+  sets and the transition graph (enrollment). One of the two is wrong.
 - **Sealed client** (`sealed.test.ts`, under tsc) — the machine registries changed,
   or a direct write of a sealed column stopped failing to compile.
 - **Enum parity** — a status was added to or removed from the Prisma enum without
@@ -110,10 +113,10 @@ Eight guards cover this area, and each fails for a different reason:
 
 ## Off-diagram rows in production
 
-A cron sweep scans the enrollment and membership-process models with their own
-`validate()`. Household status has no sweep: every status is a legal resting
-state. The sweep repairs an enrollment holding a seat it has already been granted,
-by releasing the seat back to the store, and the membership track columns below.
+A cron sweep scans the membership processes with their own `validate()`.
+Enrollment has no sweep: its `CHECK` constraints refuse an off-diagram row.
+Household status has none either: every status is a legal resting state. The
+sweep repairs the membership track columns below.
 Everything else is reported to the sysadmin and board channel, and shows up in System Status
 under **Lifecycle**, for a person to resolve. Nothing ambiguous is changed automatically.
 

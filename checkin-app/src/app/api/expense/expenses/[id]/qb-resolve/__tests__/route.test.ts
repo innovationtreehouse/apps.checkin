@@ -25,7 +25,7 @@ const post = () =>
         new Request('http://localhost/api/expense/expenses/e1/qb-resolve', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', cookie: 'next-auth.session-token=x' },
-            body: JSON.stringify({ action: 'skip', reason: 'booked by hand' }),
+            body: JSON.stringify({ action: 'skip', basis: 'booked_by_hand', reason: 'booked by hand' }),
         }) as unknown as NextRequest,
         { params: Promise.resolve({ id: 'e1' }) },
     );

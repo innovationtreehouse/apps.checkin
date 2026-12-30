@@ -1,4 +1,27 @@
-import { isProgramCheckoutBroken, programCheckoutBrokenWhere } from "@/lib/programCheckout";
+import { fullPriceToSave, fullPriceToShow, isProgramCheckoutBroken, programCheckoutBrokenWhere } from "@/lib/programCheckout";
+
+describe("fullPriceToSave", () => {
+  it.each([
+    ["members-only with a member price takes it", true, 5000, null, 5000],
+    ["members-only keeps a full price that was sent", true, 5000, 8000, 8000],
+    ["members-only keeps a sent full price of zero", true, 5000, 0, 0],
+    ["members-only and unpriced stays unpriced", true, null, null, null],
+    ["members-only at a zero member price stays unpriced", true, 0, null, null],
+    ["open to everyone stays unset", false, 5000, null, null],
+  ])("%s", (_label, orgMemberOnly, orgMemberPriceCents, nonOrgMemberPriceCents, expected) => {
+    expect(fullPriceToSave({ orgMemberOnly, orgMemberPriceCents, nonOrgMemberPriceCents })).toBe(expected);
+  });
+});
+
+describe("fullPriceToShow", () => {
+  it.each([
+    ["hides a members-only full price that repeats the member price", true, 5000, 5000, null],
+    ["shows a members-only full price that differs", true, 5000, 8000, 8000],
+    ["shows equal prices on a program open to everyone", false, 5000, 5000, 5000],
+  ])("%s", (_label, orgMemberOnly, orgMemberPriceCents, nonOrgMemberPriceCents, expected) => {
+    expect(fullPriceToShow({ orgMemberOnly, orgMemberPriceCents, nonOrgMemberPriceCents })).toBe(expected);
+  });
+});
 
 describe("isProgramCheckoutBroken", () => {
   it("free program (no prices) is never broken", () => {

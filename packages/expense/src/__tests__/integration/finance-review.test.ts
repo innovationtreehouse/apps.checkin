@@ -128,6 +128,25 @@ describeDb("expense reasons", () => {
     expect(await actionable(BOARD)).toEqual([["CAPITAL_REVIEW", false], ["ACCOUNT_HOLD", false]]);
   });
 
+  it("linking the reimbursee's missing Vendor is actionable for any finance holder, a conflicted one included", async () => {
+    bind();
+    const id = await seedExpense({ state: "qb_pending", needsReimbursement: true, reimburseePersonId: 1 });
+    await db.expense.update({ where: { id }, data: { qbMatchState: "AMBIGUOUS" } });
+    const actionable = async (p: ReturnType<typeof principal>) => (await expenseReasons(p, id)).find((r) => r.code === "QB_VENDOR_MISSING")?.actionable;
+    expect(await actionable(FINANCE)).toBe(true);
+    expect(await actionable(CONFLICTED_FINANCE)).toBe(true);
+    expect(await actionable(BOARD)).toBe(false);
+  });
+
+  it("retrying a failed preparation is actionable for any finance holder, a conflicted one included, and for no one else", async () => {
+    bind();
+    const id = await seedExpense({ state: "qb_error" });
+    const actionable = async (who: typeof FINANCE) => (await expenseReasons(who, id)).find((r) => r.code === "QB_PROCESSING_FAILED")?.actionable;
+    expect(await actionable(FINANCE)).toBe(true);
+    expect(await actionable(CONFLICTED_FINANCE)).toBe(true);
+    expect(await actionable(BOARD)).toBe(false);
+  });
+
   it("bookkeeping stays actionable for a conflicted finance holder, as the rules allow", async () => {
     bind();
     const id = await seedExpense({ state: "capital_review", taxCents: 500 });

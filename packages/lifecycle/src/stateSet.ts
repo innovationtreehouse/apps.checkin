@@ -27,7 +27,7 @@ export type StateSet<Row, Where> = {
  * changes is the `status:` literal. Sourcing THAT from the definition (each machine
  * wraps this as `fromWhere(edge)`) — instead of hand-writing it per guard — is what
  * keeps the ~10 CAS guards in sync with the TRANSITIONS table. The guard keeps its
- * transition-specific flag narrowing (`inventoryHeldAt`, `isPaymentPlanRequested`, …)
+ * transition-specific flag narrowing (`inventoryHeldAt`, `feeHelpRequest`, …)
  * literal: those are not statuses and cannot drift with a status rename.
  *
  * Client-safe: the caller supplies the Prisma `Where` type param; the value is an
@@ -42,11 +42,12 @@ export function fromStatusWhere<Where>(statuses: readonly string[]): Where {
 }
 
 /**
- * A field-rule map: field name → required boolean. Reused for both `flags`
- * (presence of a nullable column) and `equals` (value of a boolean column) —
- * see `defineStateSet`. The two differ only in how the boolean maps to `where`.
+ * A `flags` rule map: field name → whether the nullable column is set. See `defineStateSet`.
  */
 export type FlagRule = Readonly<Record<string, boolean>>;
+
+/** An `equals` rule map: field name → the boolean or enum value the column holds. See `defineStateSet`. */
+export type EqualsRule = Readonly<Record<string, boolean | string>>;
 
 /**
  * Build a StateSet. Curried so an entity fixes its own Prisma `WhereInput` as the
@@ -55,10 +56,10 @@ export type FlagRule = Readonly<Record<string, boolean>>;
  *   defineStateSet<Prisma.ProgramParticipantWhereInput>()({
  *       statuses: ['ACTIVE'],
  *       flags: { paidAt: true },              // nullable-timestamp PRESENCE
- *       equals: { isPaymentPlanRequested: true }, // boolean-column VALUE
+ *       equals: { feeHelpRequest: 'NONE' },   // boolean- or enum-column VALUE
  *   })
  *
- * Two rule kinds, because a nullable timestamp and a real boolean column need
+ * Two rule kinds, because a nullable timestamp and a boolean or enum column need
  * different `where`:
  *
  * - `flags` — PRESENCE of a nullable column (timestamps like `paidAt`):
@@ -67,7 +68,7 @@ export type FlagRule = Readonly<Record<string, boolean>>;
  *   Callers pass presence as a boolean (`!!row.paidAt`), keeping `Date | null`
  *   out of the client-safe predicate.
  *
- * - `equals` — VALUE of a genuine boolean column (`Boolean @default(false)`):
+ * - `equals` — VALUE of a non-null boolean or enum column:
  *     `req`   → `has`: `row.field === req`,   `where`: `{ field: req }`
  *   `{ not: null }` would match BOTH true and false, so presence is wrong here.
  *
@@ -77,12 +78,12 @@ export function defineStateSet<Where>() {
     return function <
         S extends string,
         Flags extends FlagRule = Record<never, boolean>,
-        Equals extends FlagRule = Record<never, boolean>,
+        Equals extends EqualsRule = Record<never, boolean>,
     >(spec: {
         statuses: readonly S[];
         flags?: Flags;
         equals?: Equals;
-    }): StateSet<{ status: string } & Record<keyof Flags | keyof Equals, boolean>, Where> {
+    }): StateSet<{ status: string } & Record<keyof Flags, boolean> & Record<keyof Equals, boolean | string>, Where> {
         const { statuses, flags, equals } = spec;
         const flagEntries = flags ? Object.entries(flags) : [];
         const equalEntries = equals ? Object.entries(equals) : [];
@@ -90,14 +91,14 @@ export function defineStateSet<Where>() {
 
         // `status: string` (not the set's own literal): callers pass a full row
         // typed with the entity's whole status union, not one narrowed to this set.
-        const has = (row: { status: string } & Record<keyof Flags | keyof Equals, boolean>): boolean => {
+        const has = (row: { status: string } & Record<keyof Flags, boolean> & Record<keyof Equals, boolean | string>): boolean => {
             if (!statusSet.has(row.status)) return false;
             const r = row as Record<string, unknown>;
             for (const [field, required] of flagEntries) {
                 if (Boolean(r[field]) !== required) return false;
             }
             for (const [field, required] of equalEntries) {
-                if (Boolean(r[field]) !== required) return false;
+                if (r[field] !== required) return false;
             }
             return true;
         };
@@ -109,7 +110,7 @@ export function defineStateSet<Where>() {
             status: { in: statuses },
             // presence: nullable column not-null / null
             ...Object.fromEntries(flagEntries.map(([f, req]) => [f, req ? { not: null } : null])),
-            // value-equality: boolean column === req
+            // value-equality: column === req
             ...Object.fromEntries(equalEntries.map(([f, req]) => [f, req])),
         } as Where;
 

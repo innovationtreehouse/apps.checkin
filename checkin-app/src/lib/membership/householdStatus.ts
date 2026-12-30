@@ -5,7 +5,8 @@
  * the column; the sealed client refuses a status write anywhere else.
  *
  * Rules (owner, 2026-10-12):
- *   - only an application converging (paid + check cleared) makes a household ACTIVE;
+ *   - an application converging (paid + check cleared) makes a household ACTIVE;
+ *   - the board reactivates a REVOKED household for a year it already completed that way;
  *   - ACTIVE stops only by REVOKED or DENIED; nothing returns ACTIVE/REVOKED to NONE;
  *   - DENIED never becomes ACTIVE; its only exit is the board's restore to NONE;
  *   - activity that reaches a DENIED household changes nothing and goes to the board
@@ -36,6 +37,8 @@ export const HOUSEHOLD = defineMachine({
     events: {
         /** A paid application's check clears; an ACTIVE household's renewal stays ACTIVE. */
         converge: { from: ["NONE", "REVOKED", "ACTIVE"], to: "ACTIVE", actor: "system" },
+        /** The board undoes a revoke in a year the household already paid and cleared for. */
+        reactivate: { from: ["REVOKED"], to: "ACTIVE", actor: "board" },
         revoke: { from: ["ACTIVE"], to: "REVOKED", actor: "board" },
         deny: { from: ["NONE", "ACTIVE", "REVOKED"], to: "DENIED", actor: "board" },
         /** Undeny: DENIED's one exit. */

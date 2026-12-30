@@ -75,6 +75,12 @@ describe('recordDeniedStoreRefund', () => {
         expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
     });
 
+    it('passes an unexpected failure on, so the store webhook is retried rather than read as nothing to refund', async () => {
+        findUnique.mockResolvedValue(row());
+        jest.mocked(prisma.$transaction).mockRejectedValueOnce(new Error('connection lost'));
+        await expect(recordDeniedStoreRefund(1, 'o1')).rejects.toThrow('connection lost');
+    });
+
     it('returns false when another writer cleared the payment first', async () => {
         findUnique.mockResolvedValue(row());
         householdAt('DENIED');

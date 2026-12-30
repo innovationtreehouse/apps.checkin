@@ -63,7 +63,7 @@ describe("peopleOwingCheck", () => {
             programsLed: [],
             instancesLed: [],
             programsAdministered: [{ program: { id: 9, name: "Summer Camp", appliesToYear: 2027 } }],
-            _count: { budgetOwnersOwned: 0, budgetOwnerTreasurerships: 0, roles: 0 },
+            _count: { budgetOwnersOwned: 0, budgetOwnerTreasurerships: 0, toolStatuses: 0, roles: 0 },
         }]);
         const policy = await loadCompliancePolicy(asClient(db), TODAY);
 
@@ -78,6 +78,24 @@ describe("peopleOwingCheck", () => {
                 { programId: 4, programName: "Robotics Spring", role: "CORE_VOLUNTEER" },
             ],
         }]);
+    });
+});
+
+describe("peopleOwingCheck — an age to come", () => {
+    it.each([
+        ["an adult, who owes the check too", "ADULT", 1],
+        ["a child, who owes no check", "CHILD", 0],
+        ["a plain missing age", null, 0],
+    ])("still lists %s as owing an age", async (_label, ageToCome, checks) => {
+        const db = fakeDb({ orgMembershipYearBoundary: BOUNDARY, bgRecheckMonths: 24 });
+        db.person.findMany.mockResolvedValue([{
+            id: 27, name: "Ray Rivera", householdId: 7, dateOfBirth: null, isDeclaredAdult: false, ageToCome, lastBackgroundCheck: null,
+            programParticipants: [], programVolunteers: [], programsLed: [], instancesLed: [], programsAdministered: [],
+            _count: { budgetOwnersOwned: 1, budgetOwnerTreasurerships: 0, toolStatuses: 0, roles: 0 },
+        }]);
+        const { needingCheck, missingDob } = await peopleOwingCheck(asClient(db), await loadCompliancePolicy(asClient(db), TODAY));
+        expect(missingDob.map((p) => [p.personId, p.reason])).toEqual([[27, "DOB_MISSING"]]);
+        expect(needingCheck).toHaveLength(checks);
     });
 });
 
@@ -108,13 +126,13 @@ describe("complianceReport", () => {
     });
 
     it("shapes the households that have a reason, with every reason", async () => {
-        const db = fakeDb(null);
-        db.orgMembership.findMany.mockResolvedValue([{ householdId: 7, status: "REVOKED" }]);
+        const db = fakeDb({ orgMembershipYearBoundary: BOUNDARY, bgRecheckMonths: 24 });
+        db.orgMembership.findMany.mockImplementation(async ({ where }) => (where.status === "ACTIVE" ? [{ householdId: 7, processes: [] }] : []));
         db.orgMembershipProcess.findMany.mockImplementation(async ({ where }) =>
             where.status === "PENDING_BG_CLEARANCE" ? [{ orgMembership: { householdId: 7 } }, { orgMembership: null }] : []);
         db.household.findMany.mockResolvedValue([{ id: 7, name: "", householdMembers: [] }]);
         expect((await report(db)).households).toEqual([
-            { id: 7, name: "Household #7", reasons: ["REVOKED", "STUCK_BG_CLEARANCE"], lastBackgroundCheck: null, leads: [] },
+            { id: 7, name: "Household #7", reasons: ["STALE_BG", "STUCK_BG_CLEARANCE"], lastBackgroundCheck: null, leads: [] },
         ]);
         expect(db.household.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [7] } } }));
     });

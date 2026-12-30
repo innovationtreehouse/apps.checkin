@@ -12,7 +12,7 @@ import { stuckNoticeReason } from "../services/outcomeNotices";
 import { receiptService, type DonorCheck } from "../services/receiptService";
 import { MAX_UPLOAD_BODY_BYTES, ownLine, readJsonCapped, readUploadForm, stampLines } from "./_shared";
 
-/** The org-wide list; `?state=` narrows to one machine state, `?pushed=0|1` to whether it reached receiving. */
+/** The org-wide list, narrowed and paged by the query as `parseListFilter` reads it. */
 export const list: ReceiptRouteHandler = async ({ req }) => ({ ReceiptView: await receiptService.list(parseListFilter(query(req))) });
 
 /** "My receipts". `?hideCompleted=1` drops complete ones; an owed, unpaid receipt always stays. */
@@ -38,10 +38,11 @@ export const confirmations: ReceiptRouteHandler = async () => ({ ReceiptConfirma
 /** Reimbursements naming the caller that someone else uploaded, with what became of each. */
 export const reimbursements: ReceiptRouteHandler = async () => ({ ReceiptReimbursedView: await receiptService.listReimbursedToMe() });
 
-/** People matching `?q=`, for naming who is reimbursed on upload. */
-export const reimburseeOptions: ReceiptRouteHandler = async ({ req }) => ({
-  ReceiptReimburseeOption: await receiptService.reimburseeOptions(query(req).get("q")),
-});
+/** People matching `?q=`, or whose whole name is `?sameName=`, for naming who is reimbursed on upload. */
+export const reimburseeOptions: ReceiptRouteHandler = async ({ req }) => {
+  const sameName = query(req).get("sameName");
+  return { ReceiptReimburseeOption: sameName ? await receiptService.reimburseesNamed(sameName) : await receiptService.reimburseeOptions(query(req).get("q")) };
+};
 
 export const getSettings: ReceiptRouteHandler = async () => ({ ReceiptOrgSettings: await orgSettingsService.get() });
 
@@ -115,7 +116,11 @@ export const edit: ReceiptRouteHandler = async ({ req, params, access }) => ({
   ReceiptView: await receiptService.edit(params.id, access, await readJson(req)),
 });
 
-export const approve: ReceiptRouteHandler = async ({ params }) => ({ ReceiptView: await receiptService.approveFinancial(params.id) });
+/** An optional body `{ usdTotal }`: the dollar total of a receipt in another currency. */
+export const approve: ReceiptRouteHandler = async ({ req, params }) => {
+  const body: unknown = await req.json().catch(() => ({}));
+  return { ReceiptView: await receiptService.approveFinancial(params.id, body) };
+};
 
 const RejectBody = z.object({ reason: z.string().trim().min(1).max(2000) }).strict();
 

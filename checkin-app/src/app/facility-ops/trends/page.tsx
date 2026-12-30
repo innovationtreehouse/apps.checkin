@@ -8,7 +8,8 @@ import { useLoad } from "@/lib/api";
 import { FACILITY_AGGREGATE_ROLES } from "@/lib/nav/sections/facilityOps";
 
 import { PageLoader } from "@/components/ui/PageLoader";
-type PeriodType = "week" | "month" | "quarter" | "year";
+import { useDisplayTimezone } from "@/components/TimezoneProvider";
+import { getPeriodStart, type PeriodType } from "@/lib/timePeriods";
 
 interface TrendBucket {
   label: string;
@@ -42,6 +43,7 @@ const SOURCE_LABELS: Record<string, string> = {
 
 export default function ParticipationTrendsPage() {
   const { ready, loading: authLoading } = useRequireRole(FACILITY_AGGREGATE_ROLES);
+  const timeZone = useDisplayTimezone();
 
   const [period, setPeriod] = useState<PeriodType>("month");
   const [programId, setProgramId] = useState<string>("");
@@ -51,9 +53,10 @@ export default function ParticipationTrendsPage() {
 
   const params = new URLSearchParams({ period });
   if (programId) params.set("programId", programId);
-  const { data, error, reload } = useLoad<{ buckets?: TrendBucket[]; totals?: TrendBucket | null }>(ready ? `/api/facility/trends?${params}` : null);
+  const { data, error, reload } = useLoad<{ buckets?: TrendBucket[]; totals?: TrendBucket | null; period?: PeriodType }>(ready ? `/api/facility/trends?${params}` : null);
   const buckets = data?.buckets ?? [];
   const totals = data?.totals ?? null;
+  const currentPeriodStart = getPeriodStart(new Date(), data?.period ?? period, timeZone).toISOString();
 
   if (authLoading) {
     return <PageLoader />;
@@ -148,7 +151,7 @@ export default function ParticipationTrendsPage() {
             ) : (
               buckets.map((b) => (
                 <Table.Tr key={b.periodStart}>
-                  <Table.Td>{b.label}</Table.Td>
+                  <Table.Td>{b.periodStart === currentPeriodStart ? `${b.label} (so far)` : b.label}</Table.Td>
                   <Table.Td>{b.uniqueNotEnrolled}</Table.Td>
                   <Table.Td>{b.uniqueParticipants}</Table.Td>
                   <Table.Td>{fmtHours(b.totalNotEnrolledHours)}</Table.Td>

@@ -1,5 +1,5 @@
 import { handler, ApiResponseError, badRequest, unauthorized } from "@/security/handler";
-import { REVIEW_ERROR_STATUS } from "@/lib/domainErrorResponse";
+import { REVIEW_ERROR_STATUS } from "@/lib/membership/reviewErrorStatus";
 import { ReviewError } from "@/lib/membership/review";
 import { recordRefund } from "@/lib/membership/refund";
 

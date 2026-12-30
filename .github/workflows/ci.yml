@@ -76,6 +76,9 @@ jobs:
       packages: ${{ steps.detect.outputs.packages }}
       scripts: ${{ steps.detect.outputs.scripts }}
       aireview: ${{ steps.detect.outputs.aireview }}
+    permissions:
+      contents: read
+      actions: read   # look up the merge queue's run of a pushed commit
     steps:
       - uses: actions/checkout@v5
         with:
@@ -102,6 +105,20 @@ jobs:
       - name: Check image sources (no anonymous Docker Hub pulls)
         run: bash scripts/check-image-sources.sh
 
+      # Environment target values (real addresses, store and org domains) come
+      # from settings, never from tracked files: docs/conventions.md.
+      - name: Check for committed environment values
+        run: |
+          node scripts/test-check-env-literals.mjs
+          node scripts/check-env-literals.mjs
+
+      # Here and not in package-tests, which skips a PR that changes only
+      # checkin-app/src. Reads source text, so it needs no install.
+      - name: Library boundary check
+        run: |
+          npm run check:library-boundaries
+          bash scripts/test-check-library-boundaries.sh
+
       # Under pipefail, piping into `grep -q` fails when grep exits early and the
       # producer takes SIGPIPE, so a match reads as no match. Use a here-string.
       - name: Check for piped grep -q
@@ -122,11 +139,24 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # A called run keeps its caller's event name, so `ref` tells the two apart.
+          CALLED_REF: ${{ inputs.ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Deploy dev starts from this run, so it still runs, and passes, when the
+          # merge queue has already tested the commit.
+          if [ "$EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ] && [ -z "$CALLED_REF" ] \
+            && bash scripts/merge-queue-passed.sh "$BEFORE_SHA" "$GITHUB_SHA"; then
+            for tier in app client packages scripts aireview; do
+              echo "$tier=false" >> "$GITHUB_OUTPUT"
+            done
+            exit 0
+          fi
           # Only a pull_request whose every changed file is skippable — client code
           # (client/), a docs/ directory, or any *.md file — may skip the Node CI.
-          # push-to-main and merge_group always run the full pipeline.
+          # merge_group, called runs and any other push run the full pipeline.
           if [ "$EVENT_NAME" != "pull_request" ]; then
             echo "Non-PR event ($EVENT_NAME) — running full CI."
             echo "app=true" >> "$GITHUB_OUTPUT"
@@ -170,21 +200,19 @@ jobs:
           # from re-running the package's own vitest suite. Root package.json /
           # package-lock.json is included: a shared dep bump (vitest, prisma,
           # testcontainers) can break these suites without touching a workspace.
-          # The library boundary check also reads its own script and checkin's
-          # schema (a new checkin model can collide with a library's). Package
-          # lint reads the root eslint.config.mjs; its plugins resolve through
-          # package-lock.json, already listed. Every package and function
-          # tsconfig extends the root tsconfig.base.json.
-          if grep -qE '^(packages/|[^/]+-function/|package(-lock)?\.json$|eslint\.config\.mjs$|tsconfig\.base\.json$|\.github/workflows/ci\.yml$|\.github/actions/ecr-public-login/|scripts/(test-)?check-library-boundaries\.(mjs|sh)$|scripts/check-prisma-layer-versions\.mjs$|layers/prisma-runtime/nodejs/package(-lock)?\.json$|checkin-app/prisma/schema\.prisma$)' <<<"$changed"; then
+          # Package lint reads the root eslint.config.mjs, the time rule and its baseline; its
+          # plugins resolve through package-lock.json, already listed. Every package
+          # and function tsconfig extends the root tsconfig.base.json.
+          if grep -qE '^(packages/|[^/]+-function/|package(-lock)?\.json$|eslint\.config\.mjs$|scripts/eslint-plugin-time\.mjs$|scripts/time-baseline\.json$|tsconfig\.base\.json$|\.github/workflows/ci\.yml$|\.github/actions/ecr-public-login/|scripts/check-prisma-layer-versions\.mjs$|scripts/vitest-junit-reporter\.mjs$|layers/prisma-runtime/nodejs/package(-lock)?\.json$)' <<<"$changed"; then
             echo "A package/function workspace (or this workflow) changed — running the Vitest tier."
             echo "packages=true" >> "$GITHUB_OUTPUT"
           else
             echo "No packages/** or *-function/** change — skipping the Vitest tier."
             echo "packages=false" >> "$GITHUB_OUTPUT"
           fi
-          # The scripts' checks (dump-task-logs.sh, smoke-live-app.sh, test-affected.mjs)
-          # run when a script, its test, or this workflow changes.
-          if grep -qE '^(scripts/(test-)?(dump-task-logs|smoke-live-app)\.sh|scripts/test-affected\.mjs|scripts/test-test-affected\.sh|\.github/workflows/ci\.yml)$' <<<"$changed"; then
+          # The scripts' checks (dump-task-logs.sh, smoke-live-app.sh, run-ecs-task.sh, ci-push-image.sh,
+          # test-affected.mjs, check-release-drops.mjs) run when a script, its test, or this workflow changes.
+          if grep -qE '^(scripts/(test-)?(dump-task-logs|smoke-live-app|run-ecs-task|ci-push-image)\.sh|scripts/test-affected\.mjs|scripts/test-test-affected\.sh|scripts/check-release-drops\.mjs|scripts/test-check-release-drops\.sh|\.github/workflows/ci\.yml)$' <<<"$changed"; then
             echo "A deploy script (or this workflow) changed — running the script checks."
             echo "scripts=true" >> "$GITHUB_OUTPUT"
           else
@@ -195,6 +223,11 @@ jobs:
             echo "aireview=true" >> "$GITHUB_OUTPUT"
           else
             echo "aireview=false" >> "$GITHUB_OUTPUT"
+          fi
+          # The dev deploy gate's check is a script check too; a later value replaces the one above.
+          if grep -qE '^scripts/((test-)?dev-deploy-gate|merge-queue-passed)\.sh$' <<<"$changed"; then
+            echo "The dev deploy gate changed — running the script checks."
+            echo "scripts=true" >> "$GITHUB_OUTPUT"
           fi
 
   # ---------------------------------------------------------------------------
@@ -249,6 +282,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           ref: ${{ inputs.ref }}   # empty on push/PR = default ref; the tag when called by deploy-prod
+          fetch-depth: 0   # check-route-coverage reads deleted route files from history
 
       - name: Setup Node.js
         if: needs.changes.outputs.app == 'true'
@@ -279,6 +313,10 @@ jobs:
 
       # Lint, the classification diff check, type check and route coverage
       # read source only, so shard 1 alone runs them.
+      - name: Test the time lint rule
+        if: needs.changes.outputs.app == 'true' && matrix.shard == 1
+        run: node scripts/test-eslint-plugin-time.mjs
+
       - name: Lint
         if: needs.changes.outputs.app == 'true' && matrix.shard == 1
         run: npm run lint
@@ -367,6 +405,15 @@ jobs:
           name: coverage-unit-${{ matrix.shard }}
           path: checkin-app/coverage/coverage-final.json
           if-no-files-found: warn
+
+      - name: Upload unit JUnit results
+        if: always() && needs.changes.outputs.app == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: junit-unit-${{ matrix.shard }}
+          path: checkin-app/test-results/junit.xml
+          if-no-files-found: warn
+          retention-days: 30
 
   # The required check for the unit tier. A matrix job reports one check per
   # shard, so this job carries the stable name and fails unless every shard
@@ -509,6 +556,15 @@ jobs:
           name: coverage-integration
           path: checkin-app/coverage/coverage-final.json
           if-no-files-found: warn
+
+      - name: Upload integration JUnit results
+        if: always() && needs.changes.outputs.app == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: junit-integration
+          path: checkin-app/test-results/junit.xml
+          if-no-files-found: warn
+          retention-days: 30
 
   # Merges every unit-tests shard's and integration-tests' coverage-final.json
   # (istanbul json, sibling Jest-side contract) into one report and enforces
@@ -704,6 +760,19 @@ jobs:
       # Ryuk (testcontainers' reaper) has no ECR Public mirror; the harness
       # stops its own container and the runner VM is discarded anyway.
       TESTCONTAINERS_RYUK_DISABLED: "true"
+      # Naming any reporter replaces Vitest's defaults, so the two it uses on Actions are listed too.
+      REPORTER_FLAGS: --reporter=default --reporter=github-actions --reporter=${{ github.workspace }}/scripts/vitest-junit-reporter.mjs
+      # Vitest writes no coverage for a failed run unless reportOnFailure is set.
+      COVERAGE_REPORT_FLAGS: --coverage.reporter=text --coverage.reporter=json --coverage.reportOnFailure
+      # For a workspace whose own script has no --coverage. `include` lists source no test loads as uncovered.
+      # The zero thresholds keep a floor its config declares but its script never enforces from failing the job.
+      COVERAGE_ON_FLAGS: >-
+        --coverage.enabled --coverage.provider=v8
+        --coverage.include={src,scripts}/**/*.{ts,tsx,mjs}
+        --coverage.exclude=**/__tests__/** --coverage.exclude=**/*.test.{ts,tsx} --coverage.exclude=**/testSetup.ts
+        --coverage.exclude=**/*.d.ts --coverage.exclude=src/generated/**
+        --coverage.thresholds.lines=0 --coverage.thresholds.functions=0
+        --coverage.thresholds.statements=0 --coverage.thresholds.branches=0
     steps:
       - name: Change detection must succeed
         if: needs.changes.result != 'success'
@@ -757,12 +826,6 @@ jobs:
         if: needs.changes.outputs.packages == 'true'
         run: npm run lint:packages
 
-      - name: Library boundary check
-        if: needs.changes.outputs.packages == 'true'
-        run: |
-          npm run check:library-boundaries
-          bash scripts/test-check-library-boundaries.sh
-
       # The functions' tests load the root tree's Prisma runtime; Lambda loads the layer's.
       - name: Prisma layer versions match the root tree
         if: needs.changes.outputs.packages == 'true'
@@ -788,16 +851,44 @@ jobs:
         if: needs.changes.outputs.packages == 'true'
         run: |
           for dir in packages/*; do
-            if jq -e '.scripts["test:ci"]' "$dir/package.json" >/dev/null; then
-              npm run test:ci -w "$dir"
-            else
-              npm run test -w "$dir" --if-present
+            script=test
+            if jq -e '.scripts["test:ci"]' "$dir/package.json" >/dev/null; then script=test:ci; fi
+            flags="$REPORTER_FLAGS $COVERAGE_REPORT_FLAGS"
+            # A script that already asks for coverage keeps its config's files and floor.
+            if ! jq -e --arg s "$script" '.scripts[$s] // "" | contains("--coverage")' "$dir/package.json" >/dev/null; then
+              flags="$flags $COVERAGE_ON_FLAGS"
             fi
+            npm run "$script" -w "$dir" --if-present -- $flags
           done
 
       - name: Test functions
         if: needs.changes.outputs.packages == 'true'
-        run: npm run test:functions
+        # The second `--` passes the flags through test:functions to each function's own script.
+        run: npm run test:functions -- -- $REPORTER_FLAGS $COVERAGE_REPORT_FLAGS $COVERAGE_ON_FLAGS
+
+      # The artifact keeps each file's workspace path, e.g. packages/money/test-results/junit.xml.
+      - name: Upload package and function JUnit results
+        if: always() && needs.changes.outputs.packages == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: junit-packages
+          path: |
+            packages/*/test-results/junit.xml
+            *-function/test-results/junit.xml
+          if-no-files-found: warn
+          retention-days: 30
+
+      # Istanbul JSON per workspace, with the workspace path kept, e.g. packages/money/coverage/coverage-final.json.
+      - name: Upload package and function coverage
+        if: always() && needs.changes.outputs.packages == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: coverage-packages
+          path: |
+            packages/*/coverage/coverage-final.json
+            *-function/coverage/coverage-final.json
+          if-no-files-found: warn
+          retention-days: 30
 
   # The Raspberry Pi kiosk client (client/**, Python). Its suite includes the
   # guard that the signing proxy never binds 0.0.0.0, and the golden vector
@@ -840,12 +931,22 @@ jobs:
       # with a fake, since it needs real input devices.
       - name: Install dependencies
         if: needs.changes.outputs.client == 'true'
-        run: pip install -r client/requirements.txt
+        run: pip install -r client/requirements.txt pytest==9.2.0
 
       - name: Run client tests
         if: needs.changes.outputs.client == 'true'
         working-directory: client
-        run: python -m unittest discover -v
+        # pytest runs the unittest suite and writes JUnit; xunit1 is the format that names each test's file.
+        run: python -m pytest -v -o junit_family=xunit1 --junitxml=test-results/junit.xml
+
+      - name: Upload kiosk client JUnit results
+        if: always() && needs.changes.outputs.client == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: junit-kiosk-client
+          path: client/test-results/junit.xml
+          if-no-files-found: warn
+          retention-days: 30
 
   # Stubbed-aws check that dump-task-logs.sh keeps row data out of the public
   # Actions log. Needs only bash + jq; runs under the runner's mawk.
@@ -869,6 +970,18 @@ jobs:
         if: needs.changes.outputs.scripts == 'true'
         run: bash scripts/test-dump-task-logs.sh
 
+      - name: Run run-ecs-task check
+        if: needs.changes.outputs.scripts == 'true'
+        run: |
+          shellcheck scripts/run-ecs-task.sh scripts/test-run-ecs-task.sh
+          bash scripts/test-run-ecs-task.sh
+
+      - name: Run ci-push-image check
+        if: needs.changes.outputs.scripts == 'true'
+        run: |
+          shellcheck scripts/ci-push-image.sh scripts/test-ci-push-image.sh
+          bash scripts/test-ci-push-image.sh
+
       - name: Run smoke-live-app check
         if: needs.changes.outputs.scripts == 'true'
         run: bash scripts/test-smoke-live-app.sh
@@ -876,6 +989,16 @@ jobs:
       - name: Run test-affected check
         if: needs.changes.outputs.scripts == 'true'
         run: bash scripts/test-test-affected.sh
+
+      - name: Run check-release-drops check
+        if: needs.changes.outputs.scripts == 'true'
+        run: bash scripts/test-check-release-drops.sh
+
+      - name: Run dev-deploy-gate check
+        if: needs.changes.outputs.scripts == 'true'
+        run: |
+          shellcheck scripts/dev-deploy-gate.sh scripts/merge-queue-passed.sh scripts/test-dev-deploy-gate.sh
+          bash scripts/test-dev-deploy-gate.sh
 
       - name: Run AI-review router self-tests
         if: needs.changes.outputs.aireview == 'true'

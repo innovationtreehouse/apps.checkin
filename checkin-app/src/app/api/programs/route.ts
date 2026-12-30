@@ -1,15 +1,16 @@
 import { NextResponse, type NextRequest } from "next/server";
-import type { Program } from "@/generated/prisma/client";
+import type { Prisma, Program } from "@/generated/prisma/client";
 import { withAuth } from "@/lib/auth";
 import { ApiResponseError, handler } from "@/security/handler";
 import type { AuthenticatedUser } from "@/types/auth";
 import prisma from "@/lib/prisma";
-import { sendNotification } from "@/lib/notifications";
+import { enqueueNewProgramLeader } from "@/lib/changeNotices";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { createClaimantProduct, createShopifySingleVariantProgram, programProductHandle } from "@/lib/shopify/products";
+import { fullPriceToSave } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { adjustProgramInventory } from "@/lib/shopify/stock";
 import { logBackendError } from "@/lib/logger";
-import { isMembershipFeeSettled } from "@/lib/orgMembership";
 import { dollarsToCentsOrNull } from "@checkin/money";
 import { apiError } from "@/lib/api-response";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
@@ -21,17 +22,20 @@ import { parseProgramName, resolveProgramYear } from "@/lib/programs/update";
 import { leaderEmailRefusal, programLeaderIneligibility } from "@/lib/programs/leaderEligibility";
 import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib/programs/nameKey";
 import { enrollmentClosedBy } from "@/lib/programs/saleState";
+import { visibleProgramClauses } from "@/lib/programs/visibility";
 import { orgToday } from "@/lib/appSettings";
 import { isLiveHousehold } from "@/lib/household/archived";
 import { ARCHIVED_HOUSEHOLD_REFUSAL, lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
+import { assertMayTakePosition } from "@/lib/person/positionEligibility";
 import { ServiceError } from "@checkin/component-kit";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 import { SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { emailAfterAssignment } from "@/lib/membership/positionCheck";
 import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
-import { copyPriceRefusal, copyVolunteers, countLapsedChecks, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
+import { programPriceRefusal, copyVolunteers, countLapsedChecks, enqueueCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+import { parseDateOnly } from "@/lib/time";
 
 
 // Public catalog projection: every Program column whose `/// @sensitivity:` tier
@@ -87,44 +91,31 @@ async function catalogRows(req: NextRequest, user: AuthenticatedUser | undefined
     const { searchParams } = new URL(req.url);
     const activeOnly = searchParams.get("active") === "true";
 
-    // The membership fee is settled, not "is a member": a paid household awaiting
-    // background clearance sees members-only programs too.
-    const isSysAdminOrBoard = hasAnyRole(user, SYSADMIN_OR_BOARD);
-    const canSeeMembersOnly = isSysAdminOrBoard || (user ? await isMembershipFeeSettled(user.id) : false);
-
-    const andClauses: Record<string, unknown>[] = [];
+    const today = await orgToday();
+    const andClauses: Prisma.ProgramWhereInput[] = [];
 
     if (activeOnly) {
-        andClauses.push({ endAt: { gte: new Date() } });
+        andClauses.push({ endAt: { gte: today } });
     }
 
-    // A members-only program is hidden from non-members unless its leader opted
-    // it into the public catalogue (publiclyVisible) — enrollment stays gated.
-    if (!canSeeMembersOnly) {
-        andClauses.push({ OR: [{ orgMemberOnly: false }, { publiclyVisible: true }] });
-    }
-
-    if (!isSysAdminOrBoard) {
-        andClauses.push(user
-            ? { OR: [{ phase: { not: 'PLANNING' } }, { leadMentorId: user.id }] }
-            : { phase: { not: 'PLANNING' } });
-    }
+    andClauses.push(...await visibleProgramClauses(user && { id: user.id, seesAll: hasAnyRole(user, SYSADMIN_OR_BOARD) }));
 
     const where = andClauses.length > 0 ? { AND: andClauses } : undefined;
-    const today = await orgToday();
 
-    // ANONYMOUS-ONLY cache (lib/staleCache): the where-clause is identical for
-    // every signed-out caller, so one entry serves them all — and a session
-    // (draft/mentor visibility varies the payload) never touches it, which is
-    // what makes the cache leak-proof by construction.
+    // ANONYMOUS-ONLY cache (lib/staleCache): a signed-out caller's where-clause
+    // varies only by `active` and the day, so each `active` value has its own
+    // entry. The day is not in the key: a request just after midnight can get
+    // the previous day's list until the entry expires. A session (draft/mentor
+    // visibility varies the payload) never touches the cache, so it cannot leak.
     //
     // ONLY the static rows are cached — never enrollment figures. The counts
     // come from a separate LIVE query raced against a short timeout: merged in
     // when the database answers, omitted entirely when it doesn't.
-    // Stale program names are fine; stale "spots taken" numbers are not.
+    // Old static rows are served only when the database is slow or down; stale
+    // "spots taken" numbers are never served.
     if (!user) {
         const { value: staticRows } = await staleWhileRevalidate(
-            "programs:public:static",
+            `programs:public:static:${activeOnly ? "active" : "all"}`,
             60_000,
             () => prisma.program.findMany({ where, orderBy: { startAt: 'asc' }, select: PUBLIC_PROGRAM_SELECT }),
         );
@@ -155,8 +146,6 @@ function withClosedBy<P extends Omit<Parameters<typeof enrollmentClosedBy>[0], '
     return { ...prg, enrollmentClosedBy: enrollmentClosedBy({ ...prg, saleEndedAt: null }, prg._count?.participants, today) };
 }
 
-const STALE_PRICE_KEYS_MESSAGE = 'This page is out of date. Reload it and enter the prices again.';
-
 const CREATED_BUT_UNFINISHED = "Program created, but finishing its setup failed. Run Sync to Shopify to link its store products.";
 // Sync to Shopify refuses a program whose store products are already linked.
 const LINKED_BUT_UNFINISHED = "Program created and linked to its store products, but finishing its setup failed, so it may show as sold out. Check System Status > Link Status.";
@@ -171,11 +160,6 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
 
     try {
         const body = await req.json();
-        // A create page from an older build sends bare memberPrice/nonMemberPrice; reading
-        // neither would save a paid program as free, so ask that page to reload.
-        if ('memberPrice' in body || 'nonMemberPrice' in body) {
-            return apiError(STALE_PRICE_KEYS_MESSAGE, 400);
-        }
         const { leadMentorId, startAt, endAt, appliesToYear, orgMemberOnly, publiclyVisible, minAge, maxAge, orgMemberPrice, nonOrgMemberPrice, maxParticipants } = body;
 
         const parsedName = parseProgramName(body.name ?? "");
@@ -227,9 +211,9 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         if (!endAt) {
             return apiError("End date is required", 400);
         }
-        const startDate = new Date(startAt);
-        const endDate = new Date(endAt);
-        if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
+        const startDate = parseDateOnly(startAt);
+        const endDate = parseDateOnly(endAt);
+        if (!startDate || !endDate || isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
             return apiError("Invalid start or end date", 400);
         }
         if (startDate > endDate) {
@@ -258,10 +242,14 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
 
         // Client sends a raw dollar string; tolerate a number too. Convert to cents here.
         const orgMemberCents = dollarsToCentsOrNull(orgMemberPrice != null ? String(orgMemberPrice) : undefined);
-        const nonOrgMemberCents = dollarsToCentsOrNull(nonOrgMemberPrice != null ? String(nonOrgMemberPrice) : undefined);
+        const nonOrgMemberCents = fullPriceToSave({
+            orgMemberOnly: Boolean(orgMemberOnly),
+            orgMemberPriceCents: orgMemberCents,
+            nonOrgMemberPriceCents: dollarsToCentsOrNull(nonOrgMemberPrice != null ? String(nonOrgMemberPrice) : undefined),
+        });
+        const priceRefusal = programPriceRefusal({ free: body.free, orgMemberCents, nonOrgMemberCents, orgMemberOnly: Boolean(orgMemberOnly) });
+        if (priceRefusal) return apiError(priceRefusal, 400);
         if (copySource) {
-            const priceRefusal = copyPriceRefusal({ free: body.free, orgMemberCents, nonOrgMemberCents, orgMemberOnly: orgMemberOnly === true });
-            if (priceRefusal) return apiError(priceRefusal, 400);
             if (await refuseCopiedVolunteers(auth.user.id, copySource)) return apiError(SELF_GRANT_REFUSAL_MESSAGE, 403);
             const lapsed = await countLapsedChecks(copySource.volunteers, today);
             if (lapsed > 0 && body.acknowledgeCheck !== true) {
@@ -277,8 +265,9 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         const basePriceCents = nonOrgMemberCents;
 
         // The row commits before any store product exists, so a create refused as a duplicate name leaves nothing in Shopify.
-        const { created: createdProgram, ackIds: copyAckIds } = await prisma.$transaction(async (tx) => {
+        const { created: createdProgram, ackIds: copyAckIds, emails } = await prisma.$transaction(async (tx) => {
             await lockLiveHouseholdsOf(tx, [mentorId, ...copiedVolunteers.map((v) => v.personId)]);
+            await assertMayTakePosition(tx, mentorId);
             const created = await tx.program.create({
                 data: {
                     ...programNameFields(name),
@@ -306,12 +295,14 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
                 newData: copySource ? { ...created, copiedFromProgramId: copySource.id } : created
             });
             const ackIds = await copyVolunteers(tx, created.id, copiedVolunteers, auth.user.id, body.acknowledgeCheck === true, today);
-            return { created, ackIds };
+            const emails = [...await enqueueNewProgramLeader(tx, created), ...await enqueueCopiedCoreVolunteers(tx, created, copiedVolunteers)];
+            return { created, ackIds, emails };
         });
         newProgram = createdProgram;
         await openPersonAgreementOnEngage(mentorId);
         for (const v of copiedVolunteers) await openPersonAgreementOnEngage(v.personId);
         for (const ackId of copyAckIds) await emailAfterAssignment([ackId], auth.user.id);
+        await deliverOutbox(emails);
 
         // Stable handles, so a Sync to Shopify run after a failure here finds these products instead of minting twice.
         if (basePriceCents && basePriceCents > 0) {
@@ -332,10 +323,6 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
                     return updated;
                 });
             }
-        }
-
-        if (newProgram.leadMentorId) {
-            await sendNotification(newProgram.leadMentorId, 'PROGRAM_ASSIGNMENT', { programName: newProgram.name, programId: newProgram.id });
         }
 
         // A new capped variant starts sold out (0 available); lift it to capacity.

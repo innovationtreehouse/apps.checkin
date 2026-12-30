@@ -13,10 +13,12 @@ import { notifyBoardCheckRejected, notifyBoardPaidReject } from '@/lib/membershi
 import { openPersonBgForNewMember } from '@/lib/membership/personBgTriggers';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -31,7 +33,7 @@ const TAG = 'review-after-commit-test';
 
 async function makeReviewer(label: string) {
     const p = await fixtureClient.person.create({
-        data: { email: `${label}-${TAG}@example.com`, name: label, isBackgroundCheckReviewer: true, household: { create: { name: `${label} HH ${TAG}` } } },
+        data: { email: `${label}-${TAG}@example.com`, name: label, isBackgroundCheckReviewer: true, roles: roleRows({ isBackgroundCheckReviewer: true }), isHouseholdLead: true, household: { create: { name: `${label} HH ${TAG}` } } },
     });
     return p.id;
 }
@@ -41,20 +43,20 @@ async function makeApplicant(data: { membership: 'NONE' | 'DENIED'; paid: boolea
     const lead = await fixtureClient.person.create({ data: { email: `lead-${Math.random()}-${TAG}@example.com`, name: 'Lead', householdId: hh.id, isHouseholdLead: true } });
     const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: data.membership } });
     const now = new Date();
-    const proc = await prisma.orgMembershipProcess.create({
+    const proc = await fixtureClient.orgMembershipProcess.create({
         data: {
             orgMembershipId: m.id,
             kind: 'INITIAL',
             membershipYear: TEST_MEMBERSHIP_YEAR,
-            status: data.paid ? 'PENDING_BG_CLEARANCE' : 'PENDING_PAYMENT',
+            ...applicationTracks('INITIAL', data.paid ? 'PENDING_BG_CLEARANCE' : 'PENDING_PAYMENT'),
             contractSignedAt: now,
             bgConsentAt: now,
             paidAt: data.paid ? now : null,
         },
     });
     // The household's consent opened a check review; its first reviewer named the lead.
-    const review = await prisma.orgMembershipProcess.create({
-        data: { kind: 'PERSON_BG', subjectPersonId: lead.id, requestedForHouseholdId: hh.id, status: 'PENDING_BG_REVIEW', bgConsentAt: now },
+    const review = await fixtureClient.orgMembershipProcess.create({
+        data: { kind: 'PERSON_BG', subjectPersonId: lead.id, requestedForHouseholdId: hh.id, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), bgConsentAt: now },
     });
     return { processId: proc.id, reviewId: review.id, leadId: lead.id };
 }

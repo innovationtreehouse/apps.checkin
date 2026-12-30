@@ -11,9 +11,11 @@
  * The route must never let the body reach the payload.
  */
 import type { NextRequest } from 'next/server';
+import { logBackendError } from '@/lib/logger';
 import { GET, POST } from '../route';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
+jest.mock('@/lib/logger', () => ({ ...jest.requireActual('@/lib/logger'), logBackendError: jest.fn() }));
 
 const sendMock = jest.fn();
 jest.mock('@aws-sdk/client-lambda', () => ({
@@ -119,6 +121,7 @@ describe('POST /api/finance-ops/s-read/sync', () => {
 
         const res = await POST(req());
         expect(res.status).toBe(500);
+        expect(logBackendError).toHaveBeenCalledWith(new Error('db down'), 'POST /api/finance-ops/s-read/sync');
         expect(sendMock).not.toHaveBeenCalled();
     });
 
@@ -227,5 +230,6 @@ describe('GET /api/finance-ops/s-read/sync', () => {
 
         const res = await GET(getReq());
         expect(res.status).toBe(500);
+        expect(logBackendError).toHaveBeenCalledWith(new Error('ECONNREFUSED'), 'GET /api/finance-ops/s-read/sync');
     });
 });

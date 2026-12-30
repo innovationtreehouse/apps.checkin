@@ -357,6 +357,11 @@ describe('Donations Report layout', () => {
       .toThrow('Could not import the CSV (1 problem):\nline 15, Totals, "Total Donation to be Acknowledged": report says $1,700.01, gifts add up to $1,700.00');
   });
 
+  it('refuses a Totals cell that is not a number', () => {
+    expect(() => parseBenevityCsv(report({ totals: 'Totals,,,,,,,,,,,,,,,,,,n/a,"3,200.00",0.00,0.00' })))
+      .toThrow('line 15, Totals, "Total Donation to be Acknowledged": not a number: "n/a"');
+  });
+
   it('refuses a gift whose Currency is not USD, naming the line and the code', () => {
     const csv = report().toString().replace(/,USD,/g, ',CAD,').replace('Currency,USD', 'Currency,CAD');
     expect(() => parseBenevityCsv(Buffer.from(csv)))

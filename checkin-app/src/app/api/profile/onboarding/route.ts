@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server';
 import { orgToday } from "@/lib/appSettings";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from '@/lib/prisma';
 import { withAuth } from "@/lib/auth";
-import { upsertPrimaryContact, EmergencyContactError } from "@/lib/emergencyContacts/service";
+import { upsertPrimaryContact, reconcileHouseholdConflicts, EmergencyContactError } from "@/lib/emergencyContacts/service";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { apiError } from "@/lib/api-response";
-import { isYouth } from "@/lib/time";
-import { ArchivedHouseholdError } from "@/lib/household/archiveGuard";
+import { isYouthPerson } from "@/lib/programAge";
+import { ArchivedHouseholdError, lockHouseholdRows } from "@/lib/household/archiveGuard";
 
 // The inputs an emergency-contact refusal concerns: a bad phone flags the phone; a missing name or phone flags both.
 function contactFields(error: EmergencyContactError, phone: unknown) {
@@ -23,28 +23,34 @@ export const POST = withAuth(
         let contactPhone: unknown;
 
         try {
-            const body = await req.json();
+            const body = await req.json().catch(() => null);
+            if (!body || typeof body !== "object") return apiError("Invalid JSON", 400);
             const { phone, emergencyContactName, emergencyContactPhone, emergencyContactEmail } = body;
             contactPhone = emergencyContactPhone;
 
             const user = await prisma.person.findUnique({
                 where: { id: userId },
-                select: { householdId: true, isHouseholdLead: true, dateOfBirth: true }
+                select: { householdId: true, isHouseholdLead: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true }
             });
 
             if (!user) {
                 return apiError("User not found", 404);
             }
             if (phone !== undefined) {
-                if (isYouth(user.dateOfBirth, await orgToday())) {
+                if (isYouthPerson(user, await orgToday())) {
                     return apiError("Youth profiles are read-only.", 403);
                 }
                 if (phone !== "" && !isValidPhone(phone)) {
                     return NextResponse.json({ error: PHONE_ERROR, fields: ["phone"] }, { status: 400 });
                 }
-                await prisma.person.update({
-                    where: { id: userId },
-                    data: { phone: phone === "" ? null : formatPhone(phone) }
+                await prisma.$transaction(async (tx) => {
+                    await lockHouseholdRows(tx, [user.householdId]);
+                    await tx.person.update({
+                        where: { id: userId },
+                        data: { phone: phone === "" ? null : formatPhone(phone) }
+                    });
+                    // The new phone may match an emergency contact, or stop matching one.
+                    await reconcileHouseholdConflicts(tx, user.householdId);
                 });
             }
 
@@ -66,6 +72,7 @@ export const POST = withAuth(
                 return NextResponse.json({ error: error.message, fields: contactFields(error, contactPhone) }, { status: 400 });
             }
             logger.error("Error saving onboarding details:", error);
+            await logBackendError(error, "POST /api/profile/onboarding");
             return apiError("Failed to save data", 500);
         }
     }

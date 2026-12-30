@@ -10,7 +10,6 @@ import { applyPresenceIntent, flagForReview } from "@/lib/presence/project";
 import { withKiosk } from "@/lib/kioskAuth";
 import { recordKioskProtocolSeen } from "@/lib/kioskProtocolSeen";
 import { CLOSE_REQUEST_PROTOCOL_VERSION, KIOSK_DEBOUNCE_PROTOCOL_VERSION, SCAN_PROTOCOL_VERSION, TRUSTED_REPLAY_PROTOCOL_VERSION } from "@/lib/scanProtocol";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { uniqueViolationFields } from "@/lib/prismaUniqueViolation";
 import { resolveMergedPerson } from "@/lib/person/mergeChain";
 import { isLiveHousehold } from "@/lib/household/archived";
@@ -490,9 +489,6 @@ export const POST = withKiosk(
         // a close whose sweep was cut off dedups above and is carried out here.
         await executePendingCloses();
         if (result.kind === "checkin" || result.kind === "checkout") await notifyScanOutcome(result, eventTime);
-        // After the tx (+ optional facility sweep) commits, so a concurrent
-        // GET cannot refill the cache from uncommitted rows.
-        invalidateAttendanceCache();
 
         // A live close from a badge that is not a keyholder went through as an
         // ordinary scan; the kiosk is told why the building did not close.

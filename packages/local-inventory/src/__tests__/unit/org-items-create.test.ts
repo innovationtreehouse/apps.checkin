@@ -1,10 +1,11 @@
 /** Adding an org item takes only a checked GTIN-13 of an active catalog item, or a pending or catalog-rejected provisional part of the org. Real Postgres; describeDb skips without one. */
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildProvisionalGtin13 } from "@checkin/gtin";
 import { describeDb } from "../helpers/db";
 import { db } from "../../lib/db/index";
-import { create } from "../../routes/orgItems";
-import { configureLocalInventory } from "../../runtime";
+import { InventoryProvisionalItemStatus } from "../../lib/db/schema";
+import { create, update } from "../../routes/orgItems";
+import { configureLocalInventory, getServices } from "../../runtime";
 import { setupIntegrationDb } from "../helpers/setup";
 import { TEST_ORG_ID, TEST_ORG_ID_2 } from "../helpers/seed";
 
@@ -20,7 +21,7 @@ const foreignNotWired = (port: string) =>
 const post = (gtin13: string) =>
   create({ req: new Request("http://test/api/inventory/org-items", { method: "POST", body: JSON.stringify({ gtin13 }) }), params: {} });
 
-function provisional(gtin13: string, status: string, { orgId = TEST_ORG_ID, resolvedToGtin13 = null as string | null } = {}) {
+function provisional(gtin13: string, status: InventoryProvisionalItemStatus, { orgId = TEST_ORG_ID, resolvedToGtin13 = null as string | null } = {}) {
   return db.inventoryProvisionalItem.create({ data: { orgId, provisionalGtin13: gtin13, name: "Widget", usageBehavior: "consumable", status, resolvedToGtin13 } });
 }
 
@@ -38,22 +39,22 @@ describeDb("POST org-items", () => {
   });
 
   it("adds a pending provisional part of the org", async () => {
-    await provisional(PROVISIONAL, "pending");
+    await provisional(PROVISIONAL, InventoryProvisionalItemStatus.pending);
     expect(await post(PROVISIONAL)).toMatchObject({ OrgItem: { gtin13: PROVISIONAL } });
   });
 
-  it.each(["approved", "mapped_to_existing"])("refuses a %s provisional part, naming the real part it became", async (status) => {
+  it.each([InventoryProvisionalItemStatus.approved, InventoryProvisionalItemStatus.mapped_to_existing])("refuses a %s provisional part, naming the real part it became", async (status) => {
     await provisional(PROVISIONAL, status, { resolvedToGtin13: CATALOG_GTIN });
     await expect(post(PROVISIONAL)).rejects.toMatchObject({ status: 400, message: `P000123 is now ${CATALOG_GTIN}; pick that part instead` });
   });
 
   it("adds a catalog-rejected provisional part as a local-only part", async () => {
-    await provisional(PROVISIONAL, "rejected");
+    await provisional(PROVISIONAL, InventoryProvisionalItemStatus.rejected);
     expect(await post(PROVISIONAL)).toMatchObject({ OrgItem: { gtin13: PROVISIONAL } });
   });
 
   it("refuses another org's provisional part", async () => {
-    await provisional(PROVISIONAL, "pending", { orgId: TEST_ORG_ID_2 });
+    await provisional(PROVISIONAL, InventoryProvisionalItemStatus.pending, { orgId: TEST_ORG_ID_2 });
     await expect(post(PROVISIONAL)).rejects.toMatchObject({ status: 400, message: "No active catalog item or pending provisional part has Part ID P000123" });
   });
 
@@ -100,5 +101,32 @@ describeDb("POST org-items", () => {
     await expect(post("4006381333932")).rejects.toMatchObject({ status: 400 });
     await expect(post("0012345678905")).rejects.toMatchObject({ status: 400 });
     expect(await db.orgItem.count()).toBe(0);
+  });
+});
+
+describe("an org item's quantities are whole numbers from 0 up", () => {
+  const json = (method: string, body: object) =>
+    new Request("http://test/api/inventory/org-items", { method, body: JSON.stringify(body) });
+
+  it.each([
+    ["existingQuantity", -1],
+    ["existingQuantity", 1.5],
+    ["desiredQuantity", -1],
+    ["desiredQuantity", 1.5],
+  ])("refuses %s %s on add and on edit, saving nothing", async (field, value) => {
+    const { inventoryService } = getServices();
+    const saves = [
+      vi.spyOn(inventoryService, "createItem").mockResolvedValue(null),
+      vi.spyOn(inventoryService, "updateItem").mockResolvedValue(null),
+    ];
+    const refused = { status: 400, fields: [field] };
+
+    await expect(create({ req: json("POST", { gtin13: CATALOG_GTIN, [field]: value }), params: {} })).rejects.toMatchObject(refused);
+    await expect(update({ req: json("PUT", { [field]: value }), params: { gtin13: CATALOG_GTIN } })).rejects.toMatchObject(refused);
+
+    for (const save of saves) {
+      expect(save).not.toHaveBeenCalled();
+      save.mockRestore();
+    }
   });
 });

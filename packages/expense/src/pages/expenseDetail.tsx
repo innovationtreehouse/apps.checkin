@@ -1,10 +1,11 @@
 "use client";
 import { useState, type ReactNode } from "react";
 import {
-  Alert, Anchor, Badge, Button, Checkbox, Group, Mark, Menu, Modal, NumberInput, Paper, Select, Stack, Switch, Table, Text, TextInput, Textarea, Title,
+  Alert, Anchor, Badge, Button, Checkbox, Group, Mark, Menu, Modal, NumberInput, Paper, Radio, Select, Stack, Switch, Table, Text, TextInput, Textarea, Title,
 } from "@mantine/core";
 import { formatGtinDisplay } from "@checkin/gtin";
-import { formatCents } from "@checkin/money";
+import { centsToDecimalString, formatCents } from "@checkin/money";
+import { QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
 import { NOT_SENT, QB_OFF, STATE_COLORS, STATE_LABELS } from "../lib/expense-constants";
 import type { ExpenseWaitingOn } from "../lib/waiting-on";
 import { postedValues, reviewKindOf, type ReviewKind } from "../lib/flags";
@@ -14,7 +15,8 @@ import { REASON_PLACE, reasonText } from "../lib/reasonWords";
 import { backToQueue, lineWaitsOnViewer } from "../lib/backToQueue";
 import { api, goTo, send, useLoad, useRoles } from "../components/api";
 import { bucketChoices, type Bucket as LocalOwner } from "../lib/buckets";
-import { LoadError } from "@checkin/component-ui";
+import { SAME_NAME_CODE } from "@checkin/component-kit/sameName";
+import { LoadError, SameNameWarning, useOrgTimeFormat } from "@checkin/component-ui";
 import NonInventoryBadge from "../components/NonInventoryBadge";
 import AccountHoldsPanel, { type Hold } from "../components/AccountHoldsPanel";
 import ApproveAllButton from "../components/ApproveAllButton";
@@ -62,8 +64,13 @@ interface Expense {
   receiptTotalCents: number;
   taxCents: number;
   shippingCents: number;
+  tipCents: number;
+  feeCents: number;
   discountCents: number;
   currency: string;
+  /** The currency and total printed on a receipt that is not in US dollars. */
+  originalCurrency?: string | null;
+  originalTotalCents?: number | null;
   submittedAt: string;
   state: string;
   needsReimbursement: boolean;
@@ -107,7 +114,7 @@ interface Bucket {
 }
 
 /** The detail response: the bag, or the expense alone when the reasons were stripped. */
-type Detail = Expense | { Expense: Expense; ExpenseQueueReason?: QueueReason[]; ExpenseWaitingOn?: ExpenseWaitingOn[]; ExpenseOutcomeNoticeView?: { failureReason: string | null } | null; ExpenseExpectedQbEntry?: PostedEntry | null };
+type Detail = Expense | { Expense: Expense; ExpenseQueueReason?: QueueReason[]; ExpenseWaitingOn?: ExpenseWaitingOn[]; ExpenseOutcomeNoticeView?: { failureReason: string | null } | null; ExpenseExpectedQbEntry?: PostedEntry | null; ExpenseDollarEntry?: { enteredByName?: string | null } | null };
 const expenseOf = (d: Detail | null) => (d && "Expense" in d ? d.Expense : d);
 /** The state label the route derived; null when the response carried none. */
 const waitingOnOf = (d: Detail | null) => (d && "Expense" in d ? (d.ExpenseWaitingOn?.[0]?.label ?? null) : null);
@@ -117,6 +124,9 @@ const reasonsOf = (d: Detail | null) => (d && "Expense" in d ? d.ExpenseQueueRea
 const stuckNoticeOf = (d: Detail | null) => (d && "Expense" in d ? d.ExpenseOutcomeNoticeView ?? null : null);
 /** The QuickBooks entry the drift check expects; null when the viewer may not see it. */
 const expectedEntryOf = (d: Detail | null) => (d && "Expense" in d ? d.ExpenseExpectedQbEntry ?? null : null);
+
+/** Who entered the dollar total of a receipt in another currency; null when unknown, or the viewer may not see it. */
+const dollarsEnteredByOf = (d: Detail | null) => (d && "Expense" in d ? d.ExpenseDollarEntry?.enteredByName ?? null : null);
 
 const REVIEW_LABEL: Record<ReviewKind, { title: string; act: string }> = {
   QB_DUPLICATE_TO_VOID: { title: "Duplicate entry in QuickBooks needs voiding", act: "I voided it" },
@@ -217,7 +227,8 @@ interface PersonOption {
 
 /**
  * Finance picks the reimbursee from live adults by name, or adds someone not on file as a
- * non-member adult, who becomes the reimbursee.
+ * non-member adult, who becomes the reimbursee. When someone on file has that name, nothing is
+ * saved until finance picks them, where they can be picked, or adds the new person anyway.
  */
 function ReimburseePicker({ base, onSet }: { base: string; onSet: () => void }) {
   const [search, setSearch] = useState("");
@@ -225,11 +236,24 @@ function ReimburseePicker({ base, onSet }: { base: string; onSet: () => void }) 
   const [newPerson, setNewPerson] = useState<{ name: string; isAdult: boolean } | null>(null);
   const term = search.trim();
   const options = useLoad<PersonOption[]>(term.length >= 2 ? `${base}/reimbursee/options?q=${encodeURIComponent(term)}` : null, { keepPrevious: true });
-  const body = newPerson ? { newPerson: { name: newPerson.name.trim(), isAdult: true } } : picked && { personId: picked.personId };
-  const ready = newPerson ? newPerson.name.trim() !== "" && newPerson.isAdult : picked !== null;
+  const newName = newPerson?.name.trim() ?? "";
+  // The new name the server refused as already on file, with its words; typing another name hides the warning.
+  const [refused, setRefused] = useState<{ name: string; message: string } | null>(null);
+  const [adding, setAdding] = useState(false);
+  const sameName = useLoad<PersonOption[]>(refused?.name === newName ? `${base}/reimbursee/options?sameName=${encodeURIComponent(newName)}` : null);
+  const ready = newPerson ? newName !== "" && newPerson.isAdult : picked !== null;
   const people = [picked, ...(options.data ?? [])]
     .filter((p): p is PersonOption => p !== null)
     .filter((p, i, all) => all.findIndex((q) => q.personId === p.personId) === i);
+
+  const save = async (body: unknown, onCode?: Record<string, (message: string) => void>) => {
+    if (await send(`${base}/reimbursee`, "PUT", body, "Reimbursee set", onCode)) onSet();
+  };
+  const add = async (acknowledgeSameName: boolean) => {
+    setAdding(true);
+    await save({ newPerson: { name: newName, isAdult: true, ...(acknowledgeSameName && { acknowledgeSameName }) } }, { [SAME_NAME_CODE]: (message) => setRefused({ name: newName, message }) });
+    setAdding(false);
+  };
 
   return (
     <Stack gap="xs">
@@ -251,10 +275,16 @@ function ReimburseePicker({ base, onSet }: { base: string; onSet: () => void }) 
           <TextInput label="Their full name" description="Adds them as someone who isn't a Treehouse Member" maxLength={200} w={320} required
             value={newPerson.name} onChange={(ev) => setNewPerson({ ...newPerson, name: ev.currentTarget.value })} />
           <Checkbox label="They are an adult (18 or over)" checked={newPerson.isAdult} onChange={(ev) => setNewPerson({ ...newPerson, isAdult: ev.currentTarget.checked })} />
+          {sameName.error && <Text size="sm" c="red">{sameName.error}</Text>}
+          {ready && refused && sameName.data && (
+            <SameNameWarning message={refused.message} people={sameName.data.map((p) => ({ id: p.personId, name: p.name }))} busy={adding}
+              onPick={(p) => { setPicked({ personId: p.id, name: p.name }); setSearch(p.name); setNewPerson(null); }}
+              onAddAnyway={() => void add(true)} />
+          )}
         </>
       )}
-      <Button w="fit-content" disabled={!ready}
-        onClick={async () => { if (body && (await send(`${base}/reimbursee`, "PUT", body, "Reimbursee set"))) onSet(); }}
+      <Button w="fit-content" disabled={!ready || adding}
+        onClick={() => void (newPerson ? add(false) : picked && save({ personId: picked.personId }))}
       >Set reimbursee</Button>
     </Stack>
   );
@@ -359,30 +389,60 @@ interface Candidate {
 }
 
 /** The QuickBooks reasons finance answers with a skip. */
-const QB_SKIP_REASONS = new Set<ReasonCode>(["QB_UNBOOKED", "QB_AWAITING_MATCH", "QB_VENDOR_MISSING", "QB_POST_FAILED"]);
+const QB_SKIP_REASONS = new Set<ReasonCode>(["QB_UNBOOKED", "QB_AWAITING_MATCH", "QB_VENDOR_MISSING", "QB_POST_FAILED", "QB_PROCESSING_FAILED"]);
 
-/** Skips the expense for good, with the required reason. A refusal may have changed it, so the page rereads either way. */
+/**
+ * Skips the expense for good, with the required basis and reason. When the app can't tell whether it
+ * booked the expense, the dialog stays open and finance may confirm they checked and skip anyway. Any
+ * other refusal may have changed the expense, so the page rereads.
+ */
 function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: () => void; onRefused: () => void }) {
   const [asking, setAsking] = useState(false);
+  const [basis, setBasis] = useState<string | null>(null);
   const [why, setWhy] = useState("");
+  const [unsureWhy, setUnsureWhy] = useState<string | null>(null);
+  const [checkedQuickBooks, setCheckedQuickBooks] = useState(false);
+  const ask = () => {
+    setBasis(null);
+    setWhy("");
+    setUnsureWhy(null);
+    setCheckedQuickBooks(false);
+    setAsking(true);
+  };
+  const skip = async () => {
+    let unsure = false;
+    const skipped = await send(
+      `${base}/qb-resolve`,
+      "POST",
+      { action: "skip", basis, reason: why.trim(), ...(checkedQuickBooks && { checkedQuickBooks }) },
+      "Skipped in QuickBooks",
+      { [QUICKBOOKS_UNSURE]: (message) => { unsure = true; setUnsureWhy(message); } },
+    );
+    if (unsure) return;
+    setAsking(false);
+    if (skipped) onDecided();
+    else onRefused();
+  };
   return (
     <>
-      <Button size="xs" variant="default" onClick={() => { setWhy(""); setAsking(true); }}>Skip</Button>
+      <Button size="xs" variant="default" onClick={ask}>Skip</Button>
       <Modal opened={asking} onClose={() => setAsking(false)} title="Skip this expense in QuickBooks">
         <Stack>
           <Text size="sm">The app will never book or match this expense again. This cannot be undone.</Text>
-          <Textarea label="Why it is skipped" required value={why} onChange={(ev) => setWhy(ev.currentTarget.value)} />
-          <Button
-            disabled={!why.trim()}
-            onClick={async () => {
-              const skipped = await send(`${base}/qb-resolve`, "POST", { action: "skip", reason: why.trim() }, "Skipped in QuickBooks");
-              setAsking(false);
-              if (skipped) onDecided();
-              else onRefused();
-            }}
-          >
-            Skip this expense
-          </Button>
+          <Radio.Group label="Why skip it" required value={basis} onChange={setBasis}>
+            <Group mt={4}>
+              <Radio value="booked_by_hand" label="Booked by hand in QuickBooks" />
+              <Radio value="not_to_book" label="Shouldn't be booked" />
+            </Group>
+          </Radio.Group>
+          <Textarea label="Reason" required value={why} onChange={(ev) => setWhy(ev.currentTarget.value)} />
+          {unsureWhy !== null && (
+            <>
+              <Alert color="red">Not skipped: {unsureWhy}</Alert>
+              <Checkbox label="I checked QuickBooks; skip anyway" checked={checkedQuickBooks} onChange={(ev) => setCheckedQuickBooks(ev.currentTarget.checked)} />
+            </>
+          )}
+          <Button disabled={!basis || !why.trim()} onClick={() => void skip()}>Skip this expense</Button>
         </Stack>
       </Modal>
     </>
@@ -435,6 +495,7 @@ function MatchPicker({ base, currency, entity, onDecided }: { base: string; curr
  * `testDataToggle` is the host's word that this is dev or local; the route 404s anywhere else.
  */
 export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", queueHref, testDataToggle = false }: { id: string; listHref?: string; queueHref?: string; testDataToggle?: boolean }) {
+  const { formatDateTime } = useOrgTimeFormat();
   const base = `/expenses/${encodeURIComponent(id)}`;
   const { isFinance, isBoard } = useRoles();
   const expense = useLoad<Detail>(base);
@@ -559,16 +620,32 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
       {isFinance && e.qbFirstFailedAt && e.qbFaultText && <Text size="sm" c="red">QuickBooks said: {e.qbFaultText}</Text>}
       {stuckNotice && <Text size="sm" c="red">Outcome email not sent: {stuckNotice.failureReason ?? "no error recorded"}</Text>}
       {e.qbMatchState && NOT_SENT[e.qbMatchState] && <Text size="sm" c="orange">{NOT_SENT[e.qbMatchState]}</Text>}
-      {isFinance && (e.qbMatchState === "NEEDS_FINANCE" || open("QB_AWAITING_MATCH") || open("QB_VENDOR_MISSING") || open("QB_UNBOOKED")) && (
+      {isFinance && (e.qbMatchState === "NEEDS_FINANCE" || open("QB_PROCESSING_FAILED") || open("QB_AWAITING_MATCH") || open("QB_VENDOR_MISSING") || open("QB_UNBOOKED")) && (
         <Paper withBorder p="sm">
           <Text fw={600} mb="xs">QuickBooks</Text>
+          {open("QB_PROCESSING_FAILED") && (
+            <Stack gap="xs">
+              <Text size="sm">Retry once the cause is fixed, or pick the entry finance already booked.</Text>
+              <Button
+                size="xs"
+                onClick={async () => { if (await send(`/expense-holds/${encodeURIComponent(e.id)}/resubmit`, "POST", {}, "Retried")) await decided(); else reloadAll(); }}
+              >
+                Retry
+              </Button>
+              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} />
+            </Stack>
+          )}
           {e.qbMatchState === "NEEDS_FINANCE" && (
-            <Button
-              size="xs"
-              onClick={async () => { if (await send(`/expense-holds/${encodeURIComponent(e.id)}/resubmit`, "POST", {}, "Posted to QuickBooks")) await decided(); else reloadAll(); }}
-            >
-              Retry QuickBooks post
-            </Button>
+            <Stack gap="xs">
+              <Text size="sm">Retry once the cause is fixed, or pick the entry finance already booked.</Text>
+              <Button
+                size="xs"
+                onClick={async () => { if (await send(`/expense-holds/${encodeURIComponent(e.id)}/resubmit`, "POST", {}, "Posted to QuickBooks")) await decided(); else reloadAll(); }}
+              >
+                Retry QuickBooks post
+              </Button>
+              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} />
+            </Stack>
           )}
           {open("QB_UNBOOKED") && (
             <Stack gap="xs">
@@ -604,8 +681,16 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
         <Marked on={open("BOARD_APPROVAL")}><Amount label="Total" value={formatCents(e.receiptTotalCents, e.currency)} /></Marked>
         <Marked on={open("TAX_NOT_REVIEWED")}><Amount label="Tax" value={formatCents(e.taxCents, e.currency)} /></Marked>
         {e.shippingCents !== 0 && <Amount label="Shipping" value={formatCents(e.shippingCents, e.currency)} />}
+        {e.tipCents !== 0 && <Amount label="Tip" value={formatCents(e.tipCents, e.currency)} />}
+        {e.feeCents !== 0 && <Amount label="Fee" value={formatCents(e.feeCents, e.currency)} />}
         {e.discountCents !== 0 && <Amount label="Discount" value={`−${formatCents(e.discountCents, e.currency)}`} />}
-        <Amount label="Submitted" value={new Date(e.submittedAt).toLocaleString()} />
+        {e.originalCurrency && e.originalTotalCents != null && (
+          <>
+            <Amount label="On the receipt" value={`${centsToDecimalString(e.originalTotalCents)} ${e.originalCurrency}`} />
+            <Amount label="US dollars entered by" value={dollarsEnteredByOf(expense.data) ?? "Finance"} />
+          </>
+        )}
+        <Amount label="Submitted" value={formatDateTime(e.submittedAt)} />
       </Group>
       {isFinance && open("TAX_NOT_REVIEWED") && (
         <Paper withBorder p="sm">
@@ -775,8 +860,8 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
                 <NumberInput w={140} placeholder="Years" min={1} value={value.years} onChange={(v) => setCapital({ ...capital, [line.id]: { ...value, years: typeof v === "number" ? v : "" } })} />
                 {e.state === "set_depreciation_cycle" && e.backfill && (
                   <TextInput
-                    w={240} placeholder="ITFA05, ITFA06" aria-label={`Seeded asset numbers for ${line.description}`}
-                    description={`One per unit (${Math.max(1, Math.round(line.quantity))}), seeded first`}
+                    w={240} placeholder="ITFA005, ITFA006" aria-label={`Seeded asset numbers for ${line.description}`}
+                    description={`One imported asset per unit (${Math.max(1, Math.round(line.quantity))})`}
                     value={value.seeded ?? ""} onChange={(ev) => setCapital({ ...capital, [line.id]: { ...value, seeded: ev.currentTarget.value } })}
                   />
                 )}

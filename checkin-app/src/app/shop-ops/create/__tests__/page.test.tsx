@@ -23,6 +23,24 @@ describe("CreateToolPage", () => {
         await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "New tool added successfully!" })));
     });
 
+    it("shows the new tool in Existing tools after a create, with no reload", async () => {
+        const tools = [{ id: 1, name: "Table Saw", safetyGuide: null }];
+        mockFetchJson({
+            "/api/shop/tools": () =>
+                jest.mocked(global.fetch).mock.calls.some(([, init]) => init?.method === "POST")
+                    ? [...tools, { id: 2, name: "Band Saw", safetyGuide: null }]
+                    : tools,
+        });
+        renderWithProviders(<CreateToolPage />);
+        await screen.findByText("Table Saw");
+        expect(screen.queryByText("Band Saw")).not.toBeInTheDocument();
+
+        fireEvent.change(screen.getByLabelText(/equipment name/i), { target: { value: "Band Saw" } });
+        fireEvent.click(screen.getByRole("button", { name: /create tool/i }));
+
+        expect(await screen.findByText("Band Saw")).toBeInTheDocument();
+    });
+
     it("says the list failed and keeps the create form", async () => {
         mockFetchJson({});
         renderWithProviders(<CreateToolPage />);

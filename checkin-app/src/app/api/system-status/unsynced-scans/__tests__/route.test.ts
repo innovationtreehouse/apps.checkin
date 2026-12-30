@@ -15,6 +15,7 @@ import prisma from "@/lib/prisma";
 import { GET } from "../route";
 import { POST } from "../[id]/route";
 
+jest.mock('@/lib/supervisionHistory', () => ({ correctionSpan: () => null, twoDeepProbe: async () => ({ after: async () => ({}) }) }));
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/verify-kiosk", () => ({
@@ -235,6 +236,15 @@ describe("POST /api/system-status/unsynced-scans/[id] (record — ruled branches
     it("400s a record with no departure: it never leaves a visit open", async () => {
         const res = await POST(recordReq({ action: "record" }), dismissCtx());
         expect(res.status).toBe(400);
+        expect(db.visit.create).not.toHaveBeenCalled();
+        expect(db.rawBadgeLog.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("400s a departure on a day the calendar lacks, and stamps nothing", async () => {
+        db.rawBadgeLog.findFirst.mockResolvedValue({ ...parkedRow, timestamp: new Date("2026-03-03T10:00:00.000Z") });
+        const res = await POST(recordReq({ action: "record", departedAt: "2026-02-31T12:00:00.000Z" }), dismissCtx());
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error: "A departure time is required, as an ISO date string." });
         expect(db.visit.create).not.toHaveBeenCalled();
         expect(db.rawBadgeLog.updateMany).not.toHaveBeenCalled();
     });

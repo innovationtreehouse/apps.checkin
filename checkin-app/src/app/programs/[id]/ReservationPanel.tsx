@@ -6,6 +6,7 @@ import { modals } from '@mantine/modals';
 import { errorMessage, showError, showSuccess } from '@checkin/component-ui';
 import { formatCents } from '@checkin/money';
 import { api } from '@/lib/api';
+import { isFreeProgram } from '@/lib/programs/freePlace';
 import { formatDateOnly } from '@/lib/time';
 
 /** `canAct`: the viewer is the person, an adult, or an adult lead of their household. */
@@ -14,18 +15,20 @@ export type ReservedPlace = { personId: number; name: string; canAct: boolean };
 /**
  * The household's reserved places on this run: each confirmed (and from then on
  * owed like any claim) or declined by the person, if an adult, or a household lead.
+ * `memberPlaceFree`: the household gets a $0 member price, so it owes nothing.
  */
-export function ReservationPanel({ programId, places, deadline, orgMemberPriceCents, nonOrgMemberPriceCents, onChanged }: {
+export function ReservationPanel({ programId, places, deadline, orgMemberPriceCents, nonOrgMemberPriceCents, memberPlaceFree, onChanged }: {
   programId: number;
   places: ReservedPlace[];
   deadline: string | null;
   orgMemberPriceCents: number | null;
   nonOrgMemberPriceCents: number | null;
+  memberPlaceFree: boolean;
   onChanged: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState<number | null>(null);
   if (places.length === 0) return null;
-  const free = (orgMemberPriceCents ?? 0) === 0 && (nonOrgMemberPriceCents ?? 0) === 0;
+  const free = memberPlaceFree || isFreeProgram({ orgMemberPriceCents, nonOrgMemberPriceCents });
 
   const act = async (place: ReservedPlace, action: 'confirm' | 'decline') => {
     setBusy(place.personId);
@@ -55,7 +58,7 @@ export function ReservationPanel({ programId, places, deadline, orgMemberPriceCe
       <Title order={4} mb="xs">Reserved for your household</Title>
       <Text size="sm" mb="sm">
         {deadline ? <>Confirm by <strong>{formatDateOnly(deadline)}</strong>, or the place is released. </> : null}
-        {free ? 'This run is free.' : <>Confirming means you will pay for the place{orgMemberPriceCents !== null && <>: {formatCents(orgMemberPriceCents)} for Treehouse Members</>}{nonOrgMemberPriceCents !== null && <>, {formatCents(nonOrgMemberPriceCents)} full price</>}.</>}
+        {memberPlaceFree ? 'This run is free for your household as Treehouse Members.' : free ? 'This run is free.' : <>Confirming means you will pay for the place{orgMemberPriceCents !== null && <>: {formatCents(orgMemberPriceCents)} for Treehouse Members</>}{nonOrgMemberPriceCents !== null && <>, {formatCents(nonOrgMemberPriceCents)} full price</>}.</>}
       </Text>
       <Stack gap="xs">
         {places.map((place) => (

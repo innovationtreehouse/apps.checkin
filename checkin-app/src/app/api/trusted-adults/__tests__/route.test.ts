@@ -71,6 +71,19 @@ describe('POST /api/trusted-adults', () => {
         expect(createTrustedAdult).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ['a body that is not JSON', 'not json'],
+        ['no name', JSON.stringify({ familyContext: 'Maternal grandmother.' })],
+        ['no explanation', JSON.stringify({ trustedAdultName: 'Grandma' })],
+    ])('refuses %s and creates nothing', async (_what, payload) => {
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: 3, householdId: 10 } });
+
+        const res = await POST(new Request('http://localhost/api/trusted-adults', { method: 'POST', body: payload }));
+
+        expect(res.status).toBe(400);
+        expect(createTrustedAdult).not.toHaveBeenCalled();
+    });
+
     it('refuses a caller with no household', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: 3, householdId: null } });
 

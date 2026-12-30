@@ -6,7 +6,7 @@ export const STATE_LABELS: Record<string, string> = {
   ocr_failed: "Couldn't read",
   duplicate_flagged: "Possible duplicate",
   validation_failed: "Totals don't add up",
-  submitter_review: "Needs your review",
+  submitter_review: "Needs submitter review",
   financial_review: "Finance review",
   flow_error: "Error",
   discarded: "Discarded",
@@ -19,7 +19,9 @@ export function isDiscardedDuplicate(r: { state: string; duplicateFlaggedAt?: st
   return r.state === "discarded" && r.duplicateFlaggedAt != null;
 }
 
-/** A receipt's state in plain words, naming a duplicate discard as one. */
-export function receiptStateLabel(r: Parameters<typeof isDiscardedDuplicate>[0]): string {
-  return isDiscardedDuplicate(r) ? "Discarded as a duplicate" : (STATE_LABELS[r.state] ?? r.state);
+/** A receipt's state in plain words, naming a duplicate discard as one; a receipt back with its submitter tells them it needs their review. */
+export function receiptStateLabel(r: Parameters<typeof isDiscardedDuplicate>[0], { viewerIsSubmitter }: { viewerIsSubmitter: boolean }): string {
+  if (isDiscardedDuplicate(r)) return "Discarded as a duplicate";
+  if (r.state === "submitter_review" && viewerIsSubmitter) return "Needs your review";
+  return STATE_LABELS[r.state] ?? r.state;
 }

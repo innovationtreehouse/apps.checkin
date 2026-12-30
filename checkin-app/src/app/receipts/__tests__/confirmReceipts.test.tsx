@@ -1,11 +1,13 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
-import ConfirmReceiptsPage from "@checkin/receipt/pages/confirm";
+import ConfirmReceiptsPage from "../confirm/page";
 
 let mockConfirmations: unknown[] = [];
 let mockReimbursed: unknown[] = [];
 const mockSend = jest.fn<Promise<boolean>, unknown[]>();
 
+// An adult with no membership and no role.
+jest.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: 2, ageBand: "adult" } } }) }));
 jest.mock("@checkin/receipt/components/api", () => ({
   ...jest.requireActual("@checkin/receipt/components/api"),
   useLoad: (path: string) => ({ data: path === "/reimbursements" ? mockReimbursed : mockConfirmations, error: null, reload: jest.fn() }),
@@ -53,6 +55,13 @@ describe("Receipts to confirm", () => {
     expect(mockSend).toHaveBeenCalledWith("/f/confirmation", "POST", {}, "Confirmed", "Couldn't confirm this receipt", { runsFlow: true });
   });
 
+  it("shows a receipt in another currency with its printed amounts and the dollars finance entered", () => {
+    mockConfirmations = [confirmation({ currency: "EUR", usdTotalCents: 1084 })];
+    wrap();
+    expect(screen.getAllByText(/€10\.00/).length).toBeGreaterThan(0);
+    expect(screen.getByText("$10.84")).toBeInTheDocument();
+  });
+
   it("names what finance changed, and asks a Board member for the reason before confirming on someone's behalf", () => {
     mockConfirmations = [confirmation({ onBehalf: true, changedFields: ["reimbursee", "currency"] })];
     wrap();
@@ -86,6 +95,13 @@ describe("Reimbursements others uploaded for you", () => {
     mockReimbursed = [reimbursed({ state: "rejected", rejectionReason: "Duplicate of a card charge" })];
     wrap();
     expect(within(rowOf("Glue Depot")).getByText("Rejected: Duplicate of a card charge")).toBeInTheDocument();
+  });
+
+  it("links the row to its receipt for someone with no membership and no role", () => {
+    mockConfirmations = [];
+    mockReimbursed = [reimbursed()];
+    wrap();
+    expect(within(rowOf("Glue Depot")).getByRole("link", { name: "2026-10-02" })).toHaveAttribute("href", "/receipts/g");
   });
 
   it("says when nobody else has uploaded a reimbursement for the caller", () => {

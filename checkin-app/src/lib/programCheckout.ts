@@ -30,6 +30,27 @@ type CheckoutFields = {
   claimantShopifyVariantId?: string | null;
 };
 
+type PriceFields = {
+  orgMemberOnly: boolean;
+  orgMemberPriceCents: number | null;
+  nonOrgMemberPriceCents: number | null;
+};
+
+/**
+ * The full price to save. The store sells only at the full price, and only member
+ * households can claim a place on a members-only program, so one with a member
+ * price and no full price takes the member price as its full price.
+ */
+export function fullPriceToSave(p: PriceFields): number | null {
+  if (p.nonOrgMemberPriceCents === null && p.orgMemberOnly && (p.orgMemberPriceCents ?? 0) > 0) return p.orgMemberPriceCents;
+  return p.nonOrgMemberPriceCents;
+}
+
+/** The full price to show beside the member price: null on a members-only program where it repeats the member price. */
+export function fullPriceToShow(p: PriceFields): number | null {
+  return p.orgMemberOnly && p.nonOrgMemberPriceCents === p.orgMemberPriceCents ? null : p.nonOrgMemberPriceCents;
+}
+
 export function isProgramCheckoutBroken(p: CheckoutFields, storeClosed = false): boolean {
   if (storeClosed ? p.claimantShopifyVariantId : p.shopifyVariantId) return false;
   return (p.orgMemberPriceCents ?? 0) > 0 || (p.nonOrgMemberPriceCents ?? 0) > 0;

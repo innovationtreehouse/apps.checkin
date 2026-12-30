@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { exchangeCode, refreshTokens, type OauthConfig } from "../oauth";
+import { authUrl, exchangeCode, refreshTokens, type OauthConfig } from "../oauth";
 import type { QboTokens } from "../types";
 
 const cfg: OauthConfig = { clientId: "id", clientSecret: "secret", redirectUri: "http://localhost/cb" };
@@ -25,6 +25,20 @@ const calls = [
   { name: "exchangeCode", run: () => exchangeCode(cfg, "code", "123") },
 ];
 
+describe("authUrl", () => {
+  it("asks Intuit for accounting access alone, carrying the caller's state and never the client secret", () => {
+    const url = new URL(authUrl(cfg, "state/1&x"));
+    expect(url.origin).toBe("https://appcenter.intuit.com");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      client_id: "id",
+      scope: "com.intuit.quickbooks.accounting",
+      redirect_uri: "http://localhost/cb",
+      response_type: "code",
+      state: "state/1&x",
+    });
+  });
+});
+
 describe.each(calls)("$name", ({ run }) => {
   it("returns the new tokens from a well-formed response", async () => {
     respond(good);
@@ -46,5 +60,28 @@ describe.each(calls)("$name", ({ run }) => {
     expect(err.message).toMatch(message);
     expect(err.message).toContain("intuit_tid=tid-9");
     expect(err.message).not.toMatch(/new-access|new-refresh/);
+  });
+
+  const fail = async (body: string): Promise<string> => {
+    fetchMock.mockResolvedValueOnce(new Response(body, { status: 400, headers: { intuit_tid: "tid-9" } }));
+    const err: unknown = await run().catch((e: unknown) => e);
+    if (!(err instanceof Error)) throw new Error("expected the call to reject with an Error");
+    return err.message;
+  };
+
+  it("reports a failed request by status, intuit_tid and error code alone", async () => {
+    const body = JSON.stringify({ error: "invalid_grant", error_description: "leaked-detail" });
+    await expect(fail(body)).resolves.toBe("QBO token request failed 400 (intuit_tid=tid-9): invalid_grant");
+  });
+
+  it.each([
+    ["HTML", "<html>leaked-detail</html>"],
+    ["a JSON string", JSON.stringify("leaked-detail")],
+    ["another shape", JSON.stringify({ message: "leaked-detail" })],
+    ["a non-string code", JSON.stringify({ error: { detail: "leaked-detail" } })],
+    ["a free-text code", JSON.stringify({ error: "leaked-detail, with spaces" })],
+    ["an overlong code", JSON.stringify({ error: "x".repeat(41) })],
+  ])("never quotes a failed response that is %s", async (_shape, body) => {
+    await expect(fail(body)).resolves.toBe("QBO token request failed 400 (intuit_tid=tid-9): unreadable response body");
   });
 });

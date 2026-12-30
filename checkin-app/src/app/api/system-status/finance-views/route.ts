@@ -1,7 +1,8 @@
 import prisma from "@/lib/prisma";
 import { handler, badRequest } from "@/security/handler";
 import { archivedPeople } from "@/lib/person/archivedPeople";
-import { parseDayAt } from "@/lib/time";
+import { resolveDisplayTimezone } from "@/lib/appSettings";
+import { dayFilterBound } from "@/lib/time";
 import { FINANCE_VIEWS_PAGE_SIZE, isFinanceViewModel, parseFinanceViewCursor, recordSearchRefs } from "@/lib/finance/financeViewKinds";
 import { financeViewsPageQuery, type FinanceViewsFilter } from "@/lib/finance/financeViewsPage";
 
@@ -13,10 +14,10 @@ import { financeViewsPageQuery, type FinanceViewsFilter } from "@/lib/finance/fi
  * that an older page follows.
  */
 
-function parseDay(value: string | null, label: string, time: string): Date | undefined {
+function parseDay(value: string | null, edge: 'from' | 'to', timeZone: string): Date | undefined {
     if (!value) return undefined;
-    const d = parseDayAt(value, time);
-    if (!d) throw badRequest(`Invalid ${label} date.`);
+    const d = dayFilterBound(value, edge, timeZone);
+    if (!d) throw badRequest(`Invalid ${edge} date.`);
     return d;
 }
 
@@ -41,9 +42,10 @@ export const GET = handler('GET /api/system-status/finance-views', async ({ req 
     const record = sp.get('record')?.trim();
     if (record) filter.records = recordSearchRefs(record);
 
-    // from/to are yyyy-mm-dd, an inclusive day range in server time, as on the Audit Log tab.
-    filter.from = parseDay(sp.get('from'), 'from', '00:00:00.000');
-    filter.to = parseDay(sp.get('to'), 'to', '23:59:59.999');
+    // from/to are yyyy-mm-dd, an inclusive range of the organization's days, as on the Audit Log tab.
+    const timeZone = await resolveDisplayTimezone();
+    filter.from = parseDay(sp.get('from'), 'from', timeZone);
+    filter.to = parseDay(sp.get('to'), 'to', timeZone);
 
     const before = sp.get('before');
     if (before) {

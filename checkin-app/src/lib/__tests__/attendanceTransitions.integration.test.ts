@@ -13,9 +13,14 @@ import { MAX_VISIT_MS } from '@/lib/visitTimes';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 
 const TAG = 'attendance-transitions-test';
 const HOUR = 60 * 60 * 1000;
+
+let programLeaderId: number;
+beforeAll(async () => { programLeaderId = await createFixtureLeader(fixtureClient, 'Attendance Transitions Leader'); });
+afterAll(() => deleteFixtureLeader(fixtureClient, programLeaderId));
 
 describe('attendanceTransitions', () => {
     let programId: number;
@@ -25,12 +30,12 @@ describe('attendanceTransitions', () => {
 
     beforeAll(async () => {
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`AT Program ${TAG}`), enrollmentStatus: 'OPEN' },
+            data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`AT Program ${TAG}`), enrollmentStatus: 'OPEN' },
         });
         programId = program.id;
 
         const p = await fixtureClient.person.create({
-            data: { name: 'AT Enrolled', email: `enrolled-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
+            data: { name: 'AT Enrolled', email: `enrolled-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         participantId = p.id;
         householdIds.push(p.householdId);
@@ -39,7 +44,7 @@ describe('attendanceTransitions', () => {
         });
 
         const u = await fixtureClient.person.create({
-            data: { name: 'AT Unenrolled', email: `unenrolled-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
+            data: { name: 'AT Unenrolled', email: `unenrolled-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         unenrolledId = u.id;
         householdIds.push(u.householdId);
@@ -168,6 +173,58 @@ describe('attendanceTransitions', () => {
             expect(v1!.departedAt).toEqual(e2Start);
             expect(v2!.arrivedAt).toEqual(e2Start);
             expect(v2!.departedAt).toEqual(checkout);
+        });
+
+        it('starts the visit at the arrival when two overlapping events are already underway', async () => {
+            const e1Start = new Date(Date.now() - 3 * HOUR);
+            const e2Start = new Date(e1Start.getTime() + HOUR / 4);
+            const arrivedAt = new Date(e1Start.getTime() + HOUR / 2);
+            const checkout = new Date(arrivedAt.getTime() + HOUR);
+            await makeEvent('underway1', e1Start, checkout);
+            const e2 = await makeEvent('underway2', e2Start, checkout);
+            const visit = await prisma.visit.create({ data: { personId: participantId, arrivedAt } });
+
+            const result = await processVisitCheckout(visit.id, checkout, prisma, "TYPED");
+
+            expect(result).toHaveLength(1);
+            expect(result[0].associatedEventId).toBe(e2.id);
+            expect(result[0].arrivedAt).toEqual(arrivedAt);
+            expect(result[0].departedAt).toEqual(checkout);
+        });
+
+        it('starts the visit at the arrival when two events underway share a start time', async () => {
+            const eventStart = new Date(Date.now() - 3 * HOUR);
+            const arrivedAt = new Date(eventStart.getTime() + HOUR / 2);
+            const checkout = new Date(arrivedAt.getTime() + HOUR);
+            await makeEvent('same-start1', eventStart, checkout);
+            await makeEvent('same-start2', eventStart, checkout);
+            const visit = await prisma.visit.create({ data: { personId: participantId, arrivedAt } });
+
+            const result = await processVisitCheckout(visit.id, checkout, prisma, "TYPED");
+
+            // Events with equal starts have no defined order, so either one can hold the visit.
+            expect(result).toHaveLength(1);
+            expect(result[0].arrivedAt).toEqual(arrivedAt);
+            expect(result[0].departedAt).toEqual(checkout);
+        });
+
+        it('gives the whole stay to the last-started of three events underway at arrival', async () => {
+            const e1Start = new Date(Date.now() - 3 * HOUR);
+            const e2Start = new Date(e1Start.getTime() + HOUR / 4);
+            const e3Start = new Date(e1Start.getTime() + HOUR / 2);
+            const arrivedAt = new Date(e1Start.getTime() + HOUR);
+            const checkout = new Date(arrivedAt.getTime() + HOUR);
+            await makeEvent('three1', e1Start, checkout);
+            await makeEvent('three2', e2Start, checkout);
+            const e3 = await makeEvent('three3', e3Start, checkout);
+            const visit = await prisma.visit.create({ data: { personId: participantId, arrivedAt } });
+
+            const result = await processVisitCheckout(visit.id, checkout, prisma, "TYPED");
+
+            expect(result).toHaveLength(1);
+            expect(result[0].associatedEventId).toBe(e3.id);
+            expect(result[0].arrivedAt).toEqual(arrivedAt);
+            expect(result[0].departedAt).toEqual(checkout);
         });
 
         it('caps a stamped-now close at MAX_VISIT_MS after arrival', async () => {

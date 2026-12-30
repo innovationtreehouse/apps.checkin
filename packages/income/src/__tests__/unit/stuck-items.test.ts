@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ServiceError } from "@checkin/component-kit";
 
 const ATTEMPTED = new Date("2026-11-02T10:00:00Z");
+const FIRST = new Date("2026-11-01T10:00:00Z");
 const MOVED = new Date("2026-11-03T10:00:00Z");
 const state = vi.hoisted(() => ({
   stuck: true,
@@ -17,8 +18,8 @@ vi.mock("../../db", () => ({
       findMany: async (args: { where: unknown }) => {
         state.where.push(args.where);
         return [
-          { id: 7, kind: "POST_FAILED", qbCreateAttemptedAt: ATTEMPTED, updatedAt: MOVED, reason: "QuickBooks refused: code 6000", qbFaultText: "secret fault" },
-          { id: 8, kind: "OVER_CAP", qbCreateAttemptedAt: null, updatedAt: MOVED },
+          { id: 7, kind: "POST_FAILED", qbCreateAttemptedAt: ATTEMPTED, qbFirstFailedAt: FIRST, updatedAt: MOVED, reason: "QuickBooks refused: code 6000", qbFaultText: "secret fault" },
+          { id: 8, kind: "OVER_CAP", qbCreateAttemptedAt: null, qbFirstFailedAt: null, updatedAt: MOVED },
         ];
       },
       findFirst: async (args: { where: unknown }) => {
@@ -51,9 +52,9 @@ beforeEach(() => {
 });
 
 describe("stuckItems", () => {
-  it("lists this org's open POST_FAILED and OVER_CAP payouts, linked to finance's queue and timed by their last write", async () => {
+  it("lists this org's open POST_FAILED and OVER_CAP payouts, linked to finance's queue and timed from their first failure, or their last write when none is recorded", async () => {
     expect(await stuckItems()).toEqual([
-      { id: "7", step: "QuickBooks posting", href: "/income/reconciliation", failedAt: MOVED },
+      { id: "7", step: "QuickBooks posting", href: "/income/reconciliation", failedAt: FIRST },
       { id: "8", step: "QuickBooks posting over cap", href: "/income/reconciliation", failedAt: MOVED },
     ]);
     expect(state.where[0]).toEqual({ orgId: "org-1", status: "OPEN", kind: { in: ["POST_FAILED", "OVER_CAP"] } });

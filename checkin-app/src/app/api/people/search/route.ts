@@ -1,12 +1,13 @@
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
 import { ACTIVE_ORG_MEMBER_PERSON_WHERE, personRecordIsActiveOrgMember } from "@/lib/orgMembership";
 import { rolesToFlags } from "@/lib/roles";
 import { searchId } from "@/lib/searchId";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
-import { leaderAgeCutoff } from "@/lib/programAge";
+import { leaderAgeCutoff, NO_AGE_ON_FILE } from "@/lib/programAge";
 import { leaderIneligibilities } from "@/lib/programs/leaderEligibility";
+import { POSITION_ELIGIBILITY_SELECT, positionRefusal } from "@/lib/person/positionEligibility";
 import { liveMembershipYear, membershipYearCycle, membershipYearCycleForLabel } from "@/lib/membership/renewal";
 import { handler, ApiResponseError } from "@/security/handler";
 
@@ -15,8 +16,11 @@ export const dynamic = 'force-dynamic';
 export const GET = handler(
     'GET /api/people/search',
     async ({ req, role }) => {
+        const url = new URL(req.url);
+        const noAgeOnly = url.searchParams.get('filter') === 'noAge';
+        // The Operations view strips age, so who has none on file is not theirs to list.
+        if (noAgeOnly && role === 'isOperations') throw new ApiResponseError(403, "Forbidden");
         try {
-            const url = new URL(req.url);
             const today = await orgToday();
 
             // Roster mode: every ACTIVE member org-wide, ignoring `q`.
@@ -114,7 +118,7 @@ export const GET = handler(
             }
 
             const q = url.searchParams.get('q') || '';
-            // Only `adults` is recognized; any other value (or none) filters by age not at all.
+            // `adults` and `noAge` are recognized; any other value (or none) filters by age not at all.
             const adultsOnly = url.searchParams.get('filter') === 'adults';
 
             // The only callers are the lead-mentor pickers, so "adults" means
@@ -125,6 +129,10 @@ export const GET = handler(
             // also an id lookup — OR'd with the text match, since "42" can equally
             // be part of a name or email.
             const idQuery = searchId(q);
+
+            // A type-to-search picker asks for a `limit` and says when its list may be cut.
+            const requestedLimit = Number(url.searchParams.get('limit'));
+            const limit = Number.isInteger(requestedLimit) && requestedLimit > 0 ? requestedLimit : undefined;
 
             const people = await prisma.person.findMany({
                 // Both clauses below are ORs, so they go in an AND array rather than as
@@ -147,11 +155,13 @@ export const GET = handler(
                                 { isDeclaredAdult: true },
                             ]
                         }] : []),
+                        ...(noAgeOnly ? [NO_AGE_ON_FILE] : []),
                     ],
                 },
-                // ponytail: unbounded — every live person, so pages listing with no `q` (badges,
-                // visits, participants) see everyone. Paginate if the directory reaches thousands.
+                // ponytail: unbounded without a `limit` — the badges, visits and participants pages
+                // sort, filter or select over every live person. Paginate if the directory reaches thousands.
                 orderBy: { id: 'desc' },
+                take: limit,
                 select: {
                     id: true,
                     name: true,
@@ -161,6 +171,7 @@ export const GET = handler(
                     dateOfBirth: true,
                     isDeclaredAdult: true,
                     lastBackgroundCheck: true,
+                    ...POSITION_ELIGIBILITY_SELECT,
                     household: {
                         select: {
                             id: true,
@@ -214,11 +225,14 @@ export const GET = handler(
                     ? statedYear
                     : liveMembershipYear((await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } }))?.orgMembershipYearBoundary, today);
                 const reasons = await leaderIneligibilities(prisma, formatted.map((p) => ({ id: p.id, isMember: p.isMember, lastBackgroundCheck: p.lastBackgroundCheck })), year);
-                return { PeopleSearchPage: { people: formatted.map((p) => ({ ...p, leaderIneligibility: reasons.get(p.id) ?? null })) } };
+                // A program administrator holds no position of trust, so only the Program Leader pickers ask for this.
+                const forLeader = url.searchParams.get('position') === 'leader';
+                return { PeopleSearchPage: { people: formatted.map((p, i) => ({ ...p, leaderIneligibility: reasons.get(p.id) ?? (forLeader ? positionRefusal(people[i]) : null) })) } };
             }
             return { PeopleSearchPage: { people: formatted } };
         } catch (error) {
             logger.error("Failed to fetch people:", error);
+            await logBackendError(error, "GET /api/people/search");
             throw new ApiResponseError(500, "Failed to fetch people");
         }
     }

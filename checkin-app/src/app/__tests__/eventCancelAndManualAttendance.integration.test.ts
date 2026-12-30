@@ -44,13 +44,13 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
 
     beforeAll(async () => {
         const admin = await fixtureClient.person.create({
-            data: { name: 'Cancel Admin', email: `admin-${TAG}@example.com`, isSysadmin: true, household: { create: { name: "Test HH" } } },
+            data: { name: 'Cancel Admin', email: `admin-${TAG}@example.com`, isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         adminId = admin.id;
         adminHouseholdId = admin.householdId;
 
         const p = await fixtureClient.person.create({
-            data: { name: 'Cancel Attendee', email: `attendee-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
+            data: { name: 'Cancel Attendee', email: `attendee-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         participantId = p.id;
         householdId = p.householdId;
@@ -518,5 +518,63 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
             const after = await prisma.event.findUnique({ where: { id: event.id } });
             expect(after!.startAt.getTime()).toBe(event.startAt.getTime());
         });
+    });
+
+    describe('editTime — applyToFuture series', () => {
+        const group = `${TAG}-shift-group`;
+        const times = async (id: number) => {
+            const { startAt, endAt } = await prisma.event.findUniqueOrThrow({ where: { id } });
+            return [startAt.getTime(), endAt.getTime()];
+        };
+        const shifted = (d: Date) => new Date(d.getTime() + 30 * MIN);
+
+        it('moves the target and every later session by the same amount, and no earlier one', async () => {
+            const past = await makeEvent('shift-past', -48 * HOUR, group);
+            const target = await makeEvent('shift-target', 2 * HOUR, group);
+            const future = await makeEvent('shift-future', 26 * HOUR, group);
+
+            const res = await patch(target.id, {
+                action: 'editTime', applyToFuture: true,
+                startAt: shifted(target.startAt).toISOString(), endAt: shifted(target.endAt).toISOString(),
+            });
+
+            expect(res.status).toBe(200);
+            expect((await res.json()).count).toBe(2);
+            for (const moved of [target, future]) {
+                expect(await times(moved.id)).toEqual([shifted(moved.startAt).getTime(), shifted(moved.endAt).getTime()]);
+            }
+            expect(await times(past.id)).toEqual([past.startAt.getTime(), past.endAt.getTime()]);
+        });
+
+        it('moves nothing when a later, shorter session would end before it starts', async () => {
+            const target = await makeEvent('short-target', 2 * HOUR, group);
+            const short = await makeEvent('short-future', 26 * HOUR, group);
+            await prisma.event.update({ where: { id: short.id }, data: { endAt: new Date(short.startAt.getTime() + 15 * MIN) } });
+
+            const res = await patch(target.id, { action: 'editTime', applyToFuture: true, startAt: shifted(target.startAt).toISOString() });
+
+            expect(res.status).toBe(400);
+            expect(await times(target.id)).toEqual([target.startAt.getTime(), target.endAt.getTime()]);
+            expect(await times(short.id)).toEqual([short.startAt.getTime(), short.startAt.getTime() + 15 * MIN]);
+        });
+    });
+
+    describe('confirmAttendance', () => {
+        it('stores who confirmed the session and when', async () => {
+            const event = await makeEvent('confirm', -2 * HOUR);
+            const before = Date.now();
+
+            expect((await patch(event.id, { action: 'confirmAttendance' })).status).toBe(200);
+
+            const stored = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+            expect(stored.attendanceConfirmedById).toBe(adminId);
+            expect(stored.attendanceConfirmedAt!.getTime()).toBeGreaterThanOrEqual(before);
+        });
+    });
+
+    it('refuses an action it does not know, changing nothing', async () => {
+        const event = await makeEvent('unknown-action', 2 * HOUR);
+        expect((await patch(event.id, { action: 'delete' })).status).toBe(400);
+        expect(await prisma.event.findUnique({ where: { id: event.id } })).toEqual(event);
     });
 });

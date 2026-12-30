@@ -1,6 +1,7 @@
 "use client";
 
 import { use, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Alert, Badge, Button, Card, Group, Stack, Text, Title } from "@mantine/core";
 import { errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
@@ -161,7 +162,7 @@ export default function HouseholdDetailPage({ params }: { params: Promise<{ id: 
       <Group gap="lg">
         <Text size="sm" c="dimmed">Treehouse Member since: {fmtDate(household.orgMembership?.memberSince)}</Text>
         <Text size="sm" c="dimmed">Valid until: {fmtDate(validUntil)}</Text>
-        <Text size="sm" c="dimmed">BG valid until: {fmtDate(household.bgValidUntil)}</Text>
+        <Text size="sm" c="dimmed">BG check lapse date: {fmtDate(household.bgValidUntil)}</Text>
       </Group>
 
       {disputed.length > 0 && (
@@ -187,7 +188,7 @@ export default function HouseholdDetailPage({ params }: { params: Promise<{ id: 
               <Card key={m.id} withBorder padding="md">
                 <Text fw={600}>{m.name || m.email}</Text>
                 {m.bgValidUntil && (
-                  <Text size="sm" c="dimmed">BG valid until: {fmtDate(m.bgValidUntil)}</Text>
+                  <Text size="sm" c="dimmed">BG check lapse date: {fmtDate(m.bgValidUntil)}</Text>
                 )}
                 {enrollments.length === 0 ? (
                   <Text size="sm" c="dimmed" fs="italic" mt={4}>Not enrolled in any program.</Text>
@@ -198,8 +199,9 @@ export default function HouseholdDetailPage({ params }: { params: Promise<{ id: 
                         key={e.program.id}
                         variant="light"
                         color={e.status === "ACTIVE" ? "treehouseGreen" : "yellow"}
+                        component={Link}
+                        href={`/program-ops/programs/${e.program.id}`}
                         style={{ cursor: "pointer" }}
-                        onClick={() => router.push(`/program-ops/programs/${e.program.id}`)}
                       >
                         {e.program.name}{e.status === "PENDING" ? " (pending)" : e.status === "RESERVED" ? " (reserved)" : ""}
                       </Badge>

@@ -9,7 +9,7 @@ jest.mock('@/lib/auth', () => ({
     withAuth: (_opts: unknown, handler: (req: Request, auth: unknown, ctx: unknown) => unknown) =>
         (req: Request, auth: unknown, ctx: unknown) => handler(req, auth, ctx),
 }));
-jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn() } }));
+jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn() }, logBackendError: jest.fn() }));
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: { integrationErrorLog: { update: jest.fn() } },
@@ -17,13 +17,14 @@ jest.mock('@/lib/prisma', () => ({
 
 import { PATCH } from '../route';
 import prisma from '@/lib/prisma';
-import { logger } from '@/lib/logger';
+import { logger, logBackendError } from '@/lib/logger';
 
 const update = prisma.integrationErrorLog.update as jest.Mock;
 
 beforeEach(() => {
     update.mockReset();
     (logger.error as jest.Mock).mockClear();
+    (logBackendError as jest.Mock).mockClear();
 });
 
 function call(id: string, body: unknown = { resolved: true }) {
@@ -82,4 +83,5 @@ it('answers 500 with specific text when the update fails', async () => {
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: "Couldn't update the integration error. Try again." });
     expect(logger.error).toHaveBeenCalled();
+    expect(logBackendError).toHaveBeenCalledWith(new Error('connection reset'), 'PATCH /api/system-status/links/[id]');
 });

@@ -28,6 +28,7 @@ import { POST as programsPOST } from '@/app/api/programs/route';
 import { POST as webhookPOST } from '@/app/api/webhooks/shopify/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { signedIn } from '@/test-helpers/signedIn';
 import { getServerSession } from 'next-auth/next';
 import { DEV_MOCK_SHOPIFY_WEBHOOK_SECRET } from '@/lib/config';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
@@ -37,7 +38,13 @@ import { signCheckout } from '@/lib/programs/checkoutSignature';
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn(), notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn(), }));
+jest.mock('@/lib/changeNotices', () => ({
+    enqueueLeaderChange: jest.fn().mockResolvedValue([]),
+    enqueueNewProgramLeader: jest.fn().mockResolvedValue([]),
+    enqueueRoleChanges: jest.fn().mockResolvedValue([]),
+    enqueueCoreVolunteerChange: jest.fn().mockResolvedValue(0),
+}));
 
 const TAG = 'shopify-roundtrip-test';
 process.env.NEXTAUTH_SECRET ||= 'integration-test-nextauth-secret';
@@ -92,15 +99,15 @@ describe('Shopify variant round-trip: create -> persist -> webhook match', () =>
         process.env.CHECKIN_ENV = 'local';
 
         const board = await fixtureClient.person.create({
-            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } },
+            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Board HH ${TAG}` } } },
         });
         boardId = board.id;
         const lead = await fixtureClient.person.create({
-            data: { email: `lead-${TAG}@example.com`, name: 'Lead', isDeclaredAdult: true, household: { create: { name: `Lead HH ${TAG}` } } },
+            data: { ...signedIn(), email: `lead-${TAG}@example.com`, name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: `Lead HH ${TAG}` } } },
         });
         leadId = lead.id;
         const participant = await fixtureClient.person.create({
-            data: { email: `participant-${TAG}@example.com`, name: 'Participant', household: { create: { name: `Participant HH ${TAG}` } } },
+            data: { email: `participant-${TAG}@example.com`, name: 'Participant', isHouseholdLead: true, household: { create: { name: `Participant HH ${TAG}` } } },
         });
         participantId = participant.id;
     });
@@ -130,6 +137,7 @@ describe('Shopify variant round-trip: create -> persist -> webhook match', () =>
             leadMentorId: leadId,
             startAt: '2026-01-01',
             endAt: '2026-06-30',
+            free: false,
             orgMemberPrice: '25.00',
             nonOrgMemberPrice: '35.00',
             maxParticipants: 50,
@@ -186,6 +194,7 @@ describe('Shopify variant round-trip: create -> persist -> webhook match', () =>
                 leadMentorId: leadId,
                 startAt: '2026-01-01',
                 endAt: '2026-06-30',
+                free: false,
                 orgMemberPrice: '25.00',
                 nonOrgMemberPrice: '35.00',
                 maxParticipants: 50,

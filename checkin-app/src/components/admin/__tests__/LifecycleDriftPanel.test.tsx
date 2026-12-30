@@ -5,7 +5,7 @@ import { LifecycleDriftPanel } from "../LifecycleDriftPanel";
 beforeEach(() => resetRtl());
 
 const ROUTE = "/api/system-status/lifecycle";
-const violation = { model: "ProgramParticipant", key: "program 3 / person 9", status: "PENDING", invariant: "I1", tier: "invariant", title: "I1", acknowledgement: null };
+const violation = { model: "OrgMembershipProcess", key: "process 3", status: "INTAKE", invariant: "intake-is-unpaid", tier: "invariant", title: "intake-is-unpaid", applications: [], acknowledgement: null };
 
 describe("LifecycleDriftPanel", () => {
   it("lists each off-diagram row with the scanned count", async () => {
@@ -13,9 +13,9 @@ describe("LifecycleDriftPanel", () => {
     renderWithProviders(<LifecycleDriftPanel />);
 
     expect(await screen.findByText(/1 off-diagram of 40 scanned, 0 of them holding back/)).toBeInTheDocument();
-    expect(screen.getByText("I1")).toBeInTheDocument();
-    expect(screen.getByText("program 3 / person 9")).toBeInTheDocument();
-    expect(screen.getByText("status PENDING")).toBeInTheDocument();
+    expect(screen.getByText("intake-is-unpaid")).toBeInTheDocument();
+    expect(screen.getByText("process 3")).toBeInTheDocument();
+    expect(screen.getByText("status INTAKE")).toBeInTheDocument();
   });
 
   it("keeps an acknowledged row, with who dismissed it and their note", async () => {
@@ -37,6 +37,20 @@ describe("LifecycleDriftPanel", () => {
     expect(screen.getByText("Stored household check disagrees with the people's checks")).toBeInTheDocument();
   });
 
+  it("gives a finding its class's action and a link to each application it names", async () => {
+    const gate = {
+      ...violation, model: "MembershipPayment", key: "order 55", status: "PAID, PAID", invariant: "payment-order-on-two-rows", tier: "gate",
+      title: "Store order recorded on more than one payment record",
+      applications: [{ id: 16, household: "Rivera" }, { id: 17, household: null }],
+    };
+    mockFetchJson({ [ROUTE]: { violations: [gate], scanned: 40 } });
+    renderWithProviders(<LifecycleDriftPanel />);
+
+    expect(await screen.findByText(/Open the order in the store, find which application it paid/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Rivera: application #16" })).toHaveAttribute("href", "/membership-ops/applications#application-16");
+    expect(screen.getByRole("link", { name: "Household not found: application #17" })).toHaveAttribute("href", "/membership-ops/applications#application-17");
+  });
+
   it("lists accepted, known and information-only findings under their own headings, outside the count", async () => {
     const accepted = { ...violation, model: "OrgMembershipProcess", key: "process 8", status: "INTAKE", invariant: "accepted-blocked-before-submit", tier: "accepted", title: "Not yet submitted" };
     const info = { ...violation, model: "OrgMembershipProcess", key: "process 9", status: "ARCHIVED", invariant: "info-activated-then-closed", tier: "info", title: "Closed after it was active" };
@@ -56,7 +70,7 @@ describe("LifecycleDriftPanel", () => {
     renderWithProviders(<LifecycleDriftPanel />);
 
     expect(await screen.findByText(/No off-diagram rows/)).toBeInTheDocument();
-    expect(screen.getByText(/Scanned 40 enrollment/)).toBeInTheDocument();
+    expect(screen.getByText(/Scanned 40 applications/)).toBeInTheDocument();
   });
 
   it("shows a load error, not a false all-clear", async () => {

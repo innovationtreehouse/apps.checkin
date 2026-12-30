@@ -57,7 +57,7 @@ describe("expense misTypedQuickBooksPicks", () => {
       expect.objectContaining({
         where: {
           manualQbAccount: { not: null },
-          expense: { orgId: ORG, backfill: false, state: { not: "rejected" }, qbMatchState: { notIn: ["POSTING", "CREATED", "MATCHED"] } },
+          expense: { orgId: ORG, backfill: false, stage: { not: "rejected" }, qbMatchState: { notIn: ["POSTING", "CREATED", "MATCHED"] } },
           OR: [{ expense: { qbMatchState: { in: ["POST_FAILED", "NEEDS_FINANCE", "UNBOOKED", "AMBIGUOUS"] } } }, { holds: { some: { status: "PENDING" } } }],
         },
       }),

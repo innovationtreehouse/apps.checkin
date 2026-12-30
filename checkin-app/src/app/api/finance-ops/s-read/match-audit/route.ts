@@ -1,4 +1,4 @@
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { ApiResponseError, handler } from "@/security/handler";
 import { runMatchAudit, type MatchAuditResult } from "@/lib/finance/matchAudit";
 
@@ -24,6 +24,7 @@ export const GET = handler(
             result = await runMatchAudit();
         } catch (error) {
             logger.error("Match audit failed:", error);
+            await logBackendError(error, "GET /api/finance-ops/s-read/match-audit");
             throw new ApiResponseError(500, "Failed to run the match audit");
         }
         if (!result.configured) {

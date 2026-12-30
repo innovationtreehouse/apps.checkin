@@ -24,3 +24,19 @@ export async function deleteMembershipsWithDependents(
     await client.signingRequest.deleteMany({ where: { orgMembership: where } });
     return client.orgMembership.deleteMany({ where });
 }
+
+/**
+ * Deletes the people `where` matches, after the rows that name them as subject and would
+ * otherwise refuse the delete: their processes, those processes' attestations and
+ * dependents, and their signing requests. Pass `fixtureClient`.
+ */
+export async function deletePeopleWithDependents(
+    client: ProcessCleanupClient & Pick<PrismaClient, "signingRequest" | "person" | "backgroundCheckAttestation">,
+    where: Prisma.PersonWhereInput,
+) {
+    const owned: Prisma.OrgMembershipProcessWhereInput = { subjectPerson: where };
+    await client.backgroundCheckAttestation.deleteMany({ where: { process: owned } });
+    await deleteProcessesWithDependents(client, { where: owned });
+    await client.signingRequest.deleteMany({ where: { subjectPerson: where } });
+    return client.person.deleteMany({ where });
+}

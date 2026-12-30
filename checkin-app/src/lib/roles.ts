@@ -4,6 +4,7 @@ import { personActor, systemActor, type SystemActorName } from "@/lib/auditActor
 import { resolveActorHouseholdId, sharesHousehold } from "@/lib/conflictOfInterest";
 import { archiveOpenKvas, hasSignedCurrentKva, openKvaIfNeeded } from "@/lib/membership/keyVolunteerProcess";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
+import { assertMayTakePosition } from "@/lib/person/positionEligibility";
 
 /**
  * The ONE hand-written map: session/JWT authority flag -> PersonRole table kind.
@@ -194,7 +195,8 @@ export type RoleActor =
 /**
  * `move: true` is a person merge carrying a role from the merged-away record to
  * the keeper. It is the same person's existing grant, not a new one, so the Key
- * Volunteer grant check does not apply to it.
+ * Volunteer grant check does not apply to it, and the merge judges the sign-in
+ * itself (`positionMergeBlock`).
  */
 export type RoleWriteOptions = { move?: boolean };
 
@@ -233,6 +235,8 @@ export async function mayManageKeyVolunteers(db: DbClient, actor: { isBoardMembe
  *    Granting it opens the agreement; removing it archives an open, unsigned one
  *    and returns that agreement's Zoho request ids for the caller to recall
  *    (`recallSigningRequests`) once its transaction commits.
+ *  - the sign-in rule (`assertMayTakePosition`): a role is granted only to someone
+ *    who has signed in and has no open household question, for every actor.
  *  - the audit row: every change writes one AuditLog row (actor, target, flag,
  *    before/after) in the same transaction as the write.
  *
@@ -258,7 +262,7 @@ export async function setRoleFlag(
     on: boolean,
     actor: RoleActor,
     { move = false }: RoleWriteOptions = {},
-): Promise<{ changed: boolean; before: boolean; after: boolean; recallRequestIds: string[] }> {
+): Promise<{ changed: boolean; before: boolean; after: boolean; recallRequestIds: string[]; auditId: number | null }> {
     return withTx(db, async (tx) => {
         // Lock the BOARD row set FIRST, then read THIS person's roles under the lock,
         // so the no-op short-circuit and the returned before/after are consistent with
@@ -269,7 +273,7 @@ export async function setRoleFlag(
         const rows = await tx.personRole.findMany({ where: { personId }, select: { role: true } });
         const held = rolesToFlags(rows);
         const before = held[flag];
-        if (before === on) return { changed: false, before, after: before, recallRequestIds: [] };
+        if (before === on) return { changed: false, before, after: before, recallRequestIds: [], auditId: null };
 
         if (!("system" in actor)) await assertNotOwnHousehold(tx, actor.id, personId);
         // Nobody in an archived household gains a role. Removing one is always allowed.
@@ -319,6 +323,7 @@ export async function setRoleFlag(
         if (flag === "isKeyVolunteer" && !on && KEY_VOLUNTEER_GATED_FLAGS.some((f) => held[f])) {
             throw new KeyVolunteerRemovalOrderError();
         }
+        if (on && !move) await assertMayTakePosition(tx, personId);
 
         const auditActor = "system" in actor ? systemActor(actor.system) : personActor(actor.id);
         await applyRoleFlag(tx, personId, flag, on, "system" in actor ? undefined : actor.id);
@@ -327,7 +332,7 @@ export async function setRoleFlag(
             if (on) await openKvaIfNeeded(tx, personId, auditActor);
             else recallRequestIds = await archiveOpenKvas(tx, { subjectPersonId: personId }, auditActor, "Key Volunteer role removed", "RECALL");
         }
-        await tx.auditLog.create({
+        const audit = await tx.auditLog.create({
             data: {
                 ...auditActor,
                 action: "EDIT",
@@ -337,6 +342,6 @@ export async function setRoleFlag(
                 newData: { [flag]: on },
             },
         });
-        return { changed: true, before, after: on, recallRequestIds };
+        return { changed: true, before, after: on, recallRequestIds, auditId: audit.id };
     });
 }
