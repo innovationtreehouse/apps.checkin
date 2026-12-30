@@ -1,13 +1,13 @@
 import { db } from "../db";
 import type { OwnerInfo } from "../contract";
 import { getIncomeConfig } from "../runtime";
-import { recordAudit } from "./audit";
+import { recordAudit, type IncomeAuditAction } from "./audit";
 import { lockReconciliation } from "./reconcile";
 
 const BUCKET_ENTITY = "budget_owner";
-const UNUSABLE = "bucket.unusable";
-const RESTORED = "bucket.restored";
-const UNSENT = "bucket.alert_unsent";
+const UNUSABLE = "bucket.unusable" satisfies IncomeAuditAction;
+const RESTORED = "bucket.restored" satisfies IncomeAuditAction;
+const UNSENT = "bucket.alert_unsent" satisfies IncomeAuditAction;
 
 /** Why a bucket can't take sales, or null when it can. */
 export function bucketIssue(bucket: OwnerInfo | undefined, activeClassIds: ReadonlySet<string>): string | null {

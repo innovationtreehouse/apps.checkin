@@ -4,7 +4,7 @@ import type { PayoutReconciliation } from "../generated/prisma/client";
 import { PayoutReconciliationStatus } from "../generated/prisma/enums";
 import type { MirrorPayout, PayoutMirror, QbDeposit } from "../contract";
 import { getIncomeConfig, isoDay, orgDay } from "../runtime";
-import { recordAudit, type TxClient } from "./audit";
+import { recordAudit, type IncomeAuditAction, type TxClient } from "./audit";
 import { RECON_KIND, awaitsDeposit, judgePayout, type PayoutFact } from "./rules/reconciliation";
 import { depositsIn, type DayRange } from "./qb-deposits";
 import { readIncomeSettings } from "../services/settingsService";
@@ -321,7 +321,7 @@ function withoutFaultText({ qbFaultText, ...row }: PayoutReconciliation): Omit<P
 export function audit(
   tx: TxClient,
   orgId: string,
-  action: string,
+  action: IncomeAuditAction,
   before: PayoutReconciliation | null,
   after: PayoutReconciliation,
   actor: { userId: number | null; username?: string; reason?: string | null; correlationId?: string } = {
