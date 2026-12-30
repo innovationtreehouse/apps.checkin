@@ -49,8 +49,7 @@ const REVIEWED = [
   // Skips redoing one's own approval; a merged approver's line falls through to approveLocked, which refuses it.
   'services/approvalService.ts: const todo = approvals.filter((a) => a.status !== LineItemOwnerApprovalStatus.approved || a.decidedByUserId !== actor.userId);',
   // A system approval names nobody; a null approver is null whoever was merged.
-  'lib/financial-flow.ts: } else if (!org && a.status === LineItemOwnerApprovalStatus.approved && a.decidedByUserId === null) {',
-  'services/approvalService.ts: const moving = approval.status === LineItemOwnerApprovalStatus.approved && approval.decidedByUserId === null && (await systemApprovesLine(expense, approval.budgetOwnerId));',
+  "lib/rules/lineOwner.ts: return a.status === LineItemOwnerApprovalStatus.approved && a.decidedByUserId === null;",
   // Nothing reads these: the summary list and the sibling approvals' parties.
   "repositories/expense.ts: submitterId: true,",
   "repositories/expense.ts: select: { id: true, expenseId: true, lineItemId: true, expense: { select: { submitterId: true, reimburseePersonId: true } } },",
