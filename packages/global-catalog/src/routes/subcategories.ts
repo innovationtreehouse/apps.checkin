@@ -1,6 +1,6 @@
 /** Subcategory route factories. */
 import { httpError, parseBody, parseId, query } from "@checkin/component-kit";
-import { z } from "zod";
+import { SubcategoryCreateBodySchema, SubcategoryUpdateBodySchema } from "../lib/bodies";
 import type { Prisma } from "../generated/prisma/client";
 import { createCatalogRepository } from "../repositories/catalog";
 import { conflictOnUniqueRace } from "../db";
@@ -11,14 +11,6 @@ const repo = () => createCatalogRepository(getDb());
 
 const NAME_TAKEN = "A subcategory with that name already exists in this category";
 const NUMBER_OR_NAME_TAKEN = "An active subcategory with that number or name already exists in this category";
-
-const createSchema = z.object({
-  // trim before min(1) so a whitespace-only name is rejected, not created empty.
-  name: z.string().trim().min(1),
-  number: z.number().int().min(1).max(99),
-  categoryId: z.number().int().positive(),
-});
-const updateSchema = z.object({ name: z.string().trim().min(1) });
 
 export const list: CatalogRouteHandler = async ({ req }) => {
   const sp = query(req);
@@ -32,7 +24,7 @@ export const list: CatalogRouteHandler = async ({ req }) => {
 };
 
 export const create: CatalogRouteHandler = async ({ req }) => {
-  const { name, number, categoryId } = await parseBody(req, createSchema);
+  const { name, number, categoryId } = await parseBody(req, SubcategoryCreateBodySchema);
   const r = repo();
   if (!(await r.findCategoryById(categoryId))) throw httpError(404, "Category not found");
   const trimmedName = name.trim();
@@ -49,7 +41,7 @@ export const create: CatalogRouteHandler = async ({ req }) => {
 
 export const update: CatalogRouteHandler = async ({ req, params }) => {
   const id = parseId(params.id);
-  const { name } = await parseBody(req, updateSchema);
+  const { name } = await parseBody(req, SubcategoryUpdateBodySchema);
   const r = repo();
   const existing = await r.findSubcategoryById(id);
   if (!existing) throw httpError(404, "Subcategory not found");

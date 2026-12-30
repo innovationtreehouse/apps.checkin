@@ -7,13 +7,18 @@ import {
 import { useDisclosure } from "@mantine/hooks";
 import { IconEye, IconLink, IconX } from "@tabler/icons-react";
 import { formatGtinDisplay } from "../lib/gtin";
+import { ProvisionalApproveBodySchema, ProvisionalMapBodySchema, ProvisionalRejectBodySchema } from "../lib/bodies";
 import { api, useCanManage, useLoad } from "./api";
+import { fieldErrors, type FieldErrors } from "./fieldErrors";
 import { catalogItemLabel, catalogSearchTerm, errorMessage, LoadError, MIN_CATALOG_SEARCH_LENGTH, showError, showSuccess, useCatalogSearch, useOrgTimeFormat, type CatalogItem } from "@checkin/component-ui";
 import { USAGE_BEHAVIORS } from "./viewTypes";
 import type { CategoryRow, ProvisionalItemRow, SubcategoryRow } from "./viewTypes";
 
 const PAGE_LIMIT = 200;
 const STATUS_COLORS: Record<string, string> = { pending: "yellow", approved: "green", rejected: "red", mapped_to_existing: "blue" };
+
+// Approve stays disabled until the three choices are made, so only the name can be refused.
+const APPROVE_WORDS = { name: "Enter a name" };
 
 const partLabel = (p: ProvisionalItemRow) => [p.manufacturer, p.partNumber].filter(Boolean).join(" ") || "—";
 
@@ -56,6 +61,7 @@ export default function ProvisionalProposalsClient() {
   const [approveCategoryId, setApproveCategoryId] = useState<string | null>(null);
   const [approveSubcategoryId, setApproveSubcategoryId] = useState<string | null>(null);
   const [approveUsageBehavior, setApproveUsageBehavior] = useState<string | null>(null);
+  const [approveErrors, setApproveErrors] = useState<FieldErrors>({});
   const [approveOpen, { open: openApprove, close: closeApprove }] = useDisclosure(false);
   const [approving, setApproving] = useState(false);
 
@@ -89,6 +95,7 @@ export default function ProvisionalProposalsClient() {
     setApproveUsageBehavior(p.proposedUsageBehavior);
     setApproveCategoryId(p.proposedCategoryId ? String(p.proposedCategoryId) : null);
     setApproveSubcategoryId(p.proposedSubcategoryId ? String(p.proposedSubcategoryId) : null);
+    setApproveErrors({});
     openApprove();
   }
 
@@ -99,17 +106,17 @@ export default function ProvisionalProposalsClient() {
 
   async function handleApprove() {
     if (!approveTarget) return;
+    const body = {
+      name: approveName || undefined,
+      usageBehavior: approveUsageBehavior ?? undefined,
+      categoryId: approveCategoryId ? parseInt(approveCategoryId, 10) : undefined,
+      subcategoryId: approveSubcategoryId ? parseInt(approveSubcategoryId, 10) : undefined,
+    };
+    const refused = fieldErrors(ProvisionalApproveBodySchema, body, APPROVE_WORDS);
+    if (refused) { setApproveErrors(refused); return; }
     setApproving(true);
     try {
-      await api(`/provisional-items/${approveTarget.id}/approve`, {
-        method: "POST",
-        body: JSON.stringify({
-          name: approveName || undefined,
-          usageBehavior: approveUsageBehavior ?? undefined,
-          categoryId: approveCategoryId ? parseInt(approveCategoryId, 10) : undefined,
-          subcategoryId: approveSubcategoryId ? parseInt(approveSubcategoryId, 10) : undefined,
-        }),
-      });
+      await api(`/provisional-items/${approveTarget.id}/approve`, { method: "POST", body: JSON.stringify(body) });
       showSuccess("Proposal approved, new catalog item created");
       closeApprove();
     } catch (e) { showError(errorMessage(e)); }
@@ -138,6 +145,8 @@ export default function ProvisionalProposalsClient() {
     finally { setMapping(false); }
   }
 
+  const canReject = ProvisionalRejectBodySchema.safeParse({ rejectionReason: rejectReason }).success;
+  const canMap = ProvisionalMapBodySchema.safeParse({ realGtin13: mapChoice?.gtin13 }).success;
   const canApprove = !!approveName && !!approveUsageBehavior && !!approveCategoryId && !!approveSubcategoryId;
 
   function proposalRow(p: ProvisionalItemRow) {
@@ -204,7 +213,7 @@ export default function ProvisionalProposalsClient() {
             <Text size="sm" c="dimmed">Provisional Part ID: <Text span ff="monospace">{formatGtinDisplay(approveTarget.provisionalGtin13)}</Text> from <strong>{approveTarget.orgName}</strong></Text>
             <ProposedPart p={approveTarget} />
             <Divider />
-            <TextInput label="Item Name" value={approveName} onChange={(e) => setApproveName(e.currentTarget.value)} required data-autofocus />
+            <TextInput label="Item Name" value={approveName} error={approveErrors.name} onChange={(e) => { setApproveName(e.currentTarget.value); setApproveErrors({}); }} required data-autofocus />
             <Select label="Category" data={categories.map((c) => ({ value: String(c.id), label: `${c.letter} — ${c.name}` }))} value={approveCategoryId} onChange={(v) => { setApproveCategoryId(v); setApproveSubcategoryId(null); }} required />
             <Select label="Subcategory" data={subcategoryOptions} value={approveSubcategoryId} onChange={setApproveSubcategoryId} disabled={!approveCategoryId} required />
             <Select label="Usage Behavior" data={USAGE_BEHAVIORS.map((b) => ({ value: b, label: b }))} value={approveUsageBehavior} onChange={setApproveUsageBehavior} required />
@@ -250,7 +259,7 @@ export default function ProvisionalProposalsClient() {
           )}
           <Group justify="flex-end">
             <Button variant="default" onClick={closeMapModal}>Cancel</Button>
-            <Button color="blue" disabled={!mapChoice} loading={mapping} onClick={handleMap}>Map Item</Button>
+            <Button color="blue" disabled={!canMap} loading={mapping} onClick={handleMap}>Map Item</Button>
           </Group>
         </Stack>
       </Modal>
@@ -263,10 +272,10 @@ export default function ProvisionalProposalsClient() {
               <ProposedPart p={rejectTarget} />
             </>
           )}
-          <Textarea label="Reason" placeholder="Explain why this proposal is being rejected…" value={rejectReason} onChange={(e) => setRejectReason(e.currentTarget.value)} minRows={3} required />
+          <Textarea label="Reason" placeholder="Explain why this proposal is being rejected…" value={rejectReason} error={rejectReason && !canReject && "Enter a reason"} onChange={(e) => setRejectReason(e.currentTarget.value)} minRows={3} required />
           <Group justify="flex-end">
             <Button variant="default" onClick={() => { closeReject(); setRejectReason(""); setRejectTarget(null); }}>Cancel</Button>
-            <Button color="red" disabled={!rejectReason.trim()} loading={rejecting} onClick={handleReject}>Reject</Button>
+            <Button color="red" disabled={!canReject} loading={rejecting} onClick={handleReject}>Reject</Button>
           </Group>
         </Stack>
       </Modal>
