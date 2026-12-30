@@ -8,8 +8,8 @@ import { useUnsavedGuard } from "@/components/UnsavedChangesProvider";
 import { useSeedForm } from "@/hooks/useSeedForm";
 import { api, useLoad } from "@/lib/api";
 import {
-  buildIntakePayload, hasUnsavedRows, mapServerFields, unsavedChildren, useMembershipForm, validateIntake,
-  type IntakePrefill, type IntakeSaveAnswer, type PersonFields,
+  buildIntakePayload, hasUnsavedRows, mapServerFields, useMembershipForm, validateIntake,
+  type FormValues, type IntakePrefill, type IntakeSaveAnswer,
 } from "./membershipForm";
 
 // Payment holdoff (below): sessionStorage key for the awaiting-payment record
@@ -152,9 +152,9 @@ export function useMembershipPage() {
       setAwaitingPayment(null);
     }
   }, []);
-  const hydrate = useCallback((s: IntakeState, keptChildren?: PersonFields[]) => {
+  const hydrate = useCallback((s: IntakeState, before?: FormValues) => {
     applyState(s);
-    resetForm(s, keptChildren);
+    resetForm(s, before);
     setUnreadSave(null);
   }, [applyState, resetForm]);
 
@@ -167,7 +167,7 @@ export function useMembershipPage() {
   // A background re-read keeps unsaved input; otherwise it hydrates the form and unlocks it.
   useSeedForm(loaded, false, (s) => {
     if (unsaved) applyState(s);
-    else hydrate(s, unsavedChildren(form.values));
+    else hydrate(s, form.values);
   });
 
   // Return from embedded signing: Zoho redirects back with ?signed=1 (or
@@ -280,7 +280,7 @@ export function useMembershipPage() {
       // the form as typed and locks Save and Submit. This read is direct, not through
       // useLoad, because a background reload must not replace input edited since.
       const saved = data.state ?? await readSavedState();
-      if (saved) hydrate(saved, unsavedChildren(form.values));
+      if (saved) hydrate(saved, form.values);
       else setUnreadSave(body);
       flash("Progress saved.");
       setWarnings(saveNotes(data));
