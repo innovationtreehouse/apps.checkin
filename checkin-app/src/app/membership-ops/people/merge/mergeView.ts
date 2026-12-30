@@ -33,6 +33,12 @@ export interface MergeAnalysis {
   collisions?: Collision[];
 }
 
+/** Whether this record leads a household with other members, so the server refuses to merge it away. */
+export function leadsOthers(p: PersonMergeView): boolean {
+  const members = p.household?.householdMembers ?? [];
+  return members.some((m) => m.id === p.id && m.isHouseholdLead) && members.some((m) => m.id !== p.id);
+}
+
 /** The merged-away record's household when the merge leaves nobody in it, else null. */
 export function emptiedHousehold(keep: PersonMergeView, merge: PersonMergeView): { id: number; name: string } | null {
   const household = merge.household;

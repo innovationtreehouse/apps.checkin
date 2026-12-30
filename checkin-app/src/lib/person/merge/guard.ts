@@ -29,6 +29,25 @@ export type MergeSubjectMembership = {
     liveOthers: number;
 };
 
+export type MergeKeeperMembership = MergeSubjectMembership & { isHouseholdLead: boolean };
+
+/**
+ * What the operator can do when the merged-away record is alone in an ACTIVE household.
+ * Swapping works unless the kept record can't be merged away either: it leads others, or it
+ * too is alone in an ACTIVE household. Assigning the kept record to the merged-away record's
+ * household doesn't help: that record leads it, and a lead of others can't be merged away.
+ */
+function strandedMembershipAdvice(keep: MergeKeeperMembership): string {
+    const leadsOthers = keep.isHouseholdLead && keep.liveOthers > 0;
+    if (keep.status === "ACTIVE" && (leadsOthers || keep.liveOthers === 0)) {
+        return "Swapping which record is kept doesn't help, because the kept record can't be merged away either. The Board must settle the two memberships first: revoke the merged-away record's household's membership on the Households page, then assign the merged-away record to the kept record's household from the People page, then merge.";
+    }
+    if (leadsOthers) {
+        return "The kept record leads a household with other members, so it can't be merged away either until that changes. From the People page, make someone else that household's lead and remove the kept record as lead, or assign the other members to the merged-away record's household. Then swap which record is kept, and merge.";
+    }
+    return "Swap which record is kept, then merge.";
+}
+
 /**
  * Why this merge must be refused on household membership grounds, or null.
  *
@@ -48,7 +67,7 @@ export type MergeSubjectMembership = {
  * ordinary dedupe, and stays mergeable into a keeper of any status.
  */
 export function membershipMergeBlock(
-    keep: { status: OrgMembershipStatus },
+    keep: MergeKeeperMembership,
     merge: MergeSubjectMembership,
 ): string | null {
     if (keep.status !== merge.status && (isRestricted(keep.status) || isRestricted(merge.status))) {
@@ -56,7 +75,7 @@ export function membershipMergeBlock(
     }
 
     if (merge.status === "ACTIVE" && merge.liveOthers === 0) {
-        return `Cannot merge: the merged-away record is the last live member of a household holding an ACTIVE Treehouse membership, and the kept record is in a different household (${keep.status}). The merge would leave that membership with nobody in it. Swap which record is kept, or assign the kept record to that household from the People page, then merge.`;
+        return `Cannot merge: the merged-away record is the last live member of a household holding an ACTIVE Treehouse membership, and the kept record is in a different household (${keep.status}). The merge would leave that membership with nobody in it. ${strandedMembershipAdvice(keep)}`;
     }
 
     return null;

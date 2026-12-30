@@ -42,7 +42,7 @@ const SUBJECT_INCLUDE = {
 
 export const KEEP_INCLUDE = {
     ...SUBJECT_INCLUDE,
-    household: { include: { orgMembership: true } },
+    household: { include: { householdMembers: { select: { id: true } }, orgMembership: true } },
 } as const;
 
 export const MERGE_INCLUDE = {
@@ -226,7 +226,11 @@ export function subjectRefusal(keep: KeepSubject, merge: MergeSubject, actor: Au
 
     // The count of people who would still be left to use the household's membership.
     const membershipBlock = membershipMergeBlock(
-        { status: householdMembershipStatus(keep.household) },
+        {
+            status: householdMembershipStatus(keep.household),
+            liveOthers: keep.household.householdMembers.filter(p => p.id !== keep.id).length,
+            isHouseholdLead: keep.isHouseholdLead,
+        },
         { status: householdMembershipStatus(merge.household), liveOthers: householdOthersCount },
     );
     if (membershipBlock) return { status: 400, error: membershipBlock };
