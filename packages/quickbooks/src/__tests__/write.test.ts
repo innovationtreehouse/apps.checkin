@@ -250,6 +250,13 @@ describe("request limits", () => {
     await expect(findOrCreate(client(), req())).resolves.toMatchObject({ kind: "failed", error: expect.stringMatching(/timeout/), failure: "system" });
     expect(posts()).toEqual([]);
   });
+
+  it("returns failed as system when a create's answer breaks off, without posting again", async () => {
+    const brokenOff = new Response(new ReadableStream({ start: (c) => c.error(new TypeError("terminated")) }), { status: 200 });
+    fetchMock.mockResolvedValueOnce(rows("Deposit", [])).mockResolvedValueOnce(prefs()).mockResolvedValueOnce(brokenOff);
+    await expect(findOrCreate(client(), req())).resolves.toMatchObject({ kind: "failed", error: expect.stringMatching(/create Deposit/), failure: "system", onCreate: true });
+    expect(posts()).toHaveLength(1);
+  });
 });
 
 describe("prod-realm guard on writes", () => {
