@@ -13,6 +13,7 @@ import { lockProcessRows } from "@/lib/lockOrder";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
+import { HELD_REJECTION_CLOSE_REFUSAL } from "@/lib/membership/rules/checkReviewReset";
 import { reopenBar } from "@/lib/membership/rules/reopenApplication";
 import { orgToday } from "@/lib/appSettings";
 import { closePlanRequest, lockPaymentRows, markPayingRowRefundOwed } from "@/lib/membership/paymentRows";
@@ -46,7 +47,7 @@ async function lockAndAssertNoConflict(tx: TxClient, process: OrgMembershipProce
 /** A check review that still carries a rejection would lose it on closing. */
 async function throwIfHoldsRejection(db: DbClient, process: OrgMembershipProcess) {
     if (process.kind === "PERSON_BG" && await reviewHoldsRejection(db, process.id)) {
-        throw new ReviewError("wrong_phase", "This check review still carries a rejection, so it cannot be closed. It needs a decision from two new reviewers.");
+        throw new ReviewError("wrong_phase", HELD_REJECTION_CLOSE_REFUSAL);
     }
 }
 

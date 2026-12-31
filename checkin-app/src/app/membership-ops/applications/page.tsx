@@ -9,10 +9,10 @@ import { api, useLoad } from "@/lib/api";
 import { sharesHousehold } from "@/lib/conflictOfInterest";
 import { PageLoader } from "@/components/ui/PageLoader";
 import { useStatusFilter } from "@/components/StatusFilter";
-import { grantableYears, membershipYearEnded, membershipYearLabel, reopenYearRefusal } from "@/lib/programYear";
+import { grantableYears } from "@/lib/programYear";
 import { useMembershipYearBoundary, YearBoundaryError } from "@/app/program-ops/ProgramYearField";
 import { useOrgTime } from "@/components/TimezoneProvider";
-import { NOT_RENEWING, processLabel, statusLabel, type ProcessRow } from "./applicationRows";
+import { NOT_RENEWING, processLabel, reopenRefusal, statusLabel, type ProcessRow } from "./applicationRows";
 import { ApplicationCard, applicationAnchor, linkedApplicationId, type ApplicationActions } from "./ApplicationCard";
 import { ApplicationsLegend } from "./ApplicationsLegend";
 import { CertifyDialog } from "./CertifyDialog";
@@ -47,13 +47,6 @@ function ApplicationsBoard() {
   const yearBoundary = useMembershipYearBoundary(true);
   const { today: orgToday } = useOrgTime();
   const boundary = yearBoundary.boundary;
-  // Mirrors the server's Reopen year refusals; the server stays the enforcement.
-  const yearRefusal = (r: ProcessRow) => {
-    if (r.kind !== "PERSON_AGREEMENT") return reopenYearRefusal(r.kind, r.membershipYear, boundary, orgToday());
-    return r.membershipYear !== null && boundary && membershipYearEnded(r.membershipYear, boundary, orgToday())
-      ? `This agreement is for ${membershipYearLabel(r.membershipYear)}, which has ended, so it can't be reopened.`
-      : null;
-  };
   const [refundOpened, { open: openRefund, close: closeRefund }] = useDisclosure(false);
   const [pendingRefund, setPendingRefund] = useState<number | null>(null);
   const [refundReason, setRefundReason] = useState("");
@@ -62,6 +55,10 @@ function ApplicationsBoard() {
     `/api/membership-ops/applications${showArchived ? "?archived=1" : ""}`,
   );
   const rows = data?.processes ?? [];
+  // Reopen is refused while the household has another open application, which the closed list can't show.
+  const openList = useLoad<{ processes?: ProcessRow[] }>(showArchived ? "/api/membership-ops/applications" : null);
+  const openRows = openList.data?.processes ?? [];
+  const reloadLists = () => Promise.all([reload(), ...(showArchived ? [openList.reload()] : [])]);
   const certifyRow = rows.find((r) => r.id === pendingCertify) ?? null;
 
   // The row stays busy until the list re-reads, so a second click can't act on a stale row. A 409 means the
@@ -71,12 +68,12 @@ function ApplicationsBoard() {
     try {
       await api(path.startsWith("/") ? path : `/api/membership-ops/applications/${path}`, { method: "POST", body: JSON.stringify({ processId, ...body }) });
       showSuccess(done);
-      await reload();
+      await reloadLists();
     } catch (e) {
       // The title names the application, since the message sits away from its row.
       const row = rows.find((r) => r.id === processId);
       showError(errorMessage(e), { key: `application-${processId}`, title: row ? processLabel(row) : `Application #${processId}` });
-      if (e instanceof HttpError && e.status === 409) await reload();
+      if (e instanceof HttpError && e.status === 409) await reloadLists();
     } finally {
       setBusyId(null);
     }
@@ -206,6 +203,7 @@ function ApplicationsBoard() {
       <ApplicationsLegend rows={rows} active={active} toggle={toggle} clear={clear} showArchived={showArchived} />
 
       {loadError && <LoadError what="applications" message={loadError} onRetry={reload} />}
+      {openList.error && <LoadError what="open applications" message={openList.error} onRetry={openList.reload} />}
       <YearBoundaryError load={yearBoundary} />
 
       {data === null ? (
@@ -236,7 +234,7 @@ function ApplicationsBoard() {
               active={active}
               toggle={toggle}
               showArchived={showArchived}
-              yearRefusal={showArchived ? yearRefusal(r) : null}
+              reopenRefusal={showArchived ? reopenRefusal(r, openRows, boundary, orgToday()) : null}
               highlighted={highlight?.id === r.id}
               onJump={jump}
               actions={actions}

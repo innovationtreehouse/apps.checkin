@@ -1,5 +1,6 @@
-import type { AttestationResult } from "@/generated/prisma/client";
+import type { AttestationResult, Prisma } from "@/generated/prisma/client";
 import { awaitingBgReview, type ProcessKind, type ProcessStatus } from "@/lib/membership/lifecycle";
+import { jsonField } from "@/lib/membership/rules/jsonField";
 import type { CalendarDay } from "@/lib/time";
 
 type Review = { kind: ProcessKind; status: ProcessStatus; bgConsentAt: Date | null; bgClearedAt: Date | null };
@@ -48,6 +49,21 @@ export function resetTarget(review: Review & BlockedResetRow & { subjectPersonId
         status: blocked ? blockedResetStatus(review, checkStarted) : review.status,
         clearsSubject: wrongPerson && review.subjectPersonId !== null,
     };
+}
+
+/** Why the Board can't act on a review whose household is denied. */
+export const deniedReviewRefusal = (verb: "reset" | "closed" | "reopened") =>
+    `This household has been denied membership, so its background-check review cannot be ${verb}.`;
+
+/** Why a check review that still carries a rejection can't be closed: closing would lose it. */
+export const HELD_REJECTION_CLOSE_REFUSAL = "This check review still carries a rejection, so it cannot be closed. It needs a decision from two new reviewers.";
+
+export const WRONG_PERSON_CLOSE = "closed: opened for the wrong person";
+
+/** The review's last close from its audit rows, newest first, if that close was the Board's wrong-person close; else null. */
+export function lastWrongPersonClose<Row extends { newData: Prisma.JsonValue | null }>(rows: readonly Row[]): Row | null {
+    const close = rows.find((r) => jsonField(r.newData, "status") === "ARCHIVED");
+    return close && jsonField(close.newData, "action") === WRONG_PERSON_CLOSE ? close : null;
 }
 
 /**

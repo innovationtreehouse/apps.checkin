@@ -1,6 +1,6 @@
 import { calendarDay } from "@/lib/time";
 import { ALL_STATUSES, type ProcessStatus } from "@/lib/membership/lifecycle";
-import { reopenRefusal, resetRequestRefusal, resetTarget, undoRefusal } from "@/lib/membership/rules/checkReviewReset";
+import { WRONG_PERSON_CLOSE, lastWrongPersonClose, reopenRefusal, resetRequestRefusal, resetTarget, undoRefusal } from "@/lib/membership/rules/checkReviewReset";
 
 const at = new Date(0);
 const waiting = {
@@ -113,5 +113,27 @@ describe("reopenRefusal", () => {
         ["gives the later review before the check date", 9, [after], later],
     ])("%s", (_label, laterReviewId, checkDates, expected) => {
         expect(reopenRefusal(laterReviewId, checkDates, closedOn)).toEqual(expected);
+    });
+});
+
+describe("lastWrongPersonClose", () => {
+    const wrongPerson = { id: 1, newData: { status: "ARCHIVED", action: WRONG_PERSON_CLOSE } };
+    const plain = { id: 2, newData: { status: "ARCHIVED" } };
+    const reopened = { id: 3, newData: { status: "PENDING_BG_REVIEW", unarchived: true } };
+
+    it("is the wrong-person close, whatever was recorded since", () => {
+        expect(lastWrongPersonClose([wrongPerson])).toBe(wrongPerson);
+        expect(lastWrongPersonClose([{ id: 4, newData: null }, wrongPerson])).toBe(wrongPerson);
+    });
+
+    it("is null for a review closed another way, or never closed", () => {
+        expect(lastWrongPersonClose([plain])).toBeNull();
+        expect(lastWrongPersonClose([reopened])).toBeNull();
+        expect(lastWrongPersonClose([])).toBeNull();
+    });
+
+    it("goes by the last close of a review closed twice for different reasons", () => {
+        expect(lastWrongPersonClose([plain, reopened, wrongPerson])).toBeNull();
+        expect(lastWrongPersonClose([wrongPerson, reopened, plain])).toBe(wrongPerson);
     });
 });

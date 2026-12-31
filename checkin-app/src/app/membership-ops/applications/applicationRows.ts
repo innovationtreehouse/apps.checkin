@@ -1,4 +1,8 @@
-import { CLOSABLE_STATUSES, awaitingBgReview, refundableApplication, type ProcessKind, type ProcessStatus } from "@/lib/membership/lifecycle";
+import type { HouseholdStatus } from "@/lib/membership/householdStatus";
+import { awaitingBgReview, closeRefusal, refundableApplication, type ProcessKind, type ProcessStatus } from "@/lib/membership/lifecycle";
+import { cancelSignatureRefusal } from "@/lib/membership/rules/cancelSignature";
+import { HELD_REJECTION_CLOSE_REFUSAL, deniedReviewRefusal, resetRequestRefusal, resetTarget } from "@/lib/membership/rules/checkReviewReset";
+import { reopenBar } from "@/lib/membership/rules/reopenApplication";
 
 export interface Person {
   id: number;
@@ -12,7 +16,8 @@ export interface Attestation {
   subjectPersonId: number | null;
   isMarkedVolunteerFamily: boolean;
 }
-export interface HouseholdView {
+type HouseholdStanding = { orgMembership?: { status: HouseholdStatus } | null };
+export interface HouseholdView extends HouseholdStanding {
   name: string | null;
   householdMembers: Person[];
 }
@@ -31,9 +36,10 @@ export interface ProcessRow {
   attestations: Attestation[];
   requestedForHouseholdId: number | null;
   requestedForHousehold: HouseholdView | null;
-  subjectPerson: { id: number; name: string | null; householdId: number | null } | null;
+  subjectPerson: { id: number; name: string | null; householdId: number | null; household?: HouseholdStanding | null } | null;
   orgMembership: {
     householdId: number;
+    status: HouseholdStatus;
     isVolunteerFamily: boolean;
     household: HouseholdView | null;
   } | null;
@@ -41,6 +47,12 @@ export interface ProcessRow {
   notRenewing: boolean;
   // The Board recorded the signature by hand, rather than the e-signature service.
   boardRecordedSignature: boolean;
+  // A closed check review whose last close was the Board's wrong-person close.
+  closedAsWrongPerson: boolean;
+  // A blocked application that a person's check review blocked.
+  blockedByCheckReview: boolean;
+  // A check review that still carries a rejection it was sent back after.
+  holdsRejection: boolean;
 }
 
 const STATUS_COLORS: Record<string, string> = {
@@ -110,13 +122,87 @@ export const applicationsFor = (p: ProcessRow, rows: readonly ProcessRow[]) =>
 export const waitingOnCheckReview = (r: ProcessRow, rows: readonly ProcessRow[]) =>
   r.kind !== "PERSON_BG" && !!r.orgMembership && !r.bgClearedAt && r.status !== "BLOCKED" && householdCheckStarted(r, rows);
 
-// Mirror archiveApplication's and recordRefund's gates; the server re-checks.
-export const closable = (r: ProcessRow) => !r.paidAt && (CLOSABLE_STATUSES as readonly string[]).includes(r.status);
+const date = (iso: string | null) => (iso ? new Date(iso) : null);
+
+// The membership status of the household a row is about: a named review follows its
+// person, like applicantHousehold on the server.
+const householdStatus = (r: ProcessRow): HouseholdStatus | null =>
+  (r.subjectPerson ? r.subjectPerson.household?.orgMembership : r.orgMembership ?? r.requestedForHousehold?.orgMembership)?.status ?? null;
+
+// The refusals below ask the server's own rules, as far as the row tells; the server re-checks.
+
+// Why the Board can't reset a review, or null when it can.
+export const resetRefusal = (r: ProcessRow): string | null => {
+  const review = {
+    kind: r.kind as ProcessKind,
+    status: r.status as ProcessStatus,
+    subjectPersonId: r.subjectPerson?.id ?? null,
+    requestedForHouseholdId: r.requestedForHouseholdId,
+    bgConsentAt: date(r.bgConsentAt),
+    bgClearedAt: date(r.bgClearedAt),
+    paidAt: date(r.paidAt),
+    contractSignedAt: date(r.contractSignedAt),
+  };
+  const refusal = resetRequestRefusal(review, r.blockedByCheckReview, false);
+  if (refusal) return refusal.message;
+  if (householdStatus(r) === "DENIED") return deniedReviewRefusal("reset");
+  // Whether the check is started only picks the step the reset lands on, not whether it is refused.
+  const target = resetTarget(review, false, false);
+  return target.ok ? null : target.message;
+};
+
+export const dismissable = (r: ProcessRow) => awaitingBg(r) && r.attestations.length === 0 && !r.holdsRejection;
+
+export const closable = (r: ProcessRow) => closeRefusal(r.status as ProcessStatus, !!r.paidAt) === null;
+// Why a review at a closable step can't be closed, or null when it can.
+export const heldRejectionRefusal = (r: ProcessRow): string | null =>
+  r.kind === "PERSON_BG" && r.holdsRejection ? HELD_REJECTION_CLOSE_REFUSAL : null;
+
 export const refundable = (r: ProcessRow) => refundableApplication.has({ status: r.status, paidAt: !!r.paidAt });
 
-// Mirrors cancelSignatureRefusal as far as the row tells; the server re-checks.
-export const signatureCancellable = (r: ProcessRow) =>
-  (r.kind === "INITIAL" || r.kind === "RENEWAL") && !!r.contractSignedAt && r.boardRecordedSignature && !r.paidAt && r.status !== "ACTIVE" && r.status !== "ARCHIVED";
+const signatureRefusal = (r: ProcessRow, household: HouseholdStatus | null) =>
+  cancelSignatureRefusal(
+    {
+      kind: r.kind as ProcessKind,
+      status: r.status as ProcessStatus,
+      contractSignedAt: date(r.contractSignedAt),
+      paidAt: date(r.paidAt),
+      signatureSource: r.boardRecordedSignature ? "BOARD_RECORDED" : null,
+    },
+    household,
+  );
+// Whether the row's signature is one the Board could cancel, whatever its household's standing.
+export const signatureCancellable = (r: ProcessRow) => signatureRefusal(r, null) === null;
+// Why the household's standing stops the Board cancelling it, or null.
+export const cancelRefusal = (r: ProcessRow) => signatureRefusal(r, r.orgMembership?.status ?? null);
+
+const isHouseholdKind = (r: ProcessRow) => r.kind === "INITIAL" || r.kind === "RENEWAL";
+
+// The open row that reopening `r` would double: another application for its household, or
+// for a per-person kind another of that kind for its person, or for a review naming
+// nobody another such review for the household that asked.
+const openSibling = (r: ProcessRow, openRows: readonly ProcessRow[]) =>
+  openRows.find((p) => {
+    if (p.id === r.id) return false;
+    if (isHouseholdKind(r)) return isHouseholdKind(p) && !!r.orgMembership && p.orgMembership?.householdId === r.orgMembership.householdId;
+    if (p.kind !== r.kind) return false;
+    if (r.subjectPerson) return p.subjectPerson?.id === r.subjectPerson.id;
+    return !p.subjectPerson && !!r.requestedForHouseholdId && p.requestedForHouseholdId === r.requestedForHouseholdId;
+  });
+
+// Why a closed row can't be reopened, or null when it can. `today` is an org calendar day.
+export const reopenRefusal = (r: ProcessRow, openRows: readonly ProcessRow[], boundary: Date | null | undefined, today: Date): string | null => {
+  const membershipStatus = householdStatus(r);
+  if (r.closedAsWrongPerson) return membershipStatus === "DENIED" ? deniedReviewRefusal("reopened") : null;
+  return reopenBar({
+    kind: r.kind as ProcessKind,
+    membershipYear: r.membershipYear,
+    boundary,
+    today,
+    membershipStatus,
+    siblingId: openSibling(r, openRows)?.id ?? null,
+  });
+};
 
 // An awaiting review only ever holds APPROVE attestations (any REJECT blocks it).
 export const approvals = (r: ProcessRow) => r.attestations.filter((a) => a.result === "APPROVE").length;

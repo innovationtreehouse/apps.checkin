@@ -1,7 +1,11 @@
+import type { OrgMembershipProcess, Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { handler } from "@/security/handler";
 import { openProcess } from "@/lib/membership/lifecycle";
+import { recordedBlockFrom } from "@/lib/membership/checkGate";
+import { rejectionHistory } from "@/lib/membership/checkStanding";
 import { isNotRenewingRenewal } from "@/lib/membership/notRenewing";
+import { lastWrongPersonClose } from "@/lib/membership/rules/checkReviewReset";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +14,43 @@ const householdSelect = {
     name: true,
     householdMembers: { select: { id: true, name: true, email: true, isHouseholdLead: true } },
 } as const;
+
+const membershipStatusSelect = { orgMembership: { select: { status: true } } } as const;
+
+type ProcessFacts = Pick<OrgMembershipProcess, "id" | "kind" | "status">;
+type AuditRow = { affectedEntityId: number; oldData: Prisma.JsonValue | null; newData: Prisma.JsonValue | null };
+
+const isBlockedApplication = (p: ProcessFacts) => p.kind !== "PERSON_BG" && p.status === "BLOCKED";
+
+/** The audit rows of the processes whose facts come from them, by process, oldest first. */
+async function auditRowsByProcess(processes: readonly ProcessFacts[]): Promise<Map<number, AuditRow[]>> {
+    const byProcess = new Map<number, AuditRow[]>();
+    const ids = processes.filter((p) => p.kind === "PERSON_BG" || isBlockedApplication(p)).map((p) => p.id);
+    if (!ids.length) return byProcess;
+    const rows = await prisma.auditLog.findMany({
+        where: { tableName: "OrgMembershipProcess", affectedEntityId: { in: ids } },
+        orderBy: { id: "asc" },
+        select: { affectedEntityId: true, oldData: true, newData: true },
+    });
+    for (const row of rows) {
+        const own = byProcess.get(row.affectedEntityId);
+        if (own) own.push(row);
+        else byProcess.set(row.affectedEntityId, [row]);
+    }
+    return byProcess;
+}
+
+/** What a row's audit history says about which Board actions the server takes on it. */
+function auditFacts(p: ProcessFacts, oldestFirst: readonly AuditRow[]) {
+    const isReview = p.kind === "PERSON_BG";
+    const newestFirst = [...oldestFirst].reverse();
+    const { sentBack, heldRejection } = rejectionHistory(isReview ? oldestFirst : []);
+    return {
+        closedAsWrongPerson: isReview && p.status === "ARCHIVED" && lastWrongPersonClose(newestFirst) !== null,
+        blockedByCheckReview: isBlockedApplication(p) && recordedBlockFrom(newestFirst) !== null,
+        holdsRejection: sentBack || heldRejection,
+    };
+}
 
 /**
  * GET /api/membership-ops/applications — in-flight membership applications for the board.
@@ -26,7 +67,8 @@ const householdSelect = {
  *
  * Each row carries `notRenewing`: true for a renewal opened for the year its
  * household has said it won't renew into. And `boardRecordedSignature`: true
- * when the Board recorded its signature by hand.
+ * when the Board recorded its signature by hand. Three more come from its audit
+ * history: `closedAsWrongPerson`, `blockedByCheckReview` and `holdsRejection`.
  */
 export const GET = handler("GET /api/membership-ops/applications", async ({ req }) => {
     const archived = new URL(req.url).searchParams.get("archived") === "1";
@@ -47,11 +89,12 @@ export const GET = handler("GET /api/membership-ops/applications", async ({ req 
             membershipYear: true,
             attestations: { select: { id: true, result: true, subjectPersonId: true, isMarkedVolunteerFamily: true } },
             requestedForHouseholdId: true,
-            requestedForHousehold: { select: householdSelect },
-            subjectPerson: { select: { id: true, name: true, householdId: true } },
+            requestedForHousehold: { select: { ...householdSelect, ...membershipStatusSelect } },
+            subjectPerson: { select: { id: true, name: true, householdId: true, household: { select: membershipStatusSelect } } },
             orgMembership: {
                 select: {
                     householdId: true,
+                    status: true,
                     isVolunteerFamily: true,
                     household: { select: householdSelect },
                 },
@@ -65,9 +108,12 @@ export const GET = handler("GET /api/membership-ops/applications", async ({ req 
     });
     const notedYearOf = new Map(noted.map((m) => [m.householdId, m.notRenewingYear]));
 
+    const auditRows = await auditRowsByProcess(processes);
+
     const rows = processes.map(({ signatureSource, ...p }) => ({
         ...p,
         boardRecordedSignature: signatureSource === "BOARD_RECORDED",
+        ...auditFacts(p, auditRows.get(p.id) ?? []),
         notRenewing: !!p.orgMembership
             && isNotRenewingRenewal(p, notedYearOf.get(p.orgMembership.householdId) ?? null),
     }));
