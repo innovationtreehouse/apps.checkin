@@ -171,7 +171,8 @@ export const OrgSettingsSchema = z
     taxExempt: z.boolean().optional(),
     requireFinanceReviewWithTax: z.boolean().optional(),
     enforceReceiptAgeLimit: z.boolean().optional(),
-    receiptAgeLimitDays: z.number().int().positive().optional(),
+    // The column is a 32-bit integer.
+    receiptAgeLimitDays: z.int32().positive().optional(),
   })
   .strict();
 
