@@ -132,3 +132,11 @@ it('audits that a group was recorded, with the same row for either group', async
     }
     expect(rows).toEqual([{ ageGroupRecorded: true }, { ageGroupRecorded: true }]);
 });
+
+it('leaves the household question out of the audit row on a later save for a recorded youth', async () => {
+    const person = await addPerson({ ageToCome: 'CHILD', householdJoinPending: true });
+    expect((await save(person.id, { name: 'Renamed' })).status).toBe(200);
+    expect((await stored(person.id)).householdJoinPending).toBe(false);
+    const audit = await expectAuditRow(prisma, { action: 'EDIT', tableName: 'Person', affectedEntityId: person.id });
+    expect(auditJson(audit.newData)).not.toHaveProperty('householdJoinPending');
+});
