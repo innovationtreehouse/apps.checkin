@@ -363,3 +363,34 @@ describe("Marking a donation", () => {
     expect(data.donor).toEqual({ firstName: "Ada", lastName: "Lovelace", companyName: null, email: "ada@example.org" });
   });
 });
+
+describe.each([
+  ["the retailer", "Retailer", 500],
+  ["an item description", "Item 1 description", 500],
+  ["a part number", "Item 1 part number", 100],
+  ["a manufacturer", "Item 1 manufacturer", 100],
+])("the length of %s", (_what, label, max) => {
+  it("can be uploaded at its limit", async () => {
+    uploadMock.mockResolvedValue({ id: "r1" });
+    renderManual();
+    type(label, "x".repeat(max));
+    expect(screen.queryByText(/^Enter at most/)).toBeNull();
+    await submittedData();
+  });
+
+  it("shows the limit and can't be uploaded one character over it, with the text kept whole", () => {
+    renderManual();
+    type(label, "x".repeat(max + 1));
+    expect(screen.getByText(`Enter at most ${max} characters`)).toBeInTheDocument();
+    expect(screen.getByLabelText(label, { exact: false })).toHaveValue("x".repeat(max + 1));
+    expect(screen.getByRole("button", { name: "Upload" })).toBeDisabled();
+  });
+});
+
+it("does not count the spaces around the retailer, but counts them in a description", () => {
+  renderManual();
+  type("Retailer", `  ${"x".repeat(500)}  `);
+  expect(screen.queryByText(/^Enter at most/)).toBeNull();
+  type("Item 1 description", ` ${"x".repeat(500)}`);
+  expect(screen.getByText("Enter at most 500 characters")).toBeInTheDocument();
+});

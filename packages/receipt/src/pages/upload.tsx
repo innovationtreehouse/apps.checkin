@@ -23,6 +23,7 @@ import { api, errorMessage, upload } from "../components/api";
 import DonationFields, { donorInput, NO_DONATION } from "../components/DonationFields";
 import { CURRENCY_CODE } from "../lib/schemas";
 import { listWords, missingDetails } from "../lib/missingDetails";
+import { MAX_LINE_DESCRIPTION, MAX_LINE_LABEL, MAX_RETAILER, textError } from "../lib/textLimits";
 
 /** A number box's value: Mantine reports text it can't yet read as a finished number, like "0.", as a string. */
 type BoxValue = number | string;
@@ -111,10 +112,19 @@ export default function UploadPage() {
   const currencyCode = currency.trim().toUpperCase() || DEFAULT_CURRENCY;
   const currencyError = mode === "manual" && !CURRENCY_CODE.test(currencyCode) ? "Use a 3-letter currency code, like USD" : null;
 
+  // Each text is measured as it is sent and checked: the server trims the retailer but not a description.
+  const retailerError = textError(retailer.trim(), MAX_RETAILER);
+  const lineErrors = lines.map((l) => ({
+    description: textError(l.description, MAX_LINE_DESCRIPTION),
+    partNumber: textError(l.partNumber.trim(), MAX_LINE_LABEL),
+    manufacturer: textError(l.manufacturer.trim(), MAX_LINE_LABEL),
+  }));
+  const tooLong = mode === "manual" && (!!retailerError || lineErrors.some((e) => Object.values(e).some(Boolean)));
+
   const setLine = (i: number, patch: Partial<Line>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
 
   async function submit(acknowledgeSameName = false) {
-    if (!file || currencyError) return;
+    if (!file || currencyError || tooLong) return;
     const missing = mode === "manual" ? missingDetails({ retailer, receiptDate, receiptTotalCents: total === "" || Number.isNaN(Number(total)) ? null : Number(total) }) : [];
     if (missing.length > 0) {
       showError(`Fill in the ${listWords(missing)}.`, { title: "Receipt not uploaded" });
@@ -189,7 +199,7 @@ export default function UploadPage() {
           />
           {mode === "manual" && (
             <>
-              <TextInput label="Retailer" value={retailer} onChange={(e) => setRetailer(e.currentTarget.value)} required />
+              <TextInput label="Retailer" error={retailerError} value={retailer} onChange={(e) => setRetailer(e.currentTarget.value)} required />
               <Group grow>
                 <TextInput label="Date" type="date" value={receiptDate} onChange={(e) => setReceiptDate(e.currentTarget.value)} required />
                 <TextInput label="Currency" description="3-letter code" maxLength={3} error={currencyError} value={currency} onChange={(e) => setCurrency(e.currentTarget.value)} />
@@ -206,14 +216,14 @@ export default function UploadPage() {
               {lines.map((l, i) => (
                 <Stack key={i} gap={6}>
                   <Group align="end" wrap="nowrap">
-                    <TextInput label={i === 0 ? "Description" : undefined} aria-label={`Item ${i + 1} description`} style={{ flex: 1 }} value={l.description} onChange={(e) => setLine(i, { description: e.currentTarget.value })} />
+                    <TextInput label={i === 0 ? "Description" : undefined} aria-label={`Item ${i + 1} description`} error={lineErrors[i].description} style={{ flex: 1 }} value={l.description} onChange={(e) => setLine(i, { description: e.currentTarget.value })} />
                     <NumberInput label={i === 0 ? "Qty" : undefined} aria-label={`Item ${i + 1} quantity`} w={80} min={0} value={l.quantity} onChange={(v) => setLine(i, { quantity: v })} />
                     <NumberInput label={i === 0 ? "Unit price" : undefined} aria-label={`Item ${i + 1} unit price`} w={120} prefix="$" decimalScale={2} min={0} value={l.unitPrice} onChange={(v) => setLine(i, { unitPrice: v })} />
                     <ActionIcon variant="subtle" color="red" aria-label={`Remove item ${i + 1}`} disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, j) => j !== i))}>✕</ActionIcon>
                   </Group>
                   <Group align="center" wrap="nowrap">
-                    <TextInput size="xs" placeholder="Part # (optional)" aria-label={`Item ${i + 1} part number`} maxLength={100} style={{ flex: 1 }} value={l.partNumber} onChange={(e) => setLine(i, { partNumber: e.currentTarget.value })} />
-                    <TextInput size="xs" placeholder="Manufacturer (optional)" aria-label={`Item ${i + 1} manufacturer`} maxLength={100} style={{ flex: 1 }} value={l.manufacturer} onChange={(e) => setLine(i, { manufacturer: e.currentTarget.value })} />
+                    <TextInput size="xs" placeholder="Part # (optional)" aria-label={`Item ${i + 1} part number`} error={lineErrors[i].partNumber} style={{ flex: 1 }} value={l.partNumber} onChange={(e) => setLine(i, { partNumber: e.currentTarget.value })} />
+                    <TextInput size="xs" placeholder="Manufacturer (optional)" aria-label={`Item ${i + 1} manufacturer`} error={lineErrors[i].manufacturer} style={{ flex: 1 }} value={l.manufacturer} onChange={(e) => setLine(i, { manufacturer: e.currentTarget.value })} />
                     <Checkbox size="xs" label="Backordered" aria-label={`Item ${i + 1} backordered`} checked={l.isDelayed} onChange={(e) => setLine(i, { isDelayed: e.currentTarget.checked })} />
                   </Group>
                 </Stack>
@@ -269,7 +279,7 @@ export default function UploadPage() {
               )}
             </>
           )}
-          <Button onClick={() => void submit()} loading={busy} disabled={!file || !!currencyError || newPersonIncomplete || (isInKind && !donor)}>Upload</Button>
+          <Button onClick={() => void submit()} loading={busy} disabled={!file || !!currencyError || tooLong || newPersonIncomplete || (isInKind && !donor)}>Upload</Button>
         </Stack>
       </Paper>
     </>

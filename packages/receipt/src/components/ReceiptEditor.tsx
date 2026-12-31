@@ -3,12 +3,15 @@ import { type CurrencyCode, formatCents } from "@checkin/money";
 import { Button, Checkbox, Divider, Fieldset, Group, Paper, Stack, Table, Text, TextInput } from "@mantine/core";
 import { DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import { MAX_LINE_ITEMS } from "../lib/schemas";
+import { MAX_LINE_DESCRIPTION, MAX_LINE_LABEL, MAX_RETAILER } from "../lib/textLimits";
 import {
   canAddLine,
   draftBalance,
   draftCurrency,
   draftHeader,
+  editError,
   EMPTY_LINE,
+  headerFromServer,
   lineFromServer,
   toDollars,
   totalTyped,
@@ -42,7 +45,7 @@ export default function ReceiptEditor({ receipt, draft, onChange, taxNote, disab
   const kept = receipt.lineItems.filter((l) => !draft.removed.includes(l.id));
   const keptLines = kept.map((l) => {
     const line = { ...lineFromServer(l), ...draft.lines[l.id] };
-    return { id: l.id, line, typed: totalTyped(draft.lines[l.id]?.total) };
+    return { id: l.id, line, saved: lineFromServer(l), typed: totalTyped(draft.lines[l.id]?.total) };
   });
   const lineCount = kept.length + draft.added.length;
 
@@ -61,16 +64,16 @@ export default function ReceiptEditor({ receipt, draft, onChange, taxNote, disab
   const symbol = currency === DEFAULT_CURRENCY ? "$" : undefined;
 
   // A typed total shows as typed; otherwise the field shows the total the server would store.
-  const row = (key: string, line: DraftLine, typed: boolean, total: number | null, set: (patch: Partial<DraftLine>) => void, remove: () => void, label: string) => (
+  const row = (key: string, line: DraftLine, saved: DraftLine, typed: boolean, total: number | null, set: (patch: Partial<DraftLine>) => void, remove: () => void, label: string) => (
     <Table.Tr key={key}>
       <Table.Td>
-        <TextInput size="xs" aria-label={`${label} description`} value={line.description} onChange={(e) => set({ description: e.currentTarget.value })} />
+        <TextInput size="xs" aria-label={`${label} description`} error={editError(line.description, saved.description, MAX_LINE_DESCRIPTION)} value={line.description} onChange={(e) => set({ description: e.currentTarget.value })} />
       </Table.Td>
       <Table.Td>
-        <TextInput size="xs" aria-label={`${label} part number`} value={line.partNumber} onChange={(e) => set({ partNumber: e.currentTarget.value })} />
+        <TextInput size="xs" aria-label={`${label} part number`} error={editError(line.partNumber, saved.partNumber, MAX_LINE_LABEL)} value={line.partNumber} onChange={(e) => set({ partNumber: e.currentTarget.value })} />
       </Table.Td>
       <Table.Td>
-        <TextInput size="xs" aria-label={`${label} manufacturer`} value={line.manufacturer} onChange={(e) => set({ manufacturer: e.currentTarget.value })} />
+        <TextInput size="xs" aria-label={`${label} manufacturer`} error={editError(line.manufacturer, saved.manufacturer, MAX_LINE_LABEL)} value={line.manufacturer} onChange={(e) => set({ manufacturer: e.currentTarget.value })} />
       </Table.Td>
       <Table.Td>
         <TextInput size="xs" inputMode="decimal" aria-label={`${label} quantity`} value={line.quantity} onChange={(e) => set({ quantity: e.currentTarget.value })} />
@@ -112,7 +115,7 @@ export default function ReceiptEditor({ receipt, draft, onChange, taxNote, disab
         <Stack gap="sm">
           <Text fw={500} size="sm">Correct the receipt</Text>
           <Group grow wrap="wrap">
-            <TextInput label="Retailer" miw={200} value={header.retailer} onChange={(e) => setHeader("retailer", e.currentTarget.value)} />
+            <TextInput label="Retailer" miw={200} error={editError(header.retailer, headerFromServer(receipt).retailer, MAX_RETAILER)} value={header.retailer} onChange={(e) => setHeader("retailer", e.currentTarget.value)} />
             <TextInput label="Date" type="date" miw={160} value={header.receiptDate} onChange={(e) => setHeader("receiptDate", e.currentTarget.value)} />
             <TextInput label="Currency" miw={90} maxLength={3} value={header.currency} onChange={(e) => setHeader("currency", e.currentTarget.value.toUpperCase())} />
           </Group>
@@ -132,9 +135,9 @@ export default function ReceiptEditor({ receipt, draft, onChange, taxNote, disab
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {keptLines.map(({ id, line, typed }, i) => row(`line-${id}`, line, typed, balance.lineTotalsCents[i], (p) => setLine(id, p), () => removeLine(id), `Line ${i + 1}`))}
+                {keptLines.map(({ id, line, saved, typed }, i) => row(`line-${id}`, line, saved, typed, balance.lineTotalsCents[i], (p) => setLine(id, p), () => removeLine(id), `Line ${i + 1}`))}
                 {draft.added.map((a, i) =>
-                  row(`added-${a.key}`, a, totalTyped(a.total), balance.lineTotalsCents[keptLines.length + i], (p) => setAdded(a.key, p), () => removeAdded(a.key), `Line ${keptLines.length + i + 1}`),
+                  row(`added-${a.key}`, a, EMPTY_LINE, totalTyped(a.total), balance.lineTotalsCents[keptLines.length + i], (p) => setAdded(a.key, p), () => removeAdded(a.key), `Line ${keptLines.length + i + 1}`),
                 )}
               </Table.Tbody>
             </Table>

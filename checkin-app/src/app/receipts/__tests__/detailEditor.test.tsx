@@ -485,3 +485,42 @@ describe("the submitter's confirmation of a reimbursement", () => {
     expect(screen.getByText("The person reimbursed confirms the lines and amounts.")).toBeInTheDocument();
   });
 });
+
+describe.each([
+  ["the retailer", "Retailer", 500],
+  ["a line description", "Line 1 description", 500],
+  ["a part number", "Line 1 part number", 100],
+  ["a manufacturer", "Line 1 manufacturer", 100],
+])("the length of %s", (_what, label, max) => {
+  const save = () => screen.getByRole("button", { name: "Save changes" });
+
+  it("can be saved at its limit, with the spaces around it not counted", () => {
+    wrap();
+    type(label, `  ${"x".repeat(max)}  `);
+    expect(screen.queryByText(/^Enter at most/)).toBeNull();
+    expect(save()).toBeEnabled();
+  });
+
+  it("shows the limit and can't be saved one character over it, with the text kept whole", () => {
+    wrap();
+    type(label, "x".repeat(max + 1));
+    expect(screen.getByText(`Enter at most ${max} characters`)).toBeInTheDocument();
+    expect(screen.getByLabelText(label)).toHaveValue("x".repeat(max + 1));
+    expect(save()).toBeDisabled();
+  });
+});
+
+it("saves another field of a receipt whose stored retailer is already over the limit", () => {
+  mockReceipt = { ...receipt, retailer: "x".repeat(501) };
+  wrap();
+  type("+ Shipping", "5.50");
+  expect(screen.queryByText(/^Enter at most/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+});
+
+it("turns Confirm off while a box is over its limit", () => {
+  mockReceipt = { ...receipt, state: "submitter_review" };
+  wrap();
+  type("Line 1 description", "x".repeat(501));
+  expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+});

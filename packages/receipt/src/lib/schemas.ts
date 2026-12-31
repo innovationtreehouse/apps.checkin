@@ -3,13 +3,11 @@ import { z } from "zod";
 import { asCurrencyCode, type Cents, dollarsToCents, dollarsToCentsOrNull, type NotCents } from "@checkin/money";
 import { CURRENCY_CODE, DEFAULT_CURRENCY, DonorEmailSchema, donorEmailRule, InKindDonorFieldsSchema, MAX_LINE_QUANTITY } from "@checkin/receipt-types";
 import { isIsoDate } from "./missingDetails";
+import { MAX_LINE_DESCRIPTION, MAX_LINE_LABEL, MAX_RETAILER } from "./textLimits";
 
 export { CURRENCY_CODE };
 
 export const MAX_LINE_ITEMS = 200;
-export const MAX_LINE_DESCRIPTION = 500;
-/** The longest part number or manufacturer a line holds. */
-export const MAX_LINE_LABEL = 100;
 export const MAX_IMPORT_BATCH = 50;
 /** Base64 length of a 10 MB file, the upload cap. */
 const MAX_FILE_BASE64 = Math.ceil((10 * 1024 * 1024) / 3) * 4;
@@ -56,7 +54,7 @@ export const LineItemSchema = z.object({
 
 /** Details typed by the uploader. Present ⇒ manual upload; absent ⇒ OCR reads the file. */
 export const ManualDetailsSchema = z.object({
-  retailer: requiredText("The retailer", 500),
+  retailer: requiredText("The retailer", MAX_RETAILER),
   receiptDate: isoDate,
   receiptTotal: dollarString,
   currency: currencyCode.optional(),
@@ -142,7 +140,7 @@ export const AddLineItemSchema = z.object({
 
 export const EditReceiptSchema = z
   .object({
-    retailer: requiredText("The retailer", 500).optional(),
+    retailer: requiredText("The retailer", MAX_RETAILER).optional(),
     receiptDate: isoDate.optional(),
     currency: currencyCode.optional(),
     shipping: DollarsSchema.optional(),
@@ -199,7 +197,7 @@ export const ImportReceiptSchema = z
     importSourceId: z.string().min(1).max(200),
     qbTxnId: z.string().min(1).max(100),
     qbEntity: z.string().max(50).nullable().optional(),
-    retailer: requiredText("The retailer", 500),
+    retailer: requiredText("The retailer", MAX_RETAILER),
     receiptNumber: z.string().max(200).nullable().optional(),
     orderNumber: z.string().max(200).nullable().optional(),
     receiptDate: isoDate,
