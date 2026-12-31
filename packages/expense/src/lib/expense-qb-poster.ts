@@ -4,7 +4,7 @@ import { LineItemOwnerApprovalStatus, type ExpenseQbMatchState, type ExpenseQbTx
 import { ServiceError } from "@checkin/component-kit";
 import { sumCents } from "@checkin/money";
 import {
-  STALE_CLAIM_MS, SWEEP_DAYS, TEST_PREFIX, THROTTLED_MESSAGE, appKeysOf, faultTextColumn, findOrCreate, postFailure, postFailureError, qbGate, qbKey, readCloseDate, retryNextRun, runDrain, shiftDate,
+  STALE_CLAIM_MS, SWEEP_DAYS, TEST_PREFIX, THROTTLED_MESSAGE, faultTextColumn, findOrCreate, postFailure, postFailureError, qbGate, qbKey, readCloseDate, retryNextRun, runDrain, shiftDate, strayEntries,
   type CloseRead, type FindOrCreateResult, type WaitingToPost, type PostFailure, type PostGate, type PostingTurn, type QboPurchase, type SwitchOn, type TxnWrite,
 } from "@checkin/quickbooks";
 import { db, type Db } from "../db";
@@ -26,6 +26,7 @@ import type { ExpenseSettings } from "../contract";
 import { readExpenseSettings } from "../services/settingsService";
 import { checkOffOnLink, raiseFlag, raiseStray } from "../services/flagService";
 import { NEEDS_VOIDING } from "./flags";
+import { strayDetail } from "./rules/strayDetail";
 import { reimburseeVendorLink } from "./livePeople";
 
 /**
@@ -578,25 +579,16 @@ export async function sweepExpenseQbStrays(orgId: string, posting: ExpensePostin
   for (const { entity, entries: read, full } of reads) {
     entries += read.length;
     if (full) logWarn("qb_sweep_full_page", { orgId, entity, since: since.toISOString() });
-    for (const entry of read) {
-      if (entry.TotalAmt === 0) continue;
-      for (const key of appKeysOf(entry)) {
-        if (!key.startsWith("expense:")) continue;
-        const expenseId = byKey.get(key);
-        if (expenseId === undefined) {
-          logWarn("qb_sweep_unknown_key", { orgId, entity, qbTxnId: entry.Id });
-          continue;
-        }
-        const raised = await db.$transaction(async (tx) => {
-          const current = await lockedExpense(tx, orgId, expenseId);
-          if (current.qbMatchState === POSTING) return false;
-          if (current.qbTxnEntity === entity && current.qbTxnId === entry.Id) return false;
-          // A skipped expense takes no link, and finance may have skipped it because this entry is its booking.
-          const answer = current.qbMatchState === "SKIPPED" ? "void it, or leave it if it is the real entry" : "void it or link it";
-          return raiseStray(tx, expenseId, `${entity}:${entry.Id}`, `QuickBooks ${entity} ${entry.Id} carries this expense's key but is not linked to it; ${answer}`);
-        });
-        if (raised) flagged++;
+    for (const { entry, id: expenseId } of strayEntries(read, byKey, "expense")) {
+      if (expenseId === undefined) {
+        logWarn("qb_sweep_unknown_key", { orgId, entity, qbTxnId: entry.Id });
+        continue;
       }
+      const raised = await db.$transaction(async (tx) => {
+        const detail = strayDetail(await lockedExpense(tx, orgId, expenseId), entity, entry.Id);
+        return detail === null ? false : raiseStray(tx, expenseId, `${entity}:${entry.Id}`, detail);
+      });
+      if (raised) flagged++;
     }
   }
   return { entries, flagged, full: reads.some((r) => r.full) };

@@ -1,4 +1,4 @@
-import { MAX_CREATES_PER_RUN_CEILING, SWEEP_DAYS, appKeysOf, ownEntryOf, findOrCreate, isThrottled, retryNextRun, runDrain, postFailure, postFailureError, type BooksMapRole, type PostFailure, type PostingTurn, type FindOrCreateResult, type QuickBooksClient, type TxnWrite, type WaitingToPost, type WriteLine } from "@checkin/quickbooks";
+import { MAX_CREATES_PER_RUN_CEILING, SWEEP_DAYS, ownEntryOf, findOrCreate, isThrottled, retryNextRun, runDrain, postFailure, postFailureError, strayEntries, type BooksMapRole, type PostFailure, type PostingTurn, type FindOrCreateResult, type QuickBooksClient, type TxnWrite, type WaitingToPost, type WriteLine } from "@checkin/quickbooks";
 import { asCents } from "@checkin/money";
 import { db, isUniqueConstraintError } from "../db";
 import type { PayoutReconciliation } from "../generated/prisma/client";
@@ -24,7 +24,6 @@ import {
 } from "./sources";
 import {
   RECON_KIND,
-  RECON_RESOLUTION,
   addDays,
   answeredEntryRef,
   audit,
@@ -40,6 +39,7 @@ import {
 } from "./reconcile";
 import { claimPayout } from "./rules/claimPayout";
 import { settlePayout, type PayoutAnswer } from "./rules/settlePayout";
+import { strayNote } from "./rules/strayNote";
 
 /** What one payout's turn through the outbox did; `throttled`: QuickBooks throttled it and the payout is as it was. */
 export type PostOutcome = "posted" | "matched" | "queued" | "failed" | "throttled" | "waiting" | "over_cap" | "held";
@@ -776,30 +776,19 @@ export async function runIncomeOrphanSweep(orgId: string, now: Date = new Date()
   const rows = await db.payoutReconciliation.findMany({ where: { orgId }, select: { id: true, orgId: true, source: true, payoutGid: true } });
   const byKey = new Map<string, number>(rows.map((r) => [rowKey(r), r.id] as const));
   let flagged = 0;
-  const stray = (e: { Id: string }) => `app entry ${e.Id} is not linked`;
-  const noteOn = (row: { resolution: string | null }, e: { Id: string }) =>
-    row.resolution === RECON_RESOLUTION.DISMISSED
-      ? `${stray(e)} and was found after this payout was skipped; void it in QuickBooks, or clear this note to leave it there`
-      : `${stray(e)}; void or link it`;
-  for (const e of entries) {
-    // A voided entry keeps its memo at a zero total.
-    if (e.TotalAmt === 0) continue;
-    for (const key of appKeysOf(e)) {
-      const id = byKey.get(key);
-      if (id === undefined) continue;
-      // Under the lock finance's match, dismiss and clear take, so a decision made meanwhile wins.
-      const noted = await db.$transaction(async (tx) => {
-        await lockReconciliation(tx, orgId, true);
-        const row = await tx.payoutReconciliation.findUniqueOrThrow({ where: { id } });
-        if (row.depositId === e.Id || isClaimed(row, now.getTime()) || row.qbNote?.includes(stray(e))) return false;
-        if (await financeAnswered(tx, orgId, id, e.Id)) return false;
-        const note = noteOn(row, e);
-        const saved = await tx.payoutReconciliation.update({ where: { id }, data: { qbNote: nextNote(row.qbNote, null, note) } });
-        await audit(tx, orgId, "reconciliation.orphan_entry", row, saved, { userId: null, reason: note });
-        return true;
-      });
-      if (noted) flagged++;
-    }
+  for (const { entry, id } of strayEntries(entries, byKey, "income")) {
+    if (id === undefined) continue;
+    // Under the lock finance's match, dismiss and clear take, so a decision made meanwhile wins.
+    const noted = await db.$transaction(async (tx) => {
+      await lockReconciliation(tx, orgId, true);
+      const row = await tx.payoutReconciliation.findUniqueOrThrow({ where: { id } });
+      const note = strayNote(row, entry.Id, isClaimed(row, now.getTime()));
+      if (note === null || (await financeAnswered(tx, orgId, id, entry.Id))) return false;
+      const saved = await tx.payoutReconciliation.update({ where: { id }, data: { qbNote: nextNote(row.qbNote, null, note) } });
+      await audit(tx, orgId, "reconciliation.orphan_entry", row, saved, { userId: null, reason: note });
+      return true;
+    });
+    if (noted) flagged++;
   }
   return { status: "ran", read: entries.length, flagged, full };
 }

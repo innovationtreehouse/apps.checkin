@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { billCandidate, depositCandidate, findMatch, ownEntryOf, purchaseCandidate, shiftDate, type MatchRequest } from "../match";
+import { billCandidate, depositCandidate, findMatch, ownEntryOf, purchaseCandidate, shiftDate, strayEntries, type MatchRequest } from "../match";
 import { appKeyOf, appKeysOf, qbKey } from "../client";
 import type { QboBill, QboDeposit, QboPurchase } from "../types";
 
@@ -217,5 +217,45 @@ describe("ownEntryOf", () => {
     expect(ownEntryOf(read([voided]), KEY, true)).toEqual({ kind: "one", entry: voided });
     const live = keyed("9");
     expect(ownEntryOf(read([voided, live]), KEY, false)).toEqual({ kind: "one", entry: live });
+  });
+});
+
+describe("strayEntries", () => {
+  const KEYS: ReadonlyMap<string, number> = new Map([["expense:1", 1], ["expense:2", 2]]);
+  const noted = (Id: string, PrivateNote?: string, TotalAmt = 10) => ({ Id, TotalAmt, PrivateNote });
+  const strays = (...entries: ReturnType<typeof noted>[]) => strayEntries(entries, KEYS, "expense").map(({ entry, id }) => [entry.Id, id]);
+
+  it.each([
+    ["a $0 entry", noted("10", "[checkin:expense:1]", 0)],
+    ["an entry with no note", noted("10")],
+    ["an entry whose note has no key", noted("10", "booked by hand")],
+    ["another lane's key", noted("10", "[checkin:income:1]")],
+    ["the key of a lane whose name starts with this one's", noted("10", "[checkin:expense2:1]")],
+  ])("skips %s", (_, entry) => {
+    expect(strays(entry)).toEqual([]);
+  });
+
+  it("gives the entry itself with the id of the record that has its key", () => {
+    const entry = noted("10", "[checkin:expense:1]");
+    const [item] = strayEntries([entry], KEYS, "expense");
+    expect(item.entry).toBe(entry);
+    expect(item.id).toBe(1);
+  });
+
+  it("gives an undefined id for a key no record has", () => {
+    expect(strays(noted("10", "[checkin:expense:9]"))).toEqual([["10", undefined]]);
+  });
+
+  it("gives one item per key of the lane", () => {
+    expect(strays(noted("10", "[checkin:expense:2]\n[checkin:income:1]\n[checkin:expense:1]"))).toEqual([["10", 2], ["10", 1]]);
+  });
+
+  it("keeps the entries in reading order, then their keys", () => {
+    expect(strays(noted("12", "[checkin:expense:2]"), noted("10", "[checkin:expense:9]\n[checkin:expense:1]"), noted("11", "[checkin:expense:2]"))).toEqual([
+      ["12", 2],
+      ["10", undefined],
+      ["10", 1],
+      ["11", 2],
+    ]);
   });
 });
