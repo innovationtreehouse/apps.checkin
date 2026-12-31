@@ -36,6 +36,10 @@ describe("settingsChanges", () => {
     expect(settingsChanges(D, { qbMaxCreatesPerDay: 10 }, board)).toEqual({ ok: false, status: 400, message: 'Unknown setting "qbMaxCreatesPerDay"' });
   });
 
+  it("refuses a name every object inherits as an unknown setting", () => {
+    expect(settingsChanges(D, { toString: 5 }, board)).toEqual({ ok: false, status: 400, message: 'Unknown setting "toString"' });
+  });
+
   it("drops values equal to the current ones", () => {
     expect(settingsChanges(D, { ...D }, finance)).toEqual({ ok: true, changes: {} });
   });
