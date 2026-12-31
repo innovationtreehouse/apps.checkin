@@ -22,7 +22,7 @@ JEV = os.environ.get("DECISION_MODEL", "typesafe/jev-1.14")
 LADDER = [
     # Fields: name, model, max tool rounds, max diff KB, description for the decision model, reasoning effort.
     # Medium effort keeps the free endpoint from idling out mid-reasoning.
-    ("free", "nvidia/nemotron-3-ultra-550b-a55b:free,recursive/flint-v1.0:free", "50", "300",
+    ("free", "amazon/ergo-1.0,recursive/flint-v1.0:free", "50", "300",
      "A cent or two a review (two lanes plus a judge). Routine changes: docs, tests, small refactors, config, renames.", "medium"),
     # deepseek-v4-pro-0813 is the mid rung; judge it by fixed bugs. It replaced glm-5.3, which ended
     # about half its lanes without a usable review.
