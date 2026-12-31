@@ -50,6 +50,29 @@ describe("filing a conversion challenge from the References dialog", () => {
     expect(JSON.parse(String(post?.[1]?.body))).toEqual({ itemReferenceId: 42, proposedFactor: 4, reason: "Sold in 4-packs" });
   });
 
+  it("refuses a factor above 2,147,483,647 and names the limit", async () => {
+    renderModal(true);
+    fireEvent.click(await screen.findByRole("button", { name: "Challenge" }));
+
+    const submit = await screen.findByRole("button", { name: "File challenge" });
+    const factor = screen.getByLabelText("Proposed factor");
+    const limit = "Enter a whole number from 1 to 2,147,483,647";
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Sold in bulk" } });
+    expect(screen.queryByText(limit)).toBeNull();
+
+    for (const tooLarge of ["2147483648", "99999999999999999999"]) {
+      fireEvent.change(factor, { target: { value: tooLarge } });
+      fireEvent.blur(factor);
+      expect(factor).toHaveValue(tooLarge);
+      expect(screen.getByText(limit)).toBeInTheDocument();
+      expect(submit).toBeDisabled();
+    }
+
+    fireEvent.change(factor, { target: { value: "2147483647" } });
+    expect(screen.queryByText(limit)).toBeNull();
+    expect(submit).toBeEnabled();
+  });
+
   it("offers no Challenge to a viewer who can't manage the catalog", async () => {
     renderModal(false);
     await screen.findByText("Hardware Co");

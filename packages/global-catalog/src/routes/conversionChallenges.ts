@@ -1,5 +1,6 @@
 /** Conversion-challenge route factories. */
 import { mapServiceErrors, pageParams, parseBody, parseId, query } from "@checkin/component-kit";
+import { MAX_INT4 } from "@checkin/component-kit/int4";
 import { z } from "zod";
 import { createConversionChallengeRepository } from "../repositories/conversionChallenge";
 import { acceptChallenge, rejectChallenge, submitChallenge } from "../services/conversionChallengeService";
@@ -17,7 +18,10 @@ export const list: CatalogRouteHandler = async ({ req }) => {
 
 const createSchema = z.object({
   itemReferenceId: z.number().int().positive(),
-  proposedFactor: z.number().int("proposedFactor must be a whole number").min(1, "proposedFactor must be at least 1"),
+  proposedFactor: z.number()
+    .max(MAX_INT4, `proposedFactor must be at most ${MAX_INT4}`)
+    .int("proposedFactor must be a whole number")
+    .min(1, "proposedFactor must be at least 1"),
   reason: z.string().trim().min(1, "reason is required").max(500, "reason must be 500 characters or fewer"),
 });
 
