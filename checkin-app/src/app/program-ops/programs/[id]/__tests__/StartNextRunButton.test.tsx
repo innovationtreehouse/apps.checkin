@@ -94,4 +94,15 @@ describe("StartNextRunButton name and membership year", () => {
     create();
     expect(sent()).toHaveLength(0);
   });
+
+  it("asks to check the dates instead of listing years for a half-typed start year", async () => {
+    const sent = await openForm();
+    fireEvent.click(screen.getByLabelText("Free"));
+    type(/^Start date/, "0002-01-10");
+    type(/^End date/, "2026-06-15");
+    expect(await screen.findByText("These dates cover more than 5 membership years. Check the dates.")).toBeInTheDocument();
+    expect(screen.queryByText(/2025-2026/)).not.toBeInTheDocument();
+    create();
+    expect(sent()).toHaveLength(0);
+  });
 });

@@ -22,6 +22,10 @@ export function YearBoundaryError({ load }: { load: YearBoundary }) {
   return load.error ? <LoadError what="the membership year boundary" message={load.error} onRetry={load.reload} /> : null;
 }
 
+// A half-typed start year touches thousands of membership years, too many to list.
+const MAX_YEARS_LISTED = 5;
+const TOO_MANY_YEARS = `These dates cover more than ${MAX_YEARS_LISTED} membership years. Check the dates.`;
+
 /** The membership years the form's dates touch; empty while the dates or the boundary are unknown. */
 export function formYearsTouched(boundary: Date | null, startAt: string, endAt: string): number[] {
   if (!boundary || !startAt || !endAt || endAt < startAt) return [];
@@ -30,9 +34,11 @@ export function formYearsTouched(boundary: Date | null, startAt: string, endAt: 
 
 /** Why the server would refuse the membership year for the form's dates; null when it wouldn't, or while the dates or the boundary are unknown. */
 export function formYearRefusal(boundary: Date | null, startAt: string, endAt: string, input: Omit<ProgramYearInput, 'startAt' | 'endAt'>): string | null {
-  if (!boundary || formYearsTouched(boundary, startAt, endAt).length === 0) return null;
+  const years = formYearsTouched(boundary, startAt, endAt);
+  if (!boundary || years.length === 0) return null;
   const year = judgeProgramYear(boundary, { ...input, startAt: new Date(startAt), endAt: new Date(endAt) });
-  return year.ok ? null : year.message;
+  if (year.ok) return null;
+  return years.length > MAX_YEARS_LISTED ? TOO_MANY_YEARS : year.message;
 }
 
 /**
@@ -47,6 +53,7 @@ export function ProgramYearField({ years, value, onChange, canEdit, error }: {
   error?: string | null;
 }) {
   if (years.length < 2) return null;
+  if (years.length > MAX_YEARS_LISTED) return <Text size="sm" c="red">{TOO_MANY_YEARS}</Text>;
   const stated = value != null && years.includes(value) ? value : null;
   if (!canEdit) {
     return stated != null
