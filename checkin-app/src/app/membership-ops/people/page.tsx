@@ -86,6 +86,9 @@ function PeopleDirectory() {
   const [editForm, setEditForm] = useState<EditForm>({ name: "", email: "", phone: "", isDeclaredAdult: false, ageToCome: null, emailChangeReason: "" });
   const [editAttempted, setEditAttempted] = useState(false);
   const editPhoneBad = editForm.phone !== "" && !isValidPhone(editForm.phone);
+  // The route's isBadEmailChange rule: a blank or an unchanged stored address is not checked.
+  const editEmail = editForm.email.trim().toLowerCase();
+  const editEmailBad = editEmail !== "" && editEmail !== (editingParticipant?.email ?? "").trim().toLowerCase() && !isValidEmail(editEmail);
   const [openingAgreement, setOpeningAgreement] = useState(false);
   const [savingDetails, setSavingDetails] = useState(false);
 
@@ -154,7 +157,7 @@ function PeopleDirectory() {
   const saveParticipant = async () => {
     if (!editingParticipant) return;
     setEditAttempted(true);
-    if (editPhoneBad) return;
+    if (editEmailBad || editPhoneBad) return;
     setSavingDetails(true);
     clearError("save-person");
     const { ageToCome, ...details } = editForm;
@@ -330,6 +333,7 @@ function PeopleDirectory() {
         person={editingParticipant}
         form={editForm}
         setForm={setEditForm}
+        emailError={editAttempted && editEmailBad ? "Invalid email format" : undefined}
         phoneError={editAttempted && editPhoneBad ? PHONE_ERROR : undefined}
         isBoard={isBoard}
         isSysAdminOrBoard={isSysAdminOrBoard}

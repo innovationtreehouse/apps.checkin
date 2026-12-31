@@ -108,6 +108,29 @@ describe("AdminParticipantsIndex", () => {
         expect(JSON.parse(String(puts()[0][1]?.body))).toMatchObject({ phone: "" });
     });
 
+    it("shows an email the server would refuse on its box, and saves once it is fixed", async () => {
+        const fetchMock = mockFetchJson({
+            "/api/people/search": { people: [alice] },
+            "/api/membership-ops/people/1": { participant: alice },
+        });
+        renderWithProviders(<AdminParticipantsIndex />);
+        const puts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT");
+
+        fireEvent.click(await screen.findByRole("button", { name: "Details" }));
+        const email = await screen.findByLabelText("Email Address");
+        fireEvent.change(email, { target: { value: "jane@localhost" } });
+        fireEvent.change(screen.getByLabelText(/Reason for the email change/), { target: { value: "Asked by phone" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save Details" }));
+        expect(await screen.findByText("Invalid email format")).toBeInTheDocument();
+        expect(puts()).toHaveLength(0);
+
+        fireEvent.change(email, { target: { value: "jane@example.com" } });
+        expect(screen.queryByText("Invalid email format")).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Save Details" }));
+        await waitFor(() => expect(puts()).toHaveLength(1));
+        expect(JSON.parse(String(puts()[0][1]?.body))).toMatchObject({ email: "jane@example.com" });
+    });
+
     it("doesn't let a blank phone or a badly formed email on file block another edit", async () => {
         const fetchMock = mockFetchJson({
             "/api/people/search": { people: [{ ...carol, email: "carol@localhost" }] },

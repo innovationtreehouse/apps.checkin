@@ -9,7 +9,7 @@ const OVER_25_DESCRIPTION = "Set this when there's no date of birth on file so t
 const OVER_25 = "OVER_25";
 
 export function EditPersonModal({
-  opened, onClose, person, form, setForm, phoneError, isBoard, isSysAdminOrBoard, saving, onSubmit,
+  opened, onClose, person, form, setForm, emailError, phoneError, isBoard, isSysAdminOrBoard, saving, onSubmit,
   openingAgreement, onOpenAgreement, onEditHousehold, onMoveHousehold,
 }: {
   opened: boolean;
@@ -17,6 +17,7 @@ export function EditPersonModal({
   person: PersonRow | null;
   form: EditForm;
   setForm: Dispatch<SetStateAction<EditForm>>;
+  emailError?: string;
   phoneError?: string;
   /** Only the Board changes an email or records an age group. */
   isBoard: boolean;
@@ -41,7 +42,7 @@ export function EditPersonModal({
               call time. Reading it lazily inside the updater intermittently crashed with
               "Cannot read properties of null (reading 'value')". */}
           <TextInput label="Name" description="Printed on name badges exactly as typed — please double-check the spelling." required value={form.name} onChange={(e) => { const value = e.currentTarget.value; setForm(f => ({ ...f, name: value })); }} />
-          <TextInput type="email" label="Email Address" disabled={!isBoard} description={isBoard ? undefined : "Only a board member can change a person's email."} value={form.email} onChange={(e) => { const value = e.currentTarget.value; setForm(f => ({ ...f, email: value })); }} />
+          <TextInput type="email" label="Email Address" disabled={!isBoard} description={isBoard ? undefined : "Only a board member can change a person's email."} value={form.email} error={emailError} onChange={(e) => { const value = e.currentTarget.value; setForm(f => ({ ...f, email: value })); }} />
           {emailChanged && (
             <Textarea
               label="Reason for the email change"
