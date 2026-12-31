@@ -9,7 +9,13 @@
  * tier of OrgMembership.notRenewingYear it is computed from.
  * `boardRecordedSignature`, true when the Board recorded the row's signature by
  * hand, is `internal`, the tier of OrgMembershipProcess.signatureSource it is
- * computed from; the source itself is not a row field. `membershipYear`,
+ * computed from; the source itself is not a row field. Three more are read from
+ * the row's audit history and are `internal`, the tier of AuditLog.oldData and
+ * newData: `closedAsWrongPerson`, true when a closed check review was closed as
+ * opened for the wrong person; `blockedByCheckReview`, true when a blocked
+ * application is blocked by a person's check review; and `holdsRejection`, true
+ * when a check review still carries a rejection it was sent back after. None
+ * says who decided, or why. `membershipYear`,
  * the year the application was opened for, is `public`, the tier of
  * OrgMembershipProcess.membershipYear. No other process
  * field exists here, so a hardship or Shopify field cannot leave whatever the
@@ -48,6 +54,9 @@ export const classifications = {
     membershipYear: "public",
     notRenewing: "internal",
     boardRecordedSignature: "internal",
+    closedAsWrongPerson: "internal",
+    blockedByCheckReview: "internal",
+    holdsRejection: "internal",
   },
   MembershipProductProblem: {
     year: "public",

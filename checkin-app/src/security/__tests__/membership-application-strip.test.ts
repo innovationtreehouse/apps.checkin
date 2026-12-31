@@ -3,9 +3,9 @@
  */
 /**
  * Boundary coverage for B28, a family telling the Board it won't renew.
- * The Board's application rows carry `notRenewing` and `boardRecordedSignature`
- * at the internal tier and mirror OrgMembershipProcess's tiers for every other
- * field; POST and DELETE /api/membership/not-renewing return the caller's own
+ * The Board's application rows carry `notRenewing`, `boardRecordedSignature` and
+ * the yes-or-no facts from the row's audit history at the internal tier, and mirror
+ * OrgMembershipProcess's tiers for every other field; POST and DELETE /api/membership/not-renewing return the caller's own
  * household's OrgMembership under GET /api/household's view.
  */
 import '@/security/registry';
@@ -47,6 +47,8 @@ function tokensFor(endpoint: string, role: string): readonly Token[] {
 const APPLICATIONS = 'GET /api/membership-ops/applications';
 const NOT_RENEWING = ['POST /api/membership/not-renewing', 'DELETE /api/membership/not-renewing'];
 
+const AUDIT_FACTS = ['closedAsWrongPerson', 'blockedByCheckReview', 'holdsRejection'] as const;
+
 const applicationRow = {
     id: 3,
     kind: 'RENEWAL',
@@ -62,6 +64,10 @@ const applicationRow = {
     notRenewing: true,
     boardRecordedSignature: true,
     signatureSource: 'BOARD_RECORDED',
+    closedAsWrongPerson: true,
+    blockedByCheckReview: true,
+    holdsRejection: true,
+    archivedReason: 'WRONG_PERSON',
     isPaymentPlanRequested: true,
     shopifyInvoiceUrl: 'https://shop.example/invoice',
     attestations: [],
@@ -71,12 +77,27 @@ const applicationRow = {
 
 describe('MembershipApplicationRow', () => {
     it('mirrors each OrgMembershipProcess field at its schema tier', () => {
-        const { notRenewing, boardRecordedSignature, ...mirrored } = classifications.MembershipApplicationRow;
+        const { notRenewing, boardRecordedSignature, closedAsWrongPerson, blockedByCheckReview, holdsRejection, ...mirrored } = classifications.MembershipApplicationRow;
         for (const [field, tier] of Object.entries(mirrored)) {
             expect([field, tier]).toEqual([field, schema.OrgMembershipProcess[field as keyof typeof schema.OrgMembershipProcess]]);
         }
         expect(notRenewing).toBe('internal');
         expect(boardRecordedSignature).toBe(schema.OrgMembershipProcess.signatureSource);
+        for (const tier of [closedAsWrongPerson, blockedByCheckReview, holdsRejection]) {
+            expect(tier).toBe(schema.AuditLog.oldData);
+            expect(tier).toBe(schema.AuditLog.newData);
+        }
+    });
+
+    it.each(['isSysadmin', 'isBoardMember'])('reaches a %s with each fact from the audit history, and not the stored close reason', (role) => {
+        const out = stripValue('MembershipApplicationRow', applicationRow, tokensFor(APPLICATIONS, role), ctx()) as Record<string, unknown>;
+        for (const fact of AUDIT_FACTS) expect(out).toHaveProperty(fact, true);
+        expect(out).not.toHaveProperty('archivedReason');
+    });
+
+    it('a public-only view keeps no fact from the audit history', () => {
+        const out = stripValue('MembershipApplicationRow', applicationRow, ['public'], ctx()) as Record<string, unknown>;
+        for (const fact of AUDIT_FACTS) expect(out).not.toHaveProperty(fact);
     });
 
     it.each(['isSysadmin', 'isBoardMember'])('reaches a %s with notRenewing, boardRecordedSignature and no field the row does not declare', (role) => {
