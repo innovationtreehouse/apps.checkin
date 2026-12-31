@@ -1,4 +1,4 @@
-/** The figures a confirmation stands for. A plain module: the pages send them and the server compares them. */
+/** The figures a confirmation or a finance approval stands for. A plain module: the pages send them and the server compares them. */
 import { DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import { z } from "zod";
 
@@ -20,7 +20,7 @@ const ShownFiguresSchema = z.object({
   ),
 });
 
-/** The figures of a receipt as a page shows it, which its confirm request carries. */
+/** The figures of a receipt as a page shows it, which its confirm or approve request carries. */
 export const shownFigures = (receipt: z.input<typeof ShownFiguresSchema>) => ShownFiguresSchema.parse(receipt);
 
 /** Whether `shown`, as a request carried it, holds exactly the receipt's current figures. */

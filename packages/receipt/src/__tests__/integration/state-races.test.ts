@@ -28,6 +28,17 @@ async function receiptIn(state: ReceiptState, detail: Prisma.ReceiptDetailUnchec
 
 const setState = (id: string, state: string) => Prisma.sql`UPDATE receipt_details SET stage = ${state}::receipt_state WHERE id = ${id}`;
 
+const line = (set: Prisma.Sql) => (id: string) => Prisma.sql`UPDATE receipt_line_items SET ${set} WHERE receipt_id = ${id}`;
+const detail = (set: Prisma.Sql) => (id: string) => Prisma.sql`UPDATE receipt_details SET ${set} WHERE id = ${id}`;
+
+/** A change to each figure a confirmation or an approval stands for. */
+const claimed = [
+  ["total", detail(Prisma.sql`receipt_total_cents = 4500`)],
+  ["date", detail(Prisma.sql`receipt_date = '2026-01-02'`)],
+  ["dollar total", detail(Prisma.sql`usd_total_cents = 4500`)],
+  ["line amount", line(Prisma.sql`total_price_cents = 4500`)],
+] as const;
+
 /**
  * Runs `action` while another transaction holds `statements` uncommitted, and commits them once
  * `action` waits on their locks: the competing write lands between the action's read and its write.
@@ -140,8 +151,9 @@ describeDb("a finance approval queued behind another write decides from the rece
   it("a receipt back in finance review with a new confirmation and no dollar total is sent to be confirmed in the dollars typed", async () => {
     const id = await receiptIn("financial_review", { ...inEuros, usdTotalCents: 100, reviewedAt: new Date("2026-01-01"), reviewedByUserId: ALICE.id });
     await db.receipt.update({ where: { id }, data: { needsReimbursement: true, reimbursementFor: "Alice Adams", reimburseePersonId: ALICE.id } });
+    const shown = { ...(await shownNow(id)), usdTotalCents: null };
     actAs(FINANCE);
-    const result = await racing([change(id, Prisma.sql`usd_total_cents = NULL, reviewed_at = now()`)], () => receiptService.approveFinancial(id, { usdTotal: 1 }));
+    const result = await racing([change(id, Prisma.sql`usd_total_cents = NULL, reviewed_at = now()`)], () => receiptService.approveFinancial(id, { shown, usdTotal: 1 }));
     expect(result.status).toBe("fulfilled");
     expect(await detailOf(id)).toMatchObject({ stage: "submitter_review", usdTotalCents: 100, reviewedAt: null });
     expect(await actions(id)).toContain("submitter_confirmation_voided");
@@ -153,15 +165,17 @@ describeDb("a finance approval queued behind another write decides from the rece
 
   it("records the tax and the review reasons of the figures it approves", async () => {
     const id = await receiptIn("financial_review", inEuros);
+    const shown = { ...(await shownNow(id)), taxCents: 500, receiptDate: "2999-01-01" };
     actAs(FINANCE);
-    await racing([change(id, Prisma.sql`tax_cents = 500, receipt_date = '2999-01-01'`)], () => receiptService.approveFinancial(id, { usdTotal: 25 }));
+    await racing([change(id, Prisma.sql`tax_cents = 500, receipt_date = '2999-01-01'`)], () => receiptService.approveFinancial(id, { shown, usdTotal: 25 }));
     expect(await reviewOf(id)).toMatchObject({ outcome: "approved", taxCents: 500, reasons: ["future_date", "foreign_currency"] });
   });
 
   it("a dollar total for a receipt now in US dollars is refused and nothing is written", async () => {
     const id = await receiptIn("financial_review", inEuros);
+    const shown = { ...(await shownNow(id)), currency: "USD" };
     actAs(FINANCE);
-    const result = await racing([change(id, Prisma.sql`currency = 'USD'`)], () => receiptService.approveFinancial(id, { usdTotal: 25 }));
+    const result = await racing([change(id, Prisma.sql`currency = 'USD'`)], () => receiptService.approveFinancial(id, { shown, usdTotal: 25 }));
     expect(result).toMatchObject({ status: "rejected", reason: { status: 400, message: "This receipt is already in US dollars" } });
     expect(await detailOf(id)).toMatchObject({ stage: "financial_review", usdTotalCents: null, approvedAt: null });
     expect(await reviewOf(id)).toBeNull();
@@ -191,10 +205,53 @@ describeDb("a finance approval queued behind another write decides from the rece
   });
 });
 
+describeDb("a finance approval of figures that changed after the page loaded", () => {
+  const CHANGED = { status: 409, message: "This receipt changed since you opened it; check it and approve again" };
+  const nothingWritten = async (id: string) => {
+    expect(await db.receiptDetail.findUniqueOrThrow({ where: { id } })).toMatchObject({ stage: "financial_review", approvedAt: null });
+    expect(await db.receiptFinanceReview.findUnique({ where: { receiptId: id } })).toBeNull();
+    expect(await actions(id)).not.toContain("financial_approved");
+    expect(ports.calls.pushes).toHaveLength(0);
+  };
+
+  it.each(claimed)("is refused when the %s changed, and nothing is written", async (_what, change) => {
+    const id = await receiptIn("financial_review");
+    const shown = await shownNow(id);
+    await db.$executeRaw(change(id));
+    actAs(FINANCE);
+    await expect(receiptService.approveFinancial(id, { shown })).rejects.toMatchObject(CHANGED);
+    await nothingWritten(id);
+  });
+
+  it("is refused when the change commits while the approval waits for the row", async () => {
+    const id = await receiptIn("financial_review");
+    const shown = await shownNow(id);
+    actAs(FINANCE);
+    const result = await racing([detail(Prisma.sql`receipt_total_cents = 4500`)(id)], () => receiptService.approveFinancial(id, { shown }));
+    expect(result).toMatchObject({ status: "rejected", reason: CHANGED });
+    await nothingWritten(id);
+  });
+
+  it("is refused when the request names no figures", async () => {
+    const id = await receiptIn("financial_review");
+    actAs(FINANCE);
+    await expect(receiptService.approveFinancial(id)).rejects.toMatchObject(CHANGED);
+    await nothingWritten(id);
+  });
+
+  it("is accepted when only the retailer and a part number changed", async () => {
+    const id = await receiptIn("financial_review");
+    const shown = await shownNow(id);
+    await db.$executeRaw(detail(Prisma.sql`retailer = 'Acme Tools'`)(id));
+    await db.$executeRaw(line(Prisma.sql`part_number = 'B-1'`)(id));
+    actAs(FINANCE);
+    await receiptService.approveFinancial(id, { shown });
+    expect(await actions(id)).toContain("financial_approved");
+  });
+});
+
 describeDb("a confirmation of figures that changed after the page loaded", () => {
   const CHANGED = { status: 409, message: "This receipt changed since you opened it; check it and confirm again" };
-  const line = (set: Prisma.Sql) => (id: string) => Prisma.sql`UPDATE receipt_line_items SET ${set} WHERE receipt_id = ${id}`;
-  const detail = (set: Prisma.Sql) => (id: string) => Prisma.sql`UPDATE receipt_details SET ${set} WHERE id = ${id}`;
   const BOARD = { ...FINANCE, id: 901, isBoardMember: true };
   const reimbursees = {
     search: async () => [],
@@ -218,13 +275,6 @@ describeDb("a confirmation of figures that changed after the page loaded", () =>
     await db.receipt.update({ where: { id }, data: { needsReimbursement: true, reimbursementFor: reimbursee.name, reimburseePersonId: reimbursee.id } });
     return id;
   }
-
-  const claimed = [
-    ["total", detail(Prisma.sql`receipt_total_cents = 4500`)],
-    ["date", detail(Prisma.sql`receipt_date = '2026-01-02'`)],
-    ["dollar total", detail(Prisma.sql`usd_total_cents = 4500`)],
-    ["line amount", line(Prisma.sql`total_price_cents = 4500`)],
-  ] as const;
 
   it.each(confirms.flatMap(([who, by, confirm]) => claimed.map(([what, change]) => [who, what, by, confirm, change] as const)))(
     "by %s is refused when the %s changed, and nothing is written",

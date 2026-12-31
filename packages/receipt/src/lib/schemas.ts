@@ -120,8 +120,8 @@ export const UploadInputSchema = z
   });
 export type UploadInput = z.input<typeof UploadInputSchema>;
 
-/** Finance's approval. On a receipt in another currency it carries the dollar total the card or bank charged. */
-export const ApproveInputSchema = z.object({ usdTotal: DollarsSchema.optional() }).strict();
+/** Finance's approval, with the figures the page showed. On a receipt in another currency it carries the dollar total the card or bank charged. */
+export const ApproveInputSchema = z.object({ shown: z.unknown().optional(), usdTotal: DollarsSchema.optional() }).strict();
 
 export const InKindInputSchema = z
   .object({ isInKind: z.boolean(), donor: DonorInputSchema.optional() })

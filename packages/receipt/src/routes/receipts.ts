@@ -117,7 +117,7 @@ export const edit: ReceiptRouteHandler = async ({ req, params, access }) => ({
   ReceiptView: await receiptService.edit(params.id, access, await readJson(req)),
 });
 
-/** An optional body `{ usdTotal }`: the dollar total of a receipt in another currency. */
+/** Body `{ shown, usdTotal? }`: the figures the page showed, and the dollar total of a receipt in another currency. */
 export const approve: ReceiptRouteHandler = async ({ req, params }) => {
   const body: unknown = await req.json().catch(() => ({}));
   return { ReceiptView: await receiptService.approveFinancial(params.id, body) };

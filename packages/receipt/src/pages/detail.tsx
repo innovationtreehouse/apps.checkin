@@ -582,7 +582,7 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
                       w="fit-content"
                       color="green"
                       disabled={takesDollars && !usdCents}
-                      onClick={() => void act("/approve", "POST", takesDollars && usdCents ? { usdTotal: usdCents / 100 } : {}, "Approved", "Couldn't approve this receipt", true, true)}
+                      onClick={() => void act("/approve", "POST", { shown: shownFigures(r), ...(takesDollars && usdCents ? { usdTotal: usdCents / 100 } : {}) }, "Approved", "Couldn't approve this receipt", true, true)}
                     >
                       Approve
                     </Button>

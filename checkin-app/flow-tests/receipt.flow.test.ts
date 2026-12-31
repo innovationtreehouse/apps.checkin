@@ -215,7 +215,9 @@ describe("receipts — finance review", () => {
     expect((await post(finance, `/api/receipts/${own.json.id}/approve`, {})).status).toBe(403);
     expect((await post(board, `/api/receipts/${theirs.json.id}/approve`, {})).status).toBe(403);
     expect((await post(submitter, `/api/receipts/${theirs.json.id}/approve`, {})).status).toBe(403);
-    const approved = await post(finance, `/api/receipts/${theirs.json.id}/approve`, {});
+    expect((await post(finance, `/api/receipts/${theirs.json.id}/approve`, {})).status).toBe(409);
+    const shown = (await readReceipt(finance, theirs.json.id)).json;
+    const approved = await post(finance, `/api/receipts/${theirs.json.id}/approve`, { shown });
     expect(approved.status).toBe(200);
     expect(approved.json.state).toBe("receipt_finalized");
 

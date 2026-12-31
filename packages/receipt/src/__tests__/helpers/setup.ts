@@ -186,6 +186,9 @@ export async function shownNow(id: string) {
 /** The uploader confirms from a page loaded now. */
 export const submitterConfirm = async (id: string) => receiptService.submitterConfirm(id, await shownNow(id));
 
+/** Finance approves from a page loaded now. */
+export const approveFinancial = async (id: string, body: { usdTotal?: unknown } = {}) => receiptService.approveFinancial(id, { ...body, shown: await shownNow(id) });
+
 /** The person reimbursed, or a Board member giving `reason`, confirms from a page loaded now. */
 export const confirmAsReimbursee = async (id: string, reason?: string | null) => receiptService.confirmAsReimbursee(id, await shownNow(id), reason);
 

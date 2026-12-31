@@ -207,6 +207,8 @@ first match:
 A receipt in another currency always needs finance review. Its amounts stay as printed;
 finance's approval stores the dollar total charged in `usdTotalCents`. Changing the
 currency, an amount or a line clears that total and the approval, both audited.
+A confirmation or an approval carries the figures its page showed, and is refused with a
+409 when the receipt's figures are no longer those.
 
 Each stop returns to `uploaded` when resolved, and the pipeline runs again.
 Reading comes before the chain:
