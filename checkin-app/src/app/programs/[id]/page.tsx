@@ -13,6 +13,7 @@ import { fullPriceToShow } from '@/lib/programCheckout';
 import { NO_ADULT_LEAD_REFUSAL } from '@/lib/household/adultLead';
 import { ASK_LEAD_FOR_OWN_AGE } from '@/lib/person/adultDob';
 import { mayManageProgram } from '@/lib/programs/rules/programAccess';
+import { SYSADMIN_OR_BOARD, hasAnyRole } from '@/lib/roleChecks';
 
 export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -56,10 +57,10 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
       personId: p.personId,
       canGiveUp: !!program.viewerZeroPricePlaces?.includes(p.personId),
       name: p.personId === user?.id ? (p.person?.name || 'You') : (p.person?.name || 'Household member'),
-      // Only a household lead receives another member's status (lib/programs/paymentVisibility).
       unpaid: p.status === 'PENDING',
       reserved: p.status === 'RESERVED',
-      leadMustPay: p.personId === user?.id ? leadMustPay : false,
+      // Anyone who sees the full roster receives a relative's status, but only a lead pays for one.
+      leadMustPay: p.personId === user?.id ? leadMustPay : !user?.householdLead,
     }));
   const reservedPlaces = (program.participants ?? [])
     .filter(p => p.status === 'RESERVED' && p.person && (p.personId === user?.id || (user?.householdId != null && p.person.householdId === user.householdId)))
@@ -96,7 +97,9 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
   // An ended program offers no payment; the board settles a late one by hand.
   const hasEnded = program.phase === 'FINISHED';
   // Until then a household with an unpaid claim keeps its way to pay however enrollment closed; the server refuses only new claims.
-  const canResume = seesPayment && !hasEnded && myEnrolled.some((m) => m.unpaid);
+  // A relative's place counts for a lead, who pays for it, and for a sysadmin or the Board, who may request a payment plan for it.
+  const actsForRelatives = !!user?.householdLead || hasAnyRole(user, SYSADMIN_OR_BOARD);
+  const canResume = seesPayment && !hasEnded && myEnrolled.some((m) => m.unpaid && (m.personId === user?.id || actsForRelatives));
   const closedSuffix = closedReason && <Text component="span" c="white"> ({closedReason})</Text>;
 
   return (
