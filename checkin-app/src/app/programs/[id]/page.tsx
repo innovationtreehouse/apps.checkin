@@ -13,13 +13,12 @@ import { fullPriceToShow } from '@/lib/programCheckout';
 import { NO_ADULT_LEAD_REFUSAL } from '@/lib/household/adultLead';
 import { ASK_LEAD_FOR_OWN_AGE } from '@/lib/person/adultDob';
 import { mayManageProgram } from '@/lib/programs/rules/programAccess';
-import { SYSADMIN_OR_BOARD, hasAnyRole } from '@/lib/roleChecks';
 
 export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
   const {
-    session, status, program, memberPlaceFree, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown, checkingAgeSetter, leadMustAddAge, leadMustPay, picker,
+    session, status, program, memberPlaceFree, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown, checkingAgeSetter, leadMustAddAge, leadMustPay, actsForRelatives, picker,
   } = useProgramEnrollment(id);
 
   if ((!program && (programLoad.loading || programLoad.retrying)) || status === "loading") {
@@ -98,7 +97,6 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
   const hasEnded = program.phase === 'FINISHED';
   // Until then a household with an unpaid claim keeps its way to pay however enrollment closed; the server refuses only new claims.
   // A relative's place counts for a lead, who pays for it, and for a sysadmin or the Board, who may request a payment plan for it.
-  const actsForRelatives = !!user?.householdLead || hasAnyRole(user, SYSADMIN_OR_BOARD);
   const canResume = seesPayment && !hasEnded && myEnrolled.some((m) => m.unpaid && (m.personId === user?.id || actsForRelatives));
   const closedSuffix = closedReason && <Text component="span" c="white"> ({closedReason})</Text>;
 
