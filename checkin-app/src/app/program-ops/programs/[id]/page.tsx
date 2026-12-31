@@ -15,6 +15,7 @@ import { StartNextRunButton } from './StartNextRunButton';
 import { useProgramStoreClosed } from '../../useProgramStoreClosed';
 
 import { PageLoader } from "@/components/ui/PageLoader";
+import type { EnrollmentStatus, ProgramPhase } from '@/generated/prisma/client';
 import { useMembershipYearBoundary } from '../../ProgramYearField';
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 import { mayManageProgram } from "@/lib/programs/rules/programAccess";
@@ -27,8 +28,8 @@ export type ProgramDetail = {
   appliesToYear: number;
   offSaleAt: string | null;
   leadMentorId: number;
-  phase: string;
-  enrollmentStatus: string;
+  phase: ProgramPhase;
+  enrollmentStatus: EnrollmentStatus;
   minAge: number | null;
   maxAge: number | null;
   maxParticipants: number | null;
