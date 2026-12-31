@@ -168,18 +168,18 @@ describe("GET /api/programs", () => {
         expect(isMembershipFeeSettled).toHaveBeenCalledWith(5);
     });
 
-    const NOT_PLANNING_UNLESS_LED = { OR: [{ phase: { not: "PLANNING" } }, { leadMentorId: 5 }] };
+    const NOT_PLANNING_UNLESS_LED_OR_ADMINISTERED = { OR: [{ phase: { not: "PLANNING" } }, { leadMentorId: 5 }, { administrators: { some: { personId: 5 } } }] };
     const OPEN_TO_ALL_OR_SHOWN = { OR: [{ orgMemberOnly: false }, { publiclyVisible: true }] };
 
-    it("holds back from an operations volunteer planning programs they do not lead and unshown members-only programs", async () => {
+    it("holds back from an operations volunteer planning programs they neither lead nor administer, and unshown members-only programs", async () => {
         await catalog({ id: 5, isOperations: true });
-        expect(whereOf(0)).toEqual({ AND: [OPEN_TO_ALL_OR_SHOWN, NOT_PLANNING_UNLESS_LED] });
+        expect(whereOf(0)).toEqual({ AND: [OPEN_TO_ALL_OR_SHOWN, NOT_PLANNING_UNLESS_LED_OR_ADMINISTERED] });
     });
 
     it("shows an operations volunteer members-only programs once their household's fee is settled", async () => {
         jest.mocked(isMembershipFeeSettled).mockResolvedValue(true);
         await catalog({ id: 5, isOperations: true });
-        expect(whereOf(0)).toEqual({ AND: [NOT_PLANNING_UNLESS_LED] });
+        expect(whereOf(0)).toEqual({ AND: [NOT_PLANNING_UNLESS_LED_OR_ADMINISTERED] });
     });
 
     it("holds nothing back from an operations volunteer on the Board", async () => {

@@ -159,6 +159,31 @@ describe('Programs API Integration Tests', () => {
              expect(draft).toBeDefined(); // Revealed because the user is the lead
         });
 
+        it('returns a draft to its administrator, not to the administrator of another program or someone with no role', async () => {
+             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: commonId } });
+             const listsDraft = async () => {
+                 const res = await GET(new Request('http://localhost:4000/api/programs') as unknown as import("next/server").NextRequest);
+                 const programs: { name: string }[] = await res.json();
+                 return programs.some((p) => p.name === 'Draft API Test Program');
+             };
+             const administer = async (name: string) => {
+                 const { id } = await prisma.program.findFirstOrThrow({ where: { name }, select: { id: true } });
+                 await prisma.programAdministrator.create({ data: { programId: id, personId: commonId } });
+             };
+             const administerNothing = () => prisma.programAdministrator.deleteMany({ where: { personId: commonId } });
+
+             try {
+                 expect(await listsDraft()).toBe(false);
+                 await administer('Public API Test Program');
+                 expect(await listsDraft()).toBe(false);
+                 await administerNothing();
+                 await administer('Draft API Test Program');
+                 expect(await listsDraft()).toBe(true);
+             } finally {
+                 await administerNothing();
+             }
+        });
+
         it('should return all programs including drafts and member-only for admins', async () => {
              (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
 
