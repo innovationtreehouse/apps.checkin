@@ -79,6 +79,8 @@ export function normalizeAdultDob(
   return { dateOfBirth: d, isDeclaredAdult: false, ageToCome: null };
 }
 
+export const YOUTH_READ_ONLY_REFUSAL = "Youth profiles are read-only.";
+
 export const AGE_LEAD_ONLY_REFUSAL =
   "Only a household lead can set or change a date of birth or over-25 declaration in this household.";
 
