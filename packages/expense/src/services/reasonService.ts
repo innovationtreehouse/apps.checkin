@@ -1,5 +1,5 @@
 // The open queue reasons on one expense, with whether the viewer can act on each.
-import { ExpenseHoldStatus } from "../generated/prisma/enums";
+import { ExpenseHoldStatus, type ExpenseQbMatchState } from "../generated/prisma/enums";
 import type { Prisma } from "../generated/prisma/client";
 import { db } from "../db";
 import type { ExpensePrincipal } from "../contract";
@@ -36,7 +36,7 @@ async function isOutboxed(expenseId: string): Promise<boolean> {
  * The bucket that stops an outboxed, postable expense for a missing QuickBooks Class, or undefined
  * when none does; its name is null for a line with no bucket.
  */
-async function missingClass(expense: { id: string; backfill: boolean; qbTxnId: string | null; qbMatchState: string }, budgetOwnerIds: (number | null)[]) {
+async function missingClass(expense: { id: string; backfill: boolean; qbTxnId: string | null; qbMatchState: ExpenseQbMatchState }, budgetOwnerIds: (number | null)[]) {
   if (expense.backfill || expense.qbTxnId || !POSTABLE_QB_STATES.includes(expense.qbMatchState)) return undefined;
   if (!(await isOutboxed(expense.id))) return undefined;
   if (budgetOwnerIds.includes(null)) return { bucketName: null };

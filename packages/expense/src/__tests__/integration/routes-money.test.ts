@@ -6,6 +6,7 @@ import { beforeEach, expect, it } from "vitest";
 import { describeDb } from "../helpers/db";
 import { bindPorts, directory, principal, seedApproval, seedExpense, seedHold, seedLineItem, signAllLines, ORG } from "../helpers/seed";
 import { db } from "../../db";
+import type { ExpenseQbMatchState } from "../../generated/prisma/enums";
 import { expenses, finance } from "../../routes";
 import { inertQbReader, type ExpensePrincipal, type ExpenseRouteHandler, type QbTxn, type QbVendorClient } from "../../contract";
 import { raiseFlag } from "../../services/flagService";
@@ -33,7 +34,7 @@ describeDb("QuickBooks matching routes", () => {
   const purchase = (id: string): QbTxn => ({ id, txnDate: "2026-05-02", totalCents: 100, accountRef: "card-1", vendorRef: null });
 
   /** A signed 100-cent card charge dated 2026-05-01, with Purchases 42 and 43 of its amount in QuickBooks. */
-  async function matchable(qbMatchState = "UNMATCHED") {
+  async function matchable(qbMatchState: ExpenseQbMatchState = "UNMATCHED") {
     bindPorts({
       signoff: people,
       quickbooks: {

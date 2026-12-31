@@ -1,4 +1,5 @@
 // Finance reviews (ExpenseFlag rows of the kept kinds): raised by the QuickBooks paths, checked off with a note, audited.
+import type { ExpenseQbTxnEntity } from "../generated/prisma/enums";
 import { db, type Db } from "../db";
 import type { ExpensePrincipal } from "../contract";
 import { getOrgId } from "../runtime";
@@ -67,7 +68,7 @@ export async function checkOffHeldOnPost(tx: Db, expenseId: string, notes = POST
  * voided. A row that named only that entry is checked off; one that names others too stays open,
  * saying the entry is the expense's booking. Call it under the expense's lock.
  */
-export async function checkOffOnLink(tx: Db, expenseId: string, entity: string, qbTxnId: string): Promise<void> {
+export async function checkOffOnLink(tx: Db, expenseId: string, entity: ExpenseQbTxnEntity, qbTxnId: string): Promise<void> {
   await checkOffHeldOnPost(tx, expenseId);
   const entry = `${entity}:${qbTxnId}`;
   const flag = await tx.expenseFlag.findFirst({ where: { expenseId, kind: "QB_DUPLICATE_TO_VOID", checkedOffAt: null } });

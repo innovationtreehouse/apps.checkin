@@ -1,5 +1,5 @@
 // Receipt callee: what happened to each receipt's expense, for its uploader and reimbursee.
-import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
+import { LineItemOwnerApprovalStatus, type ExpenseQbMatchState } from "../generated/prisma/enums";
 import { z } from "zod";
 import type { ExpenseOutcomeStatus, ExpenseOutcomes } from "../contract";
 import { db } from "../db";
@@ -16,7 +16,7 @@ const BOOKED_BY_HAND: `SKIPPED:${SkipInput["basis"]}` = "SKIPPED:booked_by_hand"
 
 interface OutcomeFacts {
   state: string;
-  qbMatchState: string;
+  qbMatchState: ExpenseQbMatchState;
   /** What finance's latest skip recorded: `SKIPPED:<basis>`, or a bare `SKIPPED` with no basis. */
   skippedAs: string | null;
   backfill: boolean;

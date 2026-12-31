@@ -7,6 +7,7 @@
 import { it, expect } from "vitest";
 import { describeDb, placeIn } from "../helpers/db";
 import { db } from "../../db";
+import type { ExpenseQbMatchState } from "../../generated/prisma/enums";
 import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, seedOrgSettings, seedSubmitterSeat, ORG } from "../helpers/seed";
 import { signLine } from "../../services/signoffService";
 import { approveLine } from "../../services/approvalService";
@@ -168,7 +169,7 @@ describeDb("going back clears every later step of the expense", () => {
   // A non-member reimbursement in the QuickBooks step: a hold was raised and an outbox row written;
   // owner 2 approved, 1 and 3 signed, and the Board seat is open. With `capital`, its line was
   // designated and its asset minted.
-  async function postedExpense(qbMatchState = "POST_FAILED", capital = false) {
+  async function postedExpense(qbMatchState: ExpenseQbMatchState = "POST_FAILED", capital = false) {
     bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3], board: [5], nonMembers: [1] }) });
     await db.expenseOrgSettings.deleteMany();
     await seedOrgSettings({ capitalReviewEnabled: false });

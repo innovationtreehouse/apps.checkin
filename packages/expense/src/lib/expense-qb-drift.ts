@@ -3,6 +3,7 @@
 import { dollarsToCents, sumCents } from "@checkin/money";
 import { MAX_DRIFT_CHECKS_PER_RUN, appKeyOf, qbKey, todaysSlice, type QboBill, type QboPurchase } from "@checkin/quickbooks";
 import type { ExpensePosting } from "../contract";
+import type { ExpenseQbTxnEntity } from "../generated/prisma/enums";
 import { db } from "../db";
 import { getExpenseRuntime, getOrgId } from "../runtime";
 import { raiseFlag } from "../services/flagService";
@@ -97,7 +98,7 @@ async function flagDrift(expenseId: string, drift: DriftField[], entry: QboPurch
 }
 
 /** The entry `qbTxnId`, read by id so a re-dated entry is still found; undefined when it is gone. */
-async function readEntry(posting: ExpensePosting, entity: string | null, qbTxnId: string): Promise<QboPurchase | QboBill | undefined> {
+async function readEntry(posting: ExpensePosting, entity: ExpenseQbTxnEntity | null, qbTxnId: string): Promise<QboPurchase | QboBill | undefined> {
   const [entry] = entity === "Bill" ? await posting.client.billsByIds([qbTxnId]) : await posting.client.purchasesByIds([qbTxnId]);
   return entry;
 }

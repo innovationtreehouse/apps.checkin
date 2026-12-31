@@ -6,6 +6,7 @@ import {
 import { formatGtinDisplay } from "@checkin/gtin";
 import { centsToDecimalString, type CurrencyCode, formatCents } from "@checkin/money";
 import { QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
+import type { ExpenseQbMatchState, ExpenseQbTxnEntity } from "../generated/prisma/enums";
 import { NOT_SENT, QB_OFF, STATE_COLORS, STATE_LABELS } from "../lib/expense-constants";
 import type { ExpenseWaitingOn } from "../lib/waiting-on";
 import { postedValues, reviewKindOf, type ReviewKind } from "../lib/flags";
@@ -79,8 +80,8 @@ interface Expense {
   reimburseePersonId?: number | null;
   backfill: boolean;
   isTestData?: boolean;
-  qbMatchState?: string;
-  qbTxnEntity?: string | null;
+  qbMatchState?: ExpenseQbMatchState;
+  qbTxnEntity?: ExpenseQbTxnEntity | null;
   qbVendorId?: string | null;
   qbMatchBaseline?: string | null;
   qbFirstFailedAt?: string | null;
@@ -457,7 +458,7 @@ function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: (
  * QuickBooks entries the expense may match: pick one, or exclude one that belongs to nothing, with a reason.
  * A refused pick may have linked the expense to the app's own entry, so the page rereads.
  */
-function MatchPicker({ base, currency, entity, onDecided, onRefused }: { base: string; currency: CurrencyCode; entity: "Bill" | "Purchase"; onDecided: () => void; onRefused: () => void }) {
+function MatchPicker({ base, currency, entity, onDecided, onRefused }: { base: string; currency: CurrencyCode; entity: ExpenseQbTxnEntity; onDecided: () => void; onRefused: () => void }) {
   const candidates = useLoad<Candidate[]>(`${base}/qb-candidates`);
   const [excluding, setExcluding] = useState<string | null>(null);
   const [why, setWhy] = useState("");

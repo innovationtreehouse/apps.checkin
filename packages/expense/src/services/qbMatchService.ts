@@ -1,7 +1,7 @@
 // Expense's side of match-before-create (QB-2). The shared find-or-create in
 // @checkin/quickbooks is stateless; expense hands it the closed-books gate and the ids it must skip.
 import { QUICKBOOKS_UNSURE, ownEntryOf, postFailure, qbKey, shiftDate, type PostFailure, type QboPurchase, type QuickBooksClient } from "@checkin/quickbooks";
-import { ExpenseHoldStatus } from "../generated/prisma/enums";
+import { ExpenseHoldStatus, type ExpenseQbTxnEntity } from "../generated/prisma/enums";
 import { db, isUniqueConstraintError, type Db } from "../db";
 import type { ExpenseState } from "../db/schema";
 import { readExpenseSettings } from "./settingsService";
@@ -23,14 +23,11 @@ import { ServiceError, isServiceError } from "@checkin/component-kit";
 /** Finance approves an expense's waiting tax before the expense is matched or linked. */
 const TAX_WAITS = "The expense's tax waits on finance; approve the tax first";
 
-/** A reimbursement matches a Bill; every other line matches a Purchase. */
-export type QbMatchEntity = "Bill" | "Purchase";
-
 /**
  * Claims a QuickBooks entry for an expense or a line inside the caller's transaction; false when
  * it is already claimed. Never throws on a conflict, so the caller's transaction stays usable.
  */
-export async function claimQbTxn(tx: Db, orgId: string, qbTxnEntity: string, qbTxnId: string): Promise<boolean> {
+export async function claimQbTxn(tx: Db, orgId: string, qbTxnEntity: ExpenseQbTxnEntity, qbTxnId: string): Promise<boolean> {
   const { count } = await tx.expenseQbClaim.createMany({ data: [{ orgId, qbTxnEntity, qbTxnId }], skipDuplicates: true });
   return count === 1;
 }
@@ -55,7 +52,7 @@ export async function lookupOwnEntry(
   client: QuickBooksClient,
   orgId: string,
   expenseId: string,
-  entity: QbMatchEntity,
+  entity: ExpenseQbTxnEntity,
   since: Date,
   totalCents: number,
 ): Promise<OwnEntry> {
@@ -86,7 +83,7 @@ export async function lookupOwnEntry(
 }
 
 /** QuickBooks ids of one entity type held by any expense or line. */
-export async function claimedQbTxnIds(orgId: string, qbTxnEntity: string): Promise<string[]> {
+export async function claimedQbTxnIds(orgId: string, qbTxnEntity: ExpenseQbTxnEntity): Promise<string[]> {
   const rows = await db.expenseQbClaim.findMany({ where: { orgId, qbTxnEntity }, select: { qbTxnId: true } });
   return rows.map((r) => r.qbTxnId);
 }
@@ -97,7 +94,7 @@ export interface QbMatchInputs {
 }
 
 /** QuickBooks ids of one entity type finance excluded from matching. */
-export async function excludedQbTxnIds(orgId: string, qbTxnEntity: QbMatchEntity): Promise<string[]> {
+export async function excludedQbTxnIds(orgId: string, qbTxnEntity: ExpenseQbTxnEntity): Promise<string[]> {
   const rows = await db.expenseQbMatchExclusion.findMany({
     where: { orgId, qbTxnEntity },
     select: { qbTxnId: true },
@@ -105,14 +102,14 @@ export async function excludedQbTxnIds(orgId: string, qbTxnEntity: QbMatchEntity
   return rows.map((r) => r.qbTxnId);
 }
 
-export async function qbMatchInputs(entity: QbMatchEntity): Promise<QbMatchInputs> {
+export async function qbMatchInputs(entity: ExpenseQbTxnEntity): Promise<QbMatchInputs> {
   const orgId = await getOrgId();
   const [claimed, excluded] = await Promise.all([claimedQbTxnIds(orgId, entity), excludedQbTxnIds(orgId, entity)]);
   return { skipIds: [...claimed, ...excluded] };
 }
 
 /** Finance permanently removes a QuickBooks transaction from matching, with a reason. */
-export async function excludeQbTxn(principal: ExpensePrincipal, qbTxnEntity: QbMatchEntity, qbTxnId: string, reason: string): Promise<void> {
+export async function excludeQbTxn(principal: ExpensePrincipal, qbTxnEntity: ExpenseQbTxnEntity, qbTxnId: string, reason: string): Promise<void> {
   requireFinance(principal);
   const actor = actorOf(principal);
   if (!reason.trim()) throw new ServiceError(400, "A reason is required");
@@ -148,8 +145,8 @@ function postedTotalCents(expense: Awaited<ReturnType<typeof loadExpense>>): num
   return lines + expense.taxCents + expense.shippingCents + expense.tipCents + expense.feeCents - expense.discountCents;
 }
 
-async function candidatesFor(expense: Awaited<ReturnType<typeof loadExpense>>): Promise<{ entity: QbMatchEntity; txns: QbTxn[] }> {
-  const entity: QbMatchEntity = expense.needsReimbursement ? "Bill" : "Purchase";
+async function candidatesFor(expense: Awaited<ReturnType<typeof loadExpense>>): Promise<{ entity: ExpenseQbTxnEntity; txns: QbTxn[] }> {
+  const entity: ExpenseQbTxnEntity = expense.needsReimbursement ? "Bill" : "Purchase";
   const date = expense.receiptDate;
   if (!date) return { entity, txns: [] };
   const { qbMatchWindowDays } = await readExpenseSettings(db, expense.orgId);
@@ -219,7 +216,7 @@ async function clientForLookup(expenseId: string): Promise<QuickBooksClient> {
  * is returned. QuickBooks not reachable, the read failed, the entry held by another record, or unsure →
  * refused with QUICKBOOKS_UNSURE. Nothing found, or never attempted → null, and the action goes ahead.
  */
-async function linkOwnFirst(expense: Awaited<ReturnType<typeof loadExpense>>, entity: QbMatchEntity, principal: ExpensePrincipal, action: "match" | "skip"): Promise<string | null> {
+async function linkOwnFirst(expense: Awaited<ReturnType<typeof loadExpense>>, entity: ExpenseQbTxnEntity, principal: ExpensePrincipal, action: "match" | "skip"): Promise<string | null> {
   if (!expense.qbCreateAttemptedAt) return null;
   const client = await clientForLookup(expense.id);
   const own = await lookupOwnEntry(client, expense.orgId, expense.id, entity, expense.qbCreateAttemptedAt, postedTotalCents(expense));
@@ -286,7 +283,7 @@ export async function matchExpenseToQb(principal: ExpensePrincipal, expenseId: s
   if (!MATCHABLE_STATES.includes(expense.qbMatchState) || expense.state === "rejected" || expense.backfill) {
     throw new ServiceError(409, "Expense is not in a state that can be matched");
   }
-  const entity: QbMatchEntity = expense.needsReimbursement ? "Bill" : "Purchase";
+  const entity: ExpenseQbTxnEntity = expense.needsReimbursement ? "Bill" : "Purchase";
   const own = await linkOwnFirst(expense, entity, principal, "match");
   if (own === qbTxnId) return;
   if (own) throw new ServiceError(409, `Not matched: the app had already booked this expense as QuickBooks ${entity} ${own}, and it is now linked to that entry`);
@@ -373,7 +370,7 @@ export async function skipExpenseQb(principal: ExpensePrincipal, expenseId: stri
     throw new ServiceError(409, "Expense is not in a state that can be skipped");
   }
   await refuseConflictedSkip(principal, expense);
-  const entity: QbMatchEntity = expense.needsReimbursement ? "Bill" : "Purchase";
+  const entity: ExpenseQbTxnEntity = expense.needsReimbursement ? "Bill" : "Purchase";
   let own: string | null = null;
   let unsureWhy: string | null = null;
   try {

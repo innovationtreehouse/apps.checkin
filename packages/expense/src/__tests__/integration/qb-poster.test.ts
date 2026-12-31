@@ -9,6 +9,7 @@ import { describeDb, placeIn } from "../helpers/db";
 import { inertOutbound, inertQbReader, type Outbound, type OutcomeMail } from "../../contract";
 import type { Expense } from "../../db/schema";
 import { db } from "../../db";
+import type { ExpenseQbMatchState } from "../../generated/prisma/enums";
 import { TEST_BUCKETS, bindPorts, catalogResolving, directory, principal, seedApproval, seedExpense, seedHold, seedLineItem, signAllLines, ORG } from "../helpers/seed";
 import { updateExpenseSettings } from "../../services/settingsService";
 import { checkAndProcessExpense, retryQbPost } from "../../lib/expense-qb-processor";
@@ -1214,7 +1215,7 @@ describeDb("QB-2 posting — a drain never stops on failures", () => {
 describeDb("QB-2 posting — a line's account after posting", () => {
   const finance = principal(500, { isFinance: true });
 
-  it.each(["POSTING", "CREATED", "MATCHED"])("refuses to set a line's account once the expense is %s", async (qbMatchState) => {
+  it.each(["POSTING", "CREATED", "MATCHED"] as const)("refuses to set a line's account once the expense is %s", async (qbMatchState) => {
     const { id, lines } = await outboxed("2026-09-10");
     await db.expense.update({ where: { id }, data: { qbMatchState } });
 
@@ -1714,13 +1715,13 @@ describeDb("QB closed books — a create that may have landed", () => {
 
   describe("finance's skip", () => {
     const finance = principal(500, { isFinance: true });
-    const unbooked = async (qbMatchState = "UNBOOKED") => {
+    const unbooked = async (qbMatchState: ExpenseQbMatchState = "UNBOOKED") => {
       const { id } = await outboxed("2026-09-10");
       await db.expense.update({ where: { id }, data: { qbMatchState } });
       return id;
     };
     /** An expense whose create may have landed: the app's entry exists, and finance holds it again. */
-    const attempted = async (qbMatchState = "UNBOOKED") => {
+    const attempted = async (qbMatchState: ExpenseQbMatchState = "UNBOOKED") => {
       const { id } = await outboxed("2026-09-10");
       qbo.mode = "accept-then-drop";
       await postExpenseToQb(ORG, id);
@@ -1729,7 +1730,7 @@ describeDb("QB closed books — a create that may have landed", () => {
       return id;
     };
 
-    it.each(["UNBOOKED", "AMBIGUOUS", "NEEDS_FINANCE"])("skips a %s expense, audited with who and why, and the drain never takes it", async (state) => {
+    it.each(["UNBOOKED", "AMBIGUOUS", "NEEDS_FINANCE"] as const)("skips a %s expense, audited with who and why, and the drain never takes it", async (state) => {
       const id = await unbooked(state);
 
       await skipExpenseQb(finance, id, { basis: "booked_by_hand", reason: "  booked by hand in 2025  " });
@@ -1765,7 +1766,7 @@ describeDb("QB closed books — a create that may have landed", () => {
       expect((await expenseRow(id)).qbMatchState).toBe("UNBOOKED");
     });
 
-    it.each(["UNMATCHED", "POST_FAILED", "POSTING", "CREATED", "MATCHED", "SKIPPED"])("refuses a %s expense", async (state) => {
+    it.each(["UNMATCHED", "POST_FAILED", "POSTING", "CREATED", "MATCHED", "SKIPPED"] as const)("refuses a %s expense", async (state) => {
       const id = await unbooked(state);
       await expect(skipExpenseQb(finance, id, WHY)).rejects.toMatchObject({ status: 409 });
       expect((await expenseRow(id)).qbMatchState).toBe(state);
@@ -2344,7 +2345,7 @@ describeDb("QB-2 posting — oldest first, and what still waits", () => {
     const failedReadyAt = new Date("2026-09-11T08:00:00Z");
     await db.expenseEvent.updateMany({ where: { expenseId: failed.id }, data: { createdAt: failedReadyAt } });
     await db.expense.update({ where: { id: failed.id }, data: { qbMatchState: "POST_FAILED" } });
-    for (const qbMatchState of ["UNBOOKED", "TEST_DATA_REFUSED", "NOT_TEST_DATA"]) {
+    for (const qbMatchState of ["UNBOOKED", "TEST_DATA_REFUSED", "NOT_TEST_DATA"] as const) {
       const { id } = await outboxed("2026-09-10");
       await db.expense.update({ where: { id }, data: { qbMatchState } });
     }

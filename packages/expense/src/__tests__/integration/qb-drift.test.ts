@@ -5,6 +5,7 @@ import { it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Pacer, QuickBooksClient, qbKey, type QboBill, type QboPurchase } from "@checkin/quickbooks";
 import { describeDb } from "../helpers/db";
 import { db } from "../../db";
+import type { ExpenseQbMatchState } from "../../generated/prisma/enums";
 import { bindPorts, seedExpense, seedLineItem, ORG } from "../helpers/seed";
 import { MAX_DRIFT_CHECKS_PER_RUN } from "@checkin/quickbooks";
 import { baselineOf, checkQbDrift } from "../../lib/expense-qb-drift";
@@ -62,7 +63,7 @@ afterEach(() => vi.unstubAllGlobals());
  * An expense the drain created in QuickBooks: lines of $7 on account 60 and $3 on 61, a Bill to
  * vendor 77 when `bill`, else a Purchase, dated on the receipt date as the drain posts it.
  */
-async function created(day: string, opts: { bill?: boolean; state?: string } = {}) {
+async function created(day: string, opts: { bill?: boolean; state?: ExpenseQbMatchState } = {}) {
   const id = await seedExpense({ state: "qb_complete", receiptTotalCents: 1000, needsReimbursement: !!opts.bill, reimburseePersonId: opts.bill ? 9 : undefined });
   const l1 = await seedLineItem(id, { totalPriceCents: 700 });
   const l2 = await seedLineItem(id, { totalPriceCents: 300 });

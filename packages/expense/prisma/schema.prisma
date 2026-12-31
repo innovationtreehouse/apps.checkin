@@ -204,19 +204,15 @@ model Expense {
   noteInLieuOfReceipt Boolean  @default(false) @map("note_in_lieu_of_receipt") @ignore
   /// @sensitivity:personal
   noteInLieuReason    String?  @map("note_in_lieu_reason") @ignore
-  // QuickBooks match state of the whole expense (one QB entry per expense):
-  // UNMATCHED | POSTING | MATCHED | CREATED | AMBIGUOUS | UNBOOKED | POST_FAILED, or not sent:
-  // SKIPPED (finance, with a reason, for good) | NOT_TEST_DATA (outside prod) | TEST_DATA_REFUSED (prod) |
-  // NEEDS_FINANCE (finance must act: posts kept failing, the expense can't make an entry, or the
-  // app can't tell whether it already booked it).
-  // qb_txn_id is the claimed entry of type qb_txn_entity (Bill | Purchase), unique per type so an
+  // QuickBooks match state of the whole expense (one QB entry per expense).
+  // qb_txn_id is the claimed entry of type qb_txn_entity, unique per type so an
   // entry is claimed once; qb_vendor_id is the Vendor a Bill was posted to.
   /// @sensitivity:internal
-  qbMatchState       String    @default("UNMATCHED") @map("qb_match_state")
+  qbMatchState       ExpenseQbMatchState @default(UNMATCHED) @map("qb_match_state")
   /// @sensitivity:internal
   qbTxnId            String?   @map("qb_txn_id")
   /// @sensitivity:internal
-  qbTxnEntity        String?   @map("qb_txn_entity")
+  qbTxnEntity        ExpenseQbTxnEntity? @map("qb_txn_entity")
   /// The account the posted entry booked the tip to; null when it booked none.
   /// @sensitivity:internal
   qbTipAccountId     String?   @map("qb_tip_account_id")
@@ -285,6 +281,36 @@ model Expense {
   @@index([orgId, stateText, submittedAt(sort: Desc)])
   @@index([orgId, state, submittedAt(sort: Desc)])
   @@map("expenses")
+}
+
+enum ExpenseQbMatchState {
+  UNMATCHED
+  // Claimed by a post whose QuickBooks call is in flight.
+  POSTING
+  POST_FAILED
+  // Finance must act: posts kept failing, the expense can't make an entry, or the app can't tell
+  // whether it already booked it.
+  NEEDS_FINANCE
+  // Not in QuickBooks, and the app may not create it on its own.
+  UNBOOKED
+  // Several entries may match, or the reimbursee has no Vendor.
+  AMBIGUOUS
+  // The app's own entry is linked.
+  CREATED
+  // A hand-booked entry is linked.
+  MATCHED
+  // Not sent: finance skipped it, with a reason, for good.
+  SKIPPED
+  // Not sent, outside prod: the expense is not test data.
+  NOT_TEST_DATA
+  // Not sent, in prod: the expense is test data.
+  TEST_DATA_REFUSED
+}
+
+// A reimbursement is booked as a Bill, every other expense as a Purchase. QuickBooks ids are unique per type only.
+enum ExpenseQbTxnEntity {
+  Bill
+  Purchase
 }
 
 // The receipt's finance review as the receipt sent it: whether its org held the tax for review,
@@ -388,15 +414,15 @@ model ExpenseLineItem {
   /// @sensitivity:internal
   /// @financeMark
   allocatedDiscountCents Int?  @map("allocated_discount_cents")
-  // QuickBooks match state: UNMATCHED | MATCHED | CREATED | AMBIGUOUS | UNBOOKED | POST_FAILED.
+  // QuickBooks match state.
   // Read only: the expense holds its QuickBooks entry; (qb_txn_entity, qb_txn_id) is unique, so a line held an entry at most once.
   /// @sensitivity:internal
-  qbMatchState      String   @default("UNMATCHED") @map("qb_match_state")
+  qbMatchState      ExpenseQbMatchState @default(UNMATCHED) @map("qb_match_state")
   /// @sensitivity:internal
   qbTxnId           String?  @map("qb_txn_id")
-  // QuickBooks entity type of qb_txn_id (Bill | Purchase); QuickBooks ids are unique per entity type only.
+  // QuickBooks entity type of qb_txn_id; QuickBooks ids are unique per entity type only.
   /// @sensitivity:internal
-  qbTxnEntity       String?  @map("qb_txn_entity")
+  qbTxnEntity       ExpenseQbTxnEntity? @map("qb_txn_entity")
   // The QBO account this line was posted to on an entry the app created.
   /// @sensitivity:internal
   qbAccountId       String?  @map("qb_account_id")
@@ -825,9 +851,9 @@ model ExpenseQbMatchExclusion {
   orgId              String   @map("org_id")
   /// @sensitivity:internal
   qbTxnId            String   @map("qb_txn_id")
-  // QuickBooks entity type of qb_txn_id (Bill | Purchase); QuickBooks ids are unique per entity type only.
+  // QuickBooks entity type of qb_txn_id; QuickBooks ids are unique per entity type only.
   /// @sensitivity:internal
-  qbTxnEntity        String   @map("qb_txn_entity")
+  qbTxnEntity        ExpenseQbTxnEntity @map("qb_txn_entity")
   /// @sensitivity:personal
   reason             String
   /// @sensitivity:pii
@@ -850,7 +876,7 @@ model ExpenseQbClaim {
   /// @sensitivity:internal
   orgId       String   @map("org_id")
   /// @sensitivity:internal
-  qbTxnEntity String   @map("qb_txn_entity")
+  qbTxnEntity ExpenseQbTxnEntity @map("qb_txn_entity")
   /// @sensitivity:internal
   qbTxnId     String   @map("qb_txn_id")
   /// @sensitivity:internal
