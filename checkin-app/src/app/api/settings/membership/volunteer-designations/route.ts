@@ -7,6 +7,7 @@ import { canonicalizeEmail } from "@/lib/emailNormalize";
 import { handler } from "@/security/handler";
 import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
+import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { DENIED_MARK_REFUSAL, DeniedMarkError } from "@/lib/membership/volunteerDesignation";
 import type { OrgMembershipStatus } from "@/generated/prisma/client";
@@ -102,6 +103,7 @@ export const POST = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (
             await prisma.$transaction(async (tx) => {
                 const [locked] = await tx.$queryRaw<{ status: OrgMembershipStatus }[]>`SELECT status FROM "OrgMembership" WHERE id = ${membership.id} FOR UPDATE`;
                 if (locked?.status === "DENIED") throw new DeniedMarkError();
+                await lockLiveHouseholds(tx, [householdId]);
                 await tx.orgMembership.update({ where: { id: membership.id }, data: { isVolunteerFamily: true } });
                 await tx.auditLog.create({
                     data: {
@@ -116,6 +118,7 @@ export const POST = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (
                 });
             });
         } catch (error) {
+            if (error instanceof ArchivedHouseholdError) return apiError(error.message, error.status);
             if (error instanceof DeniedMarkError) return apiError(DENIED_MARK_REFUSAL, 409);
             throw error;
         }

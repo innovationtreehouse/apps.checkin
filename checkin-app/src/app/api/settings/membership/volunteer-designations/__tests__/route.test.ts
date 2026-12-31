@@ -12,6 +12,7 @@ import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { DELETE, POST } from "@/app/api/settings/membership/volunteer-designations/route";
+import { ARCHIVED_HOUSEHOLD_REFUSAL } from "@/lib/household/archiveGuard";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
@@ -19,7 +20,7 @@ jest.mock("@/lib/membership/selfGrantGuard", () => ({ refuseSelfGrant: jest.fn()
 
 const designationDelegate = { findMany: jest.fn(), create: jest.fn(), findUnique: jest.fn(), deleteMany: jest.fn() };
 const tx = {
-    $queryRaw: jest.fn().mockResolvedValue([]),
+    $queryRaw: jest.fn().mockResolvedValue([{ status: "ACTIVE", archivedAt: null }]),
     orgMembership: { update: jest.fn() },
     auditLog: { create: jest.fn() },
     volunteerDesignation: designationDelegate,
@@ -144,6 +145,17 @@ describe("POST volunteer-designations — membership status", () => {
         const res = await post({ email: "pat@example.com", confirmHouseholdId: 20 });
         expect(res.status).toBe(200);
         expect(tx.orgMembership.update).toHaveBeenCalledWith({ where: { id: 30 }, data: { isVolunteerFamily: true } });
+    });
+
+    it("refuses to mark an archived household, and writes nothing", async () => {
+        findPeople.mockResolvedValue([person("pat@example.com", 20, { id: 30, status: "ACTIVE", isVolunteerFamily: false })]);
+        // The membership lock, then the household lock, which finds no live row.
+        tx.$queryRaw.mockResolvedValueOnce([{ status: "ACTIVE" }]).mockResolvedValueOnce([]);
+        const res = await post({ email: "pat@example.com", confirmHouseholdId: 20 });
+        expect(tx.orgMembership.update).not.toHaveBeenCalled();
+        expect(tx.auditLog.create).not.toHaveBeenCalled();
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toBe(ARCHIVED_HOUSEHOLD_REFUSAL);
     });
 });
 
