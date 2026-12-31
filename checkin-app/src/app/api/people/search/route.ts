@@ -5,8 +5,9 @@ import { ACTIVE_ORG_MEMBER_PERSON_WHERE, personRecordIsActiveOrgMember } from "@
 import { rolesToFlags } from "@/lib/roles";
 import { searchId } from "@/lib/searchId";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
+import { resolveActorHouseholdId, sharesHousehold } from "@/lib/conflictOfInterest";
 import { leaderAgeCutoff, NO_AGE_ON_FILE } from "@/lib/programAge";
-import { leaderIneligibilities } from "@/lib/programs/leaderEligibility";
+import { leaderIneligibilities, OWN_HOUSEHOLD_LEADER } from "@/lib/programs/leaderEligibility";
 import { POSITION_ELIGIBILITY_SELECT, positionRefusal } from "@/lib/person/positionEligibility";
 import { liveMembershipYear, membershipYearCycle, membershipYearCycleForLabel } from "@/lib/membership/renewal";
 import { handler, ApiResponseError } from "@/security/handler";
@@ -15,7 +16,7 @@ export const dynamic = 'force-dynamic';
 
 export const GET = handler(
     'GET /api/people/search',
-    async ({ req, role }) => {
+    async ({ req, auth, role }) => {
         const url = new URL(req.url);
         const noAgeOnly = url.searchParams.get('filter') === 'noAge';
         // The Operations view strips age, so who has none on file is not theirs to list.
@@ -227,9 +228,15 @@ export const GET = handler(
                     ? statedYear
                     : liveMembershipYear((await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } }))?.orgMembershipYearBoundary, today);
                 const reasons = await leaderIneligibilities(prisma, formatted.map((p) => ({ id: p.id, isMember: p.isMember, lastBackgroundCheck: p.lastBackgroundCheck })), year);
-                // A program administrator holds no position of trust, so only the Program Leader pickers ask for this.
+                // Only the Program Leader pickers ask for the own-household and position reasons: a program
+                // administrator holds no position of trust, and that picker leaves the household to the server's refusal.
                 const forLeader = url.searchParams.get('position') === 'leader';
-                return { PeopleSearchPage: { people: formatted.map((p, i) => ({ ...p, leaderIneligibility: reasons.get(p.id) ?? (forLeader ? positionRefusal(people[i]) : null) })) } };
+                const searcherHouseholdId = forLeader && auth.type === 'session' ? await resolveActorHouseholdId(prisma, auth.user.id) : null;
+                const reasonFor = (p: (typeof people)[number]) => {
+                    if (sharesHousehold(searcherHouseholdId, p.household?.id)) return OWN_HOUSEHOLD_LEADER;
+                    return reasons.get(p.id) ?? (forLeader ? positionRefusal(p) : null);
+                };
+                return { PeopleSearchPage: { people: formatted.map((p, i) => ({ ...p, leaderIneligibility: reasonFor(people[i]) })) } };
             }
             return { PeopleSearchPage: { people: formatted } };
         } catch (error) {
