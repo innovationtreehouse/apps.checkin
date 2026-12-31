@@ -10,6 +10,8 @@ import { formatDateOnly } from '@/lib/time';
 import { PageContainer } from '@/components/ui/PageContainer';
 import { mayManageProgram } from '@/lib/programs/rules/programAccess';
 import type { EnrollmentClosedBy } from '@/lib/programs/saleState';
+import { PHASE_BADGE } from '@/lib/programs/phaseBadge';
+import type { ProgramPhase } from '@/generated/prisma/client';
 
 import { PageLoader } from "@/components/ui/PageLoader";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
@@ -19,7 +21,7 @@ type ProgramSummary = {
   startAt: string;
   endAt: string;
   orgMemberOnly: boolean;
-  phase: string;
+  phase: ProgramPhase;
   enrollmentStatus: string;
   // Server-derived: why a new claim would be refused, null when open.
   enrollmentClosedBy: EnrollmentClosedBy | null;
@@ -110,7 +112,7 @@ export default function PublicProgramsDirectory() {
                   <Group gap={4}>
                     {isOwner && <Badge>Yours</Badge>}
                     {program.orgMemberOnly && <Badge color="grape" variant="light">Treehouse Members Only</Badge>}
-                    {program.phase === 'PLANNING' && <Badge color="yellow" variant="light">Planning</Badge>}
+                    {program.phase === 'PLANNING' && <Badge color={PHASE_BADGE.PLANNING.color} variant="light">{PHASE_BADGE.PLANNING.label}</Badge>}
                     {program.enrollmentClosedBy && <Badge color="red" variant="light">Closed</Badge>}
                   </Group>
                 </Group>
