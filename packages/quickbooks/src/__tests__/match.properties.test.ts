@@ -89,8 +89,8 @@ describe("findMatch, for any candidates and request", () => {
     });
   });
 
-  it("is tried on inputs that reach every outcome", () => {
-    const outcomes = fc.sample(scenario, RUNS).map(({ candidates, req }) => {
+  it("is tried on inputs that reach every outcome", async () => {
+    const outcomes = (await fc.sample(scenario, RUNS)).map(({ candidates, req }) => {
       const result = findMatch(candidates, req);
       return result.kind === "found" ? `found by ${result.via}` : result.kind;
     });
