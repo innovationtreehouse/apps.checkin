@@ -113,7 +113,8 @@ async function unclaimedSeatsOn(order: MirrorOrder): Promise<(UnclaimedSeats & {
 /**
  * Raise one problem for the unspent program seats on a paid order, worded by `reasonFor`.
  * Seats another problem on this order covers, open or resolved, are left out. Raising again
- * only rewords this order's own open problem, so its counts stay current.
+ * only rewords this order's own open problem and moves it to the first program still left.
+ * The counts refresh only when the check reads the order again; a hand match does not refresh them.
  * Returns false when the order has no such seats.
  */
 async function raiseUnclaimedSeats(order: MirrorOrder, reasonFor: (seats: UnclaimedSeats[]) => string): Promise<boolean> {

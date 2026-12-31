@@ -89,7 +89,14 @@ export async function recordPaymentException(db: DbClient, kind: PaymentExceptio
             case "update":
                 await db.paymentException.update({
                     where: { id: existing.id },
-                    data: { evidence: decision.evidence, reason: decision.reason, ...(decision.escalated ? { severity } : {}) },
+                    data: {
+                        evidence: decision.evidence,
+                        reason: decision.reason,
+                        ...(decision.escalated ? { severity } : {}),
+                        // Its reason names the programs with seats left. Other kinds keep theirs: one person's
+                        // reversal can be raised for two programs on one order.
+                        ...(kind === "UNCLAIMED_SEATS" && ref.programId != null ? { programId: ref.programId } : {}),
+                    },
                 });
                 return decision.escalated ? { kind, severity, exceptionId: existing.id } : null;
         }

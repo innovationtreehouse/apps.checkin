@@ -17,10 +17,12 @@ jest.mock('@/lib/prisma', () => ({
         program: { findMany: jest.fn(), findUnique: jest.fn() },
         programParticipant: { findFirst: jest.fn(), findMany: jest.fn() },
         programOrderSeat: { findMany: jest.fn() },
-        paymentException: { findMany: jest.fn() },
+        paymentException: { findFirst: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
     },
 }));
 jest.mock('../reconcile/exceptions', () => ({ raisePaymentException: jest.fn() }));
+jest.mock('@/lib/membership/boardAlerts', () => ({ enqueueBoardPaymentException: jest.fn() }));
+jest.mock('@/lib/emailOutbox', () => ({ deliverOutbox: jest.fn() }));
 jest.mock('@/lib/programs/activateEnrollment', () => ({ activateProgramEnrollment: jest.fn(), refuseReversedActivation: jest.fn() }));
 jest.mock('@/lib/programs/memberDiscountCode', () => ({ unentitledMemberCodeUse: jest.fn() }));
 jest.mock('@/lib/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
@@ -99,6 +101,38 @@ describe('an order for one Robotics seat, taken, and one Chess seat, not taken',
         const { reason } = (raisePaymentException as jest.Mock).mock.calls[0][1];
         expect(reason).toContain('1 place in Chess');
         expect(reason).not.toContain('Robotics');
+    });
+
+    describe('when the order already has a problem, raised for Robotics', () => {
+        const { recordPaymentException } = jest.requireActual<typeof import('../reconcile/exceptions')>('../reconcile/exceptions');
+        const stored = { id: 5, kind: 'UNCLAIMED_SEATS', programId: 7, personId: null, severity: 'WARN', evidence: null, reason: '1 place in Robotics' };
+
+        /** Reads the order again with that problem stored, and writes what the raise decides. */
+        async function readAgain(status: string) {
+            seatTaken({ programId: 7 });
+            (prisma.paymentException.findMany as jest.Mock).mockResolvedValue([stored]);
+            (prisma.paymentException.findFirst as jest.Mock).mockResolvedValue({ ...stored, status });
+            await reconcileForwardProgram(order);
+            const [kind, ref] = jest.mocked(raisePaymentException).mock.calls[0];
+            return recordPaymentException(prisma, kind, ref);
+        }
+
+        it('an open one moves to Chess with its new wording, and owes no email', async () => {
+            expect(await readAgain('OPEN')).toBeNull();
+            expect(prisma.paymentException.update).toHaveBeenCalledTimes(1);
+            expect(prisma.paymentException.update).toHaveBeenCalledWith({
+                where: { id: 5 },
+                data: { evidence: null, reason: expect.stringContaining('1 place in Chess'), programId: 8 },
+            });
+            expect(prisma.paymentException.create).not.toHaveBeenCalled();
+        });
+
+        it('a resolved one is left as it is', async () => {
+            expect(await readAgain('RESOLVED')).toBeNull();
+            expect(prisma.paymentException.update).not.toHaveBeenCalled();
+            expect(prisma.paymentException.updateMany).not.toHaveBeenCalled();
+            expect(prisma.paymentException.create).not.toHaveBeenCalled();
+        });
     });
 
     it.each([
