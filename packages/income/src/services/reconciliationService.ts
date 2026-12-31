@@ -20,6 +20,7 @@ import { recordAudit, type TxClient } from "../lib/audit";
 import { PayoutReconciliationStatus } from "../generated/prisma/enums";
 import { depositsIn } from "../lib/qb-deposits";
 import { closedThroughOf, isPostable, ownEntry, postPayout, type OwnEntry } from "../lib/outbox";
+import { manualMatch, ownLookup, settledKind } from "../lib/rules/financeMatch";
 import { BANK_ROLE, DEPOSIT_SOURCE, isBenevity, roleAccounts, rowKey } from "../lib/sources";
 import { ServiceError, isServiceError } from "@checkin/component-kit";
 import { QUICKBOOKS_UNSURE, THROTTLED_MESSAGE } from "@checkin/quickbooks";
@@ -52,9 +53,6 @@ async function openRow(orgId: string, id: number) {
   return row;
 }
 
-/** The kind a row keeps once finance settles it: only PAYOUT_NOT_PAID, which drift checks read. */
-const settledKind = (row: { kind: string | null }) => (row.kind === RECON_KIND.PAYOUT_NOT_PAID ? row.kind : null);
-
 /** The bank account a row's deposits land in, from the books map. */
 async function bankOf(row: { source: string }): Promise<string | undefined> {
   return (await roleAccounts())[isBenevity(row) ? BANK_ROLE.benevity : BANK_ROLE.shopify];
@@ -79,15 +77,14 @@ async function windowDeposits(row: { orgId: string; source: string; payoutDate: 
  */
 async function ownEntryFirst(orgId: string, id: number, actor: Actor) {
   const row = await openRow(orgId, id);
-  if (isClaimed(row)) throw new ServiceError(409, "The payout is being posted; try again shortly");
-  // A drifted payout's attempt is the one that booked the drifted deposit; finance decides it.
-  if (!row.qbCreateAttemptedAt || row.kind === RECON_KIND.DRIFT) return null;
-  if (row.status !== PayoutReconciliationStatus.OPEN) throw new ServiceError(409, "Already resolved");
+  const lookup = ownLookup(row, isClaimed(row));
+  if (lookup.kind === "refused") throw new ServiceError(lookup.status, lookup.message);
+  if (lookup.kind === "not needed") return null;
   const { posting } = getIncomeConfig();
   if (!posting) throw new ServiceError(503, "QuickBooks is not connected", QUICKBOOKS_UNSURE);
   let own: OwnEntry;
   try {
-    own = await ownEntry(posting.client, orgId, row, row.qbCreateAttemptedAt);
+    own = await ownEntry(posting.client, orgId, row, lookup.since);
   } catch {
     throw new ServiceError(503, "QuickBooks could not be read to check for the app's own deposit", QUICKBOOKS_UNSURE);
   }
@@ -258,31 +255,18 @@ export const reconciliationService = {
       return await db.$transaction(async (tx) => {
         await lockReconciliation(tx, orgId, true);
         const deposit = (await unclaimed(tx, orgId, inWindow)).find((d) => d.id === depositId);
-        if (!deposit) throw new ServiceError(422, "Deposit is not an unclaimed candidate for this payout");
         const current = await tx.payoutReconciliation.findUnique({ where: { id } });
-        if (current?.status !== PayoutReconciliationStatus.OPEN || isClaimed(current)) throw new ServiceError(409, "Already resolved");
-        if (deposit.totalCents !== current.payoutNetCents && !why) {
-          throw new ServiceError(400, "A reason is required when the deposit amount differs from the payout");
-        }
+        const decision = manualMatch({
+          deposit,
+          current,
+          claimed: !!current && isClaimed(current),
+          ownKey: !!deposit && !!current && deposit.appKey === rowKey(current),
+          reason: why,
+        });
+        if (decision.kind === "refused") throw new ServiceError(decision.status, decision.message);
         const saved = await tx.payoutReconciliation.update({
           where: { id },
-          data: {
-            status: PayoutReconciliationStatus.RESOLVED,
-            kind: settledKind(current),
-            qbFaultText: null,
-            qbFirstFailedAt: null,
-            qbTransientFailures: 0,
-            resolution: RECON_RESOLUTION.MANUAL,
-            origin: deposit.appKey === rowKey(current) ? RECON_ORIGIN.CREATED : RECON_ORIGIN.MATCHED,
-            reason: why,
-            qbNote: null,
-            postClaimedAt: null,
-            depositId: deposit.id,
-            depositTxnDate: deposit.txnDate,
-            depositTotalCents: deposit.totalCents,
-            resolvedByUserId: actor.userId,
-            resolvedAt: new Date(),
-          },
+          data: { ...decision.data, resolvedByUserId: actor.userId, resolvedAt: new Date() },
         });
         await audit(tx, orgId, "reconciliation.matched_manually", current, saved, { ...actor, reason: why });
         return saved;
