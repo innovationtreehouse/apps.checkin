@@ -2,12 +2,12 @@ import { ExpenseHoldStatus } from "../generated/prisma/enums";
 import { catalogSettingsMessage, isNotWired, kindOf, ServiceError } from "@checkin/component-kit";
 import { db, isUniqueConstraintError, type Db } from "../db";
 import type { AccountMapping, ExpenseLineItem } from "../db/schema";
-import { HoldReason, type HoldReason as HoldReasonType } from "./expense-rules";
 import { SYSTEM_ACTOR } from "./system-actor";
 import { logError } from "./logger";
 import { qbStatesWhere } from "./qb-match-states";
 import { lookupItems, getItem, listCategories, listSubcategories } from "./catalog";
 import { matchingRules, type CatalogInfo } from "./account-rules";
+import { classifyLines, resolvesThroughCatalog, type ConflictItem, type ResolvedItem } from "./rules/classifyLines";
 import { StaleStateError, advanceWorkflow, advanceWorkflowInTx, unlessRaceLost, type Actor } from "./workflow-engine";
 import { writeAudit } from "./audit";
 import { lockExpense, OUTBOX_HOLD_FIELDS, outboxHeldIds } from "./signoff-facts";
@@ -17,37 +17,9 @@ import { sendOutcomeNotices } from "./outcome-notices";
 import { allocationsFor } from "../qb-write";
 import type { Expense } from "../generated/prisma/client";
 
-// ── Translation lookup ────────────────────────────────────────────────────────
-
-type LineItemFields = {
-  id: number;
-  partNumber: string | null;
-  manufacturer: string | null;
-  description: string;
-  isDelayed: boolean;
-  isCapital: boolean;
-  manualQbAccount: string | null;
-  totalPriceCents: number;
-};
-
-type ResolvedItem = LineItemFields & { account: string; category: string | null; subcategory: string | null };
-
-type ConflictItem = {
-  lineItem: LineItemFields;
-  reason: HoldReasonType;
-  matchedRows: unknown[];
-  category: string | null;
-  subcategory: string | null;
-};
-
 // ── Catalog inputs: live lookup and the sign-off snapshot ────────────────────
 
 type CatalogLine = Pick<ExpenseLineItem, "id" | "partNumber" | "manufacturer" | "description" | "nonInventory">;
-
-/** A part-numbered inventory line resolves its account through the catalog; any other line takes finance's manual account. */
-function resolvesThroughCatalog(li: Pick<ExpenseLineItem, "partNumber" | "nonInventory">): boolean {
-  return !!li.partNumber && !li.nonInventory;
-}
 
 /**
  * Live catalog GTIN and category names for each catalog-resolved line; unmatched lines have no `info` entry.
@@ -179,43 +151,13 @@ async function resolveAccountsForExpense(
     itemInfoByItemId.set(li.id, snapshot);
   }
 
-  const resolved: ResolvedItem[] = [];
-  const conflicts: ConflictItem[] = [];
-
-  for (const li of lineItems) {
-    // An account finance set by hand on a held line wins over every rule, whatever the hold reason.
-    if (li.manualQbAccount) {
-      resolved.push({ ...li, account: li.manualQbAccount, category: null, subcategory: null });
-      continue;
-    }
-    if (!resolvesThroughCatalog(li)) continue;
-
-    const info = itemInfoByItemId.get(li.id);
-    if (!info) {
-      const lookupContext = { partNumber: gtin13ByItemId.get(li.id) ?? null, isDelayed: li.isDelayed, isCapital: li.isCapital, ...(live.catalogNotConnected && { catalogNotConnected: true }) };
-      conflicts.push({ lineItem: li, reason: HoldReason.NO_MATCH, matchedRows: [{ _lookupContext: lookupContext }], category: null, subcategory: null });
-      continue;
-    }
-
-    const { category, subcategory } = info;
-    const effectiveMatches = matchingRules(rules, info, li);
-
-    if (effectiveMatches.length === 0) {
-      conflicts.push({ lineItem: li, reason: HoldReason.NO_MATCH, matchedRows: [{ _lookupContext: { category, subcategory, partNumber: gtin13ByItemId.get(li.id) ?? null, isDelayed: li.isDelayed, isCapital: li.isCapital } }], category, subcategory });
-    } else if (effectiveMatches.length > 1) {
-      conflicts.push({ lineItem: li, reason: HoldReason.MULTIPLE_MATCHES, matchedRows: effectiveMatches, category, subcategory });
-    } else {
-      resolved.push({ ...li, account: effectiveMatches[0].qbAccount, category, subcategory });
-    }
-  }
-
-  if (conflicts.length === 0) {
-    for (const li of lineItems) {
-      if (resolvesThroughCatalog(li) || li.manualQbAccount) continue;
-      const reason = li.nonInventory ? HoldReason.NON_INVENTORY : HoldReason.NO_PART_NUMBER;
-      conflicts.push({ lineItem: li, reason, matchedRows: [], category: null, subcategory: null });
-    }
-  }
+  const { resolved, conflicts } = classifyLines({
+    lines: lineItems,
+    rules,
+    info: itemInfoByItemId,
+    gtins: gtin13ByItemId,
+    catalogNotConnected: !!live.catalogNotConnected,
+  });
 
   return { resolved, conflicts, snapshots, ...(live.catalogNotConnected && { catalogNotConnected: true }) };
 }
