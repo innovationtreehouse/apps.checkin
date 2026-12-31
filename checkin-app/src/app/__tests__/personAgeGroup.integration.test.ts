@@ -121,16 +121,26 @@ describe('refusals write nothing', () => {
     });
 });
 
-it('audits that a group was recorded, with the same row for either group', async () => {
-    const rows = [];
-    for (const group of ['ADULT', 'CHILD'] as const) {
-        const person = await addPerson({ householdJoinPending: true });
-        expect((await save(person.id, { ageToCome: group })).status).toBe(200);
-        const audit = await expectAuditRow(prisma, { action: 'EDIT', tableName: 'Person', affectedEntityId: person.id });
-        expect(auditJson(audit.oldData)).not.toHaveProperty('ageToCome');
-        rows.push(auditJson(audit.newData));
-    }
-    expect(rows).toEqual([{ ageGroupRecorded: true }, { ageGroupRecorded: true }]);
+it.each([
+    ['ADULT', null],
+    ['CHILD', null],
+    ['ADULT', 'CHILD'],
+    ['CHILD', 'ADULT'],
+] as const)('audits who recorded %s, and that %s was recorded before', async (group, before) => {
+    const person = await addPerson({ householdJoinPending: true, ...(before && { ageToCome: before }) });
+    expect((await save(person.id, { ageToCome: group })).status).toBe(200);
+    const audit = await expectAuditRow(prisma, { action: 'EDIT', tableName: 'Person', affectedEntityId: person.id });
+    expect(audit.actorId).toBe(actorId);
+    expect(auditJson(audit.oldData)).toEqual({ name: person.name, nickname: null, email: person.email, phone: null, isDeclaredAdult: false, ageToCome: before });
+    expect(auditJson(audit.newData)).toEqual({ ageToCome: group });
+});
+
+it('leaves the age group out of the audit row on a save that does not send one', async () => {
+    const person = await addPerson({ ageToCome: 'CHILD' });
+    expect((await save(person.id, { name: 'Renamed' })).status).toBe(200);
+    const audit = await expectAuditRow(prisma, { action: 'EDIT', tableName: 'Person', affectedEntityId: person.id });
+    expect(auditJson(audit.oldData)).not.toHaveProperty('ageToCome');
+    expect(auditJson(audit.newData)).toEqual({ name: 'Renamed' });
 });
 
 it('leaves the household question out of the audit row on a later save for a recorded youth', async () => {

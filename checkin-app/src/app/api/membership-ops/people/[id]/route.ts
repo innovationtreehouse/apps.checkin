@@ -152,14 +152,16 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
 
         const updatedParticipant = await prisma.$transaction(async (tx) => {
             await lockLiveHouseholds(tx, [householdId]);
+            let priorAgeToCome: AgeToCome | null = null;
             if (ageToCome) {
                 // Read under the Household lock, the one a lead promotion takes.
                 const onFile = await tx.person.findUniqueOrThrow({
                     where: { id },
-                    select: { dateOfBirth: true, isDeclaredAdult: true, isHouseholdLead: true },
+                    select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, isHouseholdLead: true },
                 });
                 const refusal = ageGroupRefusal(ageToCome, onFile);
                 if (refusal) throw new AgeGroupRefusedError(refusal);
+                priorAgeToCome = onFile.ageToCome;
             }
             if (emailChanged) await refuseLeavingNoLeadWithEmail(tx, householdId, id, { email: updateData.email });
             if (emailChanged && await refusesTreehouseSignIn(tx, { id, householdId }, updateData.email)) throw new TreehouseSignInError();
@@ -175,9 +177,9 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
             if (emailChanged) await readdressUnsentEmails(tx, prior.email, updated.email);
             // The new name, phone or email may match an emergency contact, or stop matching one.
             await reconcileHouseholdConflicts(tx, updated.householdId);
-            // The audit row says that an age group was recorded, never which one. It shows the
-            // household question closing only on an email change: a Board save of a youth that
-            // keeps the email closes it with nothing about that in the row.
+            // The audit row names the age group a Board member picked and the one it replaces, null
+            // for none. It shows the household question closing only on an email change: a Board save
+            // of a youth that keeps the email closes it with nothing about that in the row.
             const { ageToCome: _group, householdJoinPending, ...audited } = updateData;
             await tx.auditLog.create({
                 data: {
@@ -185,11 +187,11 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
                     action: "EDIT",
                     tableName: "Person",
                     affectedEntityId: id,
-                    oldData: prior,
+                    oldData: { ...prior, ...(ageToCome && { ageToCome: priorAgeToCome }) },
                     newData: {
                         ...audited,
                         ...(emailChanged && { householdJoinPending }),
-                        ...(ageToCome && { ageGroupRecorded: true }),
+                        ...(ageToCome && { ageToCome }),
                         ...(emailChangeReason && { emailChangeReason }),
                     },
                 },

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { orgToday } from "@/lib/appSettings";
 import prisma from "@/lib/prisma";
+import type { AgeToCome } from "@/generated/prisma/client";
 import { withAuth } from "@/lib/auth";
 import { logBackendError } from "@/lib/logger";
 import { HouseholdLeadLimitError, HouseholdLeadYouthError, householdLeadsWhere } from "@/lib/household/leads";
@@ -42,15 +43,20 @@ class SelfGrantAddError extends Error {
 const OWN_HOUSEHOLD_ADD = "You cannot add someone to your own household — someone outside your household must.";
 const SHARED_EMAIL_REFUSAL = "The participant and their parent can't share an email. If the participant doesn't have their own, leave theirs blank.";
 
-type AddedPerson = { id: number; householdId: number; email: string | null; name: string };
+type AddedPerson = { id: number; householdId: number; email: string | null; name: string; ageToCome: AgeToCome | null };
 
-/** Audits the staff add of `person`, in the shape a household lead's add uses. */
+/** Audits the staff add of `person`, in the shape a household lead's add uses, plus any age group recorded for them. */
 async function auditAdd<T extends AddedPerson>(tx: TxClient, actorId: number, person: T): Promise<T> {
     await recordAudit(tx, personActor(actorId), {
         action: "EDIT",
         tableName: "Person",
         affectedEntityId: person.id,
-        newData: { householdId: person.householdId, email: person.email, name: person.name },
+        newData: {
+            householdId: person.householdId,
+            email: person.email,
+            name: person.name,
+            ...(person.ageToCome && { ageToCome: person.ageToCome }),
+        },
     });
     return person;
 }
