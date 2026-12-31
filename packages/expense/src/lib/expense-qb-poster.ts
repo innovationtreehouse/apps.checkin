@@ -5,7 +5,7 @@ import { ServiceError } from "@checkin/component-kit";
 import { sumCents } from "@checkin/money";
 import {
   STALE_CLAIM_MS, SWEEP_DAYS, TEST_PREFIX, THROTTLED_MESSAGE, faultTextColumn, findOrCreate, postFailure, postFailureError, qbGate, qbKey, readCloseDate, retryNextRun, runDrain, shiftDate, strayEntries,
-  type CloseRead, type FindOrCreateResult, type WaitingToPost, type PostFailure, type PostGate, type PostingTurn, type QboPurchase, type SwitchOn, type TxnWrite,
+  type CloseRead, type WaitingToPost, type PostFailure, type PostGate, type PostingTurn, type QboPurchase, type SwitchOn, type TxnWrite,
 } from "@checkin/quickbooks";
 import { db, type Db } from "../db";
 import type { ExpensePosting, OutboundBag } from "../contract";
@@ -26,6 +26,8 @@ import type { ExpenseSettings } from "../contract";
 import { readExpenseSettings } from "../services/settingsService";
 import { checkOffOnLink, raiseFlag, raiseStray } from "../services/flagService";
 import { NEEDS_VOIDING } from "./flags";
+import { attemptStamp, noEntryStep, outboxHoldReason, unapprovedReason } from "./rules/claimExpense";
+import { alreadyClaimedNote, settlement, type PostResult } from "./rules/settlement";
 import { strayDetail } from "./rules/strayDetail";
 import { reimburseeVendorLink } from "./livePeople";
 
@@ -306,20 +308,11 @@ type Claimed = {
 
 type ClaimInputs = { close: CloseRead; on: SwitchOn | null; book: boolean; drain: boolean; settings: ExpenseSettings; dayStart: Date };
 
-/**
- * Why an expense may not post: an unknown reimbursee, tax waiting on finance, an unfilled seat or
- * Board approval, or a line not approved. The approval is the program approver's sign-off.
- */
+/** Why an expense may not post, or null when it may. Line approvals are read only when no outbox hold applies. */
 async function postingHold(tx: Db, e: Expense): Promise<string | null> {
-  const hold = (await outboxHolds(tx, [e])).get(e.id)!;
-  if (hold.reimburseeUnknown) return "the reimbursee is unknown";
-  if (hold.taxWaits) return "the expense's tax waits on finance";
-  const holds = new Set(hold.lines);
-  const approval = holds.delete("BOARD_APPROVAL");
-  const reasons = [...(holds.size > 0 ? ["a line is missing a sign-off seat"] : []), ...(approval ? ["the Board's approval of a purchase at or over the Board-review total is not recorded"] : [])];
-  if (reasons.length > 0) return reasons.join(", and ");
-  const unapproved = await tx.lineItemOwnerApproval.count({ where: { expenseId: e.id, status: { not: LineItemOwnerApprovalStatus.approved } } });
-  return unapproved > 0 ? "a line is not approved: it is pending, under exception, waiting for its new bucket's approver, or rejected" : null;
+  const held = outboxHoldReason((await outboxHolds(tx, [e])).get(e.id)!);
+  if (held) return held;
+  return unapprovedReason(await tx.lineItemOwnerApproval.count({ where: { expenseId: e.id, status: { not: LineItemOwnerApprovalStatus.approved } } }));
 }
 
 /**
@@ -367,11 +360,17 @@ async function claimForPost(orgId: string, expenseId: string, posting: ExpensePo
       // A build reads the app's own records, not QuickBooks, so its failure goes to finance with no retry.
       return recordFailure(tx, current, postFailure(e), false);
     }
-    if ("error" in built) return recordFailure(tx, current, { error: built.error, failure: "bug" }, false);
-    // Retrying cannot fix the expense's own data, so it waits for finance.
-    if ("unpostable" in built) return settle(tx, current, "unpostable", { qbMatchState: "NEEDS_FINANCE" }, built.unpostable);
-    if ("queue" in built) return settle(tx, current, "queued", { qbMatchState: "AMBIGUOUS" }, built.queue);
-    if ("noClass" in built) return release("no_class", "a line's bucket has no QuickBooks Class");
+    if (!("write" in built)) {
+      const next = noEntryStep(built);
+      switch (next.step) {
+        case "fail":
+          return recordFailure(tx, current, next.failure, false);
+        case "settle":
+          return settle(tx, current, next.outcome, { qbMatchState: next.state }, next.note);
+        case "release":
+          return release(next.outcome, next.note);
+      }
+    }
 
     // ponytail: concurrent posts can each see the count under the ceiling, so a day may overshoot by the in-flight posts.
     if ((await qbCreatesToday(orgId, inputs.dayStart, tx)) >= inputs.settings.qbMaxCreatesPerDay) return release("waiting", "the daily QuickBooks create limit is reached");
@@ -379,11 +378,9 @@ async function claimForPost(orgId: string, expenseId: string, posting: ExpensePo
     const date = built.write.fields.txnDate;
     const gate = qbGate(date, inputs.close, inputs.on, current.submittedAt, inputs.book);
     const at = new Date();
-    // Only a post that may create marks the attempt: one that can only match leaves nothing to find later.
-    const mayLand = gate.mayCreate && date > gate.closedThrough;
     await tx.expense.update({
       where: { id: expenseId },
-      data: { qbMatchState: POSTING, qbClaimedAt: at, qbCreateAttemptedAt: current.qbCreateAttemptedAt ?? (mayLand ? at : null) },
+      data: { qbMatchState: POSTING, qbClaimedAt: at, qbCreateAttemptedAt: attemptStamp({ attemptedAt: current.qbCreateAttemptedAt, gate, date, now: at }) },
     });
     return {
       claim: { before: current, at },
@@ -397,9 +394,6 @@ async function claimForPost(orgId: string, expenseId: string, posting: ExpensePo
     };
   }, inputs.book);
 }
-
-/** A post's QuickBooks result: findOrCreate's, or the key lookup's when it settles the expense first. */
-type PostResult = FindOrCreateResult | { kind: "lookup"; own: Exclude<OwnEntry, { kind: "none" }> };
 
 /**
  * The QuickBooks calls hold no transaction or row lock. A crash after QuickBooks accepts and before
@@ -434,7 +428,7 @@ async function callAndSettle(orgId: string, expenseId: string, posting: ExpenseP
   /** Links the entry the app created for this expense: CREATED, with each line's posted account. */
   const linkCreated = async (tx: Db, id: string, notes?: string): Promise<PostOutcome> => {
     if (!(await claimQbTxn(tx, orgId, entity, id))) {
-      const note = `QuickBooks ${entity} ${id} is already claimed by another expense or line`;
+      const note = alreadyClaimedNote(entity, id);
       // An entry the app posted for this expense is now a duplicate in QuickBooks.
       await raiseStray(tx, expenseId, `${entity}:${id}`, `${note}; the entry posted for this expense ${NEEDS_VOIDING}`);
       return settle(tx, before, "queued", { qbMatchState: "AMBIGUOUS" }, note);
@@ -451,35 +445,25 @@ async function callAndSettle(orgId: string, expenseId: string, posting: ExpenseP
     expenseId,
     claim,
     async (tx) => {
-      switch (result.kind) {
-        case "lookup":
-          if (result.own.kind === "own") return linkCreated(tx, result.own.entry.Id, "the app had already booked this expense");
-          if (result.own.kind === "failed") return recordFailure(tx, before, result.own.failure, drain, result.own.note);
-          return settle(tx, before, "needs_finance", { qbMatchState: "NEEDS_FINANCE" }, result.own.note);
-        case "created":
-          return linkCreated(tx, result.id);
-        case "found": {
-          if (result.via === "key") return linkCreated(tx, result.id);
-          if (!(await claimQbTxn(tx, orgId, entity, result.id))) {
-            return settle(tx, before, "queued", { qbMatchState: "AMBIGUOUS" }, `QuickBooks ${entity} ${result.id} is already claimed by another expense or line`);
+      const next = settlement(result, { date, afterSwitchOn, closeRead: close.ok });
+      switch (next.step) {
+        case "link":
+          return linkCreated(tx, next.entryId, next.note);
+        case "match": {
+          if (!(await claimQbTxn(tx, orgId, entity, next.entryId))) {
+            return settle(tx, before, "queued", { qbMatchState: "AMBIGUOUS" }, alreadyClaimedNote(entity, next.entryId));
           }
-          const qbMatchBaseline = matchedBaseline({ amountCents, txnDate: result.txnDate, vendorId: qbVendorId ?? null });
-          return settle(tx, before, "matched", { qbMatchState: "MATCHED", qbTxnId: result.id, qbTxnEntity: entity, qbMatchBaseline });
+          const qbMatchBaseline = matchedBaseline({ amountCents, txnDate: next.txnDate, vendorId: qbVendorId ?? null });
+          return settle(tx, before, "matched", { qbMatchState: "MATCHED", qbTxnId: next.entryId, qbTxnEntity: entity, qbMatchBaseline });
         }
-        case "ambiguous":
-          return settle(tx, before, "queued", { qbMatchState: "AMBIGUOUS" }, `candidates: ${result.ids.join(", ")}`);
-        case "closed":
-          // Submitted after switch-on yet dated in closed books: finance is told on the expense too.
-          if (afterSwitchOn) await flagHeld(tx, expenseId, `submitted after QuickBooks posting switched on, but dated ${date}, in closed books`);
-          return settle(tx, before, "queued", { qbMatchState: "UNBOOKED" }, `dated ${date}, on or before the books closing date`);
-        case "needs-finance":
-          if (!close.ok) {
-            await tx.expense.update({ where: { id: expenseId }, data: { qbMatchState: before.qbMatchState, qbClaimedAt: null } });
-            return "waiting";
-          }
-          return settle(tx, before, "queued", { qbMatchState: "UNBOOKED" });
-        case "failed":
-          return recordFailure(tx, before, result, drain);
+        case "fail":
+          return recordFailure(tx, before, next.failure, drain, next.note);
+        case "settle":
+          if (next.flag) await flagHeld(tx, expenseId, next.flag);
+          return settle(tx, before, next.outcome, { qbMatchState: next.state }, next.note);
+        case "release":
+          await tx.expense.update({ where: { id: expenseId }, data: { qbMatchState: before.qbMatchState, qbClaimedAt: null } });
+          return "waiting";
       }
     },
     result.kind === "created" ? { entity, id: result.id } : undefined,
