@@ -132,13 +132,14 @@ export const PATCH = withAuth(
                 // unused: addHouseholdLead refuses a denied household, and the field edits still save.
                 if (isLead !== undefined) await lockAndFindDeniedHousehold(tx, [householdId]);
                 await lockLiveHouseholds(tx, [householdId]);
-                // A household move holds the same lock, so this sees one that committed while the edit waited.
-                if (!await tx.person.findFirst({ where: { id: personId, householdId }, select: { id: true } })) throw new LeftHouseholdError();
+                // Household moves and age edits here hold the same lock, so this sees one that committed while the edit waited.
+                const storedAge = await tx.person.findFirst({ where: { id: personId, householdId }, select: { dateOfBirth: true, isDeclaredAdult: true } });
+                if (!storedAge) throw new LeftHouseholdError();
                 // Removing a lead takes this lock too, so the caller's lead status holds until the edit commits.
                 if (personId !== userId && !await tx.person.findFirst({ where: { id: userId, ...householdLeadsWhere(householdId) }, select: { id: true } })) {
                     throw new LeadRequiredError(EDIT_LEAD_ONLY_REFUSAL);
                 }
-                if (changesAge(age, targetHouseholdMember) && !(await setsHouseholdAges(tx, userId, householdId))) {
+                if (changesAge(age, storedAge) && !(await setsHouseholdAges(tx, userId, householdId))) {
                     throw new LeadRequiredError(AGE_LEAD_ONLY_REFUSAL);
                 }
                 if (email !== undefined && !holdsGrant) await refuseLeavingNoLeadWithEmail(tx, householdId, personId, { email });
