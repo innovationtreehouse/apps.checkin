@@ -5,11 +5,12 @@ import { db } from "../db";
 import { receivedReceiptStateEnum, type ReceivedReceiptState } from "../db/schema";
 import { executePushAndSettle, type ApplyResult } from "../lib/apply-receipt";
 import { insertAuditEvent, parseAuditDetails } from "../lib/audit";
+import { sendIfSettled } from "../lib/auto-proceed";
 import { LEG_LABEL, receiptLegs, type CloseOutBody } from "../lib/legs";
 import { parseStoredReceipt, storedQuantities } from "../lib/parse-receipt";
 import { needsStockCount } from "../lib/stock-count";
 import { getOrgId, ports, requireActor } from "../runtime";
-import { areAllLinesResolved, canMove, receivedReceiptMachine, type MoveAudit } from "../workflows/received-receipt.machine";
+import { canMove, receivedReceiptMachine, type MoveAudit } from "../workflows/received-receipt.machine";
 import { loadReceipt } from "./receiptLookup";
 
 function asState(raw: string): ReceivedReceiptState {
@@ -126,26 +127,19 @@ export const receiptService = {
       throw httpError(409, `Cannot proceed receipt in state "${received.state}"`);
     }
 
-    const lineStatuses = await db.receivedReceiptLineStatus.findMany({ where: { receivedReceiptId: receiptId } });
-    const quantities = storedQuantities(received.receiptJson);
-    if (!areAllLinesResolved(lineStatuses, quantities)) {
-      const unrecognized = lineStatuses.filter((ls) => ls.recognitionStatus === "unrecognized").length;
-      const uncounted = lineStatuses.filter((ls) => needsStockCount(ls, quantities.get(ls.receiptLineItemId))).length;
+    const sent = await sendIfSettled(received, { actorUserId: actor.id, actorUsername: actor.name }, "receipt_proceeded");
+    if (sent.unsettled) {
+      const quantities = storedQuantities(received.receiptJson);
+      const unrecognized = sent.unsettled.filter((ls) => ls.recognitionStatus === "unrecognized").length;
+      const uncounted = sent.unsettled.filter((ls) => needsStockCount(ls, quantities.get(ls.receiptLineItemId))).length;
       throw httpError(400, [
         ...(unrecognized ? [`${unrecognized} line item(s) still unrecognized`] : []),
         ...(uncounted ? [`${uncounted} line item(s) still need a stock count`] : []),
       ].join("; "));
     }
+    if (!sent.move.applied || !sent.move.moved) throw httpError(409, "Receipt was already proceeded");
 
-    // Compare-and-set: a concurrent proceed (manual or auto) that already moved it wins.
-    const moved = await applyMove(db, receivedReceiptMachine, { id: receiptId, orgId: received.orgId }, "proceed", {
-      actor: { actorUserId: actor.id, actorUsername: actor.name },
-      with: { matchingPendingSince: null },
-      record: (): MoveAudit => ({ orgId: received.orgId, eventType: "receipt_proceeded" }),
-    });
-    if (!moved.applied || !moved.moved) throw httpError(409, "Receipt was already proceeded");
-
-    return { state: moved.to };
+    return { state: sent.move.to };
   },
 
   /** Push an `applying` receipt and settle it. */
