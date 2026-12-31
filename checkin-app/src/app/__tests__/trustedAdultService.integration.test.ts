@@ -471,7 +471,7 @@ describe('Trusted Adults service', () => {
         expect(normalizeAuditData(audit?.newData)).toMatchObject({ status: 'REVOKED' });
     });
 
-    it('the Decided list holds an approved or denied latest review of a live household, and shares no link with the queue', async () => {
+    it('the Decided list holds a decided latest review or an approval in force of a live household, and shares no link with the queue', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const idsIn = async (query: string) => {
             const res = await BOARD_QUEUE(new Request(`http://localhost:4000/api/safety/trusted-adults${query}`) as never);
@@ -479,31 +479,41 @@ describe('Trusted Adults service', () => {
             const body: { trustedAdults: Array<{ id: number }> } = await res.json();
             return body.trustedAdults.map((t) => t.id);
         };
-        const adultWith = async (hhId: number, ...statuses: TrustedAdultReviewStatus[]) => {
+        const adultWith = async (hhId: number, ...reviews: (TrustedAdultReviewStatus | { status: TrustedAdultReviewStatus; reviewBy: Date })[]) => {
             const ta = await fixtureClient.trustedAdult.create({
                 data: { householdId: hhId, trustedAdultName: 'Jane External', trustedAdultEmail: 'jane@example.com', familyContext: 'Our nanny.', disclosedById: leadId },
             });
-            for (const status of statuses) {
-                await fixtureClient.trustedAdultReview.create({ data: { trustedAdultId: ta.id, householdId: hhId, kind: 'INITIAL', status } });
+            for (const review of reviews) {
+                const state = typeof review === 'string' ? { status: review } : review;
+                await fixtureClient.trustedAdultReview.create({ data: { trustedAdultId: ta.id, householdId: hhId, kind: 'INITIAL', ...state } });
             }
             return ta.id;
         };
+        const approvedUntil = (days: number) => ({ status: 'APPROVED' as const, reviewBy: new Date(Date.now() + days * 86_400_000) });
+        const inForce = approvedUntil(60);
+        const lapsed = approvedUntil(-60);
         const archivedHh = await fixtureClient.household.create({ data: { name: `Archived HH ${TAG}` } });
-        const archived = await adultWith(archivedHh.id, 'APPROVED');
+        const archived = await adultWith(archivedHh.id, inForce, 'REVOKED');
         const decided = [
             await adultWith(householdId, 'APPROVED'),
             await adultWith(householdId, 'DENIED'),
             await adultWith(householdId, 'APPROVED', 'DENIED'),
             await adultWith(householdId, 'SUPERSEDED', 'APPROVED'),
+            await adultWith(householdId, inForce, 'REVOKED'),
+            await adultWith(householdId, 'EXPIRED', inForce),
+            await adultWith(householdId, 'EXPIRED', inForce, 'DENIED'),
+            await adultWith(householdId, 'EXPIRED', inForce, 'REVOKED'),
         ];
         const queued = [
             await adultWith(householdId, 'PENDING_BOARD_REVIEW'),
             await adultWith(householdId, 'PENDING_SUBJECT_ACTION'),
             await adultWith(householdId, 'EXPIRED'),
             await adultWith(householdId, 'APPROVED', 'PENDING_BOARD_REVIEW'),
-            await adultWith(householdId, 'EXPIRED', 'APPROVED'),
+            await adultWith(householdId, 'EXPIRED', lapsed),
+            await adultWith(householdId, 'EXPIRED', 'DENIED'),
+            await adultWith(householdId, 'EXPIRED', inForce, 'PENDING_BOARD_REVIEW'),
         ];
-        const revoked = [await adultWith(householdId, 'REVOKED'), await adultWith(householdId, 'DENIED', 'REVOKED')];
+        const revoked = [await adultWith(householdId, 'REVOKED'), await adultWith(householdId, 'DENIED', 'REVOKED'), await adultWith(householdId, lapsed, 'REVOKED')];
         const all = [archived, ...decided, ...queued, ...revoked];
         const mine = (ids: number[]) => ids.filter((id) => all.includes(id)).sort((a, b) => a - b);
         try {

@@ -7,10 +7,11 @@ export const dynamic = "force-dynamic";
 
 /**
  * GET /api/safety/trusted-adults — the board's review queue: every link with a
- * review awaiting board action, awaiting the subject, or expired (needing
- * renewal). With `?list=decided`, every link whose latest review is approved or
- * denied instead. Exposes subject + counterparty PII, so only isSysadmin/board are
- * admitted and the field grant is explicit per role in the registry.
+ * review awaiting board action, awaiting the subject, or expired with no approval
+ * in force (needing renewal). With `?list=decided`, every other link whose latest
+ * review is approved or denied, or that holds an approval in force, instead.
+ * Exposes subject + counterparty PII, so only isSysadmin/board are admitted and
+ * the field grant is explicit per role in the registry.
  */
 export const GET = handler("GET /api/safety/trusted-adults", async ({ req }) => {
     const list = parseBoardList(new URL(req.url).searchParams.get("list"));

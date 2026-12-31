@@ -1,12 +1,22 @@
 import type { Prisma } from "@/generated/prisma/client";
+import { resolveDisplayTimezone } from "@/lib/appSettings";
 import prisma from "@/lib/prisma";
 import { isTrustedAdultConflict } from "@/lib/trusted-adult/conflict";
+import { authorizedReview, isAuthorizedApproval } from "@/lib/trusted-adult/filters";
 
-/** The links in the board's review queue: a review awaiting the board or the subject, or expired. */
-export const BOARD_QUEUE_WHERE = {
-    household: { archivedAt: null },
-    reviews: { some: { status: { in: ["PENDING_BOARD_REVIEW", "PENDING_SUBJECT_ACTION", "EXPIRED"] } } },
-} satisfies Prisma.TrustedAdultWhereInput;
+/**
+ * The links in the board's review queue: a review awaiting the board or the subject, or an
+ * expired one with no approval in force on the adult. `inForce` is authorizedReview.
+ */
+function queueWhere(inForce: Prisma.TrustedAdultReviewWhereInput) {
+    return {
+        household: { archivedAt: null },
+        OR: [
+            { reviews: { some: { status: { in: ["PENDING_BOARD_REVIEW", "PENDING_SUBJECT_ACTION"] } } } },
+            { reviews: { some: { status: "EXPIRED" }, none: inForce } },
+        ],
+    } satisfies Prisma.TrustedAdultWhereInput;
+}
 
 export type BoardList = "queue" | "decided";
 
@@ -17,26 +27,33 @@ export function parseBoardList(value: string | null): BoardList | null {
 }
 
 /**
- * The links whose latest review the board approved or denied. A link the queue holds, such as
- * one renewed after an earlier approval expired, is left out, so no link is in both lists.
+ * The links whose latest review the board approved or denied, or that hold an approval in
+ * force, such as one under a change the family cancelled. A link the queue holds is left
+ * out, so no link is in both lists.
  */
-async function decidedWhere() {
+async function decidedWhere(now: Date, timeZone: string) {
     const settled = {
         household: { archivedAt: null },
-        reviews: { some: { status: { in: ["APPROVED", "DENIED"] } }, none: BOARD_QUEUE_WHERE.reviews.some },
+        reviews: { some: { status: { in: ["APPROVED", "DENIED"] } } },
+        NOT: queueWhere(authorizedReview(now, timeZone)),
     } satisfies Prisma.TrustedAdultWhereInput;
     // Prisma can't filter on the latest review, and an older denial can sit under a withdrawn one.
     const links = await prisma.trustedAdult.findMany({
         where: settled,
-        select: { id: true, reviews: { orderBy: { id: "desc" }, take: 1, select: { status: true } } },
+        select: { id: true, reviews: { orderBy: { id: "desc" }, select: { status: true, reviewBy: true } } },
     });
-    const decided = links.filter(({ reviews: [latest] }) => latest?.status === "APPROVED" || latest?.status === "DENIED");
+    const decided = links.filter(
+        ({ reviews }) =>
+            reviews[0]?.status === "APPROVED" || reviews[0]?.status === "DENIED" || reviews.some((r) => isAuthorizedApproval(r, now, timeZone)),
+    );
     return { ...settled, id: { in: decided.map((ta) => ta.id) } } satisfies Prisma.TrustedAdultWhereInput;
 }
 
 /** The links in one of the board's lists. */
 export async function boardListWhere(list: BoardList): Promise<Prisma.TrustedAdultWhereInput> {
-    return list === "decided" ? decidedWhere() : BOARD_QUEUE_WHERE;
+    const now = new Date();
+    const timeZone = await resolveDisplayTimezone();
+    return list === "decided" ? decidedWhere(now, timeZone) : queueWhere(authorizedReview(now, timeZone));
 }
 
 /**

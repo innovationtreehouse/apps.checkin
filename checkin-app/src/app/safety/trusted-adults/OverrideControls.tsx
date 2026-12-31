@@ -16,7 +16,7 @@ export function OverrideControls({ adultName, latest, status, resettable, isSelf
     override: (reviewId: number, action: string, extra?: Record<string, unknown>) => Promise<boolean>;
     openPrompt: (cfg: NotePrompt) => void;
 }) {
-    const revokeLabel = status === "DENIED" && hasLivePriorApproval ? "Revoke approval" : "Revoke";
+    const revokeLabel = (status === "DENIED" || status === "REVOKED") && hasLivePriorApproval ? "Revoke approval" : "Revoke";
     const confirmRevoke = () => modals.openConfirmModal({
         title: "Revoke this trusted adult?",
         children: (

@@ -63,7 +63,7 @@ describe.each([
 
   it.each([
     { how: "a refusal", status: 403 as const, message: "Not allowed." },
-    { how: "a 409 whose review is still listed", status: 409 as const, message: "Try again." },
+    { how: "a 409 whose review is still listed with the same status", status: 409 as const, message: "Try again." },
     { how: "a network failure", status: "offline" as const, message: "Couldn't reach the server. Check your connection and try again." },
   ])("stays open with its text after $how", async ({ status, message }) => {
     const { answer } = await openAndSubmit();
@@ -72,6 +72,15 @@ describe.each([
     await pastFadeOut();
     expect(within(screen.getByRole("dialog")).getByRole("textbox")).toHaveValue("Which days?");
     expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
+  });
+
+  it("closes after a 409 when the review is still listed with another status", async () => {
+    const { answer } = await openAndSubmit();
+    queue = queueOf({ status: "EXPIRED" });
+    await answer(409, { error: "Already settled." });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByText("Guardian House")).toBeInTheDocument();
+    expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Already settled." }));
   });
 
   it("closes after a 409 when the review has left the queue", async () => {
