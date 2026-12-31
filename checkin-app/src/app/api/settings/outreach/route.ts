@@ -53,12 +53,14 @@ export const GET = withAuth({ roles: ROLES }, async () => {
  * settings/email's header validation.
  */
 export const PUT = withAuth({ roles: EDIT_ROLES }, async (req, auth) => {
-    let body: Partial<Record<Field, string | null>>;
+    let input: unknown;
     try {
-        body = await req.json();
+        input = await req.json();
     } catch {
         return apiError("Invalid JSON", 400);
     }
+    if (typeof input !== "object" || input === null || Array.isArray(input)) return apiError("Invalid JSON", 400);
+    const body = input as Partial<Record<Field, string | null>>;
 
     const data: Partial<Record<Field, string | null>> = {};
     for (const field of FIELDS) {

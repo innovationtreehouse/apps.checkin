@@ -45,6 +45,14 @@ it('refuses a body that is not JSON and creates nothing', async () => {
     expect(transaction).not.toHaveBeenCalled();
 });
 
+it.each(['null', '[]'])('refuses the body %s and creates nothing', async (body) => {
+    const res = await send(body);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'Invalid JSON' });
+    expect(computeRecipientSnapshot).not.toHaveBeenCalled();
+    expect(transaction).not.toHaveBeenCalled();
+});
+
 it('previews the counts without opening a transaction', async () => {
     (computeRecipientSnapshot as jest.Mock).mockResolvedValueOnce({ items: [{ personId: 1, email: 'lead@example.com' }], leadsWithoutEmail: 2 });
     const res = await send(JSON.stringify({ emailType: 'reminder', preview: true }));
