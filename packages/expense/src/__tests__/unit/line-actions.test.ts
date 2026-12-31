@@ -21,7 +21,6 @@ const base: SignoffFacts = {
   board: [5, 6],
   conflicted: [1, 8],
   ownerHousehold: [2],
-  reimburseeSetter: null,
   seatedHouseholds: [],
   boardSeat: false,
   conflictedFinal: false,
@@ -230,9 +229,8 @@ describe("acts per conflict", () => {
     expect(acts({ caller: 3, ...APPROVED, facts: { seatedHouseholds: [3] } })).toEqual([]);
   });
 
-  it("the bucket owner's household and the reimbursee's setter are not offered the Treasurer seat", () => {
+  it("the bucket owner's household is not offered the Treasurer seat", () => {
     expect(acts({ caller: 3, ...APPROVED, facts: { ownerHousehold: [2, 3] } })).not.toContain("*sign:TREASURER");
-    expect(acts({ caller: 3, ...APPROVED, facts: { reimburseeSetter: 3 } })).toEqual([]);
   });
 
   it("a Board member stands in for the Treasurer only when no FINANCE holder can sign", () => {

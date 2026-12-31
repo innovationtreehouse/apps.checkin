@@ -28,7 +28,6 @@ const pending: SignoffFacts = {
   board: [5, 6],
   conflicted: [1, 8],
   ownerHousehold: [],
-  reimburseeSetter: null,
   seatedHouseholds: [],
   boardSeat: false,
   conflictedFinal: false,
@@ -347,21 +346,16 @@ describe("the bucket owner's household and the Treasurer seat", () => {
   });
 });
 
-describe("the reimbursee's setter", () => {
-  it("cannot fill the Treasurer seat; another FINANCE holder can", () => {
-    const facts = { ...base, finance: [3, 4], reimburseeSetter: 3 };
-    expect(signoffRefusal(facts, [], "TREASURER", 3)).toMatch(/set the reimbursee/);
-    expect(signoffRefusal(facts, [], "TREASURER", 4)).toBeNull();
-  });
+describe("a submitter who named someone else as reimbursee", () => {
+  it("cannot fill the Treasurer seat, as a FINANCE holder or as a Board stand-in", () => {
+    const facts = { ...base, reimburseeId: 9, conflicted: [1, 8, 9], finance: [1, 3], board: [1, 5] };
+    expect(signoffRefusal(facts, [], "TREASURER", 1)).toMatch(/signer is the submitter/);
+    expect(availableSigners(facts, [], "TREASURER")).toEqual([3]);
 
-  it("as the only FINANCE holder, leaves the Treasurer seat to the Board, and cannot take it as a Board member", () => {
-    const facts = { ...base, board: [3, 5], reimburseeSetter: 3 };
-    expect(signoffRefusal(facts, [], "TREASURER", 3)).toMatch(/set the reimbursee/);
-    expect(signoffRefusal(facts, [], "TREASURER", 5)).toBeNull();
-  });
-
-  it("may still approve the line", () => {
-    expect(approvalRefusal({ ...pending, approvers: [3], reimburseeSetter: 3 }, CONFIRMED, 3)).toBeNull();
+    const standIn = { ...facts, finance: [1] };
+    expect(signoffRefusal(standIn, [], "TREASURER", 1)).toMatch(/signer is the submitter/);
+    expect(signoffRefusal(standIn, [], "TREASURER", 5)).toBeNull();
+    expect(blockedSeats({ ...standIn, board: [1] }, [])).toContain("TREASURER");
   });
 });
 

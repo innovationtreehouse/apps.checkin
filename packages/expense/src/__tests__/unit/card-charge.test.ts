@@ -86,7 +86,6 @@ const card: SignoffFacts = {
   board: [5, 6],
   conflicted: [1, 8],
   ownerHousehold: [],
-  reimburseeSetter: null,
   seatedHouseholds: [],
   boardSeat: true,
   conflictedFinal: false,
