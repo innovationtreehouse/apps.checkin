@@ -30,7 +30,7 @@ export default function ReceiptSettingsPage() {
   async function save() {
     // The checkboxes only ever hold true or false, so the age limit is the one setting this refuses.
     if (!OrgSettingsSchema.safeParse(edits).success) {
-      setAgeError("Enter a whole number of days, 1 or more");
+      setAgeError("Enter a whole number of days from 1 to 2,147,483,647");
       return;
     }
     if (await send("/settings", "PUT", edits, "Settings saved", "Couldn't save the settings")) {

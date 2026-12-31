@@ -12,7 +12,7 @@ jest.mock("@checkin/receipt/components/api", () => ({
   send: (...args: unknown[]) => mockSend(...args),
 }));
 
-const REFUSAL = "Enter a whole number of days, 1 or more";
+const REFUSAL = "Enter a whole number of days from 1 to 2,147,483,647";
 const ageBox = () => screen.getByLabelText("Age limit (days)");
 const typeAge = (value: string) => fireEvent.change(ageBox(), { target: { value } });
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -29,7 +29,7 @@ beforeEach(() => {
 });
 
 describe("the receipt age limit", () => {
-  it.each(["0", "-5", ""])("refuses %j on the box and sends nothing", (typed) => {
+  it.each(["0", "-5", "", "2147483648"])("refuses %j on the box and sends nothing", (typed) => {
     typeAge(typed);
     // Leaving the box must not change what was typed.
     fireEvent.blur(ageBox());
@@ -53,6 +53,12 @@ describe("the receipt age limit", () => {
     save();
     await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/settings", "PUT", { receiptAgeLimitDays: 45 }, "Settings saved", "Couldn't save the settings"));
     expect(mockSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the largest limit the column holds", async () => {
+    typeAge("2147483647");
+    save();
+    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/settings", "PUT", { receiptAgeLimitDays: 2147483647 }, "Settings saved", "Couldn't save the settings"));
   });
 
   it("sends a changed checkbox alone", async () => {
