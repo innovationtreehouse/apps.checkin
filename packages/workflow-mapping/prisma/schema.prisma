@@ -113,7 +113,7 @@ model ReceivedReceiptLineStatus {
   /// @sensitivity:internal
   receiptLineItemId Int      @map("receipt_line_item_id")
   /// @sensitivity:public
-  recognitionStatus String   @default("unrecognized") @map("recognition_status")
+  recognitionStatus RecognitionStatus @default(unrecognized) @map("recognition_status")
   /// @sensitivity:public
   assignedGtin13         String?  @map("assigned_gtin13")
   /// @sensitivity:public
@@ -140,6 +140,13 @@ model ReceivedReceiptLineStatus {
 
   @@unique([receivedReceiptId, receiptLineItemId], name: "rrl_receipt_line_unique")
   @@map("received_receipt_line_statuses")
+}
+
+enum RecognitionStatus {
+  unrecognized
+  recognized
+  provisional
+  non_inventory
 }
 
 model WorkflowAuditLog {

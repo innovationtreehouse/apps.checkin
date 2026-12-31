@@ -1,9 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { CompletedReceiptSchema } from "@checkin/receipt-types";
+import { CompletedReceiptSchema, type RecognitionStatus } from "@checkin/receipt-types";
 import { buildExpenseReceipt, lineResolution } from "../../lib/apply-receipt";
 import { buildReceiptPayload } from "../helpers/setup";
 
-const status = (recognitionStatus: string, gtins: { assignedGtin13?: string; provisionalItemGtin13?: string } = {}) => ({
+const status = (recognitionStatus: RecognitionStatus, gtins: { assignedGtin13?: string; provisionalItemGtin13?: string } = {}) => ({
   recognitionStatus,
   assignedGtin13: gtins.assignedGtin13 ?? null,
   provisionalItemGtin13: gtins.provisionalItemGtin13 ?? null,
