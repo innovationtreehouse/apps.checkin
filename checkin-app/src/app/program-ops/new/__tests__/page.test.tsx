@@ -280,6 +280,43 @@ describe("CreateProgramPage", () => {
     );
   });
 
+  it("asks to check the dates for a half-typed start year, and keeps Create off", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    mockFetchJson({
+      "/api/people/search": { people: [mentor] },
+      "/api/settings/membership": { settings: { BoardSettings: { orgMembershipYearBoundary: "2000-09-01T00:00:00.000Z" } } },
+    });
+    renderWithProviders(<CreateProgramPage />);
+    fireEvent.change(await screen.findByLabelText("Program Name", { exact: false }), { target: { value: "FRC Robotics 2026" } });
+    await pickMentor();
+    fireEvent.change(screen.getByLabelText("Start Date", { exact: false }), { target: { value: "0002-01-10" } });
+    fireEvent.change(screen.getByLabelText("End Date", { exact: false }), { target: { value: "2026-06-15" } });
+
+    expect(await screen.findByText("These dates cover more than 5 membership years. Check the dates.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Membership year", { exact: false })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create Program" })).toBeDisabled();
+  });
+
+  it("names a too-long name on its box and keeps Create off", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    mockFetchJson({ "/api/people/search": { people: [mentor] } });
+    renderWithProviders(<CreateProgramPage />);
+    const nameInput = await screen.findByLabelText("Program Name", { exact: false });
+    expect(nameInput).not.toHaveAccessibleDescription();
+    await pickMentor();
+    fireEvent.change(screen.getByLabelText("Start Date", { exact: false }), { target: { value: "2026-01-15" } });
+    fireEvent.change(screen.getByLabelText("End Date", { exact: false }), { target: { value: "2026-06-15" } });
+    const submit = screen.getByRole("button", { name: "Create Program" });
+
+    fireEvent.change(nameInput, { target: { value: "a".repeat(251) } });
+    expect(nameInput).toHaveAccessibleDescription("Program name must be 250 characters or fewer.");
+    expect(submit).toBeDisabled();
+
+    fireEvent.change(nameInput, { target: { value: "a".repeat(250) } });
+    expect(nameInput).not.toHaveAccessibleDescription();
+    expect(submit).toBeEnabled();
+  });
+
   it("shows a server error message when creation fails", async () => {
     setSession({ id: 1, isBoardMember: true });
     // A custom fetch stub: the create endpoint needs a 400 response, which

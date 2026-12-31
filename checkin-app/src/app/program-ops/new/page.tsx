@@ -8,6 +8,7 @@ import { errorMessage, HttpError, LoadError, showError, showWarning } from '@che
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { api, useLoad } from '@/lib/api';
 import { parsePrice, PRICE_INVALID, PROGRAM_PRICE_REQUIRED, programPriceRefusal } from '@/lib/programs/rules/programPrice';
+import { parseProgramName } from '@/lib/programs/rules/programEdit';
 import { PEOPLE_PICKER_LIMIT, peoplePickerUrl } from '@/lib/peopleSearch';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
@@ -94,6 +95,7 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
   const initial = source ? copyValues(source) : BLANK;
 
   const [name, setName] = useState(initial.name);
+  const [nameTyped, setNameTyped] = useState(false);
   const [startAt, setStartAt] = useState(initial.startAt);
   const [endAt, setEndAt] = useState(initial.endAt);
   const [appliesToYear, setAppliesToYear] = useState<number | null>(null);
@@ -124,10 +126,11 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
   const orgMemberCents = parsePrice(orgMemberPrice) ?? null;
   const nonOrgMemberCents = orgMemberOnly ? null : parsePrice(nonOrgMemberPrice) ?? null;
   const priceRefusal = programPriceRefusal({ free: isFree, orgMemberCents, nonOrgMemberCents, orgMemberOnly });
+  const parsedName = parseProgramName(name);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || datesInvalid || priceRefusal) return;
+    if (!parsedName.ok || datesInvalid || priceRefusal) return;
 
     setSaving(true);
 
@@ -196,7 +199,8 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
               label="Program Name"
               required
               value={name}
-              onChange={(e) => setName(e.currentTarget.value)}
+              onChange={(e) => { setName(e.currentTarget.value); setNameTyped(true); }}
+              error={nameTyped && !parsedName.ok ? parsedName.message : undefined}
               placeholder="e.g. FRC Robotics 2026"
             />
 
@@ -318,7 +322,7 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
             )}
 
             <Group justify="flex-end">
-              <Button type="submit" disabled={saving || (!!lapsedNotice && !acknowledgeCheck) || !name.trim() || !leadMentorId || !startAt || !endAt || !maxParticipants || datesInvalid || yearMissing || !!priceRefusal} loading={saving}>
+              <Button type="submit" disabled={saving || (!!lapsedNotice && !acknowledgeCheck) || !parsedName.ok || !leadMentorId || !startAt || !endAt || !maxParticipants || datesInvalid || yearMissing || !!priceRefusal} loading={saving}>
                 {source ? "Copy Program" : "Create Program"}
               </Button>
             </Group>
