@@ -46,6 +46,12 @@ describe("recordPaymentException — reason", () => {
         expect(db.paymentException.update).toHaveBeenCalledWith({ where: { id: 1 }, data: { evidence: null, reason: "new" } });
     });
 
+    it("keeps the program of an open reversal, which one person can have in two programs on one order", async () => {
+        const { db, client } = fakeDb(open({ reason: "old" }));
+        await recordPaymentException(client, "REFUND", { shopifyOrderId: "900", programId: 8, personId: 41, reason: "new" });
+        expect(db.paymentException.update).toHaveBeenCalledWith({ where: { id: 1 }, data: { evidence: null, reason: "new" } });
+    });
+
     it("keeps an open row's reason when the raiser gives none", async () => {
         const { db, client } = fakeDb(open({ reason: "kept" }));
         await recordPaymentException(client, "UNMATCHED_ORDER", { shopifyOrderId: "900" });

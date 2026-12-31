@@ -29,7 +29,11 @@ export async function reconcileForwardProgram(order: MirrorOrder): Promise<boole
             // name holds the rest, so the Board places its seats. An order holds one such problem, so
             // it names every program with seats left.
             if (!mirror.orderAttr(order, "Program_ID")) {
-                if (isPaid(order)) await raisePaymentException("UNCLAIMED_SEATS", { shopifyOrderId: order.legacyId, programId: known.programId, reason: handMatchedSeatsLeft(await unclaimedSeatsOn(order)) });
+                if (isPaid(order)) {
+                    const left = await unclaimedSeatsOn(order);
+                    const programId = (await firstWithoutPlace(order.legacyId, left)) ?? known.programId;
+                    await raisePaymentException("UNCLAIMED_SEATS", { shopifyOrderId: order.legacyId, programId, reason: handMatchedSeatsLeft(left) });
+                }
                 return true;
             }
             // A checkout order with seats left is judged like any other.
@@ -111,9 +115,19 @@ async function unclaimedSeatsOn(order: MirrorOrder): Promise<(UnclaimedSeats & {
 }
 
 /**
+ * The first of these programs with no place recorded on the order. The match audit reads a
+ * program with a place as claimed, so the order's one problem belongs on one without.
+ */
+async function firstWithoutPlace(shopifyOrderId: string, seats: { programId: number }[]): Promise<number | undefined> {
+    const places = await prisma.programParticipant.findMany({ where: { shopifyOrderId }, select: { programId: true } });
+    return seats.find((s) => !places.some((p) => p.programId === s.programId))?.programId;
+}
+
+/**
  * Raise one problem for the unspent program seats on a paid order, worded by `reasonFor`.
  * Seats another problem on this order covers, open or resolved, are left out. Raising again
- * only rewords this order's own open problem, so its counts stay current.
+ * only rewords this order's own open problem and moves it to a program still left.
+ * The counts refresh only when the check reads the order again; a hand match does not refresh them.
  * Returns false when the order has no such seats.
  */
 async function raiseUnclaimedSeats(order: MirrorOrder, reasonFor: (seats: UnclaimedSeats[]) => string): Promise<boolean> {
@@ -132,7 +146,8 @@ async function raiseUnclaimedSeats(order: MirrorOrder, reasonFor: (seats: Unclai
     if (uncovered.length === 0) return true;
 
     logger.warn(`[reconcile] paid order ${orderId} carries unclaimed seats (programs ${uncovered.map((u) => u.programId).join(", ")})`);
-    await raisePaymentException("UNCLAIMED_SEATS", { shopifyOrderId: orderId, programId: uncovered[0].programId, reason: reasonFor(uncovered) });
+    const programId = (await firstWithoutPlace(orderId, uncovered)) ?? uncovered[0].programId;
+    await raisePaymentException("UNCLAIMED_SEATS", { shopifyOrderId: orderId, programId, reason: reasonFor(uncovered) });
     return true;
 }
 

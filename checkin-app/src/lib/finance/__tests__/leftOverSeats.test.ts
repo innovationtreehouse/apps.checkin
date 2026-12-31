@@ -17,10 +17,12 @@ jest.mock('@/lib/prisma', () => ({
         program: { findMany: jest.fn(), findUnique: jest.fn() },
         programParticipant: { findFirst: jest.fn(), findMany: jest.fn() },
         programOrderSeat: { findMany: jest.fn() },
-        paymentException: { findMany: jest.fn() },
+        paymentException: { findFirst: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
     },
 }));
 jest.mock('../reconcile/exceptions', () => ({ raisePaymentException: jest.fn() }));
+jest.mock('@/lib/membership/boardAlerts', () => ({ enqueueBoardPaymentException: jest.fn() }));
+jest.mock('@/lib/emailOutbox', () => ({ deliverOutbox: jest.fn() }));
 jest.mock('@/lib/programs/activateEnrollment', () => ({ activateProgramEnrollment: jest.fn(), refuseReversedActivation: jest.fn() }));
 jest.mock('@/lib/programs/memberDiscountCode', () => ({ unentitledMemberCodeUse: jest.fn() }));
 jest.mock('@/lib/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
@@ -41,7 +43,7 @@ const chess = { id: 8, name: 'Chess', shopifyVariantId: 'V2', claimantShopifyVar
 /** Someone took one Robotics seat on the order; `known` is the place the order is recorded on, if any. */
 function seatTaken(known: { programId: number } | null) {
     (prisma.programParticipant.findFirst as jest.Mock).mockResolvedValue(known);
-    (prisma.programParticipant.findMany as jest.Mock).mockResolvedValue([]);
+    (prisma.programParticipant.findMany as jest.Mock).mockResolvedValue(known ? [known] : []);
     (prisma.person.findMany as jest.Mock).mockResolvedValue([]);
     (prisma.paymentException.findMany as jest.Mock).mockResolvedValue([]);
     (prisma.program.findMany as jest.Mock).mockResolvedValue([robotics, chess]);
@@ -101,6 +103,38 @@ describe('an order for one Robotics seat, taken, and one Chess seat, not taken',
         expect(reason).not.toContain('Robotics');
     });
 
+    describe('when the order already has a problem, raised for Robotics', () => {
+        const { recordPaymentException } = jest.requireActual<typeof import('../reconcile/exceptions')>('../reconcile/exceptions');
+        const stored = { id: 5, kind: 'UNCLAIMED_SEATS', programId: 7, personId: null, severity: 'WARN', evidence: null, reason: '1 place in Robotics' };
+
+        /** Reads the order again with that problem stored, and writes what the raise decides. */
+        async function readAgain(status: string) {
+            seatTaken({ programId: 7 });
+            (prisma.paymentException.findMany as jest.Mock).mockResolvedValue([stored]);
+            (prisma.paymentException.findFirst as jest.Mock).mockResolvedValue({ ...stored, status });
+            await reconcileForwardProgram(order);
+            const [kind, ref] = jest.mocked(raisePaymentException).mock.calls[0];
+            return recordPaymentException(prisma, kind, ref);
+        }
+
+        it('an open one moves to Chess with its new wording, and owes no email', async () => {
+            expect(await readAgain('OPEN')).toBeNull();
+            expect(prisma.paymentException.update).toHaveBeenCalledTimes(1);
+            expect(prisma.paymentException.update).toHaveBeenCalledWith({
+                where: { id: 5 },
+                data: { evidence: null, reason: expect.stringContaining('1 place in Chess'), programId: 8 },
+            });
+            expect(prisma.paymentException.create).not.toHaveBeenCalled();
+        });
+
+        it('a resolved one is left as it is', async () => {
+            expect(await readAgain('RESOLVED')).toBeNull();
+            expect(prisma.paymentException.update).not.toHaveBeenCalled();
+            expect(prisma.paymentException.updateMany).not.toHaveBeenCalled();
+            expect(prisma.paymentException.create).not.toHaveBeenCalled();
+        });
+    });
+
     it.each([
         ['offers a hand match when no checkout made the order', null, true],
         ["offers a refund and no hand match when the app's checkout made the order", [{ key: 'Program_ID', value: '7' }], false],
@@ -124,12 +158,12 @@ describe('an order for two Robotics seats, matched by hand to one person', () =>
         expect(raisePaymentException).toHaveBeenCalledWith('UNCLAIMED_SEATS', expect.objectContaining({ programId: 7 }));
     });
 
-    it('names every program with seats left in the one problem', async () => {
+    it('names every program with seats left in the one problem, raised for the one with no place on the order', async () => {
         mockLines.now = [...mockLines.now, { variantId: 'V2', quantity: 1, currentQuantity: 1 }];
         await reconcileForwardProgram(order);
         expect(raisePaymentException).toHaveBeenCalledTimes(1);
         expect(raisePaymentException).toHaveBeenCalledWith('UNCLAIMED_SEATS', expect.objectContaining({
-            programId: 7,
+            programId: 8,
             reason: expect.stringContaining('1 place in Robotics and 1 place in Chess'),
         }));
     });
