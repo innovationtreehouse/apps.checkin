@@ -19,7 +19,7 @@ const stored = async (id: string) =>
 describeDb("expense machine on the engine", () => {
   it("moves an expense and audits it as the caller words it", async () => {
     const id = await seedExpense({ state: "qb_error" });
-    const record = { action: "qb_resubmitted", valueBefore: "qb_error", valueAfter: "qb_pending", lineItemId: null, notes: null };
+    const record = { action: "qb_resubmitted" as const, valueBefore: "qb_error", valueAfter: "qb_pending", lineItemId: null, notes: null };
     const moved = await apply(db, expenseMachine, { id, orgId: ORG }, "resubmit", { actor: ACTOR, record: () => record });
     expect(moved).toEqual({ applied: true, moved: true, from: "qb_error", to: "qb_pending" });
     expect(await stateOf(id)).toBe("qb_pending");

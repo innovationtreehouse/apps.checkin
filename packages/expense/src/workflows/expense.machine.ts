@@ -8,11 +8,12 @@ import type { Equal, Expect } from "@checkin/lifecycle";
 import type { $Enums, Prisma } from "../generated/prisma/client";
 import type { Tx } from "../db";
 import type { ExpenseState } from "../db/schema";
+import type { AuditEntry, ExpenseAuditAction } from "../lib/audit";
 import type { Actor } from "../lib/workflow-engine";
 
 /** An expense move's audit row, as its caller words it. */
 export interface StateAudit {
-  action: string;
+  action: ExpenseAuditAction;
   valueBefore: string;
   valueAfter: string;
   lineItemId: number | null;
@@ -43,10 +44,16 @@ export type _StatesAreTheSharedType = Expect<Equal<(typeof EXPENSE_STATES)[numbe
 /** The final states: an expense never leaves them. */
 export const FINAL_STATES = ["qb_complete", "qb_skipped", "rejected"] as const satisfies readonly ExpenseState[];
 
+const isExpenseMove = (event: string): event is ExpenseMove => event in declaration.events;
+
 /** Writes a move's audit row: the caller's wording, or the event and the states it left and entered. */
 async function writeExpenseAudit(tx: Tx, move: lifecycle.Move<ExpenseEngine>): Promise<void> {
   if (typeof move.entity !== "string") throw new Error(`An expense is keyed by its string id, not ${move.entity}.`);
-  const entry = move.record ?? { action: move.event, valueBefore: move.from, valueAfter: move.to, lineItemId: null, notes: null };
+  let entry: Omit<AuditEntry, "expenseId" | "fieldChanged"> | undefined = move.record;
+  if (!entry) {
+    if (!isExpenseMove(move.event)) throw new Error(`The expense machine has no event "${move.event}".`);
+    entry = { action: move.event, valueBefore: move.from, valueAfter: move.to, lineItemId: null, notes: null };
+  }
   await tx.expenseAuditLog.create({
     data: { expenseId: move.entity, userId: move.actor.userId, username: move.actor.username ?? null, changedAt: new Date(), fieldChanged: "state", ...entry },
   });

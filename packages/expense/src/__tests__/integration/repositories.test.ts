@@ -155,7 +155,7 @@ describeDb("expenseRepository.insertAuditLog", () => {
     const id = await seedExpense();
     await expenseRepo.insertAuditLog({
       expenseId: id, userId: 1, username: "tester", changedAt: new Date(),
-      action: "test_action", valueBefore: "a", valueAfter: "b",
+      action: "state_transition", valueBefore: "a", valueAfter: "b",
     });
     const expense = await expenseRepo.findExpenseById(id, ORG);
     expect(expense).toBeDefined();
@@ -164,8 +164,8 @@ describeDb("expenseRepository.insertAuditLog", () => {
   it("inserts multiple audit log entries in one call", async () => {
     const id = await seedExpense();
     await expenseRepo.insertAuditLog([
-      { expenseId: id, userId: 1, username: "tester", changedAt: new Date(), action: "action_one" },
-      { expenseId: id, userId: 1, username: "tester", changedAt: new Date(), action: "action_two" },
+      { expenseId: id, userId: 1, username: "tester", changedAt: new Date(), action: "hold_cleared" },
+      { expenseId: id, userId: 1, username: "tester", changedAt: new Date(), action: "signoff" },
     ]);
   });
 });

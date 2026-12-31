@@ -4,7 +4,7 @@
 import type { Expense, Prisma } from "../generated/prisma/client";
 import { db, type Db, type Tx } from "../db";
 import type { SubmitterConfirmations } from "../contract";
-import { writeAudit } from "../lib/audit";
+import { writeAudit, type ExpenseAuditAction } from "../lib/audit";
 import { liveIdOf } from "../lib/livePeople";
 import { drainExpense } from "../lib/financial-flow";
 import { clearFrom, filledSeatsByLine, householdAtSigning, lockExpense, signoffFactsByLine, unsignedLines } from "../lib/signoff-facts";
@@ -14,7 +14,7 @@ import type { Actor } from "../lib/workflow-engine";
 import { getOrgId } from "../runtime";
 
 /** The expense audit action naming the fields of a finance change that cleared the submitter's confirmation. */
-export const SUBMITTER_CONFIRMATION_VOIDED = "submitter_confirmation_voided";
+export const SUBMITTER_CONFIRMATION_VOIDED = "submitter_confirmation_voided" satisfies ExpenseAuditAction;
 
 /** An open reimbursement that takes sign-off: the only kind with a submitter seat. */
 const TAKES_SUBMITTER_SEAT = { needsReimbursement: true, backfill: false, state: { notIn: [...CLOSED_STATES] } } satisfies Prisma.ExpenseWhereInput;

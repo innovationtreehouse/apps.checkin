@@ -3,6 +3,7 @@ import type { Client, Db } from "../db";
 import type { ExpenseState } from "../db/schema";
 import { expenseMachine, type ExpenseMove } from "../workflows/expense.machine";
 import { ServiceError } from "@checkin/component-kit";
+import type { ExpenseAuditAction } from "./audit";
 import { oweOutcomeNotice, owesOutcome, sendOutcomeNotices } from "./outcome-notices";
 
 /** The expense left `currentState` before this transition committed: a concurrent call won. */
@@ -39,7 +40,7 @@ export interface TransitionOptions {
   currentState: ExpenseState;
   event: ExpenseMove;
   actor: Actor;
-  action: string;
+  action: ExpenseAuditAction;
   auditLineItemId?: number | null;
   auditNotes?: string | null;
   /** Finance settled the expense as not to be booked, so its completion owes no email. */
