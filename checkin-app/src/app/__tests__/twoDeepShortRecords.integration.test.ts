@@ -32,7 +32,7 @@ const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000);
 
 describe('queued scans that show the room short of two-deep (real DB)', () => {
     const householdIds: number[] = [];
-    let first: number, second: number, youth: number, parent: number, uncleared: number;
+    let first: number, second: number, youth: number, parent: number, uncleared: number, otherYouth: number;
     let everyone: number[];
     let restoreBoardSettings: () => Promise<void>;
 
@@ -64,7 +64,10 @@ describe('queued scans that show the room short of two-deep (real DB)', () => {
         const unrelatedHouseholdId = await householdWithLead(fixtureClient, { name: `uncleared ${TAG}` });
         householdIds.push(unrelatedHouseholdId);
         uncleared = (await prisma.person.findFirstOrThrow({ where: { householdId: unrelatedHouseholdId }, select: { id: true } })).id;
-        everyone = [first, second, youth, parent, uncleared];
+        otherYouth = (await fixtureClient.person.create({
+            data: { name: `other youth ${TAG}`, email: `other-youth-${TAG}@example.com`, dateOfBirth: new Date('2015-01-01'), householdId: unrelatedHouseholdId },
+        })).id;
+        everyone = [first, second, youth, parent, uncleared, otherYouth];
     });
 
     // A close fences a replayed IN scanned before it, so other suites' recent closes move out of the way.
@@ -157,7 +160,8 @@ describe('queued scans that show the room short of two-deep (real DB)', () => {
 
     it.each([
         ['a lone supervising adult leaves an unrelated youth', () => [first, youth], () => first],
-        ["an uncleared parent leaves their youth in a room already short", () => [first, youth, parent], () => parent],
+        ['an uncleared parent leaves their youth with one supervising adult', () => [first, youth, parent], () => parent],
+        ["an uncleared parent leaves their youth in a room already short for another household's youth", () => [first, youth, parent, otherYouth], () => parent],
     ])('records a queued departure when %s', async (_label, present, leaver) => {
         const left = minutesAgo(30);
         await inside(present(), minutesAgo(60));
