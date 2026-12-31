@@ -5,6 +5,7 @@ jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 
 import { screen, fireEvent, waitFor } from "@testing-library/react";
 import { renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
+import { jsonBody } from "@/test-helpers/jsonBody";
 import OnboardingGate, { needsAgeStep, nextOwedAge } from "../OnboardingGate";
 
 const CHILD = "child-marker";
@@ -208,6 +209,19 @@ describe("OnboardingGate", () => {
           expect.objectContaining({ method: "PATCH", body: JSON.stringify({ dob: null, over25: true }) }),
         ),
       );
+    });
+
+    it("shows why an age was refused, and keeps the step up to try again", async () => {
+      setSession({ id: 1, ageStepPending: true });
+      global.fetch = jest.fn(async () => ({ ok: false, status: 400, ...jsonBody({ error: "Enter a date of birth in the past." }) }) as Response) as unknown as typeof fetch;
+      renderGate();
+
+      fireEvent.change(screen.getByLabelText("Date of birth"), { target: { value: "2999-01-01" } });
+      fireEvent.click(screen.getByRole("button", { name: /Save & continue/i }));
+
+      expect(await screen.findByText("Enter a date of birth in the past.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Save & continue/i })).toBeEnabled();
+      expect(screen.queryByText(CHILD)).not.toBeInTheDocument();
     });
 
     it("applies only to someone who created a new household and has no age yet", () => {

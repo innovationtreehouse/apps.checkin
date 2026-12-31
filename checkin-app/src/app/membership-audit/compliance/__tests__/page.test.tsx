@@ -2,12 +2,16 @@ type Rtl = typeof import("@/test-helpers/rtl");
 jest.mock("next-auth/react", () => jest.requireActual<Rtl>("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 
-import { screen, fireEvent, act } from "@testing-library/react";
+import { screen, fireEvent, act, waitFor } from "@testing-library/react";
+import { notifications } from "@mantine/notifications";
 import { ModalsProvider } from "@mantine/modals";
 import { renderWithProviders, mockFetchJson, resetRtl } from "@/test-helpers/rtl";
 import { pinTimezone } from "@/test-helpers/tz";
 import { TimezoneProvider } from "@/components/TimezoneProvider";
 import { jsonBody } from "@/test-helpers/jsonBody";
+import { settleAfter } from "@/test-helpers/settle";
+import { grantableYears } from "@/lib/programYear";
+import { APP_TIMEZONE, calendarDayIn } from "@/lib/time";
 import CompliancePage from "../page";
 
 // modals.openConfirmModal is a no-op without a provider, so the confirmed action
@@ -284,5 +288,76 @@ describe("the Cleared since filter while the list reloads", () => {
     await act(async () => { finishEarlier(); await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(screen.queryByText("June Household")).not.toBeInTheDocument();
     expect(screen.getByText("July Household")).toBeInTheDocument();
+  });
+});
+
+describe("acting on a person listed", () => {
+  const BOUNDARY = "2000-09-01T00:00:00.000Z";
+  const COMPLIANCE = "/api/membership-audit/compliance";
+  const row = { personId: 28, name: "Dee Staff", householdId: 7, programId: null, programName: null };
+  const lists = {
+    peopleNeedingBgCheck: [{ ...row, reason: "PERSON_BG_NEEDED" }],
+    peopleFreeTimeWithoutAgreement: [{ ...row, reason: "FREE_TIME", lastVisitAt: "2026-11-30T18:00:00.000Z" }],
+  };
+
+  /** Answers both writes, or refuses them with `refusal`. */
+  const open = async (list: keyof typeof lists, refusal?: string) => {
+    const answered = mockFetchJson({
+      [COMPLIANCE]: { [list]: lists[list] },
+      "/api/settings/membership": { settings: { BoardSettings: { orgMembershipYearBoundary: BOUNDARY } } },
+      "/api/membership-audit/person-": {},
+    });
+    const fetchMock = jest.fn(async (...[input, init]: Parameters<typeof fetch>) =>
+      refusal && init?.method === "POST" ? { ok: false, status: 409, ...jsonBody({ error: refusal }) } as Response : answered(input, init));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    renderPage();
+    await screen.findByText("Dee Staff");
+    return () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([url, init]) => [url, JSON.parse(String(init?.body))]);
+  };
+
+  /** Asks for the agreement and picks the first year offered; returns that year. */
+  const requestAgreement = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Request individual agreement" }));
+    await settleAfter("/api/settings/membership");
+    const [{ year, label }] = grantableYears(new Date(BOUNDARY), calendarDayIn(new Date(), APP_TIMEZONE));
+    fireEvent.click(await screen.findByRole("textbox", { name: /^Membership year this agreement is for/ }));
+    fireEvent.click(await screen.findByRole("option", { name: label }));
+    fireEvent.click(screen.getByRole("button", { name: "Open agreement" }));
+    return year;
+  };
+
+  beforeEach(() => jest.mocked(notifications.show).mockClear());
+
+  it("submits an external check for review, and then offers no second submit", async () => {
+    const posts = await open("peopleNeedingBgCheck");
+    fireEvent.click(screen.getByRole("button", { name: "Record external check & submit" }));
+
+    expect(await screen.findByText("Submitted for review")).toBeInTheDocument();
+    expect(posts()).toEqual([["/api/membership-audit/person-bg", { personId: 28 }]]);
+    expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Submitted for background-check review." }));
+    expect(screen.queryByRole("button", { name: "Record external check & submit" })).not.toBeInTheDocument();
+  });
+
+  it("requests an agreement for the year picked, and then offers no second request", async () => {
+    const posts = await open("peopleFreeTimeWithoutAgreement");
+    const year = await requestAgreement();
+
+    expect(await screen.findByText("Agreement requested")).toBeInTheDocument();
+    expect(posts()).toEqual([["/api/membership-audit/person-agreement", { personId: 28, year }]]);
+    expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Individual agreement requested." }));
+    expect(screen.queryByRole("button", { name: "Request individual agreement" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["check submit", "peopleNeedingBgCheck", "Record external check & submit", "Submitted for review"],
+    ["agreement request", "peopleFreeTimeWithoutAgreement", "Request individual agreement", "Agreement requested"],
+  ] as const)("shows why a %s was refused, and leaves it to try again", async (_what, list, button, done) => {
+    await open(list, "This person already has one open.");
+    if (list === "peopleNeedingBgCheck") fireEvent.click(screen.getByRole("button", { name: button }));
+    else await requestAgreement();
+
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "This person already has one open." })));
+    await waitFor(() => expect(screen.getByRole("button", { name: button })).toBeEnabled());
+    expect(screen.queryByText(done)).not.toBeInTheDocument();
   });
 });

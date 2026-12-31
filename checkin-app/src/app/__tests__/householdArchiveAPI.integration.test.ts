@@ -287,6 +287,22 @@ describe('archive and unarchive', () => {
         expect((await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: blocked.id } })).status).toBe('ARCHIVED');
     });
 
+    it("leaves a member's own open agreement open while it closes the household's application", async () => {
+        const { householdId, membershipId } = await household('NONE');
+        const adult = await fixtureClient.person.create({ data: { email: `adult-${TAG}@example.com`, name: 'Adult', isDeclaredAdult: true, householdId } });
+        const process = (data: { kind: 'INITIAL'; orgMembershipId: number } | { kind: 'PERSON_AGREEMENT'; subjectPersonId: number }) =>
+            fixtureClient.orgMembershipProcess.create({ data: { membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks(data.kind, 'PENDING_EXTERNAL_ACTION'), ...data } });
+        const application = await process({ kind: 'INITIAL', orgMembershipId: membershipId });
+        const agreement = await process({ kind: 'PERSON_AGREEMENT', subjectPersonId: adult.id });
+
+        asBoard();
+        expect((await post(householdId, { archive: true })).status).toBe(200);
+
+        const statusOf = async (id: number) => (await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id } })).status;
+        expect(await statusOf(application.id)).toBe('ARCHIVED');
+        expect(await statusOf(agreement.id)).toBe('PENDING_EXTERNAL_ACTION');
+    });
+
     it('archives a household with no membership record', async () => {
         const { householdId } = await household();
         asBoard();

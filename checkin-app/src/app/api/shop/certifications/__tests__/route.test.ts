@@ -268,6 +268,19 @@ describe('POST who may set a level', () => {
         expectNoWrite();
     });
 
+    it('refuses a certifier on another tool', async () => {
+        const toolStatuses = [{ toolId: TOOL_ID + 1, level: 'MAY_CERTIFY_OTHERS' }];
+        mockSession.mockResolvedValue({ user: { id: CERTIFIER_ID, isSysadmin: false, isBoardMember: false, toolStatuses } });
+        findUnique.mockImplementation(async ({ where }) => toolStatuses.find((s) => s.toolId === where.personId_toolId.toolId) ?? null);
+        targetLevel('BASIC');
+
+        const res = await post('CERTIFIED');
+
+        expect(res.status).toBe(403);
+        expect(await res.json()).toMatchObject({ error: NOT_A_CERTIFIER });
+        expectNoWrite();
+    });
+
     it.each([
         ['tool certifier', {}],
         ['Board member who is a certifier on the tool', { isBoardMember: true }],

@@ -452,6 +452,25 @@ describe('getOrCreateContractSigningUrl', () => {
         );
     });
 
+    it('an adult with no email cannot sign their own agreement; once one is on file the request goes to it', async () => {
+        const adult = { ...leadUser, name: 'Adult Child', isHouseholdLead: false, household: { orgMembership: { processes: [] } } };
+        prisma.orgMembershipProcess.findFirst.mockResolvedValue({
+            id: 55, kind: 'PERSON_AGREEMENT', status: 'PENDING_EXTERNAL_ACTION',
+            subjectPersonId: 1, zohoEnvelopeId: null, zohoActionId: null, contractSignedAt: null,
+        });
+        zohoSign.getAccessToken.mockResolvedValue('token-1');
+        zohoSign.createRequest.mockResolvedValue({ requestId: 'req-own', actionId: 'act-own', documentId: 'doc-own' });
+        prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+
+        prisma.person.findUnique.mockResolvedValue({ ...adult, email: null });
+        await expect(getOrCreateContractSigningUrl(1)).rejects.toThrow('Your account has no email on file to sign with.');
+        expect(zohoSign.createRequest).not.toHaveBeenCalled();
+
+        prisma.person.findUnique.mockResolvedValue({ ...adult, email: 'adult@example.com' });
+        await getOrCreateContractSigningUrl(1);
+        expect(zohoSign.createRequest).toHaveBeenCalledWith(expect.objectContaining({ recipientEmail: 'adult@example.com', recipientName: 'Adult Child' }));
+    });
+
     // A lead is checked FIRST, so a stray PERSON_AGREEMENT can never shadow the household
     // process and stall activation/renewal with no UI explanation.
     it('a household lead signs the HOUSEHOLD process even with an open PERSON_AGREEMENT', async () => {
