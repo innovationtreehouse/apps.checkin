@@ -9,6 +9,10 @@ const OPEN_ROW = {
 };
 const LINKED_NOTE = "The app had already booked this payout as deposit 901; it is linked to that deposit and your action was not applied";
 
+const VOIDING_NOTE = "app entry 5 may need voiding: its post lost the payout to another";
+const UNLINKED_NOTE = "app entry 6 is not linked; void or link it";
+const CLOSED_NOTE = "dated in closed books in QuickBooks; it can only be matched or skipped";
+
 const mockLoads: Record<string, unknown> = {
   "/reconciliation": [OPEN_ROW],
   "/reconciliation/count": { total: 1 },
@@ -109,6 +113,13 @@ describe.each([
     expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message, color: "green" }));
   });
 
+  it(`a ${listed.kind} payout that comes back POSTED with a note says it was booked and shows the note, until dismissed`, async () => {
+    await press({ status: "POSTED", kind: null, qbNote: VOIDING_NOTE });
+    expect(notifications.show).toHaveBeenCalledWith(
+      expect.objectContaining({ message: `Booked. The payout's note says: ${VOIDING_NOTE}`, color: "yellow", autoClose: false }),
+    );
+  });
+
   it.each([
     [
       "a note",
@@ -119,6 +130,16 @@ describe.each([
       "a reason, ahead of its note and without QuickBooks' own text",
       { kind: "POST_FAILED", reason: "QuickBooks refused: code 6240 (request r2)", qbNote: "app entry 5 may need voiding", qbFaultText: "Duplicate Name" },
       "QuickBooks refused: code 6240 (request r2)",
+    ],
+    [
+      "older stray-entry warnings, by its kind and then the warnings",
+      { kind: "AMBIGUOUS_DEPOSIT", qbNote: `${VOIDING_NOTE}; ${UNLINKED_NOTE}` },
+      `More than one deposit could be this payout. The payout's note says: ${VOIDING_NOTE}; ${UNLINKED_NOTE}`,
+    ],
+    [
+      "an older stray-entry warning and why it stopped, by its note alone",
+      { kind: "NO_DEPOSIT", qbNote: `${VOIDING_NOTE}; ${CLOSED_NOTE}` },
+      `${VOIDING_NOTE}; ${CLOSED_NOTE}`,
     ],
     ["neither, by its kind", { kind: "AMBIGUOUS_DEPOSIT" }, "More than one deposit could be this payout"],
     [
