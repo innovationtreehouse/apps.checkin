@@ -38,6 +38,7 @@
   },
   "devDependencies": {
     "@vitest/coverage-v8": "^4.1.12",
+    "fast-check": "^5.0.1",
     "tsx": "^4.19.2",
     "typescript": "^6.0.3",
     "vitest": "^4.1.12"
