@@ -105,11 +105,32 @@ export const AGE_REQUIRED_REFUSAL =
   "Enter a date of birth, or tick \"over 25\" for an adult. Everyone needs an age on file.";
 
 /**
- * The age group a staff add form sends in place of an age, when this form and caller may use
- * it; null otherwise, so the caller refuses with {@link AGE_REQUIRED_REFUSAL}.
+ * The age group a staff form sends in place of an age, when this form and caller may use
+ * it; null otherwise, so the caller refuses.
  */
 export function acceptedAgeToCome(value: unknown, allowed: readonly AgeToCome[]): AgeToCome | null {
   return allowed.find((group) => group === value) ?? null;
+}
+
+export const AGE_GROUP_CHOICE_REFUSAL = "Choose adult or child for the age group.";
+
+export const AGE_GROUP_BOARD_ONLY_REFUSAL = "Only a board member can record a person's age group.";
+
+export const AGE_ON_FILE_REFUSAL = "This person already has an age on file, so an age group can't be recorded for them.";
+
+export const CHILD_LEADS_HOUSEHOLD_REFUSAL =
+  "This person leads a household, so they can't be recorded as a child. Make someone else the lead first, or record them as an adult.";
+
+/**
+ * Why staff may not record `group` for someone already on file, or null when they may. A group
+ * stands in only for an age still owed, and no child leads a household.
+ */
+export function ageGroupRefusal(
+  group: AgeToCome,
+  onFile: Pick<AgeFacts, "dateOfBirth" | "isDeclaredAdult"> & { isHouseholdLead: boolean },
+): string | null {
+  if (hasKnownAge(onFile)) return AGE_ON_FILE_REFUSAL;
+  return group === "CHILD" && onFile.isHouseholdLead ? CHILD_LEADS_HOUSEHOLD_REFUSAL : null;
 }
 
 /** Whether writing `age` (from {@link normalizeAdultDob}) leaves the person with no age on file. */

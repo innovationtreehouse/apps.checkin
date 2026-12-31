@@ -13,6 +13,7 @@ import { Button, Card, Checkbox, Container, Paper, Stack, Text, TextInput } from
 import { errorMessage, HttpError, LoadError, showError, showSuccess, showWarning } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
 import { householdLabel } from "@/lib/household/label";
+import { AGE_GROUP_CHOICES, AGE_GROUP_DESCRIPTION } from "../participants";
 import { boardContactWarning, type BoardContactWarningFields } from "./boardContactWarning";
 
 import { PageLoader } from "@/components/ui/PageLoader";
@@ -159,11 +160,11 @@ function NewParticipantForm() {
               onChange={(e) => { setOver25(e.currentTarget.checked); if (e.currentTarget.checked) { setDob(""); setAgeToCome(null); } }}
             />
 
-            {isBoard && ([['ADULT', 'Adult, exact age to come'], ['CHILD', 'Child, birthdate to come']] as const).map(([group, label]) => (
+            {isBoard && AGE_GROUP_CHOICES.map(({ group, label }) => (
               <Checkbox
                 key={group}
                 label={label}
-                description="A lead of their household gives it at their next sign-in, before they can use the app."
+                description={AGE_GROUP_DESCRIPTION}
                 checked={ageToCome === group}
                 onChange={(e) => { setAgeToCome(e.currentTarget.checked ? group : null); if (e.currentTarget.checked) { setDob(""); setOver25(false); } }}
               />

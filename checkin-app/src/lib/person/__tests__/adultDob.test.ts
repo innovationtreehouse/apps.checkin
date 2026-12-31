@@ -1,4 +1,4 @@
-import { acceptedAgeToCome, CHILD_DECLARATION_REFUSAL, changesAge, mayDeclareAges, normalizeAdultDob, over25Refusal, UNDER_18_DECLARATION_REFUSAL } from "@/lib/person/adultDob";
+import { acceptedAgeToCome, AGE_ON_FILE_REFUSAL, ageGroupRefusal, CHILD_DECLARATION_REFUSAL, CHILD_LEADS_HOUSEHOLD_REFUSAL, changesAge, mayDeclareAges, normalizeAdultDob, over25Refusal, UNDER_18_DECLARATION_REFUSAL } from "@/lib/person/adultDob";
 import { APP_TIMEZONE, calendarDayIn } from "@/lib/time";
 import { pinTimezone } from "@/test-helpers/tz";
 
@@ -171,5 +171,23 @@ describe("over25Refusal", () => {
   it("refuses blanking an under-18 date", () => {
     const youth = { dateOfBirth: new Date("2015-05-01"), isDeclaredAdult: false, ageToCome: null };
     expect(over25Refusal("", true, youth, today)).toBe(UNDER_18_DECLARATION_REFUSAL);
+  });
+});
+
+describe("ageGroupRefusal", () => {
+  const owed = { dateOfBirth: null, isDeclaredAdult: false, isHouseholdLead: false };
+
+  it.each(["ADULT", "CHILD"] as const)("allows %s for someone whose age is still owed", (group) => {
+    expect(ageGroupRefusal(group, owed)).toBeNull();
+  });
+
+  it.each([{ dateOfBirth: new Date("2015-01-01") }, { isDeclaredAdult: true }])("refuses either group beside an age on file: %j", (age) => {
+    expect(ageGroupRefusal("ADULT", { ...owed, ...age })).toBe(AGE_ON_FILE_REFUSAL);
+    expect(ageGroupRefusal("CHILD", { ...owed, ...age })).toBe(AGE_ON_FILE_REFUSAL);
+  });
+
+  it("refuses a household lead as a child, and allows them as an adult", () => {
+    expect(ageGroupRefusal("CHILD", { ...owed, isHouseholdLead: true })).toBe(CHILD_LEADS_HOUSEHOLD_REFUSAL);
+    expect(ageGroupRefusal("ADULT", { ...owed, isHouseholdLead: true })).toBeNull();
   });
 });
