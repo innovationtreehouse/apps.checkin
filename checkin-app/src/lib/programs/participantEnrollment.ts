@@ -77,11 +77,11 @@ const EXACT_AGE_NEEDED = "This program has an age limit, and this person's exact
 /** A limit as judged; `refusal` is the text for someone who may not override it, where that differs. */
 type JudgedLimit = EnrollmentLimit & { refusal?: string };
 
-function ageLimit(program: Pick<Program, "minAge" | "maxAge" | "startAt">, person: AgeFacts | null): JudgedLimit | null {
+function ageLimit(program: Pick<Program, "minAge" | "maxAge" | "startAt">, person: AgeFacts): JudgedLimit | null {
     // Age as of program start. A declared adult with no DOB is handled inside
     // checkProgramAge: over-25 satisfies a youth minimum like "16 and up".
     const check = checkProgramAge(
-        person ?? { dateOfBirth: null, ageToCome: null },
+        person,
         { minAge: program.minAge, maxAge: program.maxAge, asOf: program.startAt },
     );
     if (check.ok) return null;
@@ -95,7 +95,7 @@ function ageLimit(program: Pick<Program, "minAge" | "maxAge" | "startAt">, perso
 }
 
 /** Every limit but capacity that applies to this person on this program, in the order they are refused. */
-function enrollmentLimits(program: Program, person: AgeFacts | null, feeSettled: boolean, today: Date): JudgedLimit[] {
+function enrollmentLimits(program: Program, person: AgeFacts, feeSettled: boolean, today: Date): JudgedLimit[] {
     const limits: JudgedLimit[] = [];
     if (program.enrollmentStatus === "CLOSED") limits.push({ code: "ENROLLMENT_CLOSED", message: ENROLLMENT_CLOSED });
     // The off-sale date closes new claims at once; the daily sweep only records it.
@@ -142,11 +142,13 @@ export async function enrollParticipant(programId: number, personId: number, req
     if (!isSelfEnrollment && !isSysAdminOrBoard && !leadRecord && !(basis && isBoardOrFinance)) {
         return refuse(403, "Forbidden: Not authorized to enroll this participant. Program leads cannot manually add participants.");
     }
+    // After the authorization check, so a caller who may not enroll them can't learn whether an id exists.
+    if (!participantData) return refuse(404, "Person not found");
 
     // While no lead of the household is a known adult, nobody in it enrolls anyone. An
     // actor with no age on file is asked for it by the refusals below instead.
     const actorAge = isSelfEnrollment ? participantData : leadRecord;
-    if (!basis && actorAge && ageBand(actorAge, today) !== "unknown" && participantData
+    if (!basis && actorAge && ageBand(actorAge, today) !== "unknown"
         && !(await householdHasAdultLead(prisma, participantData.householdId, today))) {
         return refuse(403, NO_ADULT_LEAD_REFUSAL);
     }
@@ -166,7 +168,7 @@ export async function enrollParticipant(programId: number, personId: number, req
     // single notion of "own household" here; `leadRecord` above answers a
     // different question (may you act for this person at all).
     const isConflicted = isSelfEnrollment
-        || await hasHouseholdConflict(prisma, currentUserId, participantData?.householdId);
+        || await hasHouseholdConflict(prisma, currentUserId, participantData.householdId);
 
     // Only the Board or Finance, outside their own household, enroll without a store payment.
     if (basis && (!isBoardOrFinance || isConflicted)) {
@@ -213,7 +215,7 @@ export async function enrollParticipant(programId: number, personId: number, req
 
     // Staff adding from the roster are exempt, so the front desk can fix the contact afterwards.
     const mayManageRoster = (isSysAdminOrBoard || isBoardOrFinance) && !isConflicted;
-    if (!mayManageRoster && !(await householdMayEnrol(prisma, participantData?.householdId))) {
+    if (!mayManageRoster && !(await householdMayEnrol(prisma, participantData.householdId))) {
         return refuse(400, NO_EMERGENCY_CONTACT_TO_ENROL);
     }
 
@@ -233,7 +235,7 @@ export async function enrollParticipant(programId: number, personId: number, req
         // them — the guardian-consent line at 18, independent of the
         // program's own minAge/maxAge above. Unverifiable age refuses too,
         // and routes to the age capture the enroll page already offers.
-        if (isSelfEnrollment && participantData && !isKnownAdult(participantData, today)) {
+        if (isSelfEnrollment && !isKnownAdult(participantData, today)) {
             return refuse(403, ageBand(participantData, today) === "youth"
                 ? "A household lead must enroll a participant under 18."
                 : await setsHouseholdAges(prisma, currentUserId, participantData.householdId)
