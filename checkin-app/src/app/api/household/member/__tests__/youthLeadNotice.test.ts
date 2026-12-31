@@ -69,6 +69,7 @@ function coLead(dateOfBirth: Date | null) {
 
 function saveDob(onFile: Date | null) {
     (prisma.person.findUnique as jest.Mock).mockResolvedValue(coLead(onFile));
+    tx.person.findFirst.mockResolvedValue(coLead(onFile));
     return PATCH(new Request("http://localhost/api/household/member", {
         method: "PATCH",
         body: JSON.stringify({ personId: CO_LEAD, dob: UNDER_18.toISOString().slice(0, 10) }),

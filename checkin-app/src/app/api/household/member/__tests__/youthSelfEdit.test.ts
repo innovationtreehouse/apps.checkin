@@ -82,6 +82,8 @@ beforeEach(() => {
     jest.clearAllMocks();
     mockSession.mockResolvedValue({ user: { id: ME } });
     householdLeadship.mockResolvedValue({ householdId: 10, isLead: false });
+    // The read under the lock sees what the early read saw.
+    tx.person.findFirst.mockImplementation((args) => findPerson(args));
     tx.person.update.mockImplementation(({ where }) => Promise.resolve({ id: where.id }));
 });
 
