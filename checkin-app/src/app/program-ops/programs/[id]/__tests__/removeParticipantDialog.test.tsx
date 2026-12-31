@@ -27,13 +27,18 @@ beforeEach(() => {
   participants = [alice];
 });
 
-const openAndWithdraw = async () => {
+const openRemoveDialog = async () => {
   const save = mockHeldSave({ "/api/programs/1": () => ({ ...program, participants }) });
   renderWithProviders(<ProgramDetailsPage params={resolvedParams({ id: "1" })} />);
   fireEvent.click(await screen.findByRole("tab", { name: "Roster" }));
   fireEvent.click(await screen.findByRole("button", { name: "Actions for Alice Kid" }));
   fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
   const dialog = await screen.findByRole("dialog");
+  return { ...save, dialog };
+};
+
+const openAndWithdraw = async () => {
+  const { dialog, ...save } = await openRemoveDialog();
   fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "Moved away" } });
   const withdraw = within(dialog).getByRole("button", { name: "Withdrew: keep history" });
   fireEvent.click(withdraw);
@@ -77,5 +82,23 @@ describe("program roster: the Remove Participant dialog", () => {
     await answer(409, { error: "This place is reserved." });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "This place is reserved." }));
+  });
+
+  it("allows a reason at the limit after trimming and refuses one over it, without cutting the text", async () => {
+    const { dialog } = await openRemoveDialog();
+    const box = within(dialog).getByRole("textbox");
+    const buttons = ["Never took part: remove", "Withdrew: keep history"].map((name) => within(dialog).getByRole("button", { name }));
+    const error = "The reason must be 2,000 characters or fewer.";
+
+    fireEvent.change(box, { target: { value: `  ${"a".repeat(2000)}  ` } });
+    expect(within(dialog).queryByText(error)).not.toBeInTheDocument();
+    expect(within(dialog).getByText("2,000 of 2,000 characters")).toBeInTheDocument();
+    buttons.forEach((button) => expect(button).toBeEnabled());
+
+    fireEvent.change(box, { target: { value: "a".repeat(2001) } });
+    expect(within(dialog).getByText(error)).toBeInTheDocument();
+    expect(box).toHaveValue("a".repeat(2001));
+    expect(box).not.toHaveAttribute("maxlength");
+    buttons.forEach((button) => expect(button).toBeDisabled());
   });
 });
