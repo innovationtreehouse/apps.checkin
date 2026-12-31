@@ -93,10 +93,10 @@ export function TrustedAdultCard({
             : conflictCheckFailed
                 ? "the check against your household didn't load. Reload to try again."
                 : null;
-    // A live approval exists underneath this pending review (mirrors
-    // /operational: an unexpired approval = still authorized). Then denying is
-    // ambiguous — reject just this submission, or the adult outright — so the
-    // board gets both "Deny" (approval stands) and "Deny & Revoke".
+    // The adult holds a live approval (mirrors /operational: an unexpired approval =
+    // still authorized). Then denying a pending review is ambiguous — reject just this
+    // submission, or the adult outright — so the board gets both "Deny" (approval
+    // stands) and "Deny & Revoke". A revoked latest review still offers Revoke.
     const hasLivePriorApproval = ta.reviews.some((r) => isAuthorizedApproval(r, now, timeZone));
     // No decision until the server has checked this link against the viewer's household.
     const unchecked = serverConflict === undefined;
@@ -116,7 +116,7 @@ export function TrustedAdultCard({
                 </Text>
             )}
             <Text size="sm" mt={6}><b>Family context (board only):</b> {ta.familyContext}</Text>
-            {latest?.proposedName != null && (
+            {latest?.proposedName != null && status !== "REVOKED" && (
                 <Card withBorder radius="sm" padding="xs" mt={6} bg="var(--mantine-color-blue-light)">
                     <Text size="sm" fw={600} c="blue">Proposed changes — not in effect until you approve</Text>
                     <Text size="sm">Name: {latest.proposedName}</Text>
@@ -167,7 +167,7 @@ export function TrustedAdultCard({
                 />
             )}
 
-            {latest && !pending && status !== "REVOKED" && (
+            {latest && !pending && (status !== "REVOKED" || hasLivePriorApproval) && (
                 <OverrideControls
                     adultName={adultName}
                     latest={latest}

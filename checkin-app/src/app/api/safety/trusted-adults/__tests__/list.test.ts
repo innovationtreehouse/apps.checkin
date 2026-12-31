@@ -4,7 +4,6 @@
 /** Both reads of the board's trusted-adult page take the same `?list=` choice. */
 import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
-import { BOARD_QUEUE_WHERE } from '@/lib/trusted-adult/boardQueue';
 import { GET as LIST } from '../route';
 import { GET as CONFLICTS } from '../conflicts/route';
 
@@ -35,7 +34,13 @@ describe.each([
     it('reads the queue with no list named', async () => {
         expect((await get('')).status).toBe(200);
         expect(findMany).toHaveBeenCalledTimes(1);
-        expect(lastWhere()).toEqual(BOARD_QUEUE_WHERE);
+        expect(lastWhere()).toEqual({
+            household: { archivedAt: null },
+            OR: [
+                { reviews: { some: { status: { in: ['PENDING_BOARD_REVIEW', 'PENDING_SUBJECT_ACTION'] } } } },
+                { reviews: { some: { status: 'EXPIRED' }, none: { status: 'APPROVED', reviewBy: { gte: expect.any(Date) } } } },
+            ],
+        });
     });
 
     it('reads the decided links for list=decided', async () => {

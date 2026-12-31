@@ -444,6 +444,7 @@ describe("safety/trusted-adults page", () => {
     describe.each([
       ["an approval in force", "Revoke", [live], ends],
       ["a declined change over a live approval", "Revoke approval", [{ ...review, id: 11, status: "DENIED" }, live], ends],
+      ["a cancelled change over a live approval", "Revoke approval", [{ ...review, id: 11, status: "REVOKED" }, live], ends],
       ["a denial with no approval", "Revoke", [{ ...review, id: 11, status: "DENIED" }], none],
     ])("on %s", (_case, name, reviews, effect) => {
       const open = async () => {
@@ -478,6 +479,24 @@ describe("safety/trusted-adults page", () => {
         expect(revokes()).toHaveLength(0);
       });
     });
+  });
+
+  it("on a cancelled change over a live approval, offers Revoke approval without Reset or the cancelled details", async () => {
+    const review = trustedAdults[0].reviews[0];
+    const cancelled = [{
+      ...trustedAdults[0],
+      reviews: [
+        { ...review, id: 11, kind: "MODIFIED", status: "REVOKED", proposedName: "Gary G." },
+        { ...review, id: 10, status: "APPROVED", reviewBy: new Date(Date.now() + 86400000).toISOString() },
+      ],
+    }];
+    setSession({ id: 1, isBoardMember: true, householdId: 1 });
+    mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: cancelled } });
+    renderPage();
+
+    expect(await enabledButton("Revoke approval")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reset" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Proposed changes/)).not.toBeInTheDocument();
   });
 
   it("hides override actions for a revoked review, and shows an override failure message", async () => {

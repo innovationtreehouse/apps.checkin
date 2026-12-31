@@ -6,7 +6,7 @@
  * contacts the page itself never receives.
  */
 import prisma from "@/lib/prisma";
-import { BOARD_QUEUE_WHERE, boardListWhere, parseBoardList, viewerConflicts } from "@/lib/trusted-adult/boardQueue";
+import { boardListWhere, parseBoardList, viewerConflicts } from "@/lib/trusted-adult/boardQueue";
 
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
@@ -14,6 +14,13 @@ jest.mock("@/lib/prisma", () => ({
 }));
 
 const VIEWER = 1;
+const QUEUE = {
+    household: { archivedAt: null },
+    OR: [
+        { reviews: { some: { status: { in: ["PENDING_BOARD_REVIEW", "PENDING_SUBJECT_ACTION"] } } } },
+        { reviews: { some: { status: "EXPIRED" }, none: { status: "APPROVED", reviewBy: { gte: expect.any(Date) } } } },
+    ],
+};
 const link = (id: number, over: Record<string, unknown> = {}) => ({
     id,
     householdId: 50,
@@ -49,7 +56,7 @@ it("flags a link whose adult shares an email or phone with someone in the viewer
         { trustedAdultId: 4, conflict: true },
         { trustedAdultId: 5, conflict: true },
     ]);
-    expect(prisma.trustedAdult.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: BOARD_QUEUE_WHERE }));
+    expect(prisma.trustedAdult.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: QUEUE }));
 });
 
 it("flags nothing by contact for a viewer with no household", async () => {
@@ -67,17 +74,26 @@ it("reads no list value as the queue, and refuses a value it does not know", () 
 });
 
 describe("the decided list", () => {
-    const latest = (id: number, status: string) => ({ id, reviews: [{ status }] });
+    const latest = (id: number, status: string, ...earlier: { status: string; reviewBy: Date }[]) => ({ id, reviews: [{ status, reviewBy: null }, ...earlier] });
+    const approvedUntil = (days: number) => ({ status: "APPROVED", reviewBy: new Date(Date.now() + days * 86400000) });
 
-    it("holds the links whose latest review is approved or denied, and none the queue holds", async () => {
-        (prisma.trustedAdult.findMany as jest.Mock).mockResolvedValue([latest(1, "APPROVED"), latest(2, "DENIED"), latest(3, "REVOKED"), latest(4, "SUPERSEDED")]);
+    it("holds the links whose latest review is approved or denied or that have an approval in force, and none the queue holds", async () => {
+        (prisma.trustedAdult.findMany as jest.Mock).mockResolvedValue([
+            latest(1, "APPROVED"),
+            latest(2, "DENIED"),
+            latest(3, "REVOKED"),
+            latest(4, "SUPERSEDED"),
+            latest(5, "REVOKED", approvedUntil(30)),
+            latest(6, "REVOKED", approvedUntil(-30)),
+        ]);
 
         expect(await boardListWhere("decided")).toEqual({
             household: { archivedAt: null },
-            reviews: { some: { status: { in: ["APPROVED", "DENIED"] } }, none: BOARD_QUEUE_WHERE.reviews.some },
-            id: { in: [1, 2] },
+            reviews: { some: { status: { in: ["APPROVED", "DENIED"] } } },
+            NOT: QUEUE,
+            id: { in: [1, 2, 5] },
         });
-        expect((prisma.trustedAdult.findMany as jest.Mock).mock.calls[0][0].select.reviews).toMatchObject({ orderBy: { id: "desc" }, take: 1 });
+        expect((prisma.trustedAdult.findMany as jest.Mock).mock.calls[0][0].select.reviews).toMatchObject({ orderBy: { id: "desc" } });
     });
 
     it("gets a conflict answer for each of its links", async () => {

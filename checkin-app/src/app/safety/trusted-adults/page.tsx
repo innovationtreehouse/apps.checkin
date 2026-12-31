@@ -35,12 +35,17 @@ export default function AdminTrustedAdultsPage() {
     // so no decision fires unless the board submits a note.
     const [prompt, setPrompt] = useState<NotePrompt | null>(null);
     const [promptVal, setPromptVal] = useState("");
+    // The status the prompt's review had when the prompt opened.
+    const [promptStatus, setPromptStatus] = useState<string | undefined>();
+    const statusOf = (reviewId: number) => data?.trustedAdults.find((t) => t.reviews[0]?.id === reviewId)?.reviews[0]?.status;
     const openPrompt = (cfg: NotePrompt) => {
+        setPromptStatus(statusOf(cfg.reviewId));
         setPromptVal("");
         setPrompt(cfg);
     };
+    // A review whose status changed counts as gone: its card may no longer offer the dialog's action.
     const closePromptIfGone = useCloseIfGone(
-        (reviewId) => !!data?.trustedAdults.some((t) => t.reviews[0]?.id === reviewId),
+        (reviewId) => statusOf(reviewId) === promptStatus,
         (reviewId) => setPrompt((open) => (open?.reviewId === reviewId ? null : open)),
     );
 
@@ -112,9 +117,9 @@ export default function AdminTrustedAdultsPage() {
                 <Title order={2}>Trusted Adults — Board Review</Title>
                 <Text c="dimmed" size="sm">
                     {showsDecided
-                        ? "Trusted adults whose latest review the Board approved or denied."
+                        ? "Trusted adults not in the queue whose latest review the Board approved or denied, or who have an approval in force."
                         : `Household-disclosed trusted adults (a.k.a. dual relationships) awaiting review, awaiting the family,
-                    or expired. A single board member settles each. Approving requires a shared note that front-desk
+                    or expired with no approval in force. A single board member settles each. Approving requires a shared note that front-desk
                     keyholders and program leads will see.`}
                 </Text>
             </div>
