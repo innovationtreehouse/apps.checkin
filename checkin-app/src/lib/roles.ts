@@ -38,7 +38,10 @@ export const KIND_TO_FLAG = Object.fromEntries(
 ) as Record<PersonRoleKind, RoleFlag>;
 
 /** A role flag that is also a column on Person. */
-export type MirrorFlag = Extract<RoleFlag, Prisma.PersonScalarFieldEnum>;
+type MirrorFlag = Extract<RoleFlag, Prisma.PersonScalarFieldEnum>;
+
+/** Values for the role flags that are also Person columns. */
+export type MirrorFlags = Partial<Record<MirrorFlag, boolean>>;
 
 /**
  * Legacy mirror columns on Person, kept in sync by write-through so
@@ -105,7 +108,7 @@ async function applyRoleFlag(
         }
         const mirror = KIND_TO_MIRROR[role];
         if (mirror) {
-            const data: Partial<Record<MirrorFlag, boolean>> = { [mirror]: on };
+            const data: MirrorFlags = { [mirror]: on };
             await tx.person.update({ where: { id: personId }, data });
         }
     });
