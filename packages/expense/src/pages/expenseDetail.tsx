@@ -12,7 +12,7 @@ import type { ExpenseWaitingOn } from "../lib/waiting-on";
 import { postedValues, reviewKindOf, type ReviewKind } from "../lib/flags";
 import type { PostedEntry } from "../lib/expense-qb-drift";
 import type { QueueReason, ReasonCode } from "../lib/reasons";
-import { REASON_PLACE, reasonText } from "../lib/reasonWords";
+import { MAX_SKIP_REASON, REASON_PLACE, reasonText } from "../lib/reasonWords";
 import { backToQueue, lineWaitsOnViewer } from "../lib/backToQueue";
 import { api, goTo, send, useLoad, useRoles } from "../components/api";
 import { bucketChoices, type Bucket as LocalOwner } from "../lib/buckets";
@@ -412,6 +412,7 @@ function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: (
     setCheckedQuickBooks(false);
     setAsking(true);
   };
+  const tooLong = why.trim().length > MAX_SKIP_REASON;
   const skip = async () => {
     let unsure = false;
     setSaving(true);
@@ -440,14 +441,14 @@ function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: (
               <Radio value="not_to_book" label="Shouldn't be booked" />
             </Group>
           </Radio.Group>
-          <Textarea label="Reason" required value={why} onChange={(ev) => setWhy(ev.currentTarget.value)} />
+          <Textarea label="Reason" required value={why} onChange={(ev) => setWhy(ev.currentTarget.value)} error={tooLong ? `Enter at most ${MAX_SKIP_REASON} characters` : undefined} />
           {unsureWhy !== null && (
             <>
               <Alert color="red">Not skipped: {unsureWhy}</Alert>
               <Checkbox label="I checked QuickBooks; skip anyway" checked={checkedQuickBooks} onChange={(ev) => setCheckedQuickBooks(ev.currentTarget.checked)} />
             </>
           )}
-          <Button loading={saving} disabled={!basis || !why.trim()} onClick={() => void skip()}>Skip this expense</Button>
+          <Button loading={saving} disabled={!basis || !why.trim() || tooLong} onClick={() => void skip()}>Skip this expense</Button>
         </Stack>
       </Modal>
     </>
