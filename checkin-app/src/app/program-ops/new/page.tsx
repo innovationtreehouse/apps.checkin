@@ -116,6 +116,13 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
   // Program Leader selection state (the EntityPicker owns the transient query/results)
   const [leadMentorId, setLeadMentorId] = useState(initial.leadMentorId);
   const [mentorSearch, setMentorSearch] = useState(source?.leadMentor ? `${source.leadMentor.name || 'Unnamed'} (${source.leadMentor.email})` : "");
+  // The picker's search also says why the copied leader can't be named; if it fails, the save decides.
+  const { data: copiedLeader } = useLoad<{ people?: ParticipantOption[] }>(
+    source ? peoplePickerUrl(String(source.leadMentorId), { filter: 'adults', position: 'leader' }) : null,
+  );
+  const leaderRefusal = leadMentorId === initial.leadMentorId
+    ? copiedLeader?.people?.find((p) => p.id === source?.leadMentorId)?.leaderIneligibility
+    : null;
 
   // End date before start date is invalid (ISO date strings compare lexically).
   const datesInvalid = Boolean(startAt && endAt && endAt < startAt);
@@ -221,6 +228,7 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
               onSelect={(p) => { setLeadMentorId(p.id.toString()); setMentorSearch(`${p.name || 'Unnamed'} (${p.email})`); }}
               onClear={() => { setLeadMentorId(""); setMentorSearch(""); }}
             />
+            {leaderRefusal && <Text size="sm" c="red">{leaderRefusal}</Text>}
 
             <SimpleGrid cols={{ base: 1, sm: 2 }}>
               <NumberInput label="Min Age (Optional)" value={minAge} onChange={(v) => setMinAge(String(v))} min={0} max={25} />
@@ -322,7 +330,7 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
             )}
 
             <Group justify="flex-end">
-              <Button type="submit" disabled={saving || (!!lapsedNotice && !acknowledgeCheck) || !parsedName.ok || !leadMentorId || !startAt || !endAt || !maxParticipants || datesInvalid || yearMissing || !!priceRefusal} loading={saving}>
+              <Button type="submit" disabled={saving || (!!lapsedNotice && !acknowledgeCheck) || !parsedName.ok || !leadMentorId || !!leaderRefusal || !startAt || !endAt || !maxParticipants || datesInvalid || yearMissing || !!priceRefusal} loading={saving}>
                 {source ? "Copy Program" : "Create Program"}
               </Button>
             </Group>
