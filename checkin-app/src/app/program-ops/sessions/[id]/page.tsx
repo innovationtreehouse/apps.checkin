@@ -22,10 +22,10 @@ import { RsvpList } from './RsvpList';
 import type { EventData, RosterMember, Visit } from './eventDetail';
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
-/** Why a saved Present mark didn't use the typed times, or undefined when it did. */
+/** Why a saved Present mark didn't use the form's times, or undefined when it did. */
 function typedTimesUnused(name: string, outcome: PresentOutcome | undefined): string | undefined {
-  if (outcome === 'left_open') return `The times you typed for ${name} weren't used. They are still checked in, so their visit ends when they check out.`;
-  if (outcome === 'linked') return `The times you typed for ${name} weren't used. A visit of theirs already covers this session, so it was added to the session with its own times.`;
+  if (outcome === 'left_open') return `The times in the form for ${name} weren't used. They are still checked in, so their visit ends when they check out.`;
+  if (outcome === 'linked') return `The times in the form for ${name} weren't used. They already have a visit at that time, so it was added to the session with its own times.`;
   return undefined;
 }
 

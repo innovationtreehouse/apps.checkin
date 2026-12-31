@@ -309,8 +309,8 @@ describe("EventAdminPage", () => {
         };
 
         it.each([
-            ["left_open", "The times you typed for Pat Participant weren't used. They are still checked in, so their visit ends when they check out."],
-            ["linked", "The times you typed for Pat Participant weren't used. A visit of theirs already covers this session, so it was added to the session with its own times."],
+            ["left_open", "The times in the form for Pat Participant weren't used. They are still checked in, so their visit ends when they check out."],
+            ["linked", "The times in the form for Pat Participant weren't used. They already have a visit at that time, so it was added to the session with its own times."],
         ])("answered %s says why the typed times weren't used", async (outcome, message) => {
             await typeTimesAndSave({ outcome });
             expect(notifications.show).toHaveBeenCalledTimes(1);

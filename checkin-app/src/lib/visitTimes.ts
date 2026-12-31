@@ -99,7 +99,8 @@ export function visitFormErrors(
   return errors;
 }
 
-/** `visitFormErrors` for an edit. Nothing while both times are still the stored ones: the server answers that save. */
+/** `visitFormErrors` for an edit. Nothing while both times are still the stored ones: the server answers that save.
+ * The server accepted a stored time, so a clock behind one still in the form is slow, and that time stands in for now. */
 export function visitEditErrors(
   stored: { arrivedAt?: string | null; departedAt?: string | null },
   arrivedAt: string,
@@ -107,7 +108,9 @@ export function visitEditErrors(
   now: Date,
 ): VisitFormErrors {
   if (arrivedAt === stored.arrivedAt && departedAt === stored.departedAt) return {};
-  return visitFormErrors(arrivedAt, departedAt, now);
+  const kept = arrivedAt === stored.arrivedAt ? arrivedAt : departedAt === stored.departedAt ? departedAt : "";
+  const latest = kept ? new Date(Math.max(now.getTime(), new Date(kept).getTime())) : now;
+  return visitFormErrors(arrivedAt, departedAt, latest);
 }
 
 /** Edit forms use minute-precision datetime-local inputs, so a submitted time
