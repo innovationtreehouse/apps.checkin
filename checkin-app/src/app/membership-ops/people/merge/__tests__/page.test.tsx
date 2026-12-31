@@ -136,13 +136,12 @@ describe("membership-ops/people/merge page", () => {
   });
 
   it.each([
-    ["says swapping clears a block when the kept record can be merged away", false],
-    ["doesn't say so when the kept record leads others", true],
-  ])("%s", async (_label, leadsOthers) => {
+    ["says swapping clears a block when the swapped merge isn't blocked", null],
+    ["doesn't say so when the swapped merge is blocked too", "That household needs its lead."],
+  ])("%s", async (_label, swappedBlock) => {
     setSession({ id: 1, isSysadmin: true });
-    const kept = { ...participantA, household: { id: 10, name: "Adams House", householdMembers: [{ id: 1, isHouseholdLead: true }, ...(leadsOthers ? [{ id: 3 }] : [])] } };
     mockFetchJson({
-      "/api/membership-ops/people/merge/analyze": { participants: [kept, participantB], membershipBlock: { aAsKeeper: "Nobody would be left.", bAsKeeper: null } },
+      "/api/membership-ops/people/merge/analyze": { participants: [participantA, participantB], membershipBlock: { aAsKeeper: "Nobody would be left.", bAsKeeper: swappedBlock } },
       "/api/people/search?q=Alice": { people: [participantA] },
       "/api/people/search?q=Bob": { people: [participantB] },
     });
@@ -151,7 +150,43 @@ describe("membership-ops/people/merge page", () => {
     await selectBoth();
 
     expect(await screen.findByText("Nobody would be left.", { exact: false })).toBeInTheDocument();
-    expect(screen.queryAllByText("Swapping which record is kept clears this.", { exact: false })).toHaveLength(leadsOthers ? 0 : 1);
+    expect(screen.queryAllByText("Swapping which record is kept clears this.", { exact: false })).toHaveLength(swappedBlock ? 0 : 1);
+  });
+
+  describe("which household the preview says the person ends up in", () => {
+    type Member = { id: number; isHouseholdLead?: boolean };
+    const adams = (...householdMembers: Member[]) => ({ id: 10, name: "Adams House", householdMembers });
+    const baker = (...householdMembers: Member[]) => ({ id: 20, name: "Baker House", householdMembers });
+    const aliceLeads = { id: 1, isHouseholdLead: true };
+    const bobLeads = { id: 2, isHouseholdLead: true };
+    const spouseLeads = { id: 3, isHouseholdLead: true };
+
+    it.each([
+      ["the kept record's, leaving the one they led with a spouse", adams(aliceLeads), baker(bobLeads, spouseLeads),
+        "This person ends up in Adams House and leaves Baker House, which they will no longer lead."],
+      ["the kept record's, leaving one they didn't lead", adams(aliceLeads), baker({ id: 2 }, spouseLeads),
+        "This person ends up in Adams House and leaves Baker House."],
+      ["the one both records lead", adams(aliceLeads, bobLeads), adams(aliceLeads, bobLeads),
+        "This person stays in Adams House."],
+      ["the shared one, no longer as its lead", adams({ id: 1 }, bobLeads, spouseLeads), adams({ id: 1 }, bobLeads, spouseLeads),
+        "This person stays in Adams House. They will no longer be its lead, because the kept record isn't one."],
+    ])("%s", async (_label, aliceHousehold, bobHousehold, text) => {
+      setSession({ id: 1, isSysadmin: true });
+      mockFetchJson({
+        "/api/membership-ops/people/merge/analyze": {
+          participants: [{ ...participantA, household: aliceHousehold }, { ...participantB, household: bobHousehold }],
+          membershipBlock: { aAsKeeper: null, bAsKeeper: null },
+        },
+        "/api/people/search?q=Alice": { people: [participantA] },
+        "/api/people/search?q=Bob": { people: [participantB] },
+      });
+      renderWithProviders(<MergeParticipants />);
+      await selectBoth();
+      fireEvent.click(await screen.findByRole("button", { name: "Proceed to Preview" }));
+
+      await screen.findByText("Preview & Confirm Merge");
+      expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toContain(text);
+    });
   });
 
   it("names the colliding attestation ids from the analysis", async () => {
@@ -476,7 +511,7 @@ describe("membership-ops/people/merge page", () => {
     expect(screen.queryByText(refusal.error)).not.toBeInTheDocument();
   });
 
-  it("shows a red alert and disables Proceed when the merged participant is a lead of a household with other members", async () => {
+  it("shows the server's refusal and disables Proceed when the merge would leave a household with no adult lead", async () => {
     const leo = {
       id: 40, name: "Leo Lead", email: "leo@example.com", phone: "5551234567", googleId: "g40",
       _count: { visits: 0, rawBadgeLogs: 0, programParticipants: 0, programVolunteers: 0 },
@@ -489,7 +524,7 @@ describe("membership-ops/people/merge page", () => {
     };
     setSession({ id: 1, isSysadmin: true });
     mockFetchJson({
-      "/api/membership-ops/people/merge/analyze": { participants: [leo, otto] },
+      "/api/membership-ops/people/merge/analyze": { participants: [leo, otto], membershipBlock: { aAsKeeper: null, bAsKeeper: "The merge would leave them with no adult lead." } },
       "/api/people/search?q=Leo": { people: [leo] },
       "/api/people/search?q=Otto": { people: [otto] },
     });
@@ -501,7 +536,7 @@ describe("membership-ops/people/merge page", () => {
     fireEvent.click(await screen.findByText("Otto Other", { exact: false }));
 
     // Otto out-scores Leo, so Leo (the household lead) is the one slated for deletion.
-    expect(await screen.findByText(/is the lead of a household with other household members/)).toBeInTheDocument();
+    expect(await screen.findByText(/would leave them with no adult lead/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Proceed to Preview" })).toBeDisabled();
   });
 

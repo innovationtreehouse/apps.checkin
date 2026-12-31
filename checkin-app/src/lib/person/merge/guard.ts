@@ -29,31 +29,54 @@ export type MergeSubjectMembership = {
     liveOthers: number;
 };
 
-export type MergeKeeperMembership = MergeSubjectMembership & { isHouseholdLead: boolean };
+/** What a household would lack if one of its leads were merged away: a lead at all, a known adult one, or one with an email. */
+export type LeadGap = "NO_OTHER_LEAD" | "OTHER_LEAD_NOT_ADULT" | "OTHER_LEAD_NO_EMAIL";
 
-/** A lead of others can't be merged away, so a swap needs another lead in place first. */
-function leadsOthers(keep: MergeKeeperMembership): boolean {
-    return keep.isHouseholdLead && keep.liveOthers > 0;
+/** `leadGap`: what the kept record's household would lack if that record were merged away instead, or null. */
+export type MergeKeeperMembership = MergeSubjectMembership & { leadGap: LeadGap | null };
+
+/** A merge subject's household as the membership rules read it. */
+export function membershipSide(
+    p: { id: number; household: { orgMembership?: { status: OrgMembershipStatus } | null; householdMembers: readonly { id: number }[] } | null },
+): MergeSubjectMembership {
+    return {
+        status: householdMembershipStatus(p.household),
+        liveOthers: p.household?.householdMembers.filter((m) => m.id !== p.id).length ?? 0,
+    };
 }
 
-const HAND_OVER_LEAD = "make someone else the lead of the kept record's household and remove the kept record as its lead from the People page, ";
+/** The step that fills the gap, so that the lead of `household` can be merged away. A household has at most two leads. */
+export function leadFix(gap: LeadGap, household: string): string {
+    if (gap === "NO_OTHER_LEAD") return `make another adult a lead of ${household} from the People page`;
+    if (gap === "OTHER_LEAD_NOT_ADULT") return `put an adult's age on file for the other lead of ${household}, or replace them with an adult lead, from the People page`;
+    return `add an email to the other lead of ${household} from the People page`;
+}
+
+export const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** The kept record's gap as a step before a swap, or nothing when it can be merged away as it is. */
+function beforeSwap(keep: MergeKeeperMembership): string {
+    return keep.leadGap ? `${leadFix(keep.leadGap, "the kept record's household")}, ` : "";
+}
 
 /**
  * What the operator can do when the merged-away record is alone in an ACTIVE household.
- * Swapping works unless the kept record can't be merged away either: it leads others, or it
- * too is alone in an ACTIVE household. Assigning the kept record to the merged-away record's
- * household doesn't help: that record leads it, and a lead of others can't be merged away.
+ * Swapping works unless the kept record can't be merged away either: its household needs it as
+ * a lead, or it too is alone in an ACTIVE household. Assigning the kept record to the
+ * merged-away record's household doesn't help: that record would still be its only lead.
  */
 function strandedMembershipAdvice(keep: MergeKeeperMembership): string {
-    if (keep.status === "ACTIVE" && (leadsOthers(keep) || keep.liveOthers === 0)) {
+    const needed = keep.leadGap
+        && `The kept record can't be merged away either, because its household's other members would have no ${keep.leadGap === "OTHER_LEAD_NO_EMAIL" ? "lead with an email" : "adult lead"}.`;
+    if (keep.status === "ACTIVE" && (needed || keep.liveOthers === 0)) {
         const settle = "revoke the merged-away record's household's membership on the Households page, then assign the merged-away record to the kept record's household from the People page, then merge.";
-        if (leadsOthers(keep)) {
-            return `The kept record leads a household with other members, so it can't be merged away either until that changes. To keep both memberships, ${HAND_OVER_LEAD}swap which record is kept, then merge. To keep only the kept record's household's membership, the Board must ${settle}`;
+        if (needed) {
+            return `${needed} To keep both memberships, ${beforeSwap(keep)}swap which record is kept, then merge. To keep only the kept record's household's membership, the Board must ${settle}`;
         }
         return `Swapping which record is kept doesn't help, because the kept record can't be merged away either. The Board must settle the two memberships first: ${settle}`;
     }
-    if (leadsOthers(keep)) {
-        return "The kept record leads a household with other members, so it can't be merged away either until that changes. From the People page, make someone else that household's lead and remove the kept record as lead, or assign the other members to the merged-away record's household. Then swap which record is kept, and merge.";
+    if (keep.leadGap) {
+        return `${needed} ${capitalize(leadFix(keep.leadGap, "the kept record's household"))}, or assign its other members to the merged-away record's household. Then swap which record is kept, and merge.`;
     }
     return "Swap which record is kept, then merge.";
 }
@@ -61,22 +84,22 @@ function strandedMembershipAdvice(keep: MergeKeeperMembership): string {
 /**
  * How to settle a DENIED or REVOKED household on one side only, so that the merge goes through.
  * Three rules limit the way on: nobody moves into or out of a DENIED household; someone alone in
- * an ACTIVE household can't move out of it; and a lead of others can't be merged away.
+ * an ACTIVE household can't move out of it; and a household keeps an adult lead for its other
+ * members. The merged-away record has passed that last rule, so it can be assigned elsewhere.
  */
 function restrictionAdvice(keep: MergeKeeperMembership, merge: MergeSubjectMembership): string {
     const aloneInActive = merge.status === "ACTIVE" && merge.liveOthers === 0;
-    const handOverLead = leadsOthers(keep) ? HAND_OVER_LEAD : "";
     const assignOrSwap = "assign the merged-away record to the kept record's household from the People page, then merge. If not, swap which record is kept to see how to merge the other way";
 
     if (keep.status === "DENIED" || merge.status === "DENIED") {
         const [denied, other] = keep.status === "DENIED" ? ["kept", "merged-away"] : ["merged-away", "kept"];
         let afterRestore = "then merge";
         if (keep.status === "REVOKED" || merge.status === "REVOKED") afterRestore = `then, if this person belongs in the kept record's household, ${assignOrSwap}`;
-        else if (aloneInActive) afterRestore = `${handOverLead}swap which record is kept, then merge`;
+        else if (aloneInActive) afterRestore = `${beforeSwap(keep)}swap which record is kept, then merge`;
         return `The Board must settle this on the Households page, because nobody can be moved into or out of a denied household. If the denial stands, deny the ${other} record's household too, which stops everyone in it signing in, then merge. If it doesn't, restore the ${denied} record's household, ${afterRestore}.`;
     }
     if (aloneInActive) {
-        return `The Board must decide which status this person keeps. To keep REVOKED, revoke the merged-away record's household's membership on the Households page, then merge. To keep ACTIVE, ${handOverLead}swap which record is kept, assign the record now being merged away to the kept record's household from the People page, then merge.`;
+        return `The Board must decide which status this person keeps. To keep REVOKED, revoke the merged-away record's household's membership on the Households page, then merge. To keep ACTIVE, ${beforeSwap(keep)}swap which record is kept, assign the record now being merged away to the kept record's household from the People page, then merge.`;
     }
     return `If this person belongs in the kept record's household (${keep.status}), ${assignOrSwap}.`;
 }
@@ -86,7 +109,8 @@ function restrictionAdvice(keep: MergeKeeperMembership, merge: MergeSubjectMembe
  *
  * OrgMembership is 1:1 with Household and a merge never moves it: the merged-away
  * record's household keeps its membership and the keeper stays in its own household. Two harms
- * follow, and both are asymmetric — which side is merged away decides them.
+ * follow, and both are asymmetric — which side is merged away decides them. Neither can arise
+ * within one household: both sides have its status, and the kept record stays in it.
  *
  * 1. A restriction on one side only. `denied` is derived live from the person's
  *    CURRENT household (lib/authClaims.ts), so merging across a DENIED/REVOKED

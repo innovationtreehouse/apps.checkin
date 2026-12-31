@@ -8,7 +8,7 @@ import { MEMBERSHIP_OPS_ADMIN_ROLES } from "@/lib/nav/sections/membershipOps";
 import { PageLoader } from "@/components/ui/PageLoader";
 import { api, useLoad } from "@/lib/api";
 import { errorMessage, HttpError, LoadError, showError } from "@checkin/component-ui";
-import { activityScore, CONFLICT_FIELDS, emptiedHousehold, hasIdentity, leadsOthers, type ConflictField, type MergeAnalysis, type PersonMergeView } from "./mergeView";
+import { activityScore, CONFLICT_FIELDS, emptiedHousehold, hasIdentity, leavesOthers, type ConflictField, type MergeAnalysis, type PersonMergeView } from "./mergeView";
 import { PersonPicker, usePeopleSearch } from "./PersonPicker";
 import { PersonStatsCard } from "./PersonStatsCard";
 import { ConflictResolver } from "./ConflictResolver";
@@ -63,13 +63,12 @@ export default function MergeParticipants() {
   const mergeParticipant = keepId === analyzedA?.id ? analyzedB : analyzedA;
   const keepParticipant = keepId === analyzedA?.id ? analyzedA : analyzedB;
 
-  // The membership rule turns on which record is merged away, so the block
+  // The household rules turn on which record is merged away, so the block
   // follows the current keeper — and Swap Kept/Merged can clear it outright.
   const keeperIsA = keepId === analyzedA?.id;
   const membershipBlockReason = (keeperIsA ? membershipBlock?.aAsKeeper : membershipBlock?.bAsKeeper) ?? null;
   const swapDirectionBlock = (keeperIsA ? membershipBlock?.bAsKeeper : membershipBlock?.aAsKeeper) ?? null;
-  const swapClearsMembershipBlock = !!membershipBlockReason && !swapDirectionBlock
-    && !!keepParticipant && !leadsOthers(keepParticipant);
+  const swapClearsMembershipBlock = !!membershipBlockReason && !swapDirectionBlock;
 
   // The background-check date the survivor would adopt.
   const bgNotice = (keeperIsA ? bgNotices?.aAsKeeper : bgNotices?.bAsKeeper) ?? null;
@@ -154,9 +153,8 @@ export default function MergeParticipants() {
     );
   }
 
-  const isLeadWithOthers = !!mergeParticipant && !previewMode && leadsOthers(mergeParticipant);
   // The server refuses each of these, so nobody is asked to choose fields for a merge that can't happen.
-  const isBlocked = isLeadWithOthers || !!membershipBlockReason || collisions.length > 0;
+  const isBlocked = !!membershipBlockReason || collisions.length > 0;
 
   return (
     <Stack maw={1000} mx="auto">
@@ -192,8 +190,8 @@ export default function MergeParticipants() {
               <MergeBlockAlerts membershipBlockReason={membershipBlockReason} swapClearsMembershipBlock={swapClearsMembershipBlock} collisions={collisions} />
 
               <SimpleGrid cols={{ base: 1, md: 2 }}>
-                <PersonStatsCard p={analyzedA} isKept={keepId === analyzedA.id} isLeadWithOthers={analyzedA.id !== keepId ? isLeadWithOthers : false} />
-                <PersonStatsCard p={analyzedB} isKept={keepId === analyzedB.id} isLeadWithOthers={analyzedB.id !== keepId ? isLeadWithOthers : false} />
+                <PersonStatsCard p={analyzedA} isKept={keepId === analyzedA.id} leavesOthers={leavesOthers(analyzedB, analyzedA)} />
+                <PersonStatsCard p={analyzedB} isKept={keepId === analyzedB.id} leavesOthers={leavesOthers(analyzedA, analyzedB)} />
               </SimpleGrid>
 
               {!isBlocked && (conflicts.length > 0 || identityConflict) && keepParticipant && mergeParticipant && (

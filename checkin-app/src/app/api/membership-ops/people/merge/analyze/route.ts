@@ -2,8 +2,9 @@ import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { handler, ApiResponseError, badRequest, notFound } from "@/security/handler";
 import { anyMergedAway } from "@/lib/person/archivedPeople";
-import { bgSubjectKey, householdMembershipStatus, bringsOthersIntoKeeperHousehold, membershipMergeBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL } from "@/lib/person/merge/guard";
+import { bgSubjectKey, bringsOthersIntoKeeperHousehold, membershipMergeBlock, membershipSide, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL } from "@/lib/person/merge/guard";
 import { applicationMergeBlock } from "@/lib/person/merge/applicationBlock";
+import { judgeLeads } from "@/lib/person/merge/leadBlock";
 import { positionMergeBlock } from "@/lib/person/merge/positionBlock";
 import { isTreehouseHousehold, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { AGE_GROUP_COLLISION, ageGroupsCollide, carriedComplianceDate, hasIdentity } from "@/lib/person/merge/plan";
@@ -36,8 +37,8 @@ export const GET = handler(
                     // (see @/lib/person/merge/plan.ts), and googleIdIdentity() renders the account behind a
                     // googleId conflict. Stripping them silently breaks the picker.
                     // Household members get only id/name/isHouseholdLead — all the merge page
-                    // renders (name, "(This)" self-marker, [Lead] marker, isLeadWithOthers
-                    // guard and others-count).
+                    // renders (name, "(This)" self-marker, [Lead] marker, others-count and
+                    // which household the preview says the person leaves).
                     select: {
                         id: true,
                         name: true,
@@ -57,8 +58,7 @@ export const GET = handler(
                                 // enforces (see @/lib/person/merge/guard.ts).
                                 orgMembership: { select: { status: true } },
                                 householdMembers: {
-                                    // The same member set the POST reads, so the page's
-                                    // isLeadWithOthers guard and membership block match it.
+                                    // The same member set the POST reads, so the membership block matches it.
                                     select: { id: true, name: true, isHouseholdLead: true }
                                 }
                             }
@@ -96,16 +96,11 @@ export const GET = handler(
             // The rule is asymmetric (it turns on which record is merged away) and the
             // keeper isn't fixed until the UI scores and the operator swaps, so both
             // directions are reported and the page applies the live one.
-            // "others" is every household member but the subject.
-            const subject = (p: typeof pA, { isHouseholdLead }: typeof bgA) => ({
-                isHouseholdLead,
-                status: householdMembershipStatus(p.household),
-                liveOthers: p.household?.householdMembers.filter(m => m.id !== p.id).length ?? 0,
-            });
-            const a = subject(pA, bgA);
-            const b = subject(pB, bgB);
+            const a = membershipSide(pA);
+            const b = membershipSide(pB);
+            const [aLeads, bLeads] = await Promise.all([judgeLeads(prisma, pA, pB), judgeLeads(prisma, pB, pA)]);
             const sameHousehold = pA.household?.id === pB.household?.id;
-            const treehouseBlock = async (keep: typeof pA, merge: ReturnType<typeof subject>) =>
+            const treehouseBlock = async (keep: typeof pA, merge: typeof a) =>
                 keep.household && bringsOthersIntoKeeperHousehold({ sameHousehold, liveOthers: merge.liveOthers })
                     && await isTreehouseHousehold(prisma, keep.household.id) ? TREEHOUSE_MERGE_REFUSAL : null;
             // A keeper with no sign-in of its own always takes the other side's; one with its own takes it only by choice, which the POST refuses.
@@ -113,7 +108,7 @@ export const GET = handler(
                 keep.household && !hasIdentity(keep) && await refusesTreehouseSignIn(prisma, { id: keep.id, householdId: keep.household.id }, merge.email)
                     ? TREEHOUSE_SIGN_IN_MERGE_REFUSAL : null;
             const [aApplication, bApplication, aTreehouse, bTreehouse, aSignIn, bSignIn, aPosition, bPosition] = await Promise.all([
-                applicationMergeBlock(prisma, pA.household?.id, pB), applicationMergeBlock(prisma, pB.household?.id, pA),
+                applicationMergeBlock(prisma, pA.household?.id, pB, aLeads.keepGap), applicationMergeBlock(prisma, pB.household?.id, pA, bLeads.keepGap),
                 treehouseBlock(pA, b), treehouseBlock(pB, a), signInBlock(pA, pB), signInBlock(pB, pA),
                 positionMergeBlock(prisma, aId, bId), positionMergeBlock(prisma, bId, aId),
             ]);
@@ -222,8 +217,8 @@ export const GET = handler(
             return { MergeAnalysis: {
                 participants: [pA, pB],
                 membershipBlock: {
-                    aAsKeeper: membershipMergeBlock(a, b) ?? aApplication ?? aTreehouse ?? aSignIn ?? aPosition,
-                    bAsKeeper: membershipMergeBlock(b, a) ?? bApplication ?? bTreehouse ?? bSignIn ?? bPosition,
+                    aAsKeeper: aLeads.block?.error ?? membershipMergeBlock({ ...a, leadGap: aLeads.keepGap }, b) ?? aApplication ?? aTreehouse ?? aSignIn ?? aPosition,
+                    bAsKeeper: bLeads.block?.error ?? membershipMergeBlock({ ...b, leadGap: bLeads.keepGap }, a) ?? bApplication ?? bTreehouse ?? bSignIn ?? bPosition,
                 },
                 bgNotice: { aAsKeeper: bgNotice(bgA, bgB), bAsKeeper: bgNotice(bgB, bgA) },
                 collisions,

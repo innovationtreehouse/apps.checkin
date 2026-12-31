@@ -35,6 +35,12 @@ describe("leavesNoLeadWithEmail", () => {
     ])("%s", async (_name, leads, personId, after, expected) => {
         expect(await leavesNoLeadWithEmail(db(leads), HH, personId, after)).toBe(expected);
     });
+
+    it("doesn't count another lead who goes in the same change", async () => {
+        const leads = [{ id: 1, email: null }, { id: 2, email: "b@example.com" }];
+        expect(await leavesNoLeadWithEmail(db(leads), HH, 1, { email: null }, 2)).toBe(true);
+        expect(await leavesNoLeadWithEmail(db(leads), HH, 1, { email: "b@example.com" }, 2)).toBe(false);
+    });
 });
 
 describe("removeHouseholdLead", () => {

@@ -181,7 +181,7 @@ export const GET = handler(
                             // id/name/email/isHouseholdLead is exactly what every consumer of
                             // this endpoint's household.householdMembers reads: the
                             // Assign-household picker and its household-member list, and the
-                            // participant-merge page (isLeadWithOthers guard + [Lead] marker).
+                            // participant-merge page (household preview + [Lead] marker).
                             // isHouseholdLead is @sensitivity:public, so ops sees it too.
                             householdMembers: { select: { id: true, name: true, email: true, isHouseholdLead: true } },
                             orgMembership: { select: { status: true } },
