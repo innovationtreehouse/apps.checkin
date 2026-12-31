@@ -3,6 +3,7 @@ import type { Client, Db } from "../db";
 import type { ExpenseState } from "../db/schema";
 import { expenseMachine, type ExpenseMove } from "../workflows/expense.machine";
 import { ServiceError } from "@checkin/component-kit";
+import type { ExpenseAuditAction } from "./audit";
 import { oweOutcomeNotice, owesOutcome, sendOutcomeNotices } from "./outcome-notices";
 
 /** The expense left `currentState` before this transition committed: a concurrent call won. */
@@ -39,7 +40,7 @@ export interface TransitionOptions {
   currentState: ExpenseState;
   event: ExpenseMove;
   actor: Actor;
-  action: string;
+  action: ExpenseAuditAction;
   auditLineItemId?: number | null;
   auditNotes?: string | null;
   /** Finance settled the expense as not to be booked, so its completion owes no email. */
@@ -62,7 +63,7 @@ export async function advanceWorkflowInTx(tx: Db, opts: TransitionOptions): Prom
   if (!spec.from.some((state) => state === currentState)) throw new ExpenseMoveRefusedError(currentState, event);
 
   const record = { action, valueBefore: currentState, valueAfter: spec.to, lineItemId: auditLineItemId, notes: auditNotes };
-  const moved = await apply(tx, expenseMachine, { id: expenseId, orgId }, event, { actor, where: { stage: currentState }, record: () => record });
+  const moved = await apply(tx, expenseMachine, { id: expenseId, orgId }, event, { actor, where: { state: currentState }, record: () => record });
   if (!moved.applied || !moved.moved) throw new StaleStateError(expenseId, currentState);
   await oweOutcomeNotice(tx, expenseId, spec.to, notToBook);
   return spec.to;

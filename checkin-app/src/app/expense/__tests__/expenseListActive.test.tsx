@@ -6,6 +6,7 @@ let mockSearch = new URLSearchParams();
 const mockReplace = jest.fn();
 const mockPush = jest.fn();
 const mockLoaded: string[] = [];
+let mockRows: unknown[] | null = null;
 
 jest.mock("next/navigation", () => ({
   useSearchParams: () => mockSearch,
@@ -17,7 +18,7 @@ jest.mock("@checkin/expense/components/api", () => ({
   PAGE_SIZE: 50,
   useLoad: (path: string) => {
     mockLoaded.push(path);
-    return { data: null, error: null, reload: () => {} };
+    return { data: path.startsWith("/expenses?") ? mockRows : null, error: null, reload: () => {} };
   },
 }));
 
@@ -33,6 +34,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   mockLoaded.length = 0;
+  mockRows = null;
   mockReplace.mockClear();
   mockPush.mockClear();
 });
@@ -88,5 +90,17 @@ describe("View descriptions on the expense list", () => {
   ])("the %s view says what it lists and who acts", (view, description) => {
     renderList(`view=${view}`);
     expect(screen.getByText(description)).toBeInTheDocument();
+  });
+});
+
+describe("States on the expense list", () => {
+  it.each([
+    ["rejected", "Rejected"],
+    ["pending", "Processing"],
+  ])("shows a %s expense as %s", (state, label) => {
+    mockRows = [{ id: "e1", vendorName: "Example Hardware", receiptTotalCents: 1000, currency: "USD", receiptDate: null, submittedAt: "2026-01-01T00:00:00Z", state, needsReimbursement: false }];
+    renderList("view=all&active=0");
+    expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.queryByText(state)).not.toBeInTheDocument();
   });
 });

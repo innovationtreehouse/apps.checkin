@@ -1,6 +1,7 @@
 import { apply, type ApplyOptions } from "@checkin/lifecycle";
 import type { Prisma, Receipt, ReceiptDetail } from "../generated/prisma/client";
 import { db, type Db, type Tx, type ReceiptUpdate } from "../db";
+import type { ReceiptAuditAction } from "../lib/auditActions";
 import { liveIds, withLivePeople } from "../lib/livePeople";
 import { receiptMachine, type ReceiptEngine, type ReceiptEvent } from "../workflows/receipt.machine";
 
@@ -83,7 +84,7 @@ export function stuckUndelivered(now = new Date()): Prisma.ReceiptWhereInput {
   return {
     pushedAt: null,
     details: { stage: "receipt_finalized" },
-    OR: [{ firstFailedAt: { not: null } }, { auditLogs: { none: { action: "finalized", changedAt: { gt: graceStart } } } }],
+    OR: [{ firstFailedAt: { not: null } }, { auditLogs: { none: { action: "finalized" satisfies ReceiptAuditAction, changedAt: { gt: graceStart } } } }],
   };
 }
 
@@ -95,7 +96,7 @@ export async function stuckSince(where: Prisma.ReceiptWhereInput): Promise<Map<s
       id: true,
       firstFailedAt: true,
       uploadedAt: true,
-      auditLogs: { where: { action: "finalized" }, orderBy: { changedAt: "desc" }, take: 1, select: { changedAt: true } },
+      auditLogs: { where: { action: "finalized" satisfies ReceiptAuditAction }, orderBy: { changedAt: "desc" }, take: 1, select: { changedAt: true } },
     },
   });
   return new Map(rows.map((r) => [r.id, r.firstFailedAt ?? r.auditLogs[0]?.changedAt ?? r.uploadedAt]));
@@ -173,7 +174,7 @@ export interface Actor {
 }
 
 export interface AuditEntry {
-  action: string;
+  action: ReceiptAuditAction;
   fieldChanged?: string | null;
   valueBefore?: string | null;
   valueAfter?: string | null;

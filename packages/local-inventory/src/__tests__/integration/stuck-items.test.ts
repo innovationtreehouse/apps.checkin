@@ -8,7 +8,7 @@ import { FAILED_AGAIN } from "../../lib/retry";
 import { catchUpOrgEvents, orgEventConsumer } from "../../lib/services/orgEventConsumer";
 import { configureLocalInventory, getServices } from "../../runtime";
 import { retryStuckItem, stuckItems } from "../../stuckItems";
-import { describeDb } from "../helpers/db";
+import { describeDb, unsealed } from "../helpers/db";
 import { TEST_ORG_ID, TEST_ORG_ID_2 } from "../helpers/seed";
 import { setupIntegrationDb } from "../helpers/setup";
 
@@ -106,7 +106,7 @@ describeDb("stuckItems", () => {
 
 describeDb("stuckItems: provisionals", () => {
   const pending = (provisionalGtin13: string, extra: Record<string, unknown> = {}) =>
-    db.inventoryProvisionalItem.create({ data: { provisionalGtin13, name: "Widget", usageBehavior: "Unknown", orgId: TEST_ORG_ID, status: "pending", ...extra } });
+    unsealed().inventoryProvisionalItem.create({ data: { provisionalGtin13, name: "Widget", usageBehavior: "Unknown", orgId: TEST_ORG_ID, status: "pending", ...extra } });
 
   it("lists a pending provisional whose catalog decision failed to apply, without its error", async () => {
     const first = new Date("2026-11-02T10:00:00Z");
@@ -216,7 +216,7 @@ describeDb("retryStuckItem", () => {
   });
 
   it("applies a failed catalog event from its ledger row", async () => {
-    await db.inventoryProvisionalItem.create({ data: { provisionalGtin13: PROV, name: "Widget", usageBehavior: "Unknown", orgId: TEST_ORG_ID, status: "pending" } });
+    await unsealed().inventoryProvisionalItem.create({ data: { provisionalGtin13: PROV, name: "Widget", usageBehavior: "Unknown", orgId: TEST_ORG_ID, status: "pending" } });
     await db.inventoryReceivedOrgEvent.create({
       data: { id: 8, orgId: TEST_ORG_ID, eventType: "provisional_approved", payload: JSON.stringify({ version: 1, provisionalGtin13: PROV, realGtin13: REAL, name: "Widget" }), receivedAt: new Date(), status: "failed", failureReason: "boom", firstFailedAt: new Date() },
     });

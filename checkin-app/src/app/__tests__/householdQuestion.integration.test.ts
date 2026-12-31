@@ -53,7 +53,7 @@ async function household(status?: 'DENIED') {
     return h.id;
 }
 
-const addPerson = (householdId: number, data: { dateOfBirth?: Date; isHouseholdLead?: boolean } = {}) => {
+const addPerson = (householdId: number, data: { dateOfBirth?: Date; ageToCome?: 'ADULT' | 'CHILD'; isHouseholdLead?: boolean } = {}) => {
     seq += 1;
     return fixtureClient.person.create({
         data: { email: `p${seq}-${TAG}@example.com`, name: 'Name the household typed', householdId, ...data },
@@ -119,6 +119,15 @@ describe('first sign-in asks', () => {
         await link(youth.id);
         expect(await pending(youth.id)).toBe(false);
         expect((await prisma.person.findUniqueOrThrow({ where: { id: youth.id } })).householdId).toBe(householdId);
+    });
+
+    it.each([['ADULT', true], ['CHILD', false]] as const)('someone recorded as %s with the age to come: %p', async (ageToCome, asked) => {
+        const householdId = await household();
+        const adder = await addPerson(householdId, { isHouseholdLead: true });
+        await link(adder.id);
+        const added = await addPerson(householdId, { ageToCome });
+        await link(added.id);
+        expect(await pending(added.id)).toBe(asked);
     });
 
     it('not someone in a household where nobody has signed in', async () => {
@@ -232,6 +241,23 @@ describe('refusals', () => {
         expect((await edit()).status).toBe(200);
         expect(await pending(added.id)).toBe(false);
         expect((await prisma.person.findUniqueOrThrow({ where: { id: added.id } })).householdId).toBe(householdId);
+    });
+
+    it.each([
+        ['closes it when the Board records a child', null, { ageToCome: 'CHILD' }, false],
+        ['keeps it open when the Board records an adult', null, { ageToCome: 'ADULT' }, true],
+        ['keeps it open when the Board corrects a child to an adult', 'CHILD', { ageToCome: 'ADULT' }, true],
+        ['keeps it open when the Board marks a recorded child over 25', 'CHILD', { isDeclaredAdult: true }, true],
+    ] as const)('%s', async (_what, onFile, body, stillOpen) => {
+        const { added } = await addedAdult();
+        await prisma.person.update({ where: { id: added.id }, data: { ageToCome: onFile } });
+        const board = await addPerson(await household(), { isHouseholdLead: true });
+        signedInAs(board.id, { isBoardMember: true });
+        const res = await boardEdit(new Request(`http://localhost/api/membership-ops/people/${added.id}`, {
+            method: 'PUT', body: JSON.stringify(body),
+        }) as never, { params: Promise.resolve({ id: String(added.id) }) });
+        expect(res.status).toBe(200);
+        expect(await pending(added.id)).toBe(stillOpen);
     });
 
     it('refuses someone with no open question', async () => {

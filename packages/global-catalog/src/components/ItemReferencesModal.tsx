@@ -4,6 +4,7 @@ import {
   ActionIcon, Anchor, Button, Divider, Group, Modal, NumberInput, Stack, Table, Text, Textarea, TextInput, Tooltip,
 } from "@mantine/core";
 import { IconArchive, IconCheck, IconEdit, IconPlus, IconScale, IconX } from "@tabler/icons-react";
+import { MAX_INT4 } from "@checkin/component-kit/int4";
 import { formatGtinDisplay } from "../lib/gtin";
 import { api, useLoad } from "./api";
 import { errorMessage, LoadError, showError, showSuccess, showWarning } from "@checkin/component-ui";
@@ -15,6 +16,7 @@ import { PART_NUMBER_HINT, partNumberLabel, type ItemRow, type ItemReferenceRow 
 const EMPTY_REF = { partNumber: "", description: "", manufacturer: "", retailer: "", url: "" };
 
 const REASON_MAX = 500;
+const FACTOR_TOO_LARGE = `Enter a whole number from 1 to ${MAX_INT4.toLocaleString("en-US")}`;
 
 function ChallengeModal({ row, onClose }: { row: ItemReferenceRow | null; onClose: () => void }) {
   const [proposed, setProposed] = useState<number | string>("");
@@ -22,7 +24,9 @@ function ChallengeModal({ row, onClose }: { row: ItemReferenceRow | null; onClos
   const [submitting, setSubmitting] = useState(false);
 
   const factor = typeof proposed === "number" ? proposed : Number.NaN;
-  const valid = row !== null && Number.isInteger(factor) && factor >= 1 && factor !== row.conversionFactor
+  // NumberInput reports a very long number as text.
+  const tooLarge = Number(proposed) > MAX_INT4;
+  const valid = row !== null && Number.isInteger(factor) && factor >= 1 && !tooLarge && factor !== row.conversionFactor
     && reason.trim().length > 0 && reason.trim().length <= REASON_MAX;
 
   function close() { setProposed(""); setReason(""); onClose(); }
@@ -49,7 +53,7 @@ function ChallengeModal({ row, onClose }: { row: ItemReferenceRow | null; onClos
       {row && (
         <Stack gap="sm">
           <TextInput label="Current factor" value={String(row.conversionFactor)} readOnly />
-          <NumberInput label="Proposed factor" min={1} step={1} allowDecimal={false} allowNegative={false} value={proposed} onChange={setProposed} data-autofocus />
+          <NumberInput label="Proposed factor" min={1} step={1} clampBehavior="none" allowDecimal={false} allowNegative={false} value={proposed} error={tooLarge && FACTOR_TOO_LARGE} onChange={setProposed} data-autofocus />
           <Textarea label="Reason" maxLength={REASON_MAX} autosize minRows={2} value={reason} onChange={(e) => setReason(e.currentTarget.value)} />
           <Group justify="flex-end">
             <Button variant="default" onClick={close}>Cancel</Button>

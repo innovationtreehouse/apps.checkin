@@ -38,7 +38,9 @@ export interface TrustedAdult {
 
 export interface NotePrompt {
     title: string;
-    onSubmit: (note: string) => void;
+    reviewId: number;
+    /** Resolves true once the server accepted the note, false when it refused or never answered. */
+    onSubmit: (note: string) => Promise<boolean>;
 }
 
 export const STATUS_COLORS: Record<string, string> = {

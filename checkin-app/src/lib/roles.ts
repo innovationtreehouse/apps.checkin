@@ -1,10 +1,13 @@
-import type { PersonRoleKind } from "@/generated/prisma/client";
+import type { PersonRoleKind, Prisma } from "@/generated/prisma/client";
 import { type DbClient, type TxClient, withTx } from "@/lib/db-client";
 import { personActor, systemActor, type SystemActorName } from "@/lib/auditActor";
 import { resolveActorHouseholdId, sharesHousehold } from "@/lib/conflictOfInterest";
 import { archiveOpenKvas, hasSignedCurrentKva, openKvaIfNeeded } from "@/lib/membership/keyVolunteerProcess";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { assertMayTakePosition } from "@/lib/person/positionEligibility";
+import { KEY_VOLUNTEER_GATED_FLAGS, managesKeyVolunteers, roleChangeRefusal, type RoleChangeRefusal } from "@/lib/person/rules/roles";
+
+export { KEY_VOLUNTEER_GATED_FLAGS };
 
 /**
  * The ONE hand-written map: session/JWT authority flag -> PersonRole table kind.
@@ -34,23 +37,20 @@ export const KIND_TO_FLAG = Object.fromEntries(
     Object.entries(FLAG_TO_KIND).map(([flag, kind]) => [kind, flag]),
 ) as Record<PersonRoleKind, RoleFlag>;
 
+/** A role flag that is also a column on Person. */
+export type MirrorFlag = Extract<RoleFlag, Prisma.PersonScalarFieldEnum>;
+
 /**
  * Legacy mirror columns on Person, kept in sync by write-through so
  * `where:{isBoardMember:true}`-style readers stay correct.
  * OPERATIONS has no column, so it's table-only.
  */
-export const KIND_TO_MIRROR: Partial<Record<PersonRoleKind, RoleFlag>> = {
+export const KIND_TO_MIRROR: Partial<Record<PersonRoleKind, MirrorFlag>> = {
     SYSADMIN: "isSysadmin",
     BOARD: "isBoardMember",
     KEYHOLDER: "isKeyholder",
     BG_REVIEWER: "isBackgroundCheckReviewer",
 };
-
-/**
- * Roles granted only to a Key Volunteer who has signed the current agreement.
- * `KEY_VOLUNTEER` cannot be removed while the person holds any of them.
- */
-export const KEY_VOLUNTEER_GATED_FLAGS: readonly RoleFlag[] = ["isBoardMember", "isBackgroundCheckReviewer", "isFinance"];
 
 /**
  * The order one request's role changes are written in, so a single request can
@@ -105,7 +105,8 @@ async function applyRoleFlag(
         }
         const mirror = KIND_TO_MIRROR[role];
         if (mirror) {
-            await tx.person.update({ where: { id: personId }, data: { [mirror]: on } });
+            const data: Partial<Record<MirrorFlag, boolean>> = { [mirror]: on };
+            await tx.person.update({ where: { id: personId }, data });
         }
     });
 }
@@ -200,19 +201,30 @@ export type RoleActor =
  */
 export type RoleWriteOptions = { move?: boolean };
 
-/**
- * Whether `actor` may grant or remove KEY_VOLUNTEER: a board member; or a
- * sysadmin while no board member exists, so a new installation can seat its
- * first board. A system actor is not checked.
- */
+const countBoard = (db: DbClient) => db.personRole.count({ where: { role: "BOARD" } });
+
+/** `managesKeyVolunteers`, counting the Board only when the answer turns on it. A system actor is not checked. */
 export async function mayManageKeyVolunteers(db: DbClient, actor: { isBoardMember?: boolean; isSysadmin?: boolean }): Promise<boolean> {
-    if (actor.isBoardMember) return true;
-    return !!actor.isSysadmin && (await db.personRole.count({ where: { role: "BOARD" } })) === 0;
+    if (managesKeyVolunteers(actor, true)) return true;
+    return managesKeyVolunteers(actor, false) && (await countBoard(db)) === 0;
+}
+
+/** The error `setRoleFlag` throws for a refusal; callers tell them apart by class. */
+function refusalError(refusal: RoleChangeRefusal): Error {
+    switch (refusal.reason) {
+        case "matrix": return new RoleMatrixError(refusal.message);
+        case "last-board-member": return new LastBoardMemberError();
+        case "denied-household": return new DeniedHouseholdBoardError();
+        case "agreement-required": return new KeyVolunteerAgreementRequiredError();
+        case "removal-order": return new KeyVolunteerRemovalOrderError();
+    }
 }
 
 /**
  * THE write choke point for role changes. Grants/revokes one `flag` on
- * `target`, owning every invariant a role write has to hold:
+ * `target`, owning every invariant a role write has to hold. `roleChangeRefusal`
+ * decides the matrix, last-board-member, denied-household and Key Volunteer rules
+ * from what is read here under the locks:
  *
  *  - the per-flag authority matrix: a board actor may grant/revoke any
  *    of the five flags, including adding/removing isSysadmin and removing
@@ -279,50 +291,28 @@ export async function setRoleFlag(
         // Nobody in an archived household gains a role. Removing one is always allowed.
         if (on) await lockLiveHouseholdsOf(tx, [personId]);
 
-        if (!("system" in actor)) {
-            if (!actor.isBoardMember) {
-                if (!actor.isSysadmin) {
-                    // Unreachable via the API: the route's withAuth gate already 403'd
-                    // anyone who is neither board nor sysadmin before this is ever called.
-                    // Kept as a defensive matrix boundary for any future caller.
-                    throw new RoleMatrixError("Forbidden");
-                }
-                if (flag === "isBoardMember" && on === false) {
-                    throw new RoleMatrixError("Only board members can remove board membership");
-                }
-            }
-            if (flag === "isKeyVolunteer" && !(await mayManageKeyVolunteers(tx, actor))) {
-                throw new RoleMatrixError("Only board members can grant or remove the Key Volunteer role");
-            }
-        }
-
-        if (flag === "isBoardMember" && on === false) {
-            const boardCount = await tx.personRole.count({ where: { role: "BOARD" } });
-            if (boardCount <= 1) throw new LastBoardMemberError();
-        }
-
-        // The other half of the deny guard in POST /api/membership-ops/households: a
-        // denied household holds no authority and every member of it is locked out of
-        // sign-in, so BOARD can't be granted into one from this side either. Like the
-        // last-board guard this protects the data, not authority — a system actor doesn't
-        // bypass it.
-        if (flag === "isBoardMember" && on === true) {
-            const target = await tx.person.findUnique({
+        // Each fact is read only for the changes that turn on it.
+        const boardCount = flag === "isKeyVolunteer" || (flag === "isBoardMember" && !on) ? await countBoard(tx) : undefined;
+        const target = flag === "isBoardMember" && on
+            ? await tx.person.findUnique({
                 where: { id: personId },
                 select: { household: { select: { orgMembership: { select: { status: true } } } } },
-            });
-            // An archived household reads as null, and its status may be DENIED: refuse it too.
-            if (target && (!target.household || target.household.orgMembership?.status === "DENIED")) throw new DeniedHouseholdBoardError();
-        }
+            })
+            : undefined;
+        const needsAgreement = on && !move && KEY_VOLUNTEER_GATED_FLAGS.includes(flag);
+        const refusal = roleChangeRefusal({
+            flag,
+            on,
+            move,
+            actor: "system" in actor ? "system" : actor,
+            held,
+            boardExists: boardCount === undefined ? undefined : boardCount > 0,
+            boardCount,
+            target,
+            signedAgreement: needsAgreement && held.isKeyVolunteer ? await hasSignedCurrentKva(tx, personId) : undefined,
+        });
+        if (refusal) throw refusalError(refusal);
 
-        if (on && !move && KEY_VOLUNTEER_GATED_FLAGS.includes(flag)) {
-            if (!held.isKeyVolunteer || !(await hasSignedCurrentKva(tx, personId))) {
-                throw new KeyVolunteerAgreementRequiredError();
-            }
-        }
-        if (flag === "isKeyVolunteer" && !on && KEY_VOLUNTEER_GATED_FLAGS.some((f) => held[f])) {
-            throw new KeyVolunteerRemovalOrderError();
-        }
         if (on && !move) await assertMayTakePosition(tx, personId);
 
         const auditActor = "system" in actor ? systemActor(actor.system) : personActor(actor.id);

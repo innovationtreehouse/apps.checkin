@@ -304,6 +304,121 @@ describe("membership-ops/people/new page", () => {
     );
   });
 
+  const parentEmailField = () => screen.queryByLabelText(/Parent \/ Guardian Google Email/);
+  const picker = () => screen.queryByPlaceholderText("Search households...");
+  const PARENT_LINE = /joins their parent or guardian's household/;
+  const HOUSEHOLD_LINE = /joins the household chosen here/;
+
+  async function enterChild() {
+    await screen.findByText("Register New User");
+    fireEvent.change(screen.getByPlaceholderText("e.g. Jane Doe"), { target: { value: "Kid Name" } });
+    fireEvent.change(screen.getByLabelText("Date of Birth"), { target: { value: "2015-01-01" } });
+  }
+
+  function enterParent() {
+    fireEvent.change(parentEmailField()!, { target: { value: "parent@example.com" } });
+    fireEvent.change(screen.getByPlaceholderText("e.g. John Doe"), { target: { value: "Parent Name" } });
+    fireEvent.click(screen.getByLabelText("Parent / guardian is over 25"));
+  }
+
+  async function pickHousehold() {
+    fireEvent.change(picker()!, { target: { value: "Does" } });
+    fireEvent.click(await screen.findByText("The Does", { exact: false }));
+  }
+
+  it("hides the parent fields once a household is chosen, sends none, and brings them back when it is cleared", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const fetchMock = mockFetchJson({
+      "/api/membership-ops/households": { households: [household] },
+      "/api/membership-ops/people": { participant: { email: null } },
+    });
+    renderWithProviders(<NewParticipantPage />);
+    await enterChild();
+    expect(parentEmailField()).toBeInTheDocument();
+
+    await pickHousehold();
+    expect(parentEmailField()).not.toBeInTheDocument();
+    expect(screen.getByText(HOUSEHOLD_LINE)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(parentEmailField()).toBeInTheDocument();
+    expect(screen.queryByText(HOUSEHOLD_LINE)).not.toBeInTheDocument();
+
+    await pickHousehold();
+    fireEvent.click(screen.getByRole("button", { name: "Create Participant" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/membership-ops/people", expect.objectContaining({
+      body: JSON.stringify({ name: "Kid Name", email: null, parentEmail: null, parentName: null, dob: "2015-01-01", over25: false, householdId: 9 }),
+    })));
+  });
+
+  it("hides the household picker while a parent's email counts, and brings it back when the email is cleared", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    mockFetchJson({});
+    renderWithProviders(<NewParticipantPage />);
+    await enterChild();
+    expect(picker()).toBeInTheDocument();
+
+    enterParent();
+    expect(picker()).not.toBeInTheDocument();
+    expect(screen.getByText(PARENT_LINE)).toBeInTheDocument();
+
+    fireEvent.change(parentEmailField()!, { target: { value: "" } });
+    expect(picker()).toBeInTheDocument();
+    expect(screen.queryByText(PARENT_LINE)).not.toBeInTheDocument();
+  });
+
+  it("offers the picker again when the person stops being under 18, and sends only the household picked there", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const fetchMock = mockFetchJson({
+      "/api/membership-ops/households": { households: [household] },
+      "/api/membership-ops/people": { participant: { email: null } },
+    });
+    renderWithProviders(<NewParticipantPage />);
+    await enterChild();
+    enterParent();
+
+    fireEvent.change(screen.getByLabelText("Date of Birth"), { target: { value: "1980-01-01" } });
+    await pickHousehold();
+    fireEvent.change(screen.getByLabelText("Date of Birth"), { target: { value: "2015-01-01" } });
+    expect(parentEmailField()).not.toBeInTheDocument();
+    expect(screen.getByDisplayValue("The Does")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create Participant" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/membership-ops/people", expect.objectContaining({
+      body: JSON.stringify({ name: "Kid Name", email: null, parentEmail: null, parentName: null, dob: "2015-01-01", over25: false, householdId: 9 }),
+    })));
+  });
+
+  it("fills in the linked household for a child, with no parent fields", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    setSearchParams("householdId=5");
+    mockFetchJson({ "/api/membership-ops/households?id=5": { household: { id: 5, name: "The Smiths" } } });
+    renderWithProviders(<NewParticipantPage />);
+    await screen.findByDisplayValue("The Smiths");
+    await enterChild();
+
+    expect(parentEmailField()).not.toBeInTheDocument();
+    expect(screen.getByDisplayValue("The Smiths")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create Participant" })).toBeEnabled();
+  });
+
+  it("shows a refusal of the parent's email on its field until the email changes", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    mockFetchJson({});
+    renderWithProviders(<NewParticipantPage />);
+    await enterChild();
+    enterParent();
+
+    const body = { error: "Refused parent email.", fields: ["parentEmail"] };
+    global.fetch = jest.fn(async () => ({ ok: false, status: 409, json: async () => body, text: async () => JSON.stringify(body) })) as unknown as typeof fetch;
+    fireEvent.click(screen.getByRole("button", { name: "Create Participant" }));
+    expect(await screen.findByText("Refused parent email.")).toBeInTheDocument();
+    expect(notifications.show).not.toHaveBeenCalledWith(expect.objectContaining({ color: "red" }));
+
+    fireEvent.change(parentEmailField()!, { target: { value: "other@example.com" } });
+    expect(screen.queryByText("Refused parent email.")).not.toBeInTheDocument();
+  });
+
   it("shows a server error message, then a network-error message, on submit failure", async () => {
     setSession({ id: 1, isSysadmin: true });
     renderWithProviders(<NewParticipantPage />);
@@ -338,5 +453,30 @@ describe("membership-ops/people/new page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create Participant" }));
     expect(await screen.findByText("This email is already registered.")).toBeInTheDocument();
     expect(notifications.show).not.toHaveBeenCalledWith(expect.objectContaining({ color: "red" }));
+  });
+
+  it("shows both emails the server would refuse on their boxes, and saves once they are fixed", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const fetchMock = mockFetchJson({ "/api/membership-ops/people": { participant: { email: null } } });
+    renderWithProviders(<NewParticipantPage />);
+    await screen.findByText("Register New User");
+    const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+    fireEvent.change(screen.getByPlaceholderText("e.g. Jane Doe"), { target: { value: "Kid Name" } });
+    fireEvent.change(screen.getByLabelText("Date of Birth"), { target: { value: "2015-01-01" } });
+    fireEvent.change(screen.getByPlaceholderText("jane.doe@example.com"), { target: { value: "kid@localhost" } });
+    fireEvent.change(screen.getByPlaceholderText("parent@example.com"), { target: { value: "parent@localhost" } });
+    fireEvent.change(screen.getByPlaceholderText("e.g. John Doe"), { target: { value: "Parent Name" } });
+    fireEvent.click(screen.getByLabelText("Parent / guardian is over 25"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Create Participant" }));
+    expect(await screen.findByText("Invalid email format")).toBeInTheDocument();
+    expect(screen.getByText("Invalid parent email format")).toBeInTheDocument();
+    expect(posts()).toHaveLength(0);
+
+    fireEvent.change(screen.getByPlaceholderText("jane.doe@example.com"), { target: { value: "" } });
+    fireEvent.change(screen.getByPlaceholderText("parent@example.com"), { target: { value: "parent@example.com " } });
+    fireEvent.click(screen.getByRole("button", { name: "Create Participant" }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(JSON.parse(String(posts()[0][1]?.body))).toMatchObject({ email: null, parentEmail: "parent@example.com" });
   });
 });

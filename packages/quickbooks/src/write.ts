@@ -1,6 +1,6 @@
 import { KindedError, kindOf, type FailureKind } from "@checkin/component-kit";
-import { sumCents } from "@checkin/money";
-import { QboRequestError, appKeyOf, isThrottled, assertAppKey, qboDate, type JournalEntryFields, type JournalLine, type QuickBooksClient, type TxnWrite } from "./client";
+import { asCents, sumCents } from "@checkin/money";
+import { QboRequestError, appKeyOf, isThrottled, assertAppKey, qboDate, type JournalEntryFields, type JournalLine, type QbKey, type QuickBooksClient, type TxnWrite } from "./client";
 import { billCandidate, depositCandidate, findMatch, journalCandidate, purchaseCandidate, type MatchCandidate, type MatchRequest } from "./match";
 import { CREATE, CREATE_JOURNAL } from "./internal";
 import { BOOKS_MAP_ROLES, type BooksMapRole } from "./booksMap";
@@ -12,7 +12,7 @@ export interface FindOrCreateRequest extends Pick<MatchRequest, "window" | "clai
   /** What to create if nothing matches. Its TxnDate is the record's date and must sit inside `window`. */
   write: TxnWrite;
   /** The lane's idempotency key for this record. */
-  key: string;
+  key: QbKey;
   /** The last closed date, YYYY-MM-DD: nothing dated on or before it is ever created. */
   closedThrough: string;
   /** True when the lane may create this record without asking finance. */
@@ -44,8 +44,8 @@ export const TRANSIENT_RETRIES = 1;
 
 /**
  * Whether a failed post is left for the lane's next run instead of finance: a timeout, network
- * error or 5xx (kind `system`) with a retry left. A second one points at settings or QuickBooks
- * itself, so finance sees it. Callers handle a throttle before asking.
+ * error, unreadable answer or 5xx (kind `system`) with a retry left. A second one points at
+ * settings or QuickBooks itself, so finance sees it. Callers handle a throttle before asking.
  */
 export const retryNextRun = (failure: FailureKind, transientFailures: number): boolean =>
   failure === "system" && transientFailures < TRANSIENT_RETRIES;
@@ -113,11 +113,7 @@ async function matchThenCreate(
   create: () => Promise<{ Id: string }>,
 ): Promise<FindOrCreateResult> {
   const match = findMatch(read, req);
-  if (match.kind === "found") {
-    const hit = read.find((c) => c.id === match.id);
-    if (!hit) throw new Error(`matched entry ${match.id} is not in the read`);
-    return { ...match, txnDate: hit.date };
-  }
+  if (match.kind === "found") return { kind: "found", id: match.entry.id, via: match.via, txnDate: match.entry.date };
   if (match.kind === "ambiguous") return match;
   if (req.date <= req.closedThrough) return { kind: "closed" };
   if (!req.mayCreate) return { kind: "needs-finance" };
@@ -181,7 +177,7 @@ export interface InKindJournalRequest extends Pick<MatchRequest, "window" | "cla
   txnDate: string;
   lines: InKindJournalLine[];
   memo?: string;
-  key: string;
+  key: QbKey;
   closedThrough: string;
   mayCreate: boolean;
   /** The books map's role → account ids, as read for this run: credits go to in-kind income, and no debit to any role's account. */
@@ -196,9 +192,10 @@ export interface InKindJournalRequest extends Pick<MatchRequest, "window" | "cla
  */
 export async function findOrCreateInKindJournal(client: QuickBooksClient, req: InKindJournalRequest): Promise<FindOrCreateResult> {
   try {
-    const fields: JournalEntryFields = { txnDate: req.txnDate, memo: req.memo, lines: req.lines.map((l) => inKindLine(l, req.accounts)) };
+    const lines = req.lines.map((l) => inKindLine(l, req.accounts));
+    if (lines.some((l) => !Number.isSafeInteger(l.amountCents) || l.amountCents <= 0)) throw new Error("In-kind journal amounts must be positive whole cents");
+    const fields: JournalEntryFields = { txnDate: req.txnDate, memo: req.memo, lines: lines.map((l) => ({ ...l, amountCents: asCents(l.amountCents) })) };
     const total = (side: JournalLine["postingType"]) => sumCents(...fields.lines.filter((l) => l.postingType === side).map((l) => l.amountCents));
-    if (fields.lines.some((l) => !Number.isSafeInteger(l.amountCents) || l.amountCents <= 0)) throw new Error("In-kind journal amounts must be positive whole cents");
     if (total("Credit") === 0 || total("Debit") !== total("Credit")) throw new Error("In-kind journal entry is not balanced");
     assertAppKey(req.key);
     checkDates(req.txnDate, req);
@@ -214,7 +211,7 @@ export async function findOrCreateInKindJournal(client: QuickBooksClient, req: I
   }
 }
 
-function inKindLine(l: InKindJournalLine, accounts: InKindJournalRequest["accounts"]): JournalLine {
+function inKindLine(l: InKindJournalLine, accounts: InKindJournalRequest["accounts"]): InKindJournalLine {
   const income = accounts.INKIND_INCOME;
   if (!income) throw new KindedError("settings", "The books map has no account for INKIND_INCOME");
   if (l.postingType === "Credit" && l.accountId !== income) throw new Error("An in-kind journal entry may credit only in-kind income");
@@ -233,7 +230,7 @@ function inKindLine(l: InKindJournalLine, accounts: InKindJournalRequest["accoun
 export async function createVendor(
   client: QuickBooksClient,
   name: string,
-  key: string,
+  key: QbKey,
 ): Promise<{ kind: "found"; via: "name"; id: string; displayName: string } | { kind: "created"; id: string; displayName: string }> {
   const bare = name.trim();
   const trimmed = client.env === "sandbox" && !bare.startsWith(TEST_PREFIX) ? `${TEST_PREFIX}${bare}` : bare;

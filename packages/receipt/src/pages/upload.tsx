@@ -24,10 +24,13 @@ import DonationFields, { donorInput, NO_DONATION } from "../components/DonationF
 import { CURRENCY_CODE } from "../lib/schemas";
 import { listWords, missingDetails } from "../lib/missingDetails";
 
+/** A number box's value: Mantine reports text it can't yet read as a finished number, like "0.", as a string. */
+type BoxValue = number | string;
+
 interface Line {
   description: string;
-  quantity: number | "";
-  unitPrice: number | "";
+  quantity: BoxValue;
+  unitPrice: BoxValue;
   partNumber: string;
   manufacturer: string;
   isDelayed: boolean;
@@ -40,6 +43,9 @@ interface Person {
 
 const ACCEPT = "image/jpeg,image/png,image/gif,image/webp,application/pdf,text/plain";
 const blankLine = (): Line => ({ description: "", quantity: 1, unitPrice: "", partNumber: "", manufacturer: "", isDelayed: false });
+
+/** A number box's value as a number, or `blank` when it is empty, zero or not a number. */
+const numberOr = (v: BoxValue, blank: number): number => Number(v) || blank;
 
 /** People whose name contains the typed text, from the reimbursee options route. */
 function useReimburseeSearch(q: string): Person[] {
@@ -78,13 +84,13 @@ export default function UploadPage() {
   const [mode, setMode] = useState<"auto" | "manual">("auto");
   const [retailer, setRetailer] = useState("");
   const [receiptDate, setReceiptDate] = useState("");
-  const [currency, setCurrency] = useState(DEFAULT_CURRENCY);
-  const [total, setTotal] = useState<number | "">("");
-  const [tax, setTax] = useState<number | "">("");
-  const [shipping, setShipping] = useState<number | "">("");
-  const [tip, setTip] = useState<number | "">("");
-  const [fee, setFee] = useState<number | "">("");
-  const [discount, setDiscount] = useState<number | "">("");
+  const [currency, setCurrency] = useState<string>(DEFAULT_CURRENCY);
+  const [total, setTotal] = useState<BoxValue>("");
+  const [tax, setTax] = useState<BoxValue>("");
+  const [shipping, setShipping] = useState<BoxValue>("");
+  const [tip, setTip] = useState<BoxValue>("");
+  const [fee, setFee] = useState<BoxValue>("");
+  const [discount, setDiscount] = useState<BoxValue>("");
   const [lines, setLines] = useState<Line[]>([blankLine()]);
   const [needsReimbursement, setNeedsReimbursement] = useState(false);
   const [reimbursee, setReimbursee] = useState<Person | null>(null);
@@ -109,7 +115,7 @@ export default function UploadPage() {
 
   async function submit(acknowledgeSameName = false) {
     if (!file || currencyError) return;
-    const missing = mode === "manual" ? missingDetails({ retailer, receiptDate, receiptTotalCents: total === "" ? null : total }) : [];
+    const missing = mode === "manual" ? missingDetails({ retailer, receiptDate, receiptTotalCents: total === "" || Number.isNaN(Number(total)) ? null : Number(total) }) : [];
     if (missing.length > 0) {
       showError(`Fill in the ${listWords(missing)}.`, { title: "Receipt not uploaded" });
       return;
@@ -126,18 +132,18 @@ export default function UploadPage() {
               retailer,
               receiptDate,
               currency: currencyCode,
-              receiptTotal: String(total || 0),
-              tax: String(tax || 0),
-              shipping: String(shipping || 0),
-              tip: String(tip || 0),
-              fee: String(fee || 0),
-              discount: String(discount || 0),
+              receiptTotal: String(numberOr(total, 0)),
+              tax: String(numberOr(tax, 0)),
+              shipping: String(numberOr(shipping, 0)),
+              tip: String(numberOr(tip, 0)),
+              fee: String(numberOr(fee, 0)),
+              discount: String(numberOr(discount, 0)),
               lineItems: lines.map((l) => ({
                 description: l.description,
                 partNumber: l.partNumber.trim() || null,
                 manufacturer: l.manufacturer.trim() || null,
-                quantity: l.quantity || 1,
-                unitPrice: l.unitPrice || 0,
+                quantity: numberOr(l.quantity, 1),
+                unitPrice: numberOr(l.unitPrice, 0),
                 isDelayed: l.isDelayed,
               })),
             },
@@ -189,20 +195,20 @@ export default function UploadPage() {
                 <TextInput label="Currency" description="3-letter code" maxLength={3} error={currencyError} value={currency} onChange={(e) => setCurrency(e.currentTarget.value)} />
               </Group>
               <Group grow>
-                <NumberInput label="Total" prefix="$" decimalScale={2} min={0} value={total} onChange={(v) => setTotal(typeof v === "number" ? v : "")} required />
-                <NumberInput label="Tax" prefix="$" decimalScale={2} min={0} value={tax} onChange={(v) => setTax(typeof v === "number" ? v : "")} />
-                <NumberInput label="Shipping" prefix="$" decimalScale={2} min={0} value={shipping} onChange={(v) => setShipping(typeof v === "number" ? v : "")} />
-                <NumberInput label="Tip" prefix="$" decimalScale={2} min={0} value={tip} onChange={(v) => setTip(typeof v === "number" ? v : "")} />
-                <NumberInput label="Fee" description="Card surcharge, convenience or service fee" prefix="$" decimalScale={2} min={0} value={fee} onChange={(v) => setFee(typeof v === "number" ? v : "")} />
-                <NumberInput label="Discount" prefix="$" decimalScale={2} min={0} value={discount} onChange={(v) => setDiscount(typeof v === "number" ? v : "")} />
+                <NumberInput label="Total" prefix="$" decimalScale={2} min={0} value={total} onChange={setTotal} required />
+                <NumberInput label="Tax" prefix="$" decimalScale={2} min={0} value={tax} onChange={setTax} />
+                <NumberInput label="Shipping" prefix="$" decimalScale={2} min={0} value={shipping} onChange={setShipping} />
+                <NumberInput label="Tip" prefix="$" decimalScale={2} min={0} value={tip} onChange={setTip} />
+                <NumberInput label="Fee" description="Card surcharge, convenience or service fee" prefix="$" decimalScale={2} min={0} value={fee} onChange={setFee} />
+                <NumberInput label="Discount" prefix="$" decimalScale={2} min={0} value={discount} onChange={setDiscount} />
               </Group>
               <Text fw={500} size="sm">Items</Text>
               {lines.map((l, i) => (
                 <Stack key={i} gap={6}>
                   <Group align="end" wrap="nowrap">
                     <TextInput label={i === 0 ? "Description" : undefined} aria-label={`Item ${i + 1} description`} style={{ flex: 1 }} value={l.description} onChange={(e) => setLine(i, { description: e.currentTarget.value })} />
-                    <NumberInput label={i === 0 ? "Qty" : undefined} aria-label={`Item ${i + 1} quantity`} w={80} min={0} value={l.quantity} onChange={(v) => setLine(i, { quantity: typeof v === "number" ? v : "" })} />
-                    <NumberInput label={i === 0 ? "Unit price" : undefined} aria-label={`Item ${i + 1} unit price`} w={120} prefix="$" decimalScale={2} min={0} value={l.unitPrice} onChange={(v) => setLine(i, { unitPrice: typeof v === "number" ? v : "" })} />
+                    <NumberInput label={i === 0 ? "Qty" : undefined} aria-label={`Item ${i + 1} quantity`} w={80} min={0} value={l.quantity} onChange={(v) => setLine(i, { quantity: v })} />
+                    <NumberInput label={i === 0 ? "Unit price" : undefined} aria-label={`Item ${i + 1} unit price`} w={120} prefix="$" decimalScale={2} min={0} value={l.unitPrice} onChange={(v) => setLine(i, { unitPrice: v })} />
                     <ActionIcon variant="subtle" color="red" aria-label={`Remove item ${i + 1}`} disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, j) => j !== i))}>✕</ActionIcon>
                   </Group>
                   <Group align="center" wrap="nowrap">

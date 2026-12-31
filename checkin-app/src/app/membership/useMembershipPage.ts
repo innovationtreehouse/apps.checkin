@@ -8,7 +8,8 @@ import { useUnsavedGuard } from "@/components/UnsavedChangesProvider";
 import { useSeedForm } from "@/hooks/useSeedForm";
 import { api, useLoad } from "@/lib/api";
 import {
-  buildIntakePayload, mapServerFields, useMembershipForm, validateIntake, type IntakePrefill, type IntakeSaveAnswer,
+  buildIntakePayload, hasUnsavedRows, mapServerFields, useMembershipForm, validateIntake,
+  type FormValues, type IntakePrefill, type IntakeSaveAnswer,
 } from "./membershipForm";
 
 // Payment holdoff (below): sessionStorage key for the awaiting-payment record
@@ -151,9 +152,9 @@ export function useMembershipPage() {
       setAwaitingPayment(null);
     }
   }, []);
-  const hydrate = useCallback((s: IntakeState) => {
+  const hydrate = useCallback((s: IntakeState, before?: FormValues) => {
     applyState(s);
-    resetForm(s);
+    resetForm(s, before);
     setUnreadSave(null);
   }, [applyState, resetForm]);
 
@@ -166,7 +167,7 @@ export function useMembershipPage() {
   // A background re-read keeps unsaved input; otherwise it hydrates the form and unlocks it.
   useSeedForm(loaded, false, (s) => {
     if (unsaved) applyState(s);
-    else hydrate(s);
+    else hydrate(s, form.values);
   });
 
   // Return from embedded signing: Zoho redirects back with ?signed=1 (or
@@ -279,7 +280,7 @@ export function useMembershipPage() {
       // the form as typed and locks Save and Submit. This read is direct, not through
       // useLoad, because a background reload must not replace input edited since.
       const saved = data.state ?? await readSavedState();
-      if (saved) hydrate(saved);
+      if (saved) hydrate(saved, form.values);
       else setUnreadSave(body);
       flash("Progress saved.");
       setWarnings(saveNotes(data));
@@ -418,7 +419,7 @@ export function useMembershipPage() {
     }
   };
 
-  useUnsavedGuard(unsaved);
+  useUnsavedGuard(unsaved || hasUnsavedRows(form.values));
 
   return {
     session, sessionStatus, state, loading, loadError, saving, setSaving, message, fieldErrors, clearErr, form, saveLocked,

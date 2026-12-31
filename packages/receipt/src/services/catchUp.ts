@@ -4,7 +4,7 @@
 import { apply } from "@checkin/lifecycle";
 import { db } from "../db";
 import { bodyWaits } from "../lib/mailLedger";
-import { recordFailure } from "../repositories/receipt";
+import { recordFailure, type AuditEntry } from "../repositories/receipt";
 import { getOrgId } from "../runtime";
 import { receiptMachine } from "../workflows/receipt.machine";
 
@@ -27,7 +27,7 @@ export async function sweepInterruptedOcr(now = new Date()): Promise<{ swept: nu
     await apply(db, receiptMachine, { id, orgId }, "ocrInterrupted", {
       actor: null,
       with: { validationNotes: 'Automatic reading was interrupted. Press "Read it again", or type the details.' },
-      record: () => ({ action: "ocr_failed", valueAfter: "interrupted" }),
+      record: (): AuditEntry => ({ action: "ocr_failed", valueAfter: "interrupted" }),
     })
       .then((moved) => {
         if (moved.applied) swept++;
@@ -69,7 +69,7 @@ export async function sweepStuckUploaded(now = new Date()): Promise<{ swept: num
         const moved = await apply(tx, receiptMachine, { id, orgId }, "uploadStalled", {
           actor: null,
           with: { validationNotes: "The automatic checks stopped before finishing. Restart the flow." },
-          record: () => ({ action: "pipeline_failed", fieldChanged: "state", valueBefore: "uploaded", valueAfter: "stuck in uploaded" }),
+          record: (): AuditEntry => ({ action: "pipeline_failed", fieldChanged: "state", valueBefore: "uploaded", valueAfter: "stuck in uploaded" }),
         });
         if (!moved.applied) return;
         await recordFailure(tx, id, "stuck in uploaded");

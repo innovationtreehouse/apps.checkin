@@ -13,27 +13,15 @@ import { ACTIVE_ORG_MEMBER_PERSON_WHERE, isActiveOrgMember } from "@/lib/orgMemb
 import { orgToday } from "@/lib/appSettings";
 import { emailAfterAssignment, gatePositionCheck } from "@/lib/membership/positionCheck";
 import { LAST_CERTIFIER_CODE } from "@/lib/shop/lastCertifierCode";
+import { CERTIFIER_LEVEL, NOT_A_CERTIFIER_MESSAGE, judgeCertificationRequest, judgeLevelChange } from "@/lib/shop/rules/toolLevel";
 import { assertMayTakePosition } from "@/lib/person/positionEligibility";
 import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+import { hasKnownAge } from "@/lib/programAge";
+import { calculateAge } from "@/lib/time";
 
-const CERTIFIER_LEVEL = ToolLevel.MAY_CERTIFY_OTHERS;
-const NOT_A_CERTIFIER_MESSAGE = "Forbidden: You are not authorized to certify users on this tool";
 const LAST_CERTIFIER_MESSAGE = "Nobody else can act as a certifier on this tool. Once this person is lowered, nobody can set a level below certifier on it until another certifier is named.";
 const TARGET_NOT_MEMBER_MESSAGE = "Forbidden: target must belong to an active Treehouse Member household";
-
-// Rank, lowest first; it differs from the enum's declaration order (DOF ranks above CERTIFIED).
-const LEVEL_RANK: readonly ToolLevel[] = [
-    ToolLevel.BASIC,
-    ToolLevel.CERTIFIED,
-    ToolLevel.DOF,
-    ToolLevel.INSTRUCTOR,
-    ToolLevel.MAY_CERTIFY_OTHERS,
-];
-
-function isLowering(from: ToolLevel | undefined, to: ToolLevel): boolean {
-    return from !== undefined && LEVEL_RANK.indexOf(to) < LEVEL_RANK.indexOf(from);
-}
 
 /** Audit table for a refused change to a certifier's level, kept apart from ToolStatus edits. */
 const CERTIFIER_CHANGE_REFUSAL_TABLE = "CertifierChangeRefusal";
@@ -78,6 +66,19 @@ async function toolHasWorkingCertifier(tx: SealedTx, toolId: number): Promise<bo
         },
     });
     return working > 0;
+}
+
+const CERTIFIER_MIN_AGE = 21;
+const UNDER_CERTIFIER_AGE_MESSAGE = `A certifier must be at least ${CERTIFIER_MIN_AGE}, so this person can't be made one.`;
+const CERTIFIER_AGE_NEEDED_MESSAGE = "This person needs a birth date on file before they can be made a certifier. A lead of their household can add it, or mark them over 25 if they are.";
+
+/** Refuses anyone not known to be of certifier age on `today`, an org calendar day. An over-25 declaration counts; a date of birth on file outranks it. */
+async function assertCertifierAge(tx: SealedTx, personId: number, today: Date): Promise<void> {
+    const person = await tx.person.findUnique({ where: { id: personId }, select: { dateOfBirth: true, isDeclaredAdult: true } });
+    if (!person || !hasKnownAge(person)) throw new ServiceError(409, CERTIFIER_AGE_NEEDED_MESSAGE);
+    if (person.dateOfBirth && calculateAge(person.dateOfBirth, today) < CERTIFIER_MIN_AGE) {
+        throw new ServiceError(409, UNDER_CERTIFIER_AGE_MESSAGE);
+    }
 }
 
 function isToolLevel(value: unknown): value is ToolLevel {
@@ -161,15 +162,8 @@ export const POST = withAuth({}, async (req, auth) => {
         });
         const isToolCertifier = callerStatus?.level === CERTIFIER_LEVEL;
 
-        if (!isToolCertifier && !isSysAdminOrBoard) {
-            return apiError(NOT_A_CERTIFIER_MESSAGE, 403);
-        }
-
-        // Only sysadmins/board may promote a user to MAY_CERTIFY_OTHERS; a tool
-        // certifier sets the levels below it and cannot mint new certifiers.
-        if (level === CERTIFIER_LEVEL && !isSysAdminOrBoard) {
-            return apiError("Forbidden: Only admins and board members can grant the Certifier level", 403);
-        }
+        const requestRefusal = judgeCertificationRequest({ callerIsCertifier: isToolCertifier, isSysadminOrBoard: isSysAdminOrBoard, level });
+        if (requestRefusal) return apiError(requestRefusal, 403);
 
         const target = await prisma.person.findUnique({ where: { id: pId }, select: { householdId: true } });
         if (await refuseSelfGrant(prisma, currentUserId, { personId: pId, householdId: target?.householdId ?? null }, {
@@ -192,12 +186,13 @@ export const POST = withAuth({}, async (req, auth) => {
                 where: { personId_toolId: { personId: pId, toolId: tId } }
             });
 
-            // Lowering a level is allowed whatever the target's household standing; raising or a first level is not.
-            if (!targetIsActiveMember && !isLowering(currentStatus?.level, level)) {
+            const change = judgeLevelChange({ current: currentStatus?.level, level, targetIsActiveMember, isBoardMember: session.user.isBoardMember });
+
+            if (change === 'targetNotMember') {
                 return { kind: 'targetNotMember' };
             }
 
-            if (currentStatus?.level === CERTIFIER_LEVEL && !session.user.isBoardMember) {
+            if (change === 'targetIsCertifier') {
                 await tx.auditLog.create({
                     data: {
                         actorId: currentUserId,
@@ -205,19 +200,16 @@ export const POST = withAuth({}, async (req, auth) => {
                         tableName: CERTIFIER_CHANGE_REFUSAL_TABLE,
                         affectedEntityId: pId,
                         secondaryAffectedEntity: tId,
-                        oldData: currentStatus,
+                        oldData: currentStatus ?? Prisma.JsonNull,
                         newData: { reason: 'target_is_certifier', attempted: { level } },
                     }
                 });
                 return { kind: 'certifier' };
             }
 
-            // A level below certifier on a non-certifier is set only by a certifier on this tool;
-            // the Board's demotion of a certifier is the one write that reaches here without it.
             // The caller's level is re-read under a row lock so a concurrent demotion of the caller
             // either commits first and refuses this write, or waits for it.
-            if (level !== CERTIFIER_LEVEL && currentStatus?.level !== CERTIFIER_LEVEL
-                && !(isToolCertifier && await callerStillCertifies(tx, currentUserId, tId))) {
+            if (change === 'needsToolCertifier' && !(isToolCertifier && await callerStillCertifies(tx, currentUserId, tId))) {
                 return { kind: 'notCertifier' };
             }
 
@@ -255,9 +247,10 @@ export const POST = withAuth({}, async (req, auth) => {
             const isCertifier = level === CERTIFIER_LEVEL;
             if (isCertifier === (currentStatus?.level === CERTIFIER_LEVEL)) return { kind: 'written', cert, emails: [], checkAcknowledgementId: null };
 
-            // Each warning throws until it is acknowledged, which rolls the write back.
+            // A refusal, or a warning not yet acknowledged, throws, which rolls the write back.
             let checkAcknowledgementId: number | null = null;
             if (isCertifier) {
+                await assertCertifierAge(tx, pId, today);
                 await assertMayTakePosition(tx, pId);
                 checkAcknowledgementId = await gatePositionCheck(tx, { personId: pId, position: 'TOOL_CERTIFIER', actorId: currentUserId, acknowledged: acknowledgeCheck === true, today });
             } else if (acknowledgeLastCertifier !== true && !(await toolHasWorkingCertifier(tx, tId))) {

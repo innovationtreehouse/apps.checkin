@@ -97,12 +97,13 @@ export const GET = handler(
             // keeper isn't fixed until the UI scores and the operator swaps, so both
             // directions are reported and the page applies the live one.
             // "others" is every household member but the subject.
-            const subject = (p: typeof pA) => ({
+            const subject = (p: typeof pA, { isHouseholdLead }: typeof bgA) => ({
+                isHouseholdLead,
                 status: householdMembershipStatus(p.household),
                 liveOthers: p.household?.householdMembers.filter(m => m.id !== p.id).length ?? 0,
             });
-            const a = subject(pA);
-            const b = subject(pB);
+            const a = subject(pA, bgA);
+            const b = subject(pB, bgB);
             const sameHousehold = pA.household?.id === pB.household?.id;
             const treehouseBlock = async (keep: typeof pA, merge: ReturnType<typeof subject>) =>
                 keep.household && bringsOthersIntoKeeperHousehold({ sameHousehold, liveOthers: merge.liveOthers })

@@ -11,6 +11,8 @@ import { PrismaClient } from "@/generated/prisma/client";
 import { POST } from "../route";
 import { POST as moveParticipant } from "../../[id]/household/route";
 import { POST as archiveHouseholdPOST } from "../../../households/[id]/archive/route";
+import { POST as householdStatusPOST } from "../../../households/route";
+import { DELETE as removeLeadDELETE } from "@/app/api/household/lead/route";
 import { GET as analyzeGET } from "../analyze/route";
 import prisma from "@/lib/prisma";
 import type { TxClient } from "@/lib/db-client";
@@ -1002,6 +1004,74 @@ describe("Merge Participants API", () => {
             // member, and the surviving human isn't sitting in the NONE household.
             await expectNotMerged(pMergeId);
             expect(await prisma.person.count({ where: { householdId: memberHh } })).toBe(1);
+
+            // The advice is to swap, and the swapped merge goes through.
+            expect(data.error).toContain("with nobody in it. Swap which record is kept, then merge.");
+            expect((await POST(mergeReq(pMergeId, pKeepId))).status).toBe(200);
+            await expectMergedAway(pKeepId, pMergeId);
+        });
+
+        describe("when the kept record can't be merged away either", () => {
+            type Req = import("next/server").NextRequest;
+            const request = (path: string, method: string, body: object) =>
+                new Request(`http://localhost${path}`, { method, body: JSON.stringify(body) }) as unknown as Req;
+            const assign = (personId: number, toHouseholdId: number) =>
+                moveParticipant(request(`/api/membership-ops/people/${personId}/household`, "POST", { householdId: toHouseholdId }), { params: Promise.resolve({ id: String(personId) }) });
+
+            /** Both records lead their own household; the merged-away one is alone in an ACTIVE one. */
+            async function twoLeads(keepStatus: OrgMembershipStatus) {
+                const keepHh = await makeHousehold("Kept Lead Household", keepStatus);
+                const memberHh = await makeHousehold("Lone Member Household", "ACTIVE");
+                await fixtureClient.person.update({ where: { id: pKeepId }, data: { householdId: keepHh, isHouseholdLead: true } });
+                await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: memberHh, isHouseholdLead: true } });
+                return { keepHh, memberHh };
+            }
+
+            async function addToHousehold(id: number, isHouseholdLead: boolean) {
+                const person = await fixtureClient.person.create({ data: { name: "Other Member", email: "other-member@example.com", isHouseholdLead, householdId: id } });
+                extraPersonIds.push(person.id);
+                return person.id;
+            }
+
+            it.each<[string, OrgMembershipStatus]>([
+                ["the other members are assigned to the merged-away record's household", "NONE"],
+                ["another lead takes over", "NONE"],
+                ["another lead takes over", "ACTIVE"],
+            ])("goes through swapped once %s, from a kept household that is %s", async (way, keepStatus) => {
+                const { keepHh, memberHh } = await twoLeads(keepStatus);
+                const byLead = way === "another lead takes over";
+                const otherId = await addToHousehold(keepHh, byLead);
+
+                const res = await POST(mergeReq(pKeepId, pMergeId));
+                expect(res.status).toBe(400);
+                expect((await res.json()).error).toContain("The kept record leads a household with other members");
+                expect((await POST(mergeReq(pMergeId, pKeepId))).status).toBe(400);
+
+                const settled = byLead
+                    ? await removeLeadDELETE(request("/api/household/lead", "DELETE", { personId: pKeepId }))
+                    : await assign(otherId, memberHh);
+                expect(settled.status).toBe(200);
+
+                expect((await POST(mergeReq(pMergeId, pKeepId))).status).toBe(200);
+                await expectMergedAway(pKeepId, pMergeId);
+            });
+
+            it.each([["both are alone in ACTIVE households", false], ["the kept record leads others in an ACTIVE household", true]] as const)("goes through once the Board settles the memberships, when %s", async (_label, withOthers) => {
+                const { keepHh, memberHh } = await twoLeads("ACTIVE");
+                if (withOthers) await addToHousehold(keepHh, false);
+
+                const res = await POST(mergeReq(pKeepId, pMergeId));
+                expect(res.status).toBe(400);
+                expect((await res.json()).error).toContain(withOthers ? "the Board must revoke the merged-away record's household's membership" : "The Board must settle the two memberships first");
+                expect((await POST(mergeReq(pMergeId, pKeepId))).status).toBe(400);
+
+                const revoked = await householdStatusPOST(request("/api/membership-ops/households", "POST", { householdId: memberHh, active: false, reason: "duplicate membership" }));
+                expect(revoked.status).toBe(200);
+                expect((await assign(pMergeId, keepHh)).status).toBe(200);
+
+                expect((await POST(mergeReq(pKeepId, pMergeId))).status).toBe(200);
+                await expectMergedAway(pMergeId, pKeepId);
+            });
         });
 
         it("400s on ACTIVE keeper vs ACTIVE merged-away when the merged-away side is its household's last live member", async () => {
@@ -1114,6 +1184,68 @@ describe("Merge Participants API", () => {
             const data = await res.json();
             expect(data.error).toContain("REVOKED");
             expect(data.error).toContain("which restriction applies");
+        });
+
+        describe("following the advice about a restricted household until the merge goes through", () => {
+            type Req = import("next/server").NextRequest;
+            type Step = "deny kept" | "deny merged-away" | "restore kept" | "restore merged-away" | "revoke merged-away" | "hand over lead" | "swap" | "assign";
+            const request = (path: string, method: string, body: object) =>
+                new Request(`http://localhost${path}`, { method, body: JSON.stringify(body) }) as unknown as Req;
+
+            it.each<{ keep: OrgMembershipStatus; merge: OrgMembershipStatus; keepLeadsOthers?: boolean; advice: string; steps: Step[] }>([
+                { keep: "NONE", merge: "DENIED", advice: "deny the kept record's household too", steps: ["deny kept"] },
+                { keep: "NONE", merge: "DENIED", advice: "restore the merged-away record's household, then merge", steps: ["restore merged-away"] },
+                { keep: "ACTIVE", merge: "DENIED", advice: "restore the merged-away record's household, then merge", steps: ["restore merged-away"] },
+                { keep: "DENIED", merge: "NONE", advice: "restore the kept record's household, then merge", steps: ["restore kept"] },
+                { keep: "DENIED", merge: "ACTIVE", advice: "deny the merged-away record's household too", steps: ["deny merged-away"] },
+                { keep: "DENIED", merge: "ACTIVE", advice: "restore the kept record's household, swap which record is kept", steps: ["restore kept", "swap"] },
+                { keep: "DENIED", merge: "ACTIVE", keepLeadsOthers: true, advice: "restore the kept record's household, make someone else the lead", steps: ["restore kept", "hand over lead", "swap"] },
+                { keep: "REVOKED", merge: "DENIED", advice: "restore the merged-away record's household, assign", steps: ["restore merged-away", "assign"] },
+                { keep: "DENIED", merge: "REVOKED", advice: "restore the kept record's household, assign", steps: ["restore kept", "assign"] },
+                { keep: "NONE", merge: "REVOKED", advice: "belongs in the kept record's household (NONE), assign", steps: ["assign"] },
+                { keep: "ACTIVE", merge: "REVOKED", advice: "belongs in the kept record's household (ACTIVE), assign", steps: ["assign"] },
+                { keep: "REVOKED", merge: "NONE", advice: "belongs in the kept record's household (REVOKED), assign", steps: ["assign"] },
+                { keep: "REVOKED", merge: "ACTIVE", advice: "To keep REVOKED, revoke the merged-away record's household", steps: ["revoke merged-away"] },
+                { keep: "REVOKED", merge: "ACTIVE", advice: "To keep ACTIVE, swap which record is kept, assign", steps: ["swap", "assign"] },
+                { keep: "REVOKED", merge: "ACTIVE", keepLeadsOthers: true, advice: "To keep ACTIVE, make someone else the lead", steps: ["hand over lead", "swap", "assign"] },
+            ])("$keep kept, $merge merged away: $steps", async ({ keep, merge, keepLeadsOthers, advice, steps }) => {
+                const keepHh = await makeHousehold("Kept Side Household", keep);
+                const mergeHh = await makeHousehold("Merged-Away Side Household", merge);
+                await fixtureClient.person.update({ where: { id: pKeepId }, data: { householdId: keepHh, isHouseholdLead: true } });
+                await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: mergeHh, isHouseholdLead: true } });
+                if (keepLeadsOthers) {
+                    const coLead = await fixtureClient.person.create({ data: { name: "Co-Lead", email: "co-lead@example.com", isHouseholdLead: true, householdId: keepHh } });
+                    extraPersonIds.push(coLead.id);
+                }
+
+                const refused = await POST(mergeReq(pKeepId, pMergeId));
+                expect(refused.status).toBe(400);
+                expect((await refused.json()).error).toContain(advice);
+
+                const setStatus = (id: number, change: object) =>
+                    householdStatusPOST(request("/api/membership-ops/households", "POST", { householdId: id, reason: "settling a duplicate record", ...change }));
+                let kept = { id: pKeepId, householdId: keepHh };
+                let mergedAway = { id: pMergeId, householdId: mergeHh };
+                const take: Record<Exclude<Step, "swap">, () => Promise<Response>> = {
+                    "deny kept": () => setStatus(keepHh, { deny: true }),
+                    "deny merged-away": () => setStatus(mergeHh, { deny: true }),
+                    "restore kept": () => setStatus(keepHh, { deny: false }),
+                    "restore merged-away": () => setStatus(mergeHh, { deny: false }),
+                    "revoke merged-away": () => setStatus(mergeHh, { active: false }),
+                    "hand over lead": () => removeLeadDELETE(request("/api/household/lead", "DELETE", { personId: pKeepId })),
+                    "assign": () => moveParticipant(
+                        request(`/api/membership-ops/people/${mergedAway.id}/household`, "POST", { householdId: kept.householdId }),
+                        { params: Promise.resolve({ id: String(mergedAway.id) }) },
+                    ),
+                };
+                for (const step of steps) {
+                    if (step === "swap") [kept, mergedAway] = [mergedAway, kept];
+                    else expect({ step, status: (await take[step]()).status }).toEqual({ step, status: 200 });
+                }
+
+                expect((await POST(mergeReq(kept.id, mergedAway.id))).status).toBe(200);
+                await expectMergedAway(mergedAway.id, kept.id);
+            });
         });
 
         it("allows two restricted households at the same status to merge", async () => {
@@ -1629,12 +1761,13 @@ describe("Merge Participants API", () => {
         const OLD = new Date("2024-01-01");
         const PLANNED = new Date("2025-06-01");
         const CLEARED = new Date("2026-11-01");
+        const stamp = (field: "lastBackgroundCheck" | "lastWaiverSign", at: Date): Partial<Record<typeof field, Date>> => ({ [field]: at });
 
         it.each(["lastBackgroundCheck", "lastWaiverSign"] as const)("does not move the keeper's %s backwards", async (field) => {
-            await prisma.person.update({ where: { id: pKeepId }, data: { [field]: OLD } });
-            await prisma.person.update({ where: { id: pMergeId }, data: { [field]: PLANNED } });
+            await fixtureClient.person.update({ where: { id: pKeepId }, data: stamp(field, OLD) });
+            await fixtureClient.person.update({ where: { id: pMergeId }, data: stamp(field, PLANNED) });
 
-            const res = await mergeAround(() => prisma.person.update({ where: { id: pKeepId }, data: { [field]: CLEARED } }));
+            const res = await mergeAround(() => fixtureClient.person.update({ where: { id: pKeepId }, data: stamp(field, CLEARED) }));
 
             expect(res.status).toBe(200);
             const kept = await prisma.person.findUniqueOrThrow({ where: { id: pKeepId } });
@@ -1642,10 +1775,10 @@ describe("Merge Participants API", () => {
         });
 
         it.each(["lastBackgroundCheck", "lastWaiverSign"] as const)("carries a newer %s that landed on the merged-away record", async (field) => {
-            await prisma.person.update({ where: { id: pKeepId }, data: { [field]: PLANNED } });
-            await prisma.person.update({ where: { id: pMergeId }, data: { [field]: OLD } });
+            await fixtureClient.person.update({ where: { id: pKeepId }, data: stamp(field, PLANNED) });
+            await fixtureClient.person.update({ where: { id: pMergeId }, data: stamp(field, OLD) });
 
-            const res = await mergeAround(() => prisma.person.update({ where: { id: pMergeId }, data: { [field]: CLEARED } }));
+            const res = await mergeAround(() => fixtureClient.person.update({ where: { id: pMergeId }, data: stamp(field, CLEARED) }));
 
             expect(res.status).toBe(200);
             const kept = await prisma.person.findUniqueOrThrow({ where: { id: pKeepId } });

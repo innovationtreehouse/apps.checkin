@@ -70,7 +70,10 @@ beforeEach(() => {
         programParticipant: { findFirst: jest.fn().mockResolvedValue(null), count: jest.fn().mockResolvedValue(1), findMany: jest.fn().mockResolvedValue([]) },
         person: { findMany: childHouseholds },
         programOrderSeat: { findMany: jest.fn().mockResolvedValue([]) },
-        program: { findUnique: jest.fn().mockResolvedValue({ shopifyVariantId: "V1", claimantShopifyVariantId: null }) },
+        program: {
+            findUnique: jest.fn().mockResolvedValue({ shopifyVariantId: "V1", claimantShopifyVariantId: null }),
+            findMany: jest.fn().mockResolvedValue([{ id: PROGRAM, name: "Robotics", shopifyVariantId: "V1", claimantShopifyVariantId: null }]),
+        },
         paymentException: { findFirst: jest.fn().mockResolvedValue(null), create: exceptionCreate },
     });
 });

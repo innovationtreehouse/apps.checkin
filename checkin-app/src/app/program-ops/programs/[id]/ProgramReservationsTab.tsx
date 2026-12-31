@@ -9,7 +9,7 @@ import { PEOPLE_PICKER_LIMIT, peoplePickerUrl } from '@/lib/peopleSearch';
 import { EntityPicker } from '@/components/admin/EntityPicker';
 import { formatDateOnly } from '@/lib/time';
 import { useOrgTime } from '@/components/TimezoneProvider';
-import { DEADLINE_ACKNOWLEDGEMENT_CODE } from '@/lib/programs/reservationRules';
+import { DEADLINE_ACKNOWLEDGEMENT_CODE, parseReminderDays, reservationRefusal } from '@/lib/programs/reservationRules';
 import type { ProgramDetail, EligibleOption, ParticipantOption } from './page';
 import { CheckLapsedBadge, lapsedCheckIds } from './CheckLapsedBadge';
 
@@ -113,13 +113,20 @@ function BoardSwitches({ programId, program, reload }: { programId: string; prog
 
 function ReminderSchedule({ programId, program, reload }: { programId: string; program: ProgramDetail; reload: () => Promise<void> }) {
   const [days, setDays] = useState(program.confirmationReminderDays.join(', '));
+  // A blank schedule is named only once a save finds it; a bad one as it is typed.
+  const [tried, setTried] = useState(false);
   const [saving, setSaving] = useState(false);
+  const typed = days.split(',').map((d) => d.trim()).filter(Boolean).map(Number);
+  const judged = parseReminderDays(typed);
 
   const save = async () => {
-    const parsed = days.split(',').map((d) => d.trim()).filter(Boolean).map(Number);
+    if (!judged.ok) {
+      setTried(true);
+      return;
+    }
     setSaving(true);
     try {
-      await patchProgram(programId, { confirmationReminderDays: parsed });
+      await patchProgram(programId, { confirmationReminderDays: typed });
       showSuccess('Reminder schedule saved.');
       await reload();
     } catch (e) {
@@ -137,7 +144,8 @@ function ReminderSchedule({ programId, program, reload }: { programId: string; p
       </Group>
       <Text size="sm" c="dimmed" mb="sm">Days before the deadline on which families still holding a reservation are reminded. Reserving and opening wait until this is saved.</Text>
       <Group align="flex-end">
-        <TextInput label="Days before the deadline" placeholder="14, 3" value={days} onChange={(e) => setDays(e.currentTarget.value)} />
+        <TextInput label="Days before the deadline" placeholder="14, 3" value={days} onChange={(e) => setDays(e.currentTarget.value)}
+          error={!judged.ok && (tried || typed.length > 0) && judged.message} />
         <Button onClick={() => void save()} loading={saving}>Save</Button>
       </Group>
     </Card>
@@ -220,6 +228,13 @@ function Administrators({ programId, appliesToYear, lapsed, reloadProgram }: {
 function ReservePlaces({ programId, program, reload }: { programId: string; program: ProgramDetail; reload: () => Promise<void> }) {
   const [picked, setPicked] = useState<EligibleOption | null>(null);
   const [saving, setSaving] = useState(false);
+  const today = useOrgTime().today();
+  const refusal = reservationRefusal({
+    reservationsEnabled: program.reservationsEnabled,
+    confirmationDeadline: program.confirmationDeadline ? new Date(program.confirmationDeadline) : null,
+    // The page knows only whether the schedule was saved, which is all the rule asks.
+    confirmationRemindersSetAt: program.remindersSaved ? today : null,
+  }, today);
   const reserved = program.participants.filter((p) => p.status === 'RESERVED');
 
   const searchEligible = useCallback((query: string): Promise<EligibleOption[]> =>
@@ -281,11 +296,12 @@ function ReservePlaces({ programId, program, reload }: { programId: string; prog
               onClear={() => setPicked(null)}
             />
           </Box>
-          <Button disabled={!picked || saving} onClick={() => picked && void reserve([picked.id])}>Reserve</Button>
+          <Button disabled={!picked || saving || refusal !== null} onClick={() => picked && void reserve([picked.id])}>Reserve</Button>
         </Group>
+        {refusal && <Text size="sm" c="dimmed" mt="xs">{refusal}</Text>}
       </Card>
 
-      {program.previousRunId !== null && <CarryOver programId={programId} previousName={program.previousRun?.name ?? 'the previous run'} saving={saving} reserve={reserve} />}
+      {program.previousRunId !== null && <CarryOver programId={programId} previousName={program.previousRun?.name ?? 'the previous run'} saving={saving} refusal={refusal} reserve={reserve} />}
 
       <Card withBorder radius="md" padding="lg">
         <Title order={4} mb="sm">Reserved places ({reserved.length})</Title>
@@ -360,10 +376,11 @@ function MoveReservation({ programId, personId, name, reload }: {
   );
 }
 
-function CarryOver({ programId, previousName, saving, reserve }: {
+function CarryOver({ programId, previousName, saving, refusal, reserve }: {
   programId: string;
   previousName: string;
   saving: boolean;
+  refusal: string | null;
   reserve: (personIds: number[]) => Promise<boolean>;
 }) {
   const { data, error, reload } = useLoad<{ candidates: Candidate[] }>(`/api/programs/${programId}/carry-over`);
@@ -401,7 +418,8 @@ function CarryOver({ programId, previousName, saving, reserve }: {
         ))}
         {data && candidates.length === 0 && <Text size="sm" c="dimmed">Nobody to carry over.</Text>}
       </Stack>
-      <Button disabled={chosen.length === 0 || saving} onClick={() => void submit()}>Reserve {chosen.length} place{chosen.length === 1 ? '' : 's'}</Button>
+      <Button disabled={chosen.length === 0 || saving || refusal !== null} onClick={() => void submit()}>Reserve {chosen.length} place{chosen.length === 1 ? '' : 's'}</Button>
+      {refusal && <Text size="sm" c="dimmed" mt="xs">{refusal}</Text>}
     </Card>
   );
 }

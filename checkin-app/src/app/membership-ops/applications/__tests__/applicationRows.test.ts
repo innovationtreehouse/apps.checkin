@@ -1,4 +1,4 @@
-import { applicationsFor, blockedCount, householdCheckStarted, processLabel, reviewCountsToward, reviewsFor, statusColor, statusLabel, type ProcessRow } from "../applicationRows";
+import { applicationsFor, blockedCount, householdCheckStarted, processLabel, reviewCountsToward, reviewsFor, signatureCancellable, statusColor, statusLabel, type ProcessRow } from "../applicationRows";
 
 const base: ProcessRow = {
   id: 0,
@@ -17,6 +17,7 @@ const base: ProcessRow = {
   subjectPerson: null,
   orgMembership: null,
   notRenewing: false,
+  boardRecordedSignature: false,
 };
 
 const lead = (id: number) => ({ id, name: `Lead ${id}`, email: null, isHouseholdLead: true });
@@ -51,6 +52,22 @@ const unnamed = (id: number, householdId: number, extra: Partial<ProcessRow> = {
 });
 
 const ids = (rows: readonly ProcessRow[]) => rows.map((r) => r.id);
+
+describe("signatureCancellable", () => {
+  const signed = application(1, 1, { status: "PENDING_PAYMENT", contractSignedAt: "2026-01-02T00:00:00.000Z" });
+
+  it("offers a signature the Board recorded by hand", () => {
+    expect(signatureCancellable({ ...signed, boardRecordedSignature: true })).toBe(true);
+  });
+
+  it("does not offer an e-signature", () => {
+    expect(signatureCancellable(signed)).toBe(false);
+  });
+
+  it("does not offer a hand-recorded signature once the household has paid", () => {
+    expect(signatureCancellable({ ...signed, boardRecordedSignature: true, paidAt: "2026-01-03T00:00:00.000Z" })).toBe(false);
+  });
+});
 
 describe("reviewCountsToward", () => {
   const app = application(1, 1);

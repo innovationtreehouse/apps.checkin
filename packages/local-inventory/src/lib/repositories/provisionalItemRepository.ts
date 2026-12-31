@@ -17,22 +17,6 @@ export function createProvisionalItemRepository(db: Db) {
       });
     },
 
-    async create(data: Prisma.InventoryProvisionalItemCreateInput): Promise<InventoryProvisionalItem> {
-      return db.inventoryProvisionalItem.create({ data });
-    },
-
-    async updateStatus(id: number, data: Prisma.InventoryProvisionalItemUpdateInput): Promise<void> {
-      await db.inventoryProvisionalItem.update({ where: { id }, data });
-    },
-
-    async createConflict(data: Prisma.InventoryMergeConflictCreateInput): Promise<void> {
-      await db.inventoryMergeConflict.upsert({
-        where: { sourceEventId: data.sourceEventId as number },
-        create: data,
-        update: {},
-      });
-    },
-
     async findConflictsByOrg(orgId: string): Promise<InventoryMergeConflict[]> {
       return db.inventoryMergeConflict.findMany({
         where: { orgId },
@@ -42,10 +26,6 @@ export function createProvisionalItemRepository(db: Db) {
 
     async findConflict(id: number, orgId: string): Promise<InventoryMergeConflict | null> {
       return db.inventoryMergeConflict.findFirst({ where: { id, orgId } });
-    },
-
-    async updateConflict(id: number, data: Prisma.InventoryMergeConflictUpdateInput): Promise<void> {
-      await db.inventoryMergeConflict.update({ where: { id }, data });
     },
 
     async logEvent(entry: Prisma.ProvisionalItemLogCreateInput): Promise<ProvisionalItemLog> {

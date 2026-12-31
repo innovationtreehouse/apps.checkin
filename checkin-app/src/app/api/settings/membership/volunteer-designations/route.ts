@@ -7,8 +7,10 @@ import { canonicalizeEmail } from "@/lib/emailNormalize";
 import { handler } from "@/security/handler";
 import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
+import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { personActor, recordAudit } from "@/lib/auditActor";
-import { DENIED_MARK_REFUSAL } from "@/lib/membership/volunteerDesignation";
+import { DENIED_MARK_REFUSAL, DeniedMarkError } from "@/lib/membership/volunteerDesignation";
+import type { OrgMembershipStatus } from "@/generated/prisma/client";
 
 export const dynamic = "force-dynamic";
 
@@ -97,20 +99,29 @@ export const POST = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (
         if (body.confirmHouseholdId !== householdId) {
             return apiError("This email no longer matches that household. Look it up again.", 409);
         }
-        await prisma.$transaction(async (tx) => {
-            await tx.orgMembership.update({ where: { id: membership.id }, data: { isVolunteerFamily: true } });
-            await tx.auditLog.create({
-                data: {
-                    actorId: auth.user.id,
-                    action: "EDIT",
-                    tableName: "OrgMembership",
-                    affectedEntityId: membership.id,
-                    secondaryAffectedEntity: householdId,
-                    oldData: { isVolunteerFamily: membership.isVolunteerFamily },
-                    newData: { isVolunteerFamily: true },
-                },
+        try {
+            await prisma.$transaction(async (tx) => {
+                const [locked] = await tx.$queryRaw<{ status: OrgMembershipStatus }[]>`SELECT status FROM "OrgMembership" WHERE id = ${membership.id} FOR UPDATE`;
+                if (locked?.status === "DENIED") throw new DeniedMarkError();
+                await lockLiveHouseholds(tx, [householdId]);
+                await tx.orgMembership.update({ where: { id: membership.id }, data: { isVolunteerFamily: true } });
+                await tx.auditLog.create({
+                    data: {
+                        actorId: auth.user.id,
+                        action: "EDIT",
+                        tableName: "OrgMembership",
+                        affectedEntityId: membership.id,
+                        secondaryAffectedEntity: householdId,
+                        oldData: { isVolunteerFamily: membership.isVolunteerFamily },
+                        newData: { isVolunteerFamily: true },
+                    },
+                });
             });
-        });
+        } catch (error) {
+            if (error instanceof ArchivedHouseholdError) return apiError(error.message, error.status);
+            if (error instanceof DeniedMarkError) return apiError(DENIED_MARK_REFUSAL, 409);
+            throw error;
+        }
         return NextResponse.json({ household: { id: householdId, name: householdName }, isVolunteerFamily: true, matches });
     }
 

@@ -33,7 +33,7 @@ No SDK dependency — OAuth2 is three `fetch` calls (authorize, code→token, re
 - `billsBetween` returns `Balance` and `LinkedTxn`; `billPaymentsByIds(ids)` reads the payments a Bill
   links, so a caller can tell when a Bill was paid.
 - Match-before-create, find half (`match.ts`, pure, no writes): `findMatch(candidates, request)` answers
-  `found` (`via: "key"` for the app's own creation, `"amount"` for a hand entry), `ambiguous` or
+  `found` (the matched `entry`, `via: "key"` for the app's own creation, `"amount"` for a hand entry), `ambiguous` or
   `not-found`. Every hit, key or hand, must
   match amount, date window and account or vendor; callers pad the window with a grace on both sides,
   since QuickBooks dates drift a day or two. A key hit that fails a check, or a matching entry carrying

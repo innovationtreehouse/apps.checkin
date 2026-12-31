@@ -23,6 +23,9 @@ COPY --from=install-inputs /src/packages ./packages
 # Library schemas run checkin's `security` generator, whose provider path is
 # package-relative (../../checkin-app/scripts/security-generator.js).
 COPY checkin-app/scripts ./checkin-app/scripts
+# Every schema also runs the `strictArgs` generator, which reads the type it adds.
+COPY packages/lifecycle/scripts ./packages/lifecycle/scripts
+COPY packages/lifecycle/src/strictArgs.ts ./packages/lifecycle/src/strictArgs.ts
 RUN npm ci
 
 # Stage 2: Build the app

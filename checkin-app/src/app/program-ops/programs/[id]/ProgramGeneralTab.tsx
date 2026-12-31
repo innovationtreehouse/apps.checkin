@@ -12,7 +12,11 @@ import { EntityPicker } from '@/components/admin/EntityPicker';
 import { membershipYearLabel } from '@/lib/programYear';
 import { fullPriceToShow } from '@/lib/programCheckout';
 import { isFreeProgram } from '@/lib/programs/freePlace';
-import { ProgramYearField, YearBoundaryError, formYearsTouched, type YearBoundary } from '../../ProgramYearField';
+import { judgePriceEdit } from '@/lib/programs/priceEdit';
+import { judgePhase } from '@/lib/programs/rules/programEdit';
+import { parsePrice } from '@/lib/programs/rules/programPrice';
+import type { EnrollmentStatus, ProgramPhase } from '@/generated/prisma/client';
+import { ProgramYearField, YearBoundaryError, formYearRefusal, formYearsTouched, type YearBoundary } from '../../ProgramYearField';
 import { ProgramShopifySection } from './ProgramShopifySection';
 import type { ProgramDetail, ParticipantOption } from './page';
 
@@ -40,8 +44,8 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
   const [minAge, setMinAge] = useState("");
   const [maxAge, setMaxAge] = useState("");
   const [maxParticipants, setMaxParticipants] = useState("");
-  const [phase, setPhase] = useState("PLANNING");
-  const [enrollmentStatus, setEnrollmentStatus] = useState("CLOSED");
+  const [phase, setPhase] = useState<ProgramPhase>("PLANNING");
+  const [enrollmentStatus, setEnrollmentStatus] = useState<EnrollmentStatus>("CLOSED");
   const [orgMemberOnly, setMemberOnly] = useState(false);
   const [publiclyVisible, setPubliclyVisible] = useState(false);
   const [announceOnOpen, setAnnounceOnOpen] = useState(false);
@@ -111,13 +115,26 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
   const { boundary } = yearBoundary;
   const years = formYearsTouched(boundary, startAt, endAt);
   const crossing = years.length > 1;
+  const savedStart = program.startAt.split('T')[0];
+  const savedEnd = program.endAt.split('T')[0];
   // A stored year counts as stated only when the saved dates cross; a derived year is never pre-selected.
-  const statedYear = formYearsTouched(boundary, program.startAt.split('T')[0], program.endAt.split('T')[0]).length > 1
+  const statedYear = formYearsTouched(boundary, savedStart, savedEnd).length > 1
     ? program.appliesToYear : null;
   const candidateYear = yearChoice ?? statedYear;
   const effectiveYear = candidateYear != null && years.includes(candidateYear) ? candidateYear : null;
 
   const statesYear = canStateYear && crossing;
+  // The server judges the year only when the save moves the dates or states another year.
+  const judgesYear = startAt !== savedStart || endAt !== savedEnd || (statesYear && effectiveYear !== null && effectiveYear !== program.appliesToYear);
+  const yearRefusal = judgesYear
+    ? formYearRefusal(boundary, startAt, endAt, {
+      supplied: statesYear ? effectiveYear : null,
+      current: { appliesToYear: program.appliesToYear, startAt: new Date(savedStart), endAt: new Date(savedEnd) },
+      isBoardMember,
+    })
+    : null;
+  const phaseRefusal = judgePhase(program, { phase })?.message;
+  const enrollmentRefusal = phaseRefusal ? undefined : judgePhase(program, { phase, enrollmentStatus })?.message;
   const wasFree = isFreeProgram(program);
   const isFree = freeEdit ?? wasFree;
   const heldPlaces = program.participants.length;
@@ -134,12 +151,19 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
       ...((memberPriceEdit !== null || freeEdit !== null) && { orgMemberPrice: orgMemberPrice || null }),
       ...(!orgMemberOnly && (fullPriceEdit !== null || freeEdit !== null || opensToEveryone) && { nonOrgMemberPrice: nonOrgMemberPrice || null }),
     };
+  const judgedPrice = judgePriceEdit(program, { orgMemberOnly, ...priceBody }, isSysAdminOrBoard);
+  const priceRefusal = judgedPrice.ok ? undefined : judgedPrice.message;
+  const badMemberPrice = Number.isNaN(parsePrice(orgMemberPrice));
+  const badFullPrice = Number.isNaN(parsePrice(nonOrgMemberPrice));
+  // A blank full price is left to the box's own required prompt.
+  const fullPriceRefused = badFullPrice || (!badMemberPrice && nonOrgMemberPrice !== "");
   const priceLockReason = !isSysAdminOrBoard ? "Only the Board can change the price."
     : heldPlaces > 0 ? `The price is locked because ${heldPlaces} ${heldPlaces === 1 ? "person holds a place" : "people hold places"}, and every family pays the same price.`
     : null;
 
   const handleSaveGeneral = (e: React.FormEvent) => {
     e.preventDefault();
+    if (phaseRefusal || enrollmentRefusal || priceRefusal) return;
     const paidPlaces = program.participants.filter((p) => p.status === 'ACTIVE').length;
     if (statesYear && statedYear != null && effectiveYear != null && effectiveYear !== statedYear && paidPlaces > 0) {
       modals.openConfirmModal({
@@ -269,7 +293,7 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
           <NumberInput label="Maximum Age (Optional)" value={maxAge} onChange={v => setMaxAge(String(v))} min={0} max={25} placeholder="e.g. 18" />
         </SimpleGrid>
 
-        <ProgramYearField years={years} value={effectiveYear} onChange={setYearChoice} canEdit={canStateYear} />
+        <ProgramYearField years={years} value={effectiveYear} onChange={setYearChoice} canEdit={canStateYear} error={yearRefusal} />
         <YearBoundaryError load={yearBoundary} />
 
         <div>
@@ -284,8 +308,8 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
         {!isFree && (
           // Trimming leading zeros on blur would blank a typed 0, which is a price.
           <SimpleGrid cols={{ base: 1, sm: orgMemberOnly ? 1 : 2 }}>
-            <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} onChange={v => setMemberPriceEdit(String(v))} min={0} decimalScale={2} trimLeadingZeroesOnBlur={false} disabled={!canEditPrices} required={pricesEdited} />
-            {!orgMemberOnly && <NumberInput label="Full Price ($)" value={nonOrgMemberPrice} onChange={v => setFullPriceEdit(String(v))} min={0} decimalScale={2} trimLeadingZeroesOnBlur={false} disabled={!canEditPrices && !(isSysAdminOrBoard && opensToEveryone)} required={pricesEdited || opensToEveryone} description={opensToEveryone ? "What non-members pay. People who already hold a place keep the price they claimed at." : undefined} />}
+            <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} onChange={v => setMemberPriceEdit(String(v))} min={0} decimalScale={2} trimLeadingZeroesOnBlur={false} disabled={!canEditPrices} required={pricesEdited} error={badMemberPrice && priceRefusal} />
+            {!orgMemberOnly && <NumberInput label="Full Price ($)" value={nonOrgMemberPrice} onChange={v => setFullPriceEdit(String(v))} min={0} decimalScale={2} trimLeadingZeroesOnBlur={false} disabled={!canEditPrices && !(isSysAdminOrBoard && opensToEveryone)} required={pricesEdited || opensToEveryone} error={fullPriceRefused && priceRefusal} description={opensToEveryone ? "What non-members pay. People who already hold a place keep the price they claimed at." : undefined} />}
           </SimpleGrid>
         )}
 
@@ -309,14 +333,14 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
         />
 
         <SimpleGrid cols={{ base: 1, sm: 2 }}>
-          <Select label="Program Phase" value={phase} onChange={v => setPhase(v ?? 'PLANNING')} allowDeselect={false}
+          <Select label="Program Phase" value={phase} onChange={v => setPhase((v ?? 'PLANNING') as ProgramPhase)} allowDeselect={false} error={phaseRefusal}
             data={[
               { value: 'PLANNING', label: 'Planning (Draft)' },
               { value: 'UPCOMING', label: 'Upcoming (Published)' },
               { value: 'RUNNING', label: 'Currently Running' },
               { value: 'FINISHED', label: 'Finished' },
             ]} />
-          <Select label="Enrollment Status" value={enrollmentStatus} onChange={v => setEnrollmentStatus(v ?? 'CLOSED')} allowDeselect={false}
+          <Select label="Enrollment Status" value={enrollmentStatus} onChange={v => setEnrollmentStatus((v ?? 'CLOSED') as EnrollmentStatus)} allowDeselect={false} error={enrollmentRefusal}
             data={[
               { value: 'OPEN', label: 'Open for Enrollment' },
               { value: 'CLOSED', label: 'Closed for Enrollment (Full / Stopped)' },
@@ -324,7 +348,7 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
         </SimpleGrid>
 
         <Group gap="sm">
-          <Button type="submit" disabled={saving || !leadMentorIdInput || (canStateYear && crossing && effectiveYear == null)} loading={saving}>
+          <Button type="submit" disabled={saving || !leadMentorIdInput || yearRefusal !== null} loading={saving}>
             Save Settings
           </Button>
         </Group>

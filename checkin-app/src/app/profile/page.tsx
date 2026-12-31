@@ -13,6 +13,7 @@ import { isYouth } from '@/lib/time';
 import { type AgeFacts, isYouthPerson } from '@/lib/programAge';
 import { AGE_LEAD_ONLY_REFUSAL, mayDeclareAges } from '@/lib/person/adultDob';
 import { signInEmailHelp } from '@/lib/person/signInEmail';
+import { isValidPhone, PHONE_ERROR } from '@/lib/phone';
 
 import { PageLoader } from "@/components/ui/PageLoader";
 
@@ -23,8 +24,11 @@ interface Profile {
   phone: string | null;
   dateOfBirth: string | null;
   isDeclaredAdult: boolean | null;
-  ageToCome?: AgeFacts['ageToCome'];
+  ageToCome: AgeFacts['ageToCome'];
 }
+
+const UNDER_18_DOB_ERROR =
+  "This date is under 18 years ago. Check the year. If it's right, ask a parent or a Treehouse Volunteer to enter it.";
 
 export default function ProfilePage() {
   const today = useOrgTime().today();
@@ -42,6 +46,7 @@ export default function ProfilePage() {
   const agesLocked = household === null || leadOnlyAges;
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [attempted, setAttempted] = useState(false);
 
   const [form, setForm] = useState({
     name: "",
@@ -65,8 +70,12 @@ export default function ProfilePage() {
     if (status === "unauthenticated") router.push('/');
   }, [status, router]);
 
+  const phoneBad = form.phone !== "" && !isValidPhone(form.phone);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setAttempted(true);
+    if (phoneBad) return;
     setSaving(true);
 
     try {
@@ -101,7 +110,9 @@ export default function ProfilePage() {
 
   if (!data) return <PageLoader />;
 
-  const readOnly = form.dob ? isYouth(form.dob, today) : isYouthPerson({ ...data.profile, ageToCome: data.profile.ageToCome }, today);
+  const readOnly = isYouthPerson(data.profile, today);
+  // The server accepts an under-18 date from an adult, and their profile is read-only from then on.
+  const dobError = !readOnly && !agesLocked && !form.over25 && isYouth(form.dob, today) ? UNDER_18_DOB_ERROR : undefined;
 
   return (
     <PageContainer>
@@ -122,7 +133,7 @@ export default function ProfilePage() {
               <TextInput label="Email Address" value={form.email} disabled description={signInEmailHelp(boardReplyTo)} />
               <TextInput label="Full Name" description="Printed on name badges exactly as typed — please double-check the spelling." required value={form.name} onChange={(e) => edit({ ...form, name: e.currentTarget.value })} placeholder="e.g. Jane Doe" disabled={readOnly} />
               <TextInput label="Nickname (optional)" description="Printed on your name badge in place of your first name. Leave blank to use your first name." value={form.nickname} onChange={(e) => edit({ ...form, nickname: e.currentTarget.value })} placeholder="e.g. Janey" disabled={readOnly} />
-              <TextInput type="tel" label="Phone Number" required value={form.phone} onChange={(e) => edit({ ...form, phone: e.currentTarget.value })} placeholder="(555) 123-4567" disabled={readOnly} />
+              <TextInput type="tel" label="Phone Number" required value={form.phone} error={attempted && phoneBad ? PHONE_ERROR : undefined} onChange={(e) => edit({ ...form, phone: e.currentTarget.value })} placeholder="(555) 123-4567" disabled={readOnly} />
               <Checkbox
                 label="I am over 25"
                 checked={form.over25}
@@ -131,7 +142,7 @@ export default function ProfilePage() {
                 onChange={(e) => edit({ ...form, over25: e.currentTarget.checked, dob: e.currentTarget.checked ? "" : form.dob })}
               />
               {!form.over25 && (
-                <TextInput type="date" label="Date of Birth" value={form.dob} onChange={(e) => edit({ ...form, dob: e.currentTarget.value })} disabled={readOnly || agesLocked} />
+                <TextInput type="date" label="Date of Birth" value={form.dob} error={dobError} onChange={(e) => edit({ ...form, dob: e.currentTarget.value })} disabled={readOnly || agesLocked} />
               )}
 
               <Text size="sm" c="dimmed">
@@ -139,7 +150,7 @@ export default function ProfilePage() {
               </Text>
 
               {!readOnly && (
-                <Button type="submit" disabled={saving} loading={saving} mt="sm">
+                <Button type="submit" disabled={saving || dobError !== undefined} loading={saving} mt="sm">
                   Save Profile
                 </Button>
               )}

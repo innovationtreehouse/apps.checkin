@@ -9,8 +9,7 @@ export interface ContactInput {
 /**
  * Validate a trusted adult's phone/email. At least one is required; each, if
  * given, must be well-formed. Returns the trimmed values (empty -> null) ready
- * to store, or a human-facing error. Pure — called from both the client form
- * and the API.
+ * to store, or a human-facing error. Pure.
  */
 export function validateContact({ phone, email }: ContactInput):
     | { phone: string | null; email: string | null }

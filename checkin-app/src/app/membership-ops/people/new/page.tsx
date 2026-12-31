@@ -12,7 +12,9 @@ import type { AgeToCome } from '@/generated/prisma/client';
 import { Button, Card, Checkbox, Container, Paper, Stack, Text, TextInput } from '@mantine/core';
 import { errorMessage, HttpError, LoadError, showError, showSuccess, showWarning } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
+import { isValidEmail } from '@/lib/emergencyContacts/identity';
 import { householdLabel } from "@/lib/household/label";
+import { AGE_GROUP_CHOICES, AGE_GROUP_DESCRIPTION } from "../participants";
 import { boardContactWarning, type BoardContactWarningFields } from "./boardContactWarning";
 
 import { PageLoader } from "@/components/ui/PageLoader";
@@ -54,17 +56,19 @@ function NewParticipantForm() {
   const [householdSearch, setHouseholdSearch] = useState("");
 
   const isYouthSelected = isYouth(dob, today) || ageToCome === 'CHILD';
+  // The person joins either the chosen household or their parent's, never both.
+  const usesParent = isYouthSelected && !!parentEmail && !householdId;
 
   const [saving, setSaving] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<{ email?: string }>({});
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string; parentEmail?: string }>({});
 
   const { data: linked, error: linkedError, reload: reloadLinked } = useLoad<{ household?: { id: number; name: string | null } }>(
     ready && queryHouseholdId ? `/api/membership-ops/households?id=${queryHouseholdId}` : null,
   );
-  // The linked household fills an empty picker, including after each save, until staff clear it.
+  // The linked household fills an empty picker, including after each save, until staff clear it or give a parent's email.
   const [linkCleared, setLinkCleared] = useState(false);
   const linkedHousehold = linked?.household;
-  if (linkedHousehold && householdId === "" && !linkCleared) {
+  if (linkedHousehold && householdId === "" && !linkCleared && !usesParent) {
     setHouseholdId(linkedHousehold.id.toString());
     setHouseholdSearch(householdLabel(linkedHousehold));
   }
@@ -79,8 +83,13 @@ function NewParticipantForm() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const invalid = {
+      email: email && !isValidEmail(email) ? "Invalid email format" : undefined,
+      parentEmail: usesParent && !isValidEmail(parentEmail) ? "Invalid parent email format" : undefined,
+    };
+    setFieldErrors(invalid);
+    if (invalid.email || invalid.parentEmail) return;
     setSaving(true);
-    setFieldErrors({});
 
     try {
       const data = await api<{ participant: { email: string | null }; warning: BoardContactWarningFields | null }>('/api/membership-ops/people', {
@@ -88,9 +97,9 @@ function NewParticipantForm() {
         body: JSON.stringify({
           name,
           email: email || null,
-          parentEmail: isYouthSelected ? parentEmail : null,
-          parentName: isYouthSelected && parentEmail ? parentName : null,
-          ...(isYouthSelected && parentEmail && { parentDob: parentOver25 ? null : (parentDob || null), parentOver25, ...(parentAdultToCome && { parentAgeToCome: 'ADULT' }) }),
+          parentEmail: usesParent ? parentEmail : null,
+          parentName: usesParent ? parentName : null,
+          ...(usesParent && { parentDob: parentOver25 ? null : (parentDob || null), parentOver25, ...(parentAdultToCome && { parentAgeToCome: 'ADULT' }) }),
           dob: over25 ? null : (dob || null),
           over25,
           ...(ageToCome && { ageToCome }),
@@ -114,13 +123,14 @@ function NewParticipantForm() {
       setHouseholdSearch("");
     } catch (err) {
       if (err instanceof HttpError && err.fields.includes("email")) setFieldErrors({ email: "This email is already registered." });
+      else if (err instanceof HttpError && err.fields.includes("parentEmail") && usesParent) setFieldErrors({ parentEmail: errorMessage(err) });
       else showError(errorMessage(err));
     } finally {
       setSaving(false);
     }
   };
 
-  const submitDisabled = saving || !name.trim() || (!dob && !over25 && !ageToCome) || (!isYouthSelected && !email && !householdId) || (isYouthSelected && !parentEmail && !householdId) || (isYouthSelected && !!parentEmail && (!parentName.trim() || (!parentDob && !parentOver25 && !parentAdultToCome)));
+  const submitDisabled = saving || !name.trim() || (!dob && !over25 && !ageToCome) || (!householdId && !(isYouthSelected ? parentEmail : email)) || (usesParent && (!parentName.trim() || (!parentDob && !parentOver25 && !parentAdultToCome)));
 
   return (
     <Container size="md" pb="md">
@@ -156,11 +166,11 @@ function NewParticipantForm() {
               onChange={(e) => { setOver25(e.currentTarget.checked); if (e.currentTarget.checked) { setDob(""); setAgeToCome(null); } }}
             />
 
-            {isBoard && ([['ADULT', 'Adult, exact age to come'], ['CHILD', 'Child, birthdate to come']] as const).map(([group, label]) => (
+            {isBoard && AGE_GROUP_CHOICES.map(({ group, label }) => (
               <Checkbox
                 key={group}
                 label={label}
-                description="A lead of their household gives it at their next sign-in, before they can use the app."
+                description={AGE_GROUP_DESCRIPTION}
                 checked={ageToCome === group}
                 onChange={(e) => { setAgeToCome(e.currentTarget.checked ? group : null); if (e.currentTarget.checked) { setDob(""); setOver25(false); } }}
               />
@@ -178,24 +188,25 @@ function NewParticipantForm() {
             )}
 
             <TextInput
-              type="email"
+              inputMode="email"
               label={`Participant Google Email ${isYouthSelected ? '(Optional for Students)' : ''}`}
               required={!isYouthSelected && !householdId}
               value={email}
               error={fieldErrors.email}
-              onChange={(e) => { setEmail(e.currentTarget.value); setFieldErrors((fe) => ({ ...fe, email: undefined })); }}
+              onChange={(e) => { setEmail(e.currentTarget.value.trim()); setFieldErrors((fe) => ({ ...fe, email: undefined })); }}
               placeholder="jane.doe@example.com"
             />
 
-            {isYouthSelected && (
+            {isYouthSelected && !householdId && (
               <Paper withBorder radius="md" p="md" bg="var(--mantine-color-grape-light)">
                 <TextInput
-                  type="email"
-                  label={`Parent / Guardian Google Email ${!householdId ? '' : '(Optional)'}`}
+                  inputMode="email"
+                  label="Parent / Guardian Google Email"
                   description="Because the participant is under 18, a parent or guardian's email is required to associate their accounts — unless you assign them to an existing household below."
-                  required={isYouthSelected && !householdId}
+                  required
                   value={parentEmail}
-                  onChange={(e) => setParentEmail(e.currentTarget.value)}
+                  error={fieldErrors.parentEmail}
+                  onChange={(e) => { setParentEmail(e.currentTarget.value.trim()); setFieldErrors((fe) => ({ ...fe, parentEmail: undefined })); }}
                   placeholder="parent@example.com"
                 />
                 {parentEmail && (
@@ -240,22 +251,33 @@ function NewParticipantForm() {
             )}
 
             {/* Household Selector */}
-            <Paper withBorder radius="md" p="md">
-              {linkedError && <LoadError what="the linked household" message={linkedError} onRetry={reloadLinked} />}
-              <EntityPicker<HouseholdOption>
-                label="Add to Existing Household (Optional)"
-                description="Search by household name or household member name/email. If left blank, a new household will be created automatically for adults."
-                placeholder="Search households..."
-                selectedId={householdId || null}
-                selectedLabel={householdSearch}
-                search={(q) => api<{ households?: HouseholdOption[] }>(`/api/membership-ops/households?q=${encodeURIComponent(q)}`)
-                  .then((data) => data.households ?? [])}
-                getOptionLabel={(h) => householdLabel(h)}
-                getOptionDescription={(h) => h.householdMembers.map((p) => p.name || p.email || 'Unnamed').join(', ') || 'Empty'}
-                onSelect={(h) => { setHouseholdId(h.id.toString()); setHouseholdSearch(householdLabel(h)); setLinkCleared(false); }}
-                onClear={() => { setHouseholdId(""); setHouseholdSearch(""); setLinkCleared(true); }}
-              />
-            </Paper>
+            {usesParent ? (
+              <Text size="sm">
+                This person joins their parent or guardian&apos;s household. To choose a household instead, clear the parent&apos;s email.
+              </Text>
+            ) : (
+              <Paper withBorder radius="md" p="md">
+                {linkedError && <LoadError what="the linked household" message={linkedError} onRetry={reloadLinked} />}
+                <EntityPicker<HouseholdOption>
+                  label="Add to Existing Household (Optional)"
+                  description="Search by household name or household member name/email. If left blank, a new household will be created automatically for adults."
+                  placeholder="Search households..."
+                  selectedId={householdId || null}
+                  selectedLabel={householdSearch}
+                  search={(q) => api<{ households?: HouseholdOption[] }>(`/api/membership-ops/households?q=${encodeURIComponent(q)}`)
+                    .then((data) => data.households ?? [])}
+                  getOptionLabel={(h) => householdLabel(h)}
+                  getOptionDescription={(h) => h.householdMembers.map((p) => p.name || p.email || 'Unnamed').join(', ') || 'Empty'}
+                  onSelect={(h) => { setHouseholdId(h.id.toString()); setHouseholdSearch(householdLabel(h)); setLinkCleared(false); }}
+                  onClear={() => { setHouseholdId(""); setHouseholdSearch(""); setLinkCleared(true); }}
+                />
+                {householdId && (
+                  <Text size="sm" mt="xs">
+                    This person joins the household chosen here.{isYouthSelected && " To give a parent or guardian's email instead, clear it."}
+                  </Text>
+                )}
+              </Paper>
+            )}
 
             <Button type="submit" disabled={submitDisabled} loading={saving} mt="sm">
               Create Participant

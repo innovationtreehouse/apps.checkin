@@ -39,6 +39,12 @@ beforeAll(() => {
       }) as unknown as MediaQueryList);
 });
 
+/** Types one key at a time, so the box shows each unfinished amount, like "0.", on the way. */
+function typeKeys(input: HTMLElement, text: string) {
+  fireEvent.change(input, { target: { value: "" } });
+  for (const key of text) fireEvent.change(input, { target: { value: (input as HTMLInputElement).value + key } });
+}
+
 describe("Capital review labels on the expense settings page", () => {
   it("name what each threshold compares, with no 0 = off", () => {
     render(<MantineProvider><SettingsPage /></MantineProvider>);
@@ -90,6 +96,38 @@ describe("What FINANCE may change on the expense settings page", () => {
       { everydayTotalLimitCents: 40_000, everydayItemLimitCents: 30_000 },
       "Settings saved",
     );
+  });
+});
+
+describe("Expense settings typed key by key", () => {
+  const LIMIT = "Everyday card charge: no single item over";
+  beforeEach(() => mockSend.mockClear());
+
+  it.each([
+    ["0.50", 50],
+    ["0.37", 37],
+    ["0.05", 5],
+    ["0", 0],
+  ])("sends %s dollars as %d cents", (text, cents) => {
+    render(<MantineProvider><SettingsPage /></MantineProvider>);
+    typeKeys(screen.getByLabelText(LIMIT), text);
+    expect(screen.getByLabelText(LIMIT)).toHaveValue(`$${text}`);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(mockSend).toHaveBeenCalledWith("/org-settings", "PUT", { everydayItemLimitCents: cents }, "Settings saved");
+  });
+
+  it("sends a number of days typed with a leading zero", () => {
+    render(<MantineProvider><SettingsPage /></MantineProvider>);
+    typeKeys(screen.getByLabelText("Warn when a record has waited this many days to post to QuickBooks"), "05");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(mockSend).toHaveBeenCalledWith("/org-settings", "PUT", { qbWaitWarningDays: 5 }, "Settings saved");
+  });
+
+  it.each(["", "."])("leaves out a box holding '%s'", (text) => {
+    render(<MantineProvider><SettingsPage /></MantineProvider>);
+    typeKeys(screen.getByLabelText(LIMIT), text);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(mockSend).toHaveBeenCalledWith("/org-settings", "PUT", {}, "Settings saved");
   });
 });
 

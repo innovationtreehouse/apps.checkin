@@ -5,11 +5,13 @@
  * The two warnings POST /api/shop/certifications answers 409 with until acknowledged,
  * against a real database: naming a certifier whose background check isn't current, and
  * lowering the last certifier who can act on the tool. A warned save changes nothing.
+ * Someone under 21, or whose age isn't known, can't be named at all, and nothing
+ * acknowledged changes that.
  */
 import { backendPid, waitersBehind } from '@checkin/pg-test-harness/lockGate';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { POST } from '@/app/api/shop/certifications/route';
-import { PrismaClient, type OrgMembershipStatus, type PersonRoleKind, type ToolLevel } from '@/generated/prisma/client';
+import { PrismaClient, type AgeToCome, type OrgMembershipStatus, type PersonRoleKind, type ToolLevel } from '@/generated/prisma/client';
 import { sendEmail } from '@/lib/email';
 import { REGISTRY } from '@/lib/email-templates/registry';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
@@ -27,6 +29,9 @@ jest.mock('@/lib/email', () => ({ ...jest.requireActual('@/lib/email'), sendEmai
 
 const TAG = 'certifier-warnings';
 const YEAR = 365 * 86_400_000;
+const UNDER_AGE = "A certifier must be at least 21, so this person can't be made one.";
+const AGE_NEEDED = 'This person needs a birth date on file before they can be made a certifier. A lead of their household can add it, or mark them over 25 if they are.';
+const AGED_20 = new Date(Date.now() - 20.5 * YEAR);
 // The held transaction and the write take both of the app pool's connections, so the gate polls on its own.
 const observer = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
 let restoreBoardSettings: () => Promise<void>;
@@ -34,14 +39,14 @@ let boardId: number;
 let toolId: number;
 let seq = 0;
 
-type Fields = { level?: ToolLevel; status?: OrgMembershipStatus; role?: PersonRoleKind; lastBackgroundCheck?: Date | null; dateOfBirth?: Date | null };
+type Fields = { level?: ToolLevel; status?: OrgMembershipStatus; role?: PersonRoleKind; lastBackgroundCheck?: Date | null; dateOfBirth?: Date | null; isDeclaredAdult?: boolean; ageToCome?: AgeToCome };
 
-async function person({ level, status = 'ACTIVE', role, lastBackgroundCheck = new Date(), dateOfBirth = new Date('1985-04-01') }: Fields = {}) {
+async function person({ level, status = 'ACTIVE', role, lastBackgroundCheck = new Date(), dateOfBirth = new Date('1985-04-01'), isDeclaredAdult, ageToCome }: Fields = {}) {
     seq += 1;
     return fixtureClient.person.create({
         data: {
             ...signedIn(),
-            email: `p${seq}-${TAG}@example.com`, name: `Person ${seq}`, dateOfBirth, lastBackgroundCheck,
+            email: `p${seq}-${TAG}@example.com`, name: `Person ${seq}`, dateOfBirth, isDeclaredAdult, ageToCome, lastBackgroundCheck,
             isHouseholdLead: true, household: { create: { name: `${TAG} HH ${seq}`, orgMembership: { create: { memberSince: new Date('2026-01-01'), status } } } },
             ...(level && { toolStatuses: { create: { toolId, level } } }),
             ...(role && { roles: { create: { role } } }),
@@ -96,7 +101,7 @@ describe('naming a certifier', () => {
     it.each([
         ['no check', { lastBackgroundCheck: null }],
         ['a check that has lapsed', { lastBackgroundCheck: new Date(Date.now() - 5 * YEAR) }],
-        ['no check and an unknown age', { lastBackgroundCheck: null, dateOfBirth: null }],
+        ['no check, declared over 25', { lastBackgroundCheck: null, dateOfBirth: null, isDeclaredAdult: true }],
     ])('waits for the acknowledgement for someone with %s, then saves, audits and emails', async (_label, fields) => {
         const target = await person({ level: 'CERTIFIED', ...fields });
 
@@ -117,9 +122,8 @@ describe('naming a certifier', () => {
 
     it.each([
         ['a current check', {}],
-        ['a current check, aged 19', { dateOfBirth: new Date(Date.now() - 19.5 * YEAR) }],
-        ['a current check and an unknown age', { dateOfBirth: null }],
-        ['no check, under 18', { lastBackgroundCheck: null, dateOfBirth: new Date(Date.now() - 12 * YEAR) }],
+        ['a current check, aged 21', { dateOfBirth: new Date(Date.now() - 21.5 * YEAR) }],
+        ['a current check, declared over 25', { dateOfBirth: null, isDeclaredAdult: true }],
     ])('saves at once for someone with %s', async (_label, fields) => {
         const target = await person(fields);
         expect((await post(target.id, 'MAY_CERTIFY_OTHERS')).status).toBe(200);
@@ -127,9 +131,45 @@ describe('naming a certifier', () => {
         expect(await acks(target.id)).toHaveLength(0);
         expect(checkEmails()).toHaveLength(0);
     });
+
+    it.each<[string, Fields, boolean, string]>([
+        ['aged 20, by the Board', { dateOfBirth: AGED_20 }, true, UNDER_AGE],
+        ['aged 20, by a sysadmin', { dateOfBirth: AGED_20 }, false, UNDER_AGE],
+        ['aged 12 with no check, by the Board', { dateOfBirth: new Date(Date.now() - 12.5 * YEAR), lastBackgroundCheck: null }, true, UNDER_AGE],
+        ['aged 20 and also declared over 25, by the Board', { dateOfBirth: AGED_20, isDeclaredAdult: true }, true, UNDER_AGE],
+        ['with no age on file, by the Board', { dateOfBirth: null }, true, AGE_NEEDED],
+        ['with no age on file, by a sysadmin', { dateOfBirth: null }, false, AGE_NEEDED],
+        ['recorded as a child with the birth date to come, by the Board', { dateOfBirth: null, ageToCome: 'CHILD' }, true, AGE_NEEDED],
+    ])('refuses someone %s, whatever is acknowledged, and changes nothing', async (_label, fields, isBoardMember, refusal) => {
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember, isSysadmin: !isBoardMember } });
+        const target = await person({ level: 'INSTRUCTOR', ...fields });
+
+        const res = await post(target.id, 'MAY_CERTIFY_OTHERS', { acknowledgeCheck: true, acknowledgeLastCertifier: true });
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({ error: refusal });
+        expect(await levelOf(target.id)).toBe('INSTRUCTOR');
+        expect(await prisma.auditLog.count({ where: { tableName: 'ToolStatus', affectedEntityId: target.id } })).toBe(0);
+        expect(await acks(target.id)).toHaveLength(0);
+        expect(sendEmail).not.toHaveBeenCalled();
+    });
+
+    it('leaves the levels below certifier open to someone aged 20', async () => {
+        const certifier = await person({ level: 'MAY_CERTIFY_OTHERS' });
+        const target = await person({ dateOfBirth: AGED_20 });
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: certifier.id, isBoardMember: false, isSysadmin: false } });
+        expect((await post(target.id, 'INSTRUCTOR')).status).toBe(200);
+        expect(await levelOf(target.id)).toBe('INSTRUCTOR');
+    });
 });
 
 describe('lowering a certifier', () => {
+    it('lowers one aged 20', async () => {
+        const target = await person({ level: 'MAY_CERTIFY_OTHERS', dateOfBirth: AGED_20 });
+        await person({ level: 'MAY_CERTIFY_OTHERS' });
+        expect((await post(target.id, 'BASIC')).status).toBe(200);
+        expect(await levelOf(target.id)).toBe('BASIC');
+    });
+
     it.each<[string, Fields | null]>([
         ['nobody else holds a level', null],
         ['the only other holder is an instructor', { level: 'INSTRUCTOR' }],

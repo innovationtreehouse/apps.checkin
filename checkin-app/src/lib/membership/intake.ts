@@ -24,6 +24,7 @@ import { ADD_OWN_AGE_TO_APPLY, hasAdultLead, NO_ADULT_LEAD_REFUSAL } from "@/lib
 import { ageBand, hasKnownAge, isYouthPerson } from "@/lib/programAge";
 import { upsertPrimaryContact, reconcileAndWarn, type EmergencyContactWarning } from "@/lib/emergencyContacts/service";
 import { normalizeAddressInput, pickAddress, type StructuredAddress } from "@/lib/address";
+import { intakeRowProblem } from "@/lib/intake/rowProblem";
 import { INTAKE_PROFILES, missingRequiredFields } from "@/lib/intake/profiles";
 import { AGE_REQUIRED_REFUSAL, changesAge, leavesAgeUnknown, normalizeAdultDob, over25Refusal } from "@/lib/person/adultDob";
 import { createPersonInHousehold } from "@/lib/person/householdCommands";
@@ -33,7 +34,7 @@ import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { isDesignatedEmail, designatedEmailRefusalForBoard } from "@/lib/membership/volunteerDesignation";
-import { TREEHOUSE_HOUSEHOLD_REFUSAL, TREEHOUSE_SIGN_IN_REFUSAL, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
+import { STAFF_APPLICATION_REFUSAL, STAFF_IN_HOUSEHOLD_APPLICATION_REFUSAL, TREEHOUSE_HOUSEHOLD_REFUSAL, TREEHOUSE_SIGN_IN_REFUSAL, holdsTreehouseAccount, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 
 /**
@@ -70,7 +71,7 @@ export class IntakeError extends Error {
  * still goes through — partial saves are fine as long as they're transparent.
  */
 export type IntakeRejection = {
-    section: "primaryParent" | "secondaryParent";
+    section: "primaryParent" | "secondaryParent" | "children";
     code: "lead_limit" | "name_required" | "household_denied" | "youth" | "age_unknown";
     message: string;
 };
@@ -221,7 +222,8 @@ export async function getIntakeState(userId: number) {
  * continues that renewal instead), or when no membership-year boundary is set. A new
  * application is also refused while no lead of the household is known to be 18 or
  * over, unless the caller has no age on file: the application form asks for it, and
- * submitting checks again. The application is for the live year on the org's today,
+ * submitting checks again. A staff account's household opens no new application, but
+ * continues one already open. The application is for the live year on the org's today,
  * stamped at creation.
  *
  * Every check runs inside a transaction holding a `SELECT ... FOR UPDATE` lock on
@@ -244,6 +246,11 @@ export async function startIntake(userId: number) {
     assertLead(user);
     const householdId = user.householdId!;
 
+    // With no membership row there is no application to continue, so refuse before one is created.
+    if (!user.household?.orgMembership && holdsTreehouseAccount(user.household?.householdMembers ?? [])) {
+        throw await startRefusal("treehouse_account", householdId, user);
+    }
+
     const membershipYear = await openingMembershipYear();
     const membership = await ensureHouseholdMembership(prisma, householdId);
     const today = await orgToday();
@@ -263,6 +270,7 @@ export async function startIntake(userId: number) {
             const existing = open.find((p) => p.kind === "INITIAL");
             if (existing) return { process: existing };
             if (open.length > 0) return { refuse: "renewal_open" };
+            if (await isTreehouseHousehold(tx, householdId)) return { refuse: "treehouse_account" };
             if (ageBand(user, today) !== "unknown" && !(await householdHasAdultLead(tx, householdId, today))) return { refuse: "no_adult_lead" };
 
             const process = await tx.orgMembershipProcess.create({
@@ -284,7 +292,7 @@ export async function startIntake(userId: number) {
             return { process };
         });
         if ("process" in outcome) return outcome.process;
-        throw await startRefusal(outcome.refuse, householdId, userId);
+        throw await startRefusal(outcome.refuse, householdId, user);
     } catch (e) {
         // An insert that didn't take this lock can race it — the
         // partial unique index then rejects the duplicate with P2002. Return the winner.
@@ -299,12 +307,12 @@ export async function startIntake(userId: number) {
     }
 }
 
-type StartRefusal = "denied" | "already_member" | "blocked" | "renewal_open" | "no_adult_lead";
+type StartRefusal = "denied" | "already_member" | "blocked" | "renewal_open" | "treehouse_account" | "no_adult_lead";
 
-async function startRefusal(code: StartRefusal, householdId: number, userId: number) {
+async function startRefusal(code: StartRefusal, householdId: number, caller: { id: number; email: string | null }) {
     switch (code) {
         case "denied":
-            await raiseDeniedHouseholdActivity({ householdId, personId: userId, what: "startIntake refused" });
+            await raiseDeniedHouseholdActivity({ householdId, personId: caller.id, what: "startIntake refused" });
             return new IntakeError("denied", "Your household can't start a membership application. Please contact the board.");
         case "already_member":
             return new IntakeError("already_member", "Your household is already an active member.");
@@ -312,6 +320,8 @@ async function startRefusal(code: StartRefusal, householdId: number, userId: num
             return new IntakeError("blocked", "Your household's application is with the board. Please contact the board.");
         case "renewal_open":
             return new IntakeError("renewal_open", "Your household has a renewal open. Continue the renewal instead.");
+        case "treehouse_account":
+            return new IntakeError("treehouse_account", holdsTreehouseAccount([caller]) ? STAFF_APPLICATION_REFUSAL : STAFF_IN_HOUSEHOLD_APPLICATION_REFUSAL);
         case "no_adult_lead":
             return new IntakeError("no_adult_lead", NO_ADULT_LEAD_REFUSAL);
     }
@@ -350,6 +360,10 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
     const today = await orgToday();
     const rejections: IntakeRejection[] = [];
     const deniedPromotions: HouseholdLeadDeniedError[] = [];
+    // Several children can share one problem; the form needs its message once.
+    const rejectChildName = (message: string) => {
+        if (!rejections.some((r) => r.message === message)) rejections.push({ section: "children", code: "name_required", message });
+    };
     // A youth's own record is read-only, under whichever section of the form names it.
     // The form resends it on every save, so only a changed value is reported, and once.
     let youthSelfEditReported = false;
@@ -496,7 +510,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                         allergies: sp.allergies ?? null,
                     });
                     await addLead(tx, created.id);
-                } else if (sp.email) {
+                } else if (intakeRowProblem(sp)) {
                     rejections.push({
                         section: "secondaryParent",
                         code: "name_required",
@@ -511,16 +525,15 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                 if (isYouthSelfEdit(child.id, child)) continue;
                 let childName: string | undefined;
                 if (child.id && householdMemberIds.has(child.id)) {
-                    // Same rejection as the primary parent: an existing
-                    // child's name can't be blanked through an update.
-                    if (child.name !== undefined && !nameWrite(child.name)) {
-                        throw new IntakeError("name_required", "A name is required for each child.", ["children"]);
+                    const submittedName = nameWrite(child.name);
+                    if (child.name !== undefined && intakeRowProblem(child)) {
+                        rejectChildName("A name can't be blank, so the name on file was left as it was. The other details were saved.");
                     }
                     const childOnFile = user.household?.householdMembers.find((p) => p.id === child.id);
                     await tx.person.update({
                         where: { id: child.id },
                         data: {
-                            ...(child.name !== undefined && { name: nameWrite(child.name) }),
+                            ...(submittedName !== undefined && { name: submittedName }),
                             ...keepsAgeOnFile(normalizeAdultDob(child.dob, today), childOnFile, "children"),
                             ...(child.allergies !== undefined && { allergies: child.allergies }),
                         },
@@ -536,6 +549,8 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                         ...givesAge(normalizeAdultDob(child.dob, today), "children"),
                         allergies: child.allergies ?? null,
                     });
+                } else if (intakeRowProblem(child)) {
+                    rejectChildName("Anyone listed without a name wasn't saved. Enter their name, then save again.");
                 }
             }
 

@@ -322,7 +322,7 @@ export const REGISTRY = {
         allowedTokens: { month: text, items: text },
         sampleCtx: {
             month: "November 2026",
-            items: "Closed by the nightly run: Alex Rivera, checked in Nov 6, 2026, 4:10 PM\nLeft a youth without two-deep cover: Sam Lee checked out Nov 12, 2026, 7:45 PM",
+            items: "Closed by the nightly run: Alex Rivera, checked in Nov 6, 2026, 4:10 PM\nA youth arrived while the room was short of two-deep: Nov 9, 2026, 5:05 PM\nLeft a youth without two-deep cover: Sam Lee checked out Nov 12, 2026, 7:45 PM",
         },
         defaultSubject: "Supervision report for {{month}}",
         defaultBody: "Supervision report for {{month}}.\n\n{{items}}",

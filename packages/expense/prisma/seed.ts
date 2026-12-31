@@ -21,7 +21,7 @@ const SUBMITTER = 10;
 
 interface SeedExpense {
   id: string;
-  stage: ExpenseState;
+  state: ExpenseState;
   vendorName: string;
   totalCents: number;
   needsReimbursement?: boolean;
@@ -32,13 +32,13 @@ interface SeedExpense {
 
 const EXPENSES: SeedExpense[] = [
   // A program-bucket card charge waiting on its bucket approvers.
-  { id: "seed-expense-program", stage: "owner_approval", vendorName: "TEST-Lumber Co", totalCents: 4200, approval: { budgetOwnerId: PROGRAM_BUCKET, status: "pending" } },
+  { id: "seed-expense-program", state: "owner_approval", vendorName: "TEST-Lumber Co", totalCents: 4200, approval: { budgetOwnerId: PROGRAM_BUCKET, status: "pending" } },
   // A line no part map placed: FINANCE assigns its bucket.
-  { id: "seed-expense-unassigned", stage: "assign_ownership", vendorName: "TEST-Hardware Co", totalCents: 1500, approval: { budgetOwnerId: null, status: "pending" } },
+  { id: "seed-expense-unassigned", state: "assign_ownership", vendorName: "TEST-Hardware Co", totalCents: 1500, approval: { budgetOwnerId: null, status: "pending" } },
   // An org-level line held because no account rule matched, carrying tax no receipt approval covers.
   {
     id: "seed-expense-held",
-    stage: "qb_on_hold",
+    state: "qb_on_hold",
     vendorName: "TEST-Electric Co",
     totalCents: 9900,
     approval: { budgetOwnerId: FACILITY_BUCKET, status: "approved" },
@@ -48,7 +48,7 @@ const EXPENSES: SeedExpense[] = [
   // A reimbursement whose receipt named no reimbursee: held until FINANCE sets one.
   {
     id: "seed-expense-reimbursement",
-    stage: "assign_ownership",
+    state: "assign_ownership",
     vendorName: "TEST-Supplies Co",
     totalCents: 2500,
     needsReimbursement: true,
@@ -78,8 +78,7 @@ async function main(): Promise<void> {
           receiptDate: "2026-10-01",
           needsReimbursement: e.needsReimbursement ?? false,
           submittedAt: new Date("2026-10-02T12:00:00Z"),
-          state: e.stage,
-          stage: e.stage,
+          state: e.state,
           isTestData: true,
         },
       });

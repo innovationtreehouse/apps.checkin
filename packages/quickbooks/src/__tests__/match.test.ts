@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { billCandidate, depositCandidate, findMatch, ownEntryOf, purchaseCandidate, shiftDate, type MatchRequest } from "../match";
-import { appKeyOf, appKeysOf } from "../client";
+import { appKeyOf, appKeysOf, qbKey } from "../client";
 import type { QboBill, QboDeposit, QboPurchase } from "../types";
 
 // Recorded-shape QBO fixtures (trimmed to the fields matching reads).
@@ -18,7 +18,7 @@ const base: MatchRequest = {
   date: "2025-03-03",
   amountCents: 123_45,
   ref: "35",
-  key: "gid://shopify/Payout/1",
+  key: qbKey("income", "gid://shopify/Payout/1"),
   window: { from: "2025-03-03", to: "2025-03-10" },
   claimedIds: new Set(),
   excludedIds: new Set(),
@@ -30,33 +30,26 @@ const run = (deposits: QboDeposit[], req: Partial<MatchRequest> = {}) =>
     { ...base, ...req },
   );
 
+const found = (d: QboDeposit, via: "key" | "amount") => ({ kind: "found", entry: depositCandidate(d, keyInNote), via });
+
 describe("findMatch", () => {
   it("ignores a voided entry carrying the key, so nothing stops a create", () => {
     expect(run([deposit("10", "2025-03-05", 0, { PrivateNote: `app:${base.key}` })])).toEqual({ kind: "not-found" });
   });
 
   it("still finds a hand entry beside a voided entry carrying the key", () => {
-    expect(run([deposit("10", "2025-03-05", 0, { PrivateNote: `app:${base.key}` }), deposit("11", "2025-03-05", 123.45)])).toEqual({
-      kind: "found",
-      id: "11",
-      via: "amount",
-    });
+    const hand = deposit("11", "2025-03-05", 123.45);
+    expect(run([deposit("10", "2025-03-05", 0, { PrivateNote: `app:${base.key}` }), hand])).toEqual(found(hand, "amount"));
   });
 
   it("finds a $0 record's own $0 entry by key", () => {
-    expect(run([deposit("10", "2025-03-05", 0, { PrivateNote: `app:${base.key}` })], { amountCents: 0 })).toEqual({
-      kind: "found",
-      id: "10",
-      via: "key",
-    });
+    const own = deposit("10", "2025-03-05", 0, { PrivateNote: `app:${base.key}` });
+    expect(run([own], { amountCents: 0 })).toEqual(found(own, "key"));
   });
 
   it("finds a single hand entry on net amount + date in window", () => {
-    expect(run([deposit("10", "2025-03-05", 123.45), deposit("11", "2025-03-05", 99)])).toEqual({
-      kind: "found",
-      id: "10",
-      via: "amount",
-    });
+    const hand = deposit("10", "2025-03-05", 123.45);
+    expect(run([hand, deposit("11", "2025-03-05", 99)])).toEqual(found(hand, "amount"));
   });
 
   it("ignores entries outside the window, on another account, or for another amount", () => {
@@ -78,31 +71,27 @@ describe("findMatch", () => {
 
   it("skips excluded and already-claimed entries", () => {
     const rows = [deposit("10", "2025-03-04", 123.45), deposit("12", "2025-03-09", 123.45)];
-    expect(run(rows, { excludedIds: new Set(["10"]) })).toEqual({ kind: "found", id: "12", via: "amount" });
-    expect(run(rows, { claimedIds: new Set(["12"]) })).toEqual({ kind: "found", id: "10", via: "amount" });
+    expect(run(rows, { excludedIds: new Set(["10"]) })).toEqual(found(rows[1], "amount"));
+    expect(run(rows, { claimedIds: new Set(["12"]) })).toEqual(found(rows[0], "amount"));
     expect(run(rows, { excludedIds: new Set(["10"]), claimedIds: new Set(["12"]) })).toEqual({ kind: "not-found" });
   });
 
   it("finds the app's own creation by the caller's key, ahead of a hand entry of the same amount", () => {
-    const own = deposit("20", "2025-03-04", 123.45, { PrivateNote: "app:gid://shopify/Payout/1" });
+    const own = deposit("20", "2025-03-04", 123.45, { PrivateNote: `app:${base.key}` });
     const hand = deposit("21", "2025-03-04", 123.45);
-    expect(run([own, hand])).toEqual({ kind: "found", id: "20", via: "key" });
+    expect(run([own, hand])).toEqual(found(own, "key"));
   });
 
   it("finds a key hit dated a day or two off, as long as it is inside the window", () => {
-    const own = deposit("20", "2025-03-01", 123.45, { PrivateNote: "app:gid://shopify/Payout/1" });
-    expect(run([own], { date: "2025-03-03", window: { from: "2025-03-01", to: "2025-03-10" } })).toEqual({
-      kind: "found",
-      id: "20",
-      via: "key",
-    });
+    const own = deposit("20", "2025-03-01", 123.45, { PrivateNote: `app:${base.key}` });
+    expect(run([own], { date: "2025-03-03", window: { from: "2025-03-01", to: "2025-03-10" } })).toEqual(found(own, "key"));
   });
 
   it.each([
-    ["for another amount", deposit("20", "2025-03-04", 1, { PrivateNote: "app:gid://shopify/Payout/1" })],
-    ["on another account", deposit("20", "2025-03-04", 123.45, { PrivateNote: "app:gid://shopify/Payout/1", DepositToAccountRef: { value: "36" } })],
-    ["dated before the window", deposit("20", "2025-03-02", 123.45, { PrivateNote: "app:gid://shopify/Payout/1" })],
-    ["dated after the window", deposit("20", "2025-03-11", 123.45, { PrivateNote: "app:gid://shopify/Payout/1" })],
+    ["for another amount", deposit("20", "2025-03-04", 1, { PrivateNote: `app:${base.key}` })],
+    ["on another account", deposit("20", "2025-03-04", 123.45, { PrivateNote: `app:${base.key}`, DepositToAccountRef: { value: "36" } })],
+    ["dated before the window", deposit("20", "2025-03-02", 123.45, { PrivateNote: `app:${base.key}` })],
+    ["dated after the window", deposit("20", "2025-03-11", 123.45, { PrivateNote: `app:${base.key}` })],
   ])("sends a key hit %s to a person, never found and never not-found", (_, own) => {
     const hand = deposit("21", "2025-03-04", 123.45);
     expect(run([own])).toEqual({ kind: "ambiguous", ids: ["20"] });
@@ -119,15 +108,15 @@ describe("findMatch", () => {
   it("sends an entry carrying two different keys to a person, matching or not", () => {
     const both = (TotalAmt: number) =>
       depositCandidate(deposit("24", "2025-03-04", TotalAmt, { PrivateNote: "[checkin:income:1]\n[checkin:income:2]" }), appKeyOf);
-    const req = { ...base, key: "income:1" };
+    const req = { ...base, key: qbKey("income", "1") };
     expect(findMatch([both(123.45)], req)).toEqual({ kind: "ambiguous", ids: ["24"] });
     expect(findMatch([both(1)], req)).toEqual({ kind: "ambiguous", ids: ["24"] });
-    expect(findMatch([both(123.45)], { ...base, key: "income:3" })).toEqual({ kind: "ambiguous", ids: ["24"] });
+    expect(findMatch([both(123.45)], { ...base, key: qbKey("income", "3") })).toEqual({ kind: "ambiguous", ids: ["24"] });
   });
 
   it("finds the app's entry by key after a bookkeeper adds a line below the marker", () => {
     const edited = depositCandidate(deposit("25", "2025-03-04", 123.45, { PrivateNote: "[checkin:income:1]\nchecked by finance" }), appKeyOf);
-    expect(findMatch([edited], { ...base, key: "income:1" })).toEqual({ kind: "found", id: "25", via: "key" });
+    expect(findMatch([edited], { ...base, key: qbKey("income", "1") })).toEqual({ kind: "found", entry: edited, via: "key" });
   });
 
   it("ignores another record's key entry that does not match, or that its record already holds", () => {
@@ -138,8 +127,8 @@ describe("findMatch", () => {
   });
 
   it("sends a key hit that is excluded, claimed or duplicated to a person", () => {
-    const own = deposit("20", "2025-03-04", 123.45, { PrivateNote: "app:gid://shopify/Payout/1" });
-    const twin = deposit("23", "2025-03-04", 123.45, { PrivateNote: "app:gid://shopify/Payout/1" });
+    const own = deposit("20", "2025-03-04", 123.45, { PrivateNote: `app:${base.key}` });
+    const twin = deposit("23", "2025-03-04", 123.45, { PrivateNote: `app:${base.key}` });
     expect(run([own], { excludedIds: new Set(["20"]) })).toEqual({ kind: "ambiguous", ids: ["20"] });
     expect(run([own], { claimedIds: new Set(["20"]) })).toEqual({ kind: "ambiguous", ids: ["20"] });
     expect(run([own, twin])).toEqual({ kind: "ambiguous", ids: ["20", "23"] });
@@ -147,7 +136,7 @@ describe("findMatch", () => {
 
   it("skips the ref check when the request carries none", () => {
     const elsewhere = deposit("3", "2025-03-05", 123.45, { DepositToAccountRef: { value: "36" } });
-    expect(run([elsewhere], { ref: undefined })).toEqual({ kind: "found", id: "3", via: "amount" });
+    expect(run([elsewhere], { ref: undefined })).toEqual(found(elsewhere, "amount"));
   });
 
   it("rejects bad dates and a reversed window", () => {
@@ -189,7 +178,7 @@ describe("shiftDate", () => {
 });
 
 describe("ownEntryOf", () => {
-  const KEY = "income:1";
+  const KEY = qbKey("income", "1");
   const keyed = (Id: string, TotalAmt = 10, note = `[checkin:${KEY}]`) => deposit(Id, "2025-03-04", TotalAmt, { PrivateNote: note });
   const read = (entries: QboDeposit[], full = false) => ({ entries, full });
 

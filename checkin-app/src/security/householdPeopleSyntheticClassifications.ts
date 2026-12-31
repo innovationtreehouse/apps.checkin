@@ -21,14 +21,15 @@
  * PeopleSearchPage — GET /api/people/search, search and `roster=active`
  * modes: the `people` list.
  *
- * PeopleSearchPerson — one person, at Person's tiers. `isMember` comes from
- * OrgMembership.status (`public`). The role flags (rolesToFlags) and `year`,
- * the roster mode's printed badge year, are `public` by the owner's decision:
- * Operations prints badges and reads the directory's role pills. Only these
- * derived fields are public; Person's and PersonRole's role columns and
- * OrgMembershipProcess.status keep their own tiers. `leaderIneligibility` is
- * the leader-eligibility reason, read from the background-check date, so
- * `internal`.
+ * PeopleSearchPerson — one person, at Person's tiers. `ageToCome`, the age group
+ * staff recorded while the exact age is owed, is `personal` like dateOfBirth.
+ * `isMember` comes from OrgMembership.status (`public`). The role flags
+ * (rolesToFlags) and `year`, the roster mode's printed badge year, are `public`
+ * by the owner's decision: Operations prints badges and reads the directory's
+ * role pills. Only these derived fields are public; Person's and PersonRole's
+ * role columns and OrgMembershipProcess.status keep their own tiers.
+ * `leaderIneligibility` is the leader-eligibility reason, read from the
+ * background-check date, so `internal`.
  *
  * PeopleSearchHousehold / PeopleSearchHouseholdMember — the person's household
  * (Household's id and name) and its members' id, name, email and lead flag at
@@ -71,6 +72,7 @@ export const classifications = {
     email: "pii",
     phone: "pii",
     dateOfBirth: "personal",
+    ageToCome: "personal",
     isDeclaredAdult: "internal",
     lastBackgroundCheck: "internal",
     isMember: "public",

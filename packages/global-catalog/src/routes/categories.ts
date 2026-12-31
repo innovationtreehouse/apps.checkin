@@ -3,7 +3,7 @@
  * handler() runs admission + the stripper over the returned `{ Category }` bag.
  */
 import { httpError, parseBody, parseId, query } from "@checkin/component-kit";
-import { z } from "zod";
+import { CategoryBodySchema } from "../lib/bodies";
 import { createCatalogRepository } from "../repositories/catalog";
 import { conflictOnUniqueRace } from "../db";
 import { getDb } from "../runtime";
@@ -15,22 +15,13 @@ const LETTER_TAKEN = "A category with that letter already exists";
 const NAME_TAKEN = "A category with that name already exists";
 const LETTER_OR_NAME_TAKEN = "A category with that letter or name already exists";
 
-const bodySchema = z.object({
-  // trim before min(1) so a whitespace-only name is rejected, not created empty.
-  name: z.string().trim().min(1),
-  letter: z
-    .string()
-    .regex(/^[A-Z]$/i, "letter must be a single A-Z letter")
-    .transform((s) => s.toUpperCase()),
-});
-
 export const list: CatalogRouteHandler = async ({ req }) => {
   const includeArchived = query(req).get("includeArchived") === "true";
   return { Category: await repo().listCategories(includeArchived) };
 };
 
 export const create: CatalogRouteHandler = async ({ req }) => {
-  const { name, letter } = await parseBody(req, bodySchema);
+  const { name, letter } = await parseBody(req, CategoryBodySchema);
   const r = repo();
   const trimmedName = name.trim();
   return conflictOnUniqueRace(async () => {
@@ -47,7 +38,7 @@ export const create: CatalogRouteHandler = async ({ req }) => {
 
 export const update: CatalogRouteHandler = async ({ req, params }) => {
   const id = parseId(params.id);
-  const { name, letter } = await parseBody(req, bodySchema);
+  const { name, letter } = await parseBody(req, CategoryBodySchema);
   const r = repo();
   const trimmedName = name.trim();
   return conflictOnUniqueRace(() => getDb().$transaction(async (tx) => {

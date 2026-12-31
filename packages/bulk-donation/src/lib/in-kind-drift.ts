@@ -5,7 +5,8 @@ import { MAX_DRIFT_CHECKS_PER_RUN, appKeyOf, todaysSlice, type QuickBooksClient 
 import { db } from "../db";
 import { recordEvent } from "../repositories/audit";
 import { inKindKey, lockPosting, strayLinesOf } from "./in-kind-poster";
-import { QB_MATCH_STATE } from "./qb-match";
+import { InKindMatchState } from "../generated/prisma/enums";
+import { inKindStatesWhere } from "./in-kind-match-states";
 
 const SYSTEM = { actorUserId: null, actorUsername: "system:qb-drift", correlationId: null };
 
@@ -24,7 +25,7 @@ interface ReadEntry {
  */
 export async function checkInKindQbDrift(orgId: string, client: QuickBooksClient, now = new Date()): Promise<InKindDriftCounts> {
   const [postings, receipts] = await Promise.all([
-    db.inKindPosting.findMany({ where: { orgId, matchState: { in: [QB_MATCH_STATE.CREATED, QB_MATCH_STATE.MATCHED] } }, orderBy: { id: "asc" } }),
+    db.inKindPosting.findMany({ where: { orgId, matchState: { in: inKindStatesWhere("driftChecked") } }, orderBy: { id: "asc" } }),
     db.inKindDonation.findMany({ where: { orgId }, select: { id: true, receiptId: true } }),
   ]);
   const receiptOf = new Map(receipts.map((r) => [r.id, r]));
@@ -55,7 +56,7 @@ export async function checkInKindQbDrift(orgId: string, client: QuickBooksClient
       else {
         if (p.bookedTotalCents !== null && dollarsToCents(entry.TotalAmt) !== p.bookedTotalCents) fields.push("amount");
         if (bookedDate !== null && entry.TxnDate !== bookedDate) fields.push("date");
-        if (p.matchState === QB_MATCH_STATE.CREATED && appKeyOf(entry) !== inKindKey(p.source, p.giftId)) fields.push("key");
+        if (p.matchState === InKindMatchState.CREATED && appKeyOf(entry) !== inKindKey(p.source, p.giftId)) fields.push("key");
         if (bookedDate === null) await db.inKindBooking.update({ where: { id: b.id }, data: { bookedTxnDate: entry.TxnDate } });
       }
       if (fields.length > 0) changes.push(`${b.qbEntity} ${b.qbTxnId} ${fields.join(", ")}`);
@@ -65,11 +66,11 @@ export async function checkInKindQbDrift(orgId: string, client: QuickBooksClient
       const current = await lockPosting(tx, orgId, p.source, p.giftId);
       // Anything that touched the posting since the read may have changed what it holds; the next run looks again.
       if (current?.updatedAt.getTime() !== p.updatedAt.getTime()) return false;
-      await tx.inKindBooking.updateMany({ where: { orgId, source: p.source, giftId: p.giftId }, data: { matchState: QB_MATCH_STATE.DRIFT } });
+      await tx.inKindBooking.updateMany({ where: { orgId, source: p.source, giftId: p.giftId }, data: { matchState: InKindMatchState.DRIFT } });
       await tx.inKindPosting.update({
         where: { id: p.id },
         data: {
-          matchState: QB_MATCH_STATE.DRIFT,
+          matchState: InKindMatchState.DRIFT,
           qbNote: [`Changed in QuickBooks since booking (${changes.join("; ")}): match the gift again or skip it with a reason`, ...strayLinesOf(current.qbNote)].join("\n"),
         },
       });

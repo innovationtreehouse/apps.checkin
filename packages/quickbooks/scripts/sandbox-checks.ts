@@ -7,6 +7,7 @@
 // into the bank account QBO_SANDBOX_DEPOSIT_ACCOUNT (default "Checking"), booked to the income account
 // QBO_SANDBOX_INCOME_ACCOUNT (default "Services"), each named as the Chart of Accounts shows it.
 // Creates up to two [checkin-test] Deposits in the sandbox per run.
+import { asCents } from "@checkin/money";
 import { QboRequestError, QuickBooksClient, appKeyOf, qboEnvFromEnv, qbKey, qboString, type TxnWrite } from "../src/client";
 import type { QboPreferences } from "../src/types";
 import { CREATE } from "../src/internal";
@@ -30,7 +31,7 @@ const bank = await accountId("QBO_SANDBOX_DEPOSIT_ACCOUNT", "Checking", "Bank");
 const income = await accountId("QBO_SANDBOX_INCOME_ACCOUNT", "Services", "Income");
 const deposit = (txnDate: string): TxnWrite => ({
   entity: "Deposit",
-  fields: { txnDate, depositToAccountId: bank, lines: [{ amountCents: 1_00, accountId: income }], memo: "closed-books sandbox check" },
+  fields: { txnDate, depositToAccountId: bank, lines: [{ amountCents: asCents(1_00), accountId: income }], memo: "closed-books sandbox check" },
 });
 
 let failed = false;

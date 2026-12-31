@@ -1,56 +1,29 @@
 /**
- * InventoryMergeConflict workflow machine.
- *
- * States:
- *   pending ──RESOLVE──► resolved (final)
- *
- * Authority split:
- *   Machine  — validates legal transitions
- *   Service  — resolves quantities, updates orgItems, writes DB log
- *   Database — enforces FK integrity
+ * The merge conflict machine on `@checkin/lifecycle`'s engine: a unit mismatch between a provisional's
+ * stock and the real item's waits for a manager, who settles it once. `apply` moves a conflict, scoped
+ * to its organisation.
  */
-
-import { setup, createActor } from "xstate";
+import type * as lifecycle from "@checkin/lifecycle";
+import type { Equal, Expect } from "@checkin/lifecycle";
 import type { InventoryMergeConflictStatus } from "../lib/db/schema";
-import type { MergeConflictEvent, MergeConflictEventType } from "./merge-conflict.events";
-import { WorkflowTransitionError } from '@checkin/workflows';
+import { writeMoveLog, type InventoryEngine } from "./engine";
 
-export const mergeConflictMachine = setup({
-  types: {
-    events: {} as MergeConflictEvent,
+const declaration = {
+  model: "InventoryMergeConflict",
+  key: ["id"],
+  scope: "orgId",
+  states: ["pending", "resolved"],
+  create: { to: "pending", actor: "system" },
+  events: {
+    resolve: { from: ["pending"], to: "resolved", actor: "manager" },
   },
-}).createMachine({
-  id: "mergeConflict",
-  initial: "pending",
-  states: {
-    pending: {
-      on: {
-        RESOLVE: "resolved",
-      },
-    },
-    resolved: { type: "final" },
-  },
-});
+} as const;
 
-/**
- * Assert that `event` is a legal transition from `currentStatus`.
- * Returns the next status string.
- * Throws WorkflowTransitionError if the transition is illegal.
- */
-export function assertMergeConflictTransition(
-  currentStatus: InventoryMergeConflictStatus,
-  event: MergeConflictEventType,
-): InventoryMergeConflictStatus {
-  const snapshot = mergeConflictMachine.resolveState({ value: currentStatus });
-  const actor = createActor(mergeConflictMachine, { snapshot });
-  actor.start();
-  actor.send({ type: event });
-  const next = actor.getSnapshot();
-  actor.stop();
+export type MergeConflictMove = keyof typeof declaration.events;
 
-  if (next.value === currentStatus) {
-    throw new WorkflowTransitionError(currentStatus, event, "mergeConflict");
-  }
+export const mergeConflictMachine: lifecycle.Machine<InventoryEngine, "InventoryMergeConflict", InventoryMergeConflictStatus, MergeConflictMove, never, "status", "id", "orgId"> = {
+  ...declaration,
+  audit: writeMoveLog,
+};
 
-  return next.value as InventoryMergeConflictStatus;
-}
+export type _StatesAreTheEnum = Expect<Equal<(typeof declaration.states)[number], InventoryMergeConflictStatus>>;

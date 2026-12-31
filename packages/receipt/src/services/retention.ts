@@ -6,6 +6,7 @@ import { db } from "../db";
 import type { Prisma } from "../generated/prisma/client";
 import { audit } from "../repositories/receipt";
 import { fileStore, fiscalYearEndMonth, getOrgId } from "../runtime";
+import type { ReceiptAuditAction } from "../lib/auditActions";
 import { RETENTION_FILE_DELETED } from "../lib/fileStorage";
 import { BODY_COPY_DISCARDED } from "../lib/receipt-flow";
 import { HELD_MAIL_DISCARD_AFTER_MS, MAIL_WARNING_MS } from "../lib/mailWarnings";
@@ -27,7 +28,7 @@ const ENDING_ACTIONS: Record<string, string[]> = {
   receipt_finalized: ["finalized"],
   rejected: ["reject_financial"],
   discarded: ["discarded", BODY_COPY_DISCARDED],
-};
+} satisfies Record<string, ReceiptAuditAction[]>;
 
 const addYears = (at: Date, years: number) => {
   const d = new Date(at);
@@ -158,7 +159,7 @@ export async function sweepExpiredFiles(now = new Date()): Promise<{ receiptFile
 
   const discardedItems = await db.receiptMailItem.findMany({ where: { orgId, status: ReceiptMailItemStatus.discarded, fileKey: { not: null } }, select: { id: true, fileKey: true } });
   const discards = await db.receiptAuditLog.findMany({
-    where: { action: "mail_discarded", fieldChanged: "mail_item", valueBefore: { in: discardedItems.map((i) => String(i.id)) } },
+    where: { action: "mail_discarded" satisfies ReceiptAuditAction, fieldChanged: "mail_item", valueBefore: { in: discardedItems.map((i) => String(i.id)) } },
     select: { valueBefore: true, changedAt: true },
   });
   const windowClosed = new Date(now.getTime() - RESTORE_WINDOW_MS);

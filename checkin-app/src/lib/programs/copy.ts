@@ -7,9 +7,6 @@ import { orgToday } from "@/lib/appSettings";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { enqueueCoreVolunteerChange } from "@/lib/changeNotices";
 
-export const PROGRAM_PRICE_REQUIRED = "Set the new program's price, or mark it free.";
-export const PROGRAM_FREE_WITH_PRICE = "A free program has no price. Clear the prices or untick Free.";
-
 /** One volunteer row of the program being copied. */
 export type CopiedVolunteer = { personId: number; isCore: boolean };
 
@@ -23,20 +20,6 @@ export type CopySource = {
     /** Core volunteers copied as plain volunteers because they are not now a known adult. */
     demotedCoreIds: number[];
 };
-
-/**
- * The refusal for a new program's price, or null. A program with both prices null
- * reads as free, so a create, a copy and a next run each state Free or set every
- * price their audience pays.
- */
-export function programPriceRefusal(price: { free: unknown; orgMemberCents: number | null; nonOrgMemberCents: number | null; orgMemberOnly: boolean }): string | null {
-    if (price.free === true) {
-        return price.orgMemberCents == null && price.nonOrgMemberCents == null ? null : PROGRAM_FREE_WITH_PRICE;
-    }
-    if (price.orgMemberCents == null) return PROGRAM_PRICE_REQUIRED;
-    if (!price.orgMemberOnly && price.nonOrgMemberCents == null) return PROGRAM_PRICE_REQUIRED;
-    return null;
-}
 
 /**
  * The program to copy and the volunteers a hand-add would accept, or null when it

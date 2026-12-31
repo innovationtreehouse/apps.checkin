@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
+import { useSession } from "next-auth/react";
 import { Button, Card, Group, Stack, Text, Textarea, Title } from "@mantine/core";
 import { errorMessage, showError, showSuccess } from "@checkin/component-ui";
 import { api } from "@/lib/api";
+import { sharesHousehold } from "@/lib/conflictOfInterest";
 import { useOrgTime } from "@/components/TimezoneProvider";
 
 export type Signing = {
@@ -15,11 +17,14 @@ export type Signing = {
 
 // Board view of a household's agreement signing: who signed, or whose request is
 // open, with "Reset signing" to recall a stuck request so another lead can sign.
-export function SigningStatusCard({ signing, onChange }: { signing: Signing | null; onChange: () => void }) {
+// It is off for the viewer's own household, which the server refuses.
+export function SigningStatusCard({ householdId, signing, onChange }: { householdId: number; signing: Signing | null; onChange: () => void }) {
   const [resetting, setResetting] = useState(false);
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
   const { formatDate } = useOrgTime();
+  const ownHousehold = sharesHousehold(useSession().data?.user?.householdId, householdId);
+  const refusalId = useId();
 
   if (!signing || (!signing.contractSignedAt && !signing.contractStarted && !signing.signerName)) return null;
 
@@ -53,7 +58,12 @@ export function SigningStatusCard({ signing, onChange }: { signing: Signing | nu
         ) : (
           <>
             <Text size="sm">{who} started signing and hasn&apos;t finished.</Text>
-            {resetting ? (
+            {ownHousehold ? (
+              <>
+                <Button variant="light" size="xs" w="fit-content" disabled aria-describedby={refusalId}>Reset signing…</Button>
+                <Text id={refusalId} size="sm" c="dimmed">You can&apos;t reset signing for your own household — someone outside your household must.</Text>
+              </>
+            ) : resetting ? (
               <Stack gap="xs">
                 <Text size="sm" c="dimmed">
                   Resetting recalls this request. The next lead to click sign gets a new one, which Zoho charges for.

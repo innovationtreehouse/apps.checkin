@@ -47,11 +47,12 @@ export function useWhen(): (iso: string | null | undefined) => string {
   return (iso) => (iso ? formatDateTime(iso) : "—");
 }
 
-/** Run a write, toast the outcome, then reload; a failure's chip stays up until dismissed. Returns whether it succeeded. */
-export async function act(call: () => Promise<unknown>, ok: string | ((result: unknown) => string), reload: () => void): Promise<boolean> {
+/** Run a write, toast `ok` or let it announce the answer, then reload; a failure's chip stays up until dismissed. Returns whether it succeeded. */
+export async function act<T>(call: () => Promise<T>, ok: string | ((result: T) => void), reload: () => void): Promise<boolean> {
   try {
     const result = await call();
-    showSuccess(typeof ok === "string" ? ok : ok(result));
+    if (typeof ok === "string") showSuccess(ok);
+    else ok(result);
     reload();
     return true;
   } catch (e) {

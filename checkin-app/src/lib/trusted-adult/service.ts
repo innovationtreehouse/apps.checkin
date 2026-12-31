@@ -8,13 +8,14 @@ import { deliverOutbox, enqueueToHouseholdLeads, enqueueToList } from "@/lib/ema
 import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
 import { trustedAdultConflictReason } from "@/lib/trusted-adult/conflict";
 import { recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
-import { authorizedReview, earliestLiveReviewBy, expiringApprovals, isAuthorizedApproval, renewalOpenBefore, RENEWAL_LEAD_DAYS, reviewDay } from "@/lib/trusted-adult/filters";
+import { authorizedReview, earliestLiveReviewBy, expiringApprovals, renewalOpenBefore, reviewDay } from "@/lib/trusted-adult/filters";
+import { adultInput, answeredChanges, openReviewRefusal, renewalRefusal, resetRefusal, type ResubmitInput } from "@/lib/trusted-adult/rules/reviewRequests";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
 import { config } from "@/lib/config";
 import { logger } from "@/lib/logger";
-import { validateContact } from "@/lib/trusted-adult/contact";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { householdLeadsWhere } from "@/lib/household/leads";
+import { approvalEndOf, decisionInputRefusal, decisionOutcome, denialNotice, type DecideInput } from "@/lib/trusted-adult/rules/boardDecision";
 import type { DbClient, TxClient } from "@/lib/db-client";
 
 /**
@@ -64,8 +65,6 @@ async function lockLiveHousehold(tx: TxClient, householdId: number) {
  *   any non-terminal ──(household withdraws / board revoke)──► REVOKED
  */
 
-const APPROVAL_VALID_DAYS = 365;
-
 export class TrustedAdultError extends ServiceError {
     constructor(
         public readonly code:
@@ -97,12 +96,6 @@ async function conflictCheckedTransaction<T>(fn: (tx: TxClient) => Promise<T>): 
     }
 }
 
-function daysFromNow(base: Date, days: number): Date {
-    const d = new Date(base);
-    d.setUTCDate(d.getUTCDate() + days);
-    return d;
-}
-
 export interface CreateInput {
     householdId: number;
     trustedAdultPersonId?: number | null;
@@ -121,16 +114,9 @@ export interface CreateInput {
  * family's board-facing context are all required.
  */
 export async function createTrustedAdult(input: CreateInput) {
-    if (!input.trustedAdultName?.trim()) {
-        throw new TrustedAdultError("bad_input", "The trusted adult's name is required.");
-    }
-    const contact = validateContact({ phone: input.trustedAdultPhone, email: input.trustedAdultEmail });
-    if ("error" in contact) {
-        throw new TrustedAdultError("bad_input", contact.error);
-    }
-    if (!input.familyContext?.trim()) {
-        throw new TrustedAdultError("bad_input", "Tell the board what this adult may or may not do.");
-    }
+    const entered = adultInput(input);
+    if (!entered.ok) throw new TrustedAdultError(entered.code, entered.message);
+    const { adult } = entered;
 
     const household = await prisma.household.findUnique({ where: { id: input.householdId }, select: { id: true } });
     if (!household) throw new TrustedAdultError("not_found", "Household not found.");
@@ -149,10 +135,10 @@ export async function createTrustedAdult(input: CreateInput) {
             data: {
                 householdId: input.householdId,
                 trustedAdultPersonId: input.trustedAdultPersonId ?? null,
-                trustedAdultName: input.trustedAdultName.trim(),
-                trustedAdultPhone: contact.phone,
-                trustedAdultEmail: contact.email,
-                familyContext: input.familyContext.trim(),
+                trustedAdultName: adult.name,
+                trustedAdultPhone: adult.phone,
+                trustedAdultEmail: adult.email,
+                familyContext: adult.context,
                 origin: input.origin ?? "SELF_DISCLOSED",
                 disclosedById: input.disclosedById,
                 reviews: {
@@ -186,26 +172,15 @@ export async function renewTrustedAdult(id: number, actorId: number) {
         await lockLiveHousehold(tx, ta.householdId);
         await lockTrustedAdult(tx, ta.id);
         const latest = await tx.trustedAdultReview.findFirst({ where: { trustedAdultId: ta.id }, orderBy: { id: "desc" } });
-        if (latest && (latest.status === "PENDING_BOARD_REVIEW" || latest.status === "PENDING_SUBJECT_ACTION")) {
-            throw new TrustedAdultError("already_open", "A review for this trusted adult is already in progress.");
-        }
-        if (await adultHouseholdDenied(tx, ta)) {
-            throw new TrustedAdultError("wrong_phase", "This household has been denied membership, so this trusted adult cannot be renewed.");
-        }
-        // A renewal adds a year to the current end, so it opens only once the expiry warning window does.
+        const householdDenied = await adultHouseholdDenied(tx, ta);
         const now = new Date();
         const timeZone = await resolveDisplayTimezone(tx);
         const current = await tx.trustedAdultReview.aggregate({
             where: { trustedAdultId: ta.id, ...authorizedReview(now, timeZone) },
             _max: { reviewBy: true },
         });
-        const end = current._max.reviewBy;
-        if (end && end >= renewalOpenBefore(now, timeZone)) {
-            throw new TrustedAdultError(
-                "wrong_phase",
-                `This approval runs until ${reviewDay(end, timeZone)}. You can renew it from ${RENEWAL_LEAD_DAYS} days before then.`,
-            );
-        }
+        const refusal = renewalRefusal({ latest, householdDenied, approvedUntil: current._max.reviewBy, now, timeZone });
+        if (refusal) throw new TrustedAdultError(refusal.code, refusal.message);
         const created = await tx.trustedAdultReview.create({
             data: { trustedAdultId: ta.id, householdId: ta.householdId, kind: "RENEWAL", status: "PENDING_BOARD_REVIEW" },
         });
@@ -217,13 +192,7 @@ export async function renewTrustedAdult(id: number, actorId: number) {
     return review;
 }
 
-export interface ResubmitInput {
-    trustedAdultName: string;
-    trustedAdultPhone?: string | null;
-    trustedAdultEmail?: string | null;
-    /** The family's board-facing explanation of what the adult may/may not do. */
-    familyContext: string;
-}
+export type { ResubmitInput };
 
 /**
  * Open a MODIFIED review that carries the family's CHANGED facts about a trusted
@@ -235,16 +204,9 @@ export interface ResubmitInput {
  * approval wholly intact. Allowed only when no review is already in flight.
  */
 export async function resubmitWithChanges(id: number, actorId: number, input: ResubmitInput) {
-    if (!input.trustedAdultName?.trim()) {
-        throw new TrustedAdultError("bad_input", "The trusted adult's name is required.");
-    }
-    const contact = validateContact({ phone: input.trustedAdultPhone, email: input.trustedAdultEmail });
-    if ("error" in contact) {
-        throw new TrustedAdultError("bad_input", contact.error);
-    }
-    if (!input.familyContext?.trim()) {
-        throw new TrustedAdultError("bad_input", "Tell the board what this adult may or may not do.");
-    }
+    const entered = adultInput(input);
+    if (!entered.ok) throw new TrustedAdultError(entered.code, entered.message);
+    const { adult } = entered;
 
     const ta = await prisma.trustedAdult.findUnique({ where: { id }, select: { id: true, householdId: true, trustedAdultPersonId: true } });
     if (!ta) throw new TrustedAdultError("not_found", "Trusted adult not found.");
@@ -255,9 +217,8 @@ export async function resubmitWithChanges(id: number, actorId: number, input: Re
         await lockLiveHousehold(tx, ta.householdId);
         await lockTrustedAdult(tx, ta.id);
         const latest = await tx.trustedAdultReview.findFirst({ where: { trustedAdultId: ta.id }, orderBy: { id: "desc" } });
-        if (latest && (latest.status === "PENDING_BOARD_REVIEW" || latest.status === "PENDING_SUBJECT_ACTION")) {
-            throw new TrustedAdultError("already_open", "A review for this trusted adult is already in progress.");
-        }
+        const open = openReviewRefusal(latest);
+        if (open) throw new TrustedAdultError(open.code, open.message);
         if (await adultHouseholdDenied(tx, ta)) {
             throw new TrustedAdultError("wrong_phase", "This household has been denied membership, so changes to this trusted adult cannot be submitted.");
         }
@@ -267,10 +228,10 @@ export async function resubmitWithChanges(id: number, actorId: number, input: Re
                 householdId: ta.householdId,
                 kind: "MODIFIED",
                 status: "PENDING_BOARD_REVIEW",
-                proposedName: input.trustedAdultName.trim(),
-                proposedPhone: contact.phone,
-                proposedEmail: contact.email,
-                proposedContext: input.familyContext.trim(),
+                proposedName: adult.name,
+                proposedPhone: adult.phone,
+                proposedEmail: adult.email,
+                proposedContext: adult.context,
             },
         });
         await audit(tx, personActor(actorId), ta.id, {}, { modified: created.id, status: "PENDING_BOARD_REVIEW" }, "CREATE");
@@ -293,16 +254,9 @@ export interface AnswerInput extends ResubmitInput {
  * Needs a reply, a change, or both.
  */
 export async function answerInfoRequest(id: number, actorId: number, input: AnswerInput) {
-    if (!input.trustedAdultName?.trim()) {
-        throw new TrustedAdultError("bad_input", "The trusted adult's name is required.");
-    }
-    const contact = validateContact({ phone: input.trustedAdultPhone, email: input.trustedAdultEmail });
-    if ("error" in contact) {
-        throw new TrustedAdultError("bad_input", contact.error);
-    }
-    if (!input.familyContext?.trim()) {
-        throw new TrustedAdultError("bad_input", "Tell the board what this adult may or may not do.");
-    }
+    const entered = adultInput(input);
+    if (!entered.ok) throw new TrustedAdultError(entered.code, entered.message);
+    const { adult } = entered;
     const reply = input.reply?.trim() || null;
 
     const ta = await prisma.trustedAdult.findUnique({ where: { id }, select: { id: true, householdId: true, trustedAdultPersonId: true } });
@@ -314,37 +268,21 @@ export async function answerInfoRequest(id: number, actorId: number, input: Answ
         await lockLiveHousehold(tx, ta.householdId);
         await lockTrustedAdult(tx, ta.id);
         const latest = await tx.trustedAdultReview.findFirst({ where: { trustedAdultId: ta.id }, orderBy: { id: "desc" } });
-        if (!latest || latest.status !== "PENDING_SUBJECT_ACTION") {
-            throw new TrustedAdultError("wrong_phase", "The board hasn't asked for more information on this trusted adult.");
-        }
-        if (await adultHouseholdDenied(tx, ta)) {
-            throw new TrustedAdultError("wrong_phase", "This household has been denied membership, so this answer cannot be sent to the board.");
-        }
-        const parent = await tx.trustedAdult.findUniqueOrThrow({ where: { id: ta.id } });
-        const current = latest.proposedName == null
-            ? { name: parent.trustedAdultName, phone: parent.trustedAdultPhone, email: parent.trustedAdultEmail, context: parent.familyContext }
-            : { name: latest.proposedName, phone: latest.proposedPhone, email: latest.proposedEmail, context: latest.proposedContext };
-        const next = { name: input.trustedAdultName.trim(), phone: contact.phone, email: contact.email, context: input.familyContext.trim() };
-        const changed = (Object.keys(next) as (keyof typeof next)[]).some((k) => next[k] !== current[k]);
-        if (!changed && !reply) {
-            throw new TrustedAdultError("bad_input", "Add a reply for the board or change the details.");
-        }
+        const householdDenied = await adultHouseholdDenied(tx, ta);
+        const onFile = await tx.trustedAdult.findUniqueOrThrow({ where: { id: ta.id } });
+        const answered = answeredChanges({ latest, householdDenied, adult: onFile, next: adult, reply });
+        if (!answered.ok) throw new TrustedAdultError(answered.code, answered.message);
+        const { reviewId } = answered;
         const updated = await tx.trustedAdultReview.update({
-            where: { id: latest.id },
-            data: {
-                status: "PENDING_BOARD_REVIEW",
-                ...(reply ? { familyReply: reply } : {}),
-                ...(changed
-                    ? { proposedName: next.name, proposedPhone: next.phone, proposedEmail: next.email, proposedContext: next.context }
-                    : {}),
-            },
+            where: { id: reviewId },
+            data: { status: "PENDING_BOARD_REVIEW", ...answered.answer },
         });
         await audit(
             tx,
             personActor(actorId),
             ta.id,
-            { status: latest.status, reviewId: latest.id },
-            { status: "PENDING_BOARD_REVIEW", reviewId: latest.id, answeredInfoRequest: true, reply, changedDetails: changed },
+            { status: "PENDING_SUBJECT_ACTION", reviewId },
+            { status: "PENDING_BOARD_REVIEW", reviewId, answeredInfoRequest: true, reply, changedDetails: answered.changed },
         );
         emails.push(await notifyBoard(tx));
         return updated;
@@ -574,37 +512,19 @@ export async function withdrawTrustedAdult(id: number, actorId: number, opts?: {
     });
 }
 
-export interface DecideInput {
-    decision: "APPROVE" | "DENY" | "REQUEST_INFO";
-    /** Required on APPROVE: the outward note keyholders & program leads will see. */
-    sharedNote?: string | null;
-    /** Board-private reasoning (never shown outside the board). */
-    note?: string | null;
-    /**
-     * DENY only. When true, also REVOKE every live (APPROVED) review — "Deny &
-     * Revoke": reject the adult entirely, not just the proposed change. When false
-     * (plain "Deny"), a live prior approval is left intact and keeps authorizing the
-     * adult at the front desk; only the reviewed submission is denied.
-     */
-    revokePriorApprovals?: boolean;
-}
+export type { DecideInput };
 
 /**
- * When an approval of this review ends. It reads only stored dates, so a reset and a
- * fresh approval land on the same day and no board action extends it.
- *   - No earlier approval or expiry on the adult: a year from the family's submission.
- *   - A change (MODIFIED) submitted while the earlier approval is in force: that end.
- *   - Otherwise a year from the later of the earlier end and the submission.
+ * When an approval of this review ends (approvalEndOf). It reads only stored dates, so a reset
+ * and a fresh approval land on the same day and no board action extends it.
  */
 async function approvalEnd(tx: TxClient, review: { id: number; trustedAdultId: number; kind: string; createdAt: Date }) {
     const earlier = await tx.trustedAdultReview.aggregate({
         where: { trustedAdultId: review.trustedAdultId, id: { lt: review.id }, status: { in: ["APPROVED", "EXPIRED", "SUPERSEDED"] } },
         _max: { reviewBy: true },
     });
-    const previousEnd = earlier._max.reviewBy;
     const earliest = earliestLiveReviewBy(review.createdAt, await resolveDisplayTimezone(tx));
-    if (!previousEnd || previousEnd < earliest) return daysFromNow(review.createdAt, APPROVAL_VALID_DAYS);
-    return review.kind === "MODIFIED" ? previousEnd : daysFromNow(previousEnd, APPROVAL_VALID_DAYS);
+    return approvalEndOf({ kind: review.kind, createdAt: review.createdAt, previousEnd: earlier._max.reviewBy, earliest });
 }
 
 /**
@@ -615,16 +535,8 @@ async function approvalEnd(tx: TxClient, review: { id: number; trustedAdultId: n
  *   REQUEST_INFO  -> PENDING_SUBJECT_ACTION (notify household)
  */
 export async function decideReview(reviewId: number, boardMemberId: number, input: DecideInput) {
-    // Pure input validation — independent of locked state, so do it before the tx.
-    if (input.decision === "APPROVE" && !input.sharedNote?.trim()) {
-        throw new TrustedAdultError(
-            "bad_input",
-            "A shared note (what keyholders & program leads should know, e.g. who can pick up whom) is required to approve.",
-        );
-    }
-    if (!["APPROVE", "DENY", "REQUEST_INFO"].includes(input.decision)) {
-        throw new TrustedAdultError("bad_input", "Unknown decision.");
-    }
+    const inputRefusal = decisionInputRefusal(input);
+    if (inputRefusal) throw new TrustedAdultError(inputRefusal.code, inputRefusal.message);
 
     const head = await prisma.trustedAdultReview.findUnique({
         where: { id: reviewId },
@@ -644,43 +556,32 @@ export async function decideReview(reviewId: number, boardMemberId: number, inpu
         await lockAndRecheckConflict(tx, head.trustedAdultId, boardMemberId, reviewId, conflictMessage);
         const review = await tx.trustedAdultReview.findUnique({ where: { id: reviewId } });
         if (!review) throw new TrustedAdultError("not_found", "Review not found.");
-        if (review.status !== "PENDING_BOARD_REVIEW") {
-            throw new TrustedAdultError("wrong_phase", "This review is not awaiting board review.");
-        }
 
         const now = new Date();
-        const data: Record<string, unknown> = {
-            decidedById: boardMemberId,
-            decision: input.decision,
-            decisionNote: input.note?.trim() || null,
-        };
-        let status: string;
-        switch (input.decision) {
-            case "APPROVE": {
-                if (await adultHouseholdDenied(tx, head.trustedAdult)) {
-                    throw new TrustedAdultError("wrong_phase", "This household has been denied membership, so its trusted-adult review cannot be approved.");
+        const outcome = decisionOutcome(
+            review.status,
+            input.decision === "APPROVE"
+                ? {
+                    decision: input.decision,
+                    note: input.note,
+                    sharedNote: input.sharedNote!,
+                    approval: {
+                        householdDenied: await adultHouseholdDenied(tx, head.trustedAdult),
+                        end: await approvalEnd(tx, review),
+                        earliest: earliestLiveReviewBy(now, await resolveDisplayTimezone(tx)),
+                    },
                 }
-                const end = await approvalEnd(tx, review);
-                if (end < earliestLiveReviewBy(now, await resolveDisplayTimezone(tx))) {
-                    throw new TrustedAdultError("wrong_phase", "This approval would already have lapsed — deny it and the family renews.");
-                }
-                status = "APPROVED";
-                data.effectiveFrom = now;
-                data.reviewBy = end;
-                data.sharedNote = input.sharedNote!.trim();
-                break;
-            }
-            case "DENY":
-                status = "DENIED";
-                break;
-            default:
-                status = "PENDING_SUBJECT_ACTION";
-                break;
-        }
-        data.status = status;
+                : { decision: input.decision, note: input.note },
+            now,
+        );
+        if (!outcome.ok) throw new TrustedAdultError(outcome.code, outcome.message);
+        const { status, columns } = outcome;
 
         if (input.decision === "APPROVE") await supersedeOtherApprovals(tx, personActor(boardMemberId), review.trustedAdultId, reviewId);
-        const updated = await tx.trustedAdultReview.update({ where: { id: reviewId }, data });
+        const updated = await tx.trustedAdultReview.update({
+            where: { id: reviewId },
+            data: { status, decidedById: boardMemberId, ...columns },
+        });
         // Approving a MODIFIED review is the moment its proposed edits become fact.
         if (input.decision === "APPROVE") await promoteProposal(tx, review);
         await audit(tx, personActor(boardMemberId), review.trustedAdultId, { status: review.status }, { status, decision: input.decision });
@@ -725,20 +626,22 @@ async function decisionEmail(
     }
     if (input.decision !== "DENY") return [];
     const name = head.trustedAdult.trustedAdultName?.trim() || "your trusted adult";
-    if (input.revokePriorApprovals) {
-        return notifyHouseholdFamily(tx, review.householdId, "trustedAdult.deniedRevoked", { adultName: name, actionLink: trustedAdultsUrl() });
+    const priorRevoked = !!input.revokePriorApprovals;
+    const notice = denialNotice({ priorRevoked, live: priorRevoked ? null : await liveApproval(tx, head.trustedAdultId) });
+    if (notice.template === "trustedAdult.changeNotApproved") {
+        return notifyHouseholdFamily(tx, review.householdId, notice.template, { adultName: name, until: notice.until, actionLink: trustedAdultsUrl() });
     }
-    // Mirror /operational's rule: a surviving authorized review keeps the adult listed.
+    return notifyHouseholdFamily(tx, review.householdId, notice.template, { adultName: name, actionLink: trustedAdultsUrl() });
+}
+
+/** The adult's approval still in force, by the rule /operational lists adults with, and the last day it holds. */
+async function liveApproval(tx: TxClient, trustedAdultId: number): Promise<{ lastDay: string | null } | null> {
     const timeZone = await resolveDisplayTimezone(tx);
     const live = await tx.trustedAdultReview.findFirst({
-        where: { trustedAdultId: head.trustedAdultId, ...authorizedReview(new Date(), timeZone) },
+        where: { trustedAdultId, ...authorizedReview(new Date(), timeZone) },
         orderBy: { reviewBy: "desc" },
     });
-    if (live) {
-        const until = live.reviewBy ? ` (valid until ${reviewDay(live.reviewBy, timeZone)})` : "";
-        return notifyHouseholdFamily(tx, review.householdId, "trustedAdult.changeNotApproved", { adultName: name, until, actionLink: trustedAdultsUrl() });
-    }
-    return notifyHouseholdFamily(tx, review.householdId, "trustedAdult.notApproved", { adultName: name, actionLink: trustedAdultsUrl() });
+    return live && { lastDay: live.reviewBy ? reviewDay(live.reviewBy, timeZone) : null };
 }
 
 const OVERRIDE_CONFLICT_MESSAGE = "You can't override a trusted-adult review tied to your own household — someone outside your household must.";
@@ -822,25 +725,14 @@ export async function resetReview(reviewId: number, actorId: number, reason: str
         const review = await tx.trustedAdultReview.findUnique({ where: { id: reviewId } });
         if (!review) throw new TrustedAdultError("not_found", "Review not found.");
         const latest = await tx.trustedAdultReview.findFirst({ where: { trustedAdultId: review.trustedAdultId }, orderBy: { id: "desc" } });
-        if (latest?.id !== review.id) {
-            throw new TrustedAdultError("wrong_phase", "This review is out of date — reload the page.");
-        }
-        if (review.status === "REVOKED") {
-            throw new TrustedAdultError("wrong_phase", "This trusted adult was withdrawn or revoked — the household has to resubmit them.");
-        }
-        // A lapsed approval counts as expired before the sweep flips it.
-        if (review.status === "EXPIRED" || (review.status === "APPROVED" && !isAuthorizedApproval(review, new Date(), await resolveDisplayTimezone(tx)))) {
-            throw new TrustedAdultError("wrong_phase", "This approval has expired — the family renews it, and the renewal comes to the Board as a new review.");
-        }
-        if (review.status !== "APPROVED" && review.status !== "DENIED") {
-            throw new TrustedAdultError("wrong_phase", "Only an approved or denied review can be reset.");
-        }
-        if (review.status === "APPROVED" && review.proposedName != null) {
-            throw new TrustedAdultError("wrong_phase", "This approved change is already on the trusted adult, so it can't be reset. Revoke the approval and the family resubmits.");
-        }
-        if (await adultHouseholdDenied(tx, head.trustedAdult)) {
-            throw new TrustedAdultError("wrong_phase", "This household has been denied membership, so its trusted-adult review cannot be reset.");
-        }
+        const refusal = resetRefusal({
+            review,
+            latestId: latest?.id,
+            householdDenied: await adultHouseholdDenied(tx, head.trustedAdult),
+            now: new Date(),
+            timeZone: await resolveDisplayTimezone(tx),
+        });
+        if (refusal) throw new TrustedAdultError(refusal.code, refusal.message);
         if (review.status === "APPROVED") await restoreSupersededBy(tx, personActor(actorId), review.trustedAdultId, reviewId);
         const updated = await tx.trustedAdultReview.update({
             where: { id: reviewId },
@@ -921,7 +813,7 @@ export async function runExpirySweep(now: Date) {
         try {
             // The stamp and the email commit together; a send that fails is the outbox's stuck item.
             const emails = await prisma.$transaction(async (tx) => {
-                const { count } = await tx.trustedAdultReview.updateMany({ where: { id: r.id, expiryWarningSentAt: null }, data: { expiryWarningSentAt: now } });
+                const { count } = await tx.trustedAdultReview.updateMany({ where: { id: r.id, status: "APPROVED", expiryWarningSentAt: null }, data: { expiryWarningSentAt: now } });
                 if (count === 0) return null;
                 return notifyHouseholdFamily(tx, r.householdId, "trustedAdult.expiring", { deadline: due, actionLink: trustedAdultsUrl() });
             });

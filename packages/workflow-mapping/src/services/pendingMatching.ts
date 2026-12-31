@@ -7,6 +7,7 @@ import { insertAuditEvent } from "../lib/audit";
 import { parseStoredReceipt } from "../lib/parse-receipt";
 import type { Actor } from "../runtime";
 import { matchLines, type Matching } from "./receiptIntakeService";
+import { lockLine } from "./receiptLookup";
 
 type PendingRow = Pick<ReceivedReceipt, "id" | "orgId" | "receiptId" | "state" | "receiptJson" | "matchingPendingSince">;
 
@@ -45,6 +46,7 @@ export async function rerunMatching(row: PendingRow, actor: Actor): Promise<"ran
     const lineStatusId = lineIds.get(receiptLineItemId);
     if (lineStatusId === undefined) continue;
     const written = await db.$transaction(async (tx) => {
+      await lockLine(tx, lineStatusId);
       const { count } = await tx.receivedReceiptLineStatus.updateMany({
         where: { id: lineStatusId, recognitionStatus: "unrecognized", receivedReceipt: EDITABLE_RECEIPT_WHERE },
         data: {

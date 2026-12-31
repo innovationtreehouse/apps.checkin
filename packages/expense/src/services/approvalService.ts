@@ -9,7 +9,8 @@ import { actorOf, callerId } from "../lib/caller";
 import { writeAudit } from "../lib/audit";
 import { checkApprovalAutoTransition, checkOwnershipAutoTransition, deriveSystemApprovals, liveBucketIds } from "../lib/financial-flow";
 import { clearFrom, householdAtSigning, isConflicted, filledSeatsByLine, lockBucketLines, lockExpense, signoffFactsByLine } from "../lib/signoff-facts";
-import { APPROVABLE_STATUSES, CLOSED_STATES, approvalRefusal, approvesAsStandIn, lineKind, reimburseeUnknown, systemApproves } from "../lib/signoff";
+import { APPROVABLE_STATUSES, approvalRefusal, approvesAsStandIn, lineKind, reimburseeUnknown, systemApproves } from "../lib/signoff";
+import { approvedByNobody, assignMode, moveRefusal } from "../lib/rules/lineOwner";
 import { createExpenseRepository } from "../repositories/expense";
 import { createPartOwnerRepository } from "../repositories/partOwner";
 import { isServiceError, ServiceError } from "@checkin/component-kit";
@@ -38,7 +39,7 @@ export async function requireLiveBuckets(budgetOwnerIds: number[]): Promise<void
 async function loadApproval(expenseId: string, approvalId: number, expectedState?: string) {
   const expense = await expenseRepo.findExpenseById(expenseId, await getOrgId());
   if (!expense) throw new ServiceError(404, "Expense not found");
-  if (expectedState && expense.stage !== expectedState) {
+  if (expectedState && expense.state !== expectedState) {
     throw new ServiceError(400, `Expense is not in ${expectedState} state`);
   }
   const approval = await expenseRepo.findApprovalById(approvalId, expenseId);
@@ -131,7 +132,7 @@ async function lockedInOwnerApproval(tx: Tx, expenseId: string) {
 
 /** The expense, refused unless it waits for owner approval with its reimbursee known. */
 function inOwnerApproval(expense: Awaited<ReturnType<typeof lockedExpense>>) {
-  if (expense.stage !== "owner_approval") throw new ServiceError(400, "Expense is not in owner_approval state");
+  if (expense.state !== "owner_approval") throw new ServiceError(400, "Expense is not in owner_approval state");
   if (reimburseeUnknown(expense)) throw new ServiceError(409, "The reimbursee is unknown; FINANCE sets it before anyone approves");
   return expense;
 }
@@ -265,25 +266,21 @@ export async function financeAssign(
   if (final && !finalNote) throw new ServiceError(400, "Say why finance makes this bucket final");
   await requireLiveBuckets([budgetOwnerId]);
   const { expense, approval } = await loadApproval(expenseId, approvalId);
-  const moving = approval.status === LineItemOwnerApprovalStatus.approved && approval.decidedByUserId === null && (await systemApprovesLine(expense, approval.budgetOwnerId));
-  if (!moving) {
-    if (expense.stage !== "owner_approval") throw new ServiceError(400, "Expense is not in owner_approval state");
-    requireStatus(approval, LineItemOwnerApprovalStatus.exception_raised);
-  }
+  const systemApproved = approvedByNobody(approval) && (await systemApprovesLine(expense, approval.budgetOwnerId));
+  const mode = assignMode({ state: expense.state, status: approval.status, systemApproved });
+  if (typeof mode !== "string") throw mode;
+  const moving = mode === "moving";
 
   await db.$transaction(async (tx) => {
     await lockExpense(tx, expenseId);
     await lockBucketLines(tx, budgetOwnerId);
     let read: ApprovalRead = approval;
     if (moving) {
-      const current = await tx.expense.findUniqueOrThrow({ where: { id: expenseId }, select: { stage: true } });
-      if (CLOSED_STATES.has(current.stage)) throw new ServiceError(400, `Expense is ${current.stage}`);
-      if ((await tx.expenseLineSignoff.count({ where: { lineItemId: approval.lineItemId, seat: "TREASURER" } })) > 0) {
-        throw new ServiceError(409, "The Treasurer has signed this line; its bucket no longer moves");
-      }
-      if ((await tx.lineItemOwnerApproval.count({ where: { id: approval.id, status: LineItemOwnerApprovalStatus.approved, decidedByUserId: null, budgetOwnerId: approval.budgetOwnerId } })) === 0) {
-        throw new ServiceError(409, "This line changed; reload");
-      }
+      const current = await tx.expense.findUniqueOrThrow({ where: { id: expenseId }, select: { state: true } });
+      const signed = await tx.expenseLineSignoff.count({ where: { lineItemId: approval.lineItemId, seat: "TREASURER" } });
+      const unchanged = await tx.lineItemOwnerApproval.count({ where: { id: approval.id, status: LineItemOwnerApprovalStatus.approved, decidedByUserId: null, budgetOwnerId: approval.budgetOwnerId } });
+      const refusal = moveRefusal({ state: current.state, treasurerSigned: signed > 0, stillSystemApproved: unchanged > 0 });
+      if (refusal) throw refusal;
       await clearFrom(tx, actor, expenseId, [approval.lineItemId], "APPROVAL", "FINANCE moved the line to another bucket");
       read = { ...approval, status: LineItemOwnerApprovalStatus.pending };
     }

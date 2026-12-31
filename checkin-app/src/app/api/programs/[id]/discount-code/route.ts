@@ -8,8 +8,8 @@ import { getsMemberPrice } from "@/lib/programs/memberPrice";
 import { mintMemberDiscountCode } from "@/lib/shopify/discounts";
 import { checkoutVariantId } from "@/lib/programs/variants";
 import { fromWhere } from "@/lib/programs/enrollmentState";
-import { householdLeadship, householdLeadsWhere } from "@/lib/household/leads";
-import { ageBand, isKnownAdult } from "@/lib/programAge";
+import { householdLeadship } from "@/lib/household/leads";
+import { ONLY_LEAD_PAYS, payerRefusal } from "@/lib/programs/rules/payerRefusal";
 import { orgToday } from "@/lib/appSettings";
 import { PROGRAM_ENDED_PAYMENT, signCheckout } from "@/lib/programs/checkoutSignature";
 import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
@@ -19,8 +19,9 @@ import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergenc
 // caller's household. Recomputes membership from the session server-side — never
 // trusts a client-supplied "I'm a member" flag for a pricing decision.
 //
-// Only a household lead who is a known adult pays for the household (a youth is
-// enrolled by their lead), so anyone else is refused with a 403.
+// A household lead who is a known adult pays for the household, and another member
+// known to be 25 or older pays for their own place alone; anyone else is refused
+// with a 403 (payerRefusal).
 // An ended program is refused with a 400: the Board settles its unpaid claims by hand.
 // One order pays for one household: `personIds` (the children in this
 // checkout) must all be in the caller's household, or the checkout is refused
@@ -51,18 +52,14 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
     if (program.phase === "FINISHED") return apiError(PROGRAM_ENDED_PAYMENT, 400);
 
     const caller = await householdLeadship(auth.user.id);
-    if (!caller?.isLead) return apiError("Only a household lead can pay for the household.", 403);
-    // Paying takes on the places' payment, so the same known-adult rule as enrolling applies.
-    const leadAge = await prisma.person.findFirst({
-        where: { id: auth.user.id, ...householdLeadsWhere(caller.householdId) },
+    const payer = caller && await prisma.person.findFirst({
+        where: { id: auth.user.id, householdId: caller.householdId },
         select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true },
     });
-    const today = await orgToday();
-    if (!leadAge || !isKnownAdult(leadAge, today)) {
-        return apiError(leadAge && ageBand(leadAge, today) === "youth"
-            ? "A household lead under 18 can't enroll a participant."
-            : "Add your date of birth (or confirm you are over 25) before enrolling someone.", 403);
-    }
+    if (!caller || !payer) return apiError(ONLY_LEAD_PAYS, 403);
+    const ownPlaceOnly = personIds.every((personId) => personId === auth.user.id);
+    const refusal = payerRefusal({ isLead: caller.isLead, payer, ownPlaceOnly, today: await orgToday() });
+    if (refusal) return apiError(refusal, 403);
     if (!(await householdMayEnrol(prisma, caller.householdId))) return apiError(NO_EMERGENCY_CONTACT_TO_ENROL, 400);
     const enrollees = await prisma.person.findMany({ where: { id: { in: personIds } }, select: { householdId: true } });
     if (enrollees.length !== personIds.length || enrollees.some((e) => e.householdId !== caller.householdId)) {

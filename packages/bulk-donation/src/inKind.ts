@@ -9,7 +9,8 @@ import { CatalogItemSummarySchema, InKindDonorSchema, type CatalogItemSummary, t
 import { db } from "./db";
 import { assertOrg, catalogNotConnected, getCatalogLookup, getOrgId, getPrincipal } from "./runtime";
 import { inKindService } from "./services/inKindService";
-import { manualInKindService, type ManualInKindInput } from "./services/manualInKindService";
+import type { ManualInKindInput } from "./lib/in-kind-schemas";
+import { manualInKindService } from "./services/manualInKindService";
 
 const receiptIdSchema = z.string().min(1);
 const syncSeqSchema = z.number().int().nonnegative();

@@ -7,6 +7,7 @@ import { useDisclosure } from '@mantine/hooks';
 import { modals } from '@mantine/modals';
 import { errorMessage, HttpError, showError, showWarning } from '@checkin/component-ui';
 import { api } from '@/lib/api';
+import { useCloseIfGone } from '@/hooks/useCloseIfGone';
 import { EntityPicker } from '@/components/admin/EntityPicker';
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { formatPhone } from '@/lib/phone';
@@ -72,6 +73,8 @@ type ProgramRosterTabProps = {
   programId: string;
   program: Pick<ProgramDetail, 'volunteers' | 'staffChecks' | 'participants' | 'startAt' | 'minAge' | 'maxAge' | 'orgMemberPriceCents' | 'nonOrgMemberPriceCents'>;
   isSysAdminOrBoard: boolean;
+  /** The leader, the Board or a sysadmin: whose volunteer changes and removals the server accepts. */
+  canManageRoster: boolean;
   isBoardMember: boolean;
   /** Board or Finance: enrolls without a store payment, never in their own household. */
   canEnrollByHand: boolean;
@@ -79,7 +82,7 @@ type ProgramRosterTabProps = {
   fetchProgram: () => Promise<void>;
 };
 
-export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoardMember, canEnrollByHand, viewerHouseholdId, fetchProgram }: ProgramRosterTabProps) {
+export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canManageRoster, isBoardMember, canEnrollByHand, viewerHouseholdId, fetchProgram }: ProgramRosterTabProps) {
   const { formatDateTime } = useOrgTime();
   const [saving, setSaving] = useState(false);
   const [newVolId, setNewVolId] = useState("");
@@ -93,10 +96,11 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
   const [orderId, setOrderId] = useState("");
   const [enrollNote, setEnrollNote] = useState("");
   const [limitQuestion, setLimitQuestion] = useState<LimitQuestion | null>(null);
-  const [confirmRemovePartOpened, { open: openConfirmRemovePart, close: closeConfirmRemovePart }] = useDisclosure(false);
-  const [pendingRemovePart, setPendingRemovePart] = useState<Participant | null>(null);
-  const [pendingRemoveNeedsReason, setPendingRemoveNeedsReason] = useState(false);
+  // Whose place the remove dialog is open for.
+  const [pendingRemovePersonId, setPendingRemovePersonId] = useState<number | null>(null);
   const [removeReason, setRemoveReason] = useState("");
+  // Which of the dialog's two choices is being saved.
+  const [removing, setRemoving] = useState<'remove' | 'withdraw' | null>(null);
 
   const lapsed = lapsedCheckIds(program);
   const sortedVolunteers = program.volunteers ? [...program.volunteers].sort((a, b) => (b.isCore ? 1 : 0) - (a.isCore ? 1 : 0)) : [];
@@ -109,14 +113,27 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
   const isPriced = (program.orgMemberPriceCents ?? 0) > 0 || (program.nonOrgMemberPriceCents ?? 0) > 0;
   // Only a Board member outside the household removes a paid place; nobody else is offered it.
   const outsideOwnHousehold = (p: Participant) => viewerHouseholdId == null || p.person.householdId !== viewerHouseholdId;
-  const mayRemoveActive = (p: Participant) => !isPriced || (isBoardMember && outsideOwnHousehold(p));
+  const mayRemoveActive = (p: Participant) => canManageRoster && (!isPriced || (isBoardMember && outsideOwnHousehold(p)));
+  // Finance enrolls here but does not remove places.
+  const mayRemovePending = canManageRoster && (isSysAdminOrBoard || !canEnrollByHand);
+  const mayRemove = (p: Participant) => (p.status === 'ACTIVE' ? mayRemoveActive(p) : p.status === 'PENDING' && mayRemovePending);
+  // The remove dialog follows the roster's current row, which a reread can change while it is open.
+  const pendingRemovePart = program.participants.find(p => p.personId === pendingRemovePersonId);
+  const removeNeedsReason = pendingRemovePart?.status === 'ACTIVE' && isBoardMember;
+  // A place that offers this viewer no Remove counts as gone.
+  const closeRemoveIfGone = useCloseIfGone(
+    (personId) => program.participants.some(p => p.personId === personId && mayRemove(p)),
+    (personId) => setPendingRemovePersonId((open) => (open === personId ? null : open)),
+  );
 
   // A rejected roster change must say so: otherwise the row just stays put, as if it worked.
-  const mutate = async (path: string, init: RequestInit): Promise<{ data: ApiFeedback } | null> => {
+  // `onRefused` runs on a 400, 403 or 409, where the roster shown may be out of date.
+  const mutate = async (path: string, init: RequestInit, onRefused?: () => Promise<void>): Promise<{ data: ApiFeedback } | null> => {
     try {
       return { data: await api<ApiFeedback>(path, init) };
     } catch (e) {
       showError(errorMessage(e));
+      if (e instanceof HttpError && [400, 403, 409].includes(e.status)) await onRefused?.();
       return null;
     }
   };
@@ -247,63 +264,75 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
     }
   };
 
-  const handleRemoveParticipant = (p: Participant, needsReason = false) => {
-    setPendingRemovePart(p);
-    setPendingRemoveNeedsReason(needsReason);
+  const handleRemoveParticipant = (p: Participant) => {
+    setPendingRemovePersonId(p.personId);
     setRemoveReason("");
-    openConfirmRemovePart();
   };
 
   // "remove" deletes a place nobody took up; "withdraw" keeps it as history.
   const confirmRemoveParticipant = async (mode: 'remove' | 'withdraw') => {
-    if (pendingRemovePart === null) return;
-    closeConfirmRemovePart();
-    const personId = pendingRemovePart.personId;
+    if (pendingRemovePersonId === null) return;
+    const personId = pendingRemovePersonId;
     const reason = removeReason.trim();
-    setPendingRemovePart(null);
-    const body = pendingRemoveNeedsReason ? { personId, mode, reason } : { personId, mode };
-    const result = await mutate(`/api/programs/${programId}/participants`, { method: 'DELETE', body: JSON.stringify(body) });
-    if (result) {
-      if (result.data?.notice) showWarning(result.data.notice);
-      if (result.data?.warning) showWarning(result.data.warning);
-      await fetchProgram();
+    const body = removeNeedsReason ? { personId, mode, reason } : { personId, mode };
+    setRemoving(mode);
+    try {
+      const result = await mutate(
+        `/api/programs/${programId}/participants`,
+        { method: 'DELETE', body: JSON.stringify(body) },
+        async () => { await fetchProgram(); closeRemoveIfGone(personId); },
+      );
+      if (result) {
+        if (result.data?.notice) showWarning(result.data.notice);
+        if (result.data?.warning) showWarning(result.data.warning);
+        await fetchProgram();
+        setPendingRemovePersonId(null);
+      }
+    } finally {
+      setRemoving(null);
     }
   };
+
+  const cancelRemoveParticipant = () => { if (!removing) setPendingRemovePersonId(null); };
 
   return (
     <Stack gap="xl">
       {/* Volunteers */}
       <Card withBorder radius="md" padding="lg">
         <Title order={4} mb="md">Volunteers ({program.volunteers.length})</Title>
-        <form onSubmit={handleAddVolunteer}>
-          <Group align="flex-end" gap="md" mb="lg" wrap="wrap">
-            <Box style={{ flex: 1, minWidth: 200 }}>
-              <EntityPicker<EligibleOption>
-                label="Assign Volunteer"
-                placeholder="Start typing to search..."
-                selectedId={newVolId || null}
-                selectedLabel={volLabel}
-                search={searchEligible}
-                getOptionLabel={(p) => p.name || 'Unnamed'}
-                onSelect={(p) => { setNewVolId(p.id.toString()); setVolLabel(p.name || 'Unnamed'); }}
-                onClear={() => { setNewVolId(""); setVolLabel(""); }}
-              />
-            </Box>
-            <Button type="submit" disabled={saving || !newVolId}>Add</Button>
-          </Group>
-        </form>
+        {canManageRoster && (
+          <form onSubmit={handleAddVolunteer}>
+            <Group align="flex-end" gap="md" mb="lg" wrap="wrap">
+              <Box style={{ flex: 1, minWidth: 200 }}>
+                <EntityPicker<EligibleOption>
+                  label="Assign Volunteer"
+                  placeholder="Start typing to search..."
+                  selectedId={newVolId || null}
+                  selectedLabel={volLabel}
+                  search={searchEligible}
+                  getOptionLabel={(p) => p.name || 'Unnamed'}
+                  onSelect={(p) => { setNewVolId(p.id.toString()); setVolLabel(p.name || 'Unnamed'); }}
+                  onClear={() => { setNewVolId(""); setVolLabel(""); }}
+                />
+              </Box>
+              <Button type="submit" disabled={saving || !newVolId}>Add</Button>
+            </Group>
+          </form>
+        )}
 
         {program.volunteers.length === 0 ? <Text c="dimmed">No volunteers assigned.</Text> : (
           <Stack gap="xs">
             {sortedVolunteers.map(v => (
               <Group key={v.personId} justify="space-between" p="sm" style={{ borderRadius: 6, background: 'var(--mantine-color-default-hover)' }}>
                 <Group gap="md" wrap="wrap">
-                  <Text fw={500}>{v.person.name || 'Unnamed'} <Text component="span" c="dimmed" size="sm">({v.person.email})</Text></Text>
-                  <Checkbox size="xs" checked={v.isCore} disabled={saving} onChange={e => handleToggleCore(v.personId, e.currentTarget.checked, v.person.name || 'This person')}
-                    label={<Text size="sm" c={v.isCore ? 'yellow' : undefined}>Core Volunteer</Text>} />
+                  <Text fw={500}>{v.person.name || 'Unnamed'}{v.person.email && <Text component="span" c="dimmed" size="sm"> ({v.person.email})</Text>}</Text>
+                  {canManageRoster ? (
+                    <Checkbox size="xs" checked={!!v.isCore} disabled={saving} onChange={e => handleToggleCore(v.personId, e.currentTarget.checked, v.person.name || 'This person')}
+                      label={<Text size="sm" c={v.isCore ? 'yellow' : undefined}>Core Volunteer</Text>} />
+                  ) : v.isCore && <Text size="sm" c="yellow">Core Volunteer</Text>}
                   {lapsed.has(v.personId) && <CheckLapsedBadge />}
                 </Group>
-                <Button size="compact-xs" variant="subtle" color="red" onClick={() => handleRemoveVolunteer(v.personId)}>Remove</Button>
+                {canManageRoster && <Button size="compact-xs" variant="subtle" color="red" onClick={() => handleRemoveVolunteer(v.personId)}>Remove</Button>}
               </Group>
             ))}
           </Stack>
@@ -350,14 +379,16 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
           <Stack gap="xs">
             {activeParticipants.map(p => {
               const parents = parentsOf(p);
+              // A viewer not granted emergency contacts still receives the rows, without a name or phone.
+              const contacts = p.person.household?.emergencyContacts ?? [];
               return (
               <Card key={p.personId} withBorder radius="sm" padding="sm">
                 <Group justify="space-between">
                   <Text fw={700} c="blue">{p.person.name || 'Unnamed'}{p.age !== undefined && <Text component="span" c="dimmed" size="sm"> ({ageLabel(p.age)})</Text>}</Text>
-                  {mayRemoveActive(p) && <RowActions name={p.person.name || 'Unnamed'} onRemove={() => handleRemoveParticipant(p, isBoardMember)} />}
+                  {mayRemoveActive(p) && <RowActions name={p.person.name || 'Unnamed'} onRemove={() => handleRemoveParticipant(p)} />}
                 </Group>
                 <SimpleGrid cols={{ base: 1, sm: 2 }} mt="xs" spacing="xs">
-                  <Text size="sm" c="dimmed"><strong>Email:</strong> {p.person.email}</Text>
+                  {p.person.email && <Text size="sm" c="dimmed"><strong>Email:</strong> {p.person.email}</Text>}
                   {p.person.phone && <Text size="sm" c="dimmed"><strong>Phone:</strong> {formatPhone(p.person.phone)}</Text>}
                   {p.person.household && (
                     <>
@@ -365,12 +396,12 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
                         <strong>Parent/Guardian:</strong>{' '}
                         {parents.length > 0 ? parents.map(formatParent).join('; ') : 'N/A'}
                       </Text>
-                      <Text size="sm" c="dimmed" style={{ gridColumn: '1 / -1' }}>
-                        <strong>Emergency Contact{(p.person.household.emergencyContacts?.length ?? 0) > 1 ? 's' : ''}:</strong>{' '}
-                        {p.person.household.emergencyContacts && p.person.household.emergencyContacts.length > 0
-                          ? p.person.household.emergencyContacts.map((c) => `${c.name} - ${formatPhone(c.phone)}`).join('; ')
-                          : 'N/A'}
-                      </Text>
+                      {contacts.every(c => c.name) && (
+                        <Text size="sm" c="dimmed" style={{ gridColumn: '1 / -1' }}>
+                          <strong>Emergency Contact{contacts.length > 1 ? 's' : ''}:</strong>{' '}
+                          {contacts.length > 0 ? contacts.map((c) => `${c.name} - ${formatPhone(c.phone)}`).join('; ') : 'N/A'}
+                        </Text>
+                      )}
                     </>
                   )}
                 </SimpleGrid>
@@ -393,13 +424,12 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
                   <RowActions
                     name={p.person.name || 'Unnamed'}
                     onEnroll={canEnrollByHand && outsideOwnHousehold(p) ? () => openEnroll({ personId: p.personId, name: p.person.name || 'Unnamed' }) : undefined}
-                    // Finance enrolls here but does not remove places.
-                    onRemove={canEnrollByHand && !isSysAdminOrBoard ? undefined : () => handleRemoveParticipant(p)}
+                    onRemove={mayRemovePending ? () => handleRemoveParticipant(p) : undefined}
                   />
                 </Group>
                 <SimpleGrid cols={{ base: 1, sm: 2 }} mt="xs" spacing="xs">
-                  <Text size="sm" c="dimmed"><strong>Email:</strong> {p.person.email}</Text>
-                  <Text size="sm" c="dimmed"><strong>Pending Since:</strong> {p.pendingSince ? formatDateTime(p.pendingSince) : 'Unknown'}</Text>
+                  {p.person.email && <Text size="sm" c="dimmed"><strong>Email:</strong> {p.person.email}</Text>}
+                  {p.pendingSince !== undefined && <Text size="sm" c="dimmed"><strong>Pending Since:</strong> {p.pendingSince ? formatDateTime(p.pendingSince) : 'Unknown'}</Text>}
                 </SimpleGrid>
               </Card>
             ))}
@@ -418,7 +448,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
                   <Text fw={700} c="dimmed">{p.person.name || 'Unnamed'}{p.age !== undefined && <Text component="span" c="dimmed" size="sm"> ({ageLabel(p.age)})</Text>}</Text>
                   <Badge color="gray" variant="light">Reserved</Badge>
                 </Group>
-                <Text size="sm" c="dimmed" mt="xs"><strong>Email:</strong> {p.person.email}</Text>
+                {p.person.email && <Text size="sm" c="dimmed" mt="xs"><strong>Email:</strong> {p.person.email}</Text>}
               </Card>
             ))}
           </Stack>
@@ -479,9 +509,9 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
         </Group>
       </Modal>
 
-      <Modal opened={confirmRemovePartOpened} onClose={closeConfirmRemovePart} title={<Text span fw={700} fz="lg">Remove Participant</Text>} centered>
+      <Modal opened={pendingRemovePersonId !== null} onClose={cancelRemoveParticipant} title={<Text span fw={700} fz="lg">Remove Participant</Text>} centered>
         <Text mb="lg">Did this participant take part? A withdrawal keeps their enrollment as history; removing deletes it as if they never enrolled.</Text>
-        {pendingRemoveNeedsReason && (
+        {removeNeedsReason && (
           <Textarea
             mb="lg"
             required
@@ -492,9 +522,9 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
           />
         )}
         <Group justify="flex-end">
-          <Button variant="default" onClick={closeConfirmRemovePart}>Cancel</Button>
-          <Button color="red" variant={pendingRemovePart?.status === 'ACTIVE' ? 'light' : 'filled'} disabled={pendingRemoveNeedsReason && !removeReason.trim()} onClick={() => confirmRemoveParticipant('remove')}>Never took part: remove</Button>
-          <Button color="red" variant={pendingRemovePart?.status === 'ACTIVE' ? 'filled' : 'light'} disabled={pendingRemoveNeedsReason && !removeReason.trim()} onClick={() => confirmRemoveParticipant('withdraw')}>Withdrew: keep history</Button>
+          <Button variant="default" disabled={removing !== null} onClick={cancelRemoveParticipant}>Cancel</Button>
+          <Button color="red" variant={pendingRemovePart?.status === 'ACTIVE' ? 'light' : 'filled'} loading={removing === 'remove'} disabled={removing !== null || (removeNeedsReason && !removeReason.trim())} onClick={() => confirmRemoveParticipant('remove')}>Never took part: remove</Button>
+          <Button color="red" variant={pendingRemovePart?.status === 'ACTIVE' ? 'filled' : 'light'} loading={removing === 'withdraw'} disabled={removing !== null || (removeNeedsReason && !removeReason.trim())} onClick={() => confirmRemoveParticipant('withdraw')}>Withdrew: keep history</Button>
         </Group>
       </Modal>
     </Stack>

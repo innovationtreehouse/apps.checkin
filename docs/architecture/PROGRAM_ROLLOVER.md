@@ -116,7 +116,8 @@ requirements (at least 23, a member, background check passed), checked at
 appointment by the leader-eligibility code. The program leader, the Board and
 sysadmins appoint and remove them. An administrator sees the previous and
 current rosters with reserved, confirmed and paid/unpaid marks and household
-contact details, never how anyone pays.
+contact details, never how anyone pays. They work from the program's own page,
+`/program-ops/programs/[id]`, which shows them its Roster and Reservations tabs.
 
 **What the reserve path checks.** The run's age check (age at the run's start)
 and the capacity lock. The household's own checks (emergency contact,

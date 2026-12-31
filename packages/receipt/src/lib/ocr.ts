@@ -206,7 +206,7 @@ export const fixtureOcr: OcrProvider = {
     data: {
       retailer: "Fixture Hardware",
       receiptDate: await ports().orgDates.today(),
-      currency: "USD",
+      currency: DEFAULT_CURRENCY,
       shipping: 0,
       tax: 0,
       tip: 0,

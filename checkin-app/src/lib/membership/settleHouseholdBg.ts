@@ -14,7 +14,7 @@ import { HOUSEHOLD, lockAndFindDeniedHousehold, stampMemberSinceOnJoin } from "@
 import { apply } from "@/lib/lifecycle/machine";
 import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
 import { lockProcessRows } from "@/lib/lockOrder";
-import { SETTLE_BLOCKABLE_STATUSES, fromWhere, openProcess, personBgOpen, type ProcessStatus } from "@/lib/membership/lifecycle";
+import { fromWhere, openProcess, personBgOpen, type ProcessStatus } from "@/lib/membership/lifecycle";
 import {
     applyVolunteerFamilyStatus,
     blockedResetStatus,
@@ -26,10 +26,12 @@ import {
     type ClearanceOutcome,
     type PaymentOpenNotice,
 } from "@/lib/membership/review";
-import { findSelfGrantRefusal, refuseSelfGrant, type GrantSubject } from "@/lib/membership/selfGrantGuard";
+import { departedBlock, releaseHouseholds, releaseSubjects } from "@/lib/membership/rules/departedRelease";
+import { findSelfGrantRefusal, refuseSelfGrant } from "@/lib/membership/selfGrantGuard";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
 import { BLOCK_REASON, recordedBlock, refreshCheckGates } from "@/lib/membership/checkGate";
 import { closePlanRequest } from "@/lib/membership/paymentRows";
+import { CONVERGES, blockStep, clearanceNeed, clearedStep } from "@/lib/membership/rules/settleCheck";
 
 /**
  * Moves a household's open application to match its people's check standing:
@@ -216,13 +218,8 @@ type Settled = { steps: SettleStep[]; advanceExternal?: boolean; clearance?: Cle
 
 const ACTOR = systemActor("system:membership-bg-settle");
 
-const BLOCKABLE: readonly ProcessStatus[] = SETTLE_BLOCKABLE_STATUSES;
 /** Steps before the review and payment track: a lifted block returns to them as they were unless the application is paid and signed. */
 const RETURNS_AS_WAS: readonly ProcessStatus[] = ["INTAKE", "PENDING_RENEWAL", "PENDING_EXTERNAL_ACTION"];
-/** Waiting steps where only a stamp is owed; the step's own event moves the status on. */
-const STAMPS: readonly ProcessStatus[] = ["PENDING_EXTERNAL_ACTION", "PENDING_PAYMENT"];
-/** Held steps that nothing but a clearance moves: they converge on payment here. */
-const CONVERGES: readonly ProcessStatus[] = ["PENDING_BG_REVIEW", "PENDING_BG_CLEARANCE"];
 
 async function settleInTx(tx: TxClient, processId: number, householdId: number, threshold: Date | null, trigger: SettleTrigger | undefined, orderRead: boolean): Promise<Settled> {
     const record = (oldData: Prisma.InputJsonObject, newData: Prisma.InputJsonObject) => audit(tx, processId, householdId, oldData, withTrigger(newData, trigger));
@@ -243,66 +240,64 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
     let status: OrgMembershipProcessStatus = process.status;
     let cleared = !!process.bgClearedAt;
 
-    if (status === "BLOCKED") {
-        const block = await recordedBlock(tx, processId);
-        if (block === null) return { steps };
-        const recorded = block.reviewIds;
-        const unrecorded = blockingNow.filter((id) => !recorded.includes(id));
-        if (unrecorded.length) await record({ status }, { action: BLOCK_REASON, blockingReviewIds: unrecorded });
-        if (unrecorded.length || await tx.orgMembershipProcess.count({ where: { id: { in: recorded }, status: "BLOCKED" } })) return { steps };
-        if (!orderRead && process.paidAt && process.shopifyOrderId) return { steps, needsOrderRead: true };
-        const to = resumeStatus(block.from, process, await householdCheckStarted(tx, householdId));
-        const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, ...fromWhere("BLOCKED") }, data: { status: to, bgClearedAt: null, stageEnteredAt: new Date() } });
-        if (!count) return { steps };
-        await record({ status }, { status: to, action: "check review no longer rejected", blockingReviewIds: recorded });
-        status = to;
-        cleared = false;
-        steps.push("resumed");
-    } else if (blockingNow.length) {
-        if (!BLOCKABLE.includes(status)) return { steps };
+    const block = status === "BLOCKED" ? await recordedBlock(tx, processId) : null;
+    const recordedStillBlocked = block ? await tx.orgMembershipProcess.count({ where: { id: { in: block.reviewIds }, status: "BLOCKED" } }) : 0;
+    const first = blockStep(process, { blockingNow, block, recordedStillBlocked, orderRead });
+    if (first.do === "stop") return { steps };
+    if (first.do === "readOrder") return { steps, needsOrderRead: true };
+    if (first.do === "recordReviews") {
+        await record({ status }, { action: BLOCK_REASON, blockingReviewIds: first.blockingReviewIds });
+        return { steps };
+    }
+    if (first.do === "block") {
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...fromWhere(status) },
             data: { status: "BLOCKED", stageEnteredAt: new Date(), isPaymentPlanRequested: false },
         });
         if (!count) return { steps };
         await closePlanRequest(tx, processId, "WITHDRAWN", { decidedBy: ACTOR, decidedAt: new Date(), reason: null });
-        await record({ status }, { status: "BLOCKED", reason: BLOCK_REASON, blockingReviewIds: blockingNow });
-        return { steps: process.paidAt ? ["blocked", "paidReject"] : ["blocked"] };
+        await record({ status }, { status: "BLOCKED", reason: BLOCK_REASON, blockingReviewIds: first.blockingReviewIds });
+        return { steps: first.steps };
+    }
+    if (first.do === "resume") {
+        const to = resumeStatus(first.block.from, process, await householdCheckStarted(tx, householdId));
+        const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, ...fromWhere("BLOCKED") }, data: { status: to, bgClearedAt: null, stageEnteredAt: new Date() } });
+        if (!count) return { steps };
+        await record({ status }, { status: to, action: "check review no longer rejected", blockingReviewIds: first.block.reviewIds });
+        status = to;
+        cleared = false;
+        steps.push("resumed");
     }
 
     if (cleared) return { steps };
-    if (!householdQualifies(standings)) {
-        const leadCleared = standings.members.some((m) => m.isHouseholdLead && m.standing === "CLEARED");
-        const disputed = standings.members.some((m) => m.standing === "DISPUTED");
-        if (!leadCleared || disputed) return { steps };
-        // Only a review naming nobody holds it, and a cleared lead has made that review unneeded.
-        if (!(await closeUnneededRequestedReviews(tx, householdId, processId, trigger))) return { steps };
-    }
+    const need = clearanceNeed(standings.members, householdQualifies(standings));
+    if (need === "stop") return { steps };
+    if (need === "closeUnnamedReviews" && !(await closeUnneededRequestedReviews(tx, householdId, processId, trigger))) return { steps };
     const now = new Date();
 
-    if (STAMPS.includes(status)) {
+    // Judged on `status`, not the row's, which still reads BLOCKED after a resume.
+    const asked = clearedStep(status, process);
+    const next = asked.do === "readReversal" ? clearedStep(status, process, await isOrderReversed(tx, asked.shopifyOrderId)) : asked;
+    if (next.do === "nothing") return { steps };
+    if (next.do === "stamp") {
         const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, bgClearedAt: null, ...fromWhere(status) }, data: { bgClearedAt: now } });
         if (!count) return { steps };
         await applyVolunteerFamilyStatus(tx, orgMembershipId, householdId, ACTOR);
         await record({ status }, { bgCleared: true, reason: "household qualifies on its people's checks" });
-        return { steps: [...steps, "cleared"], advanceExternal: status === "PENDING_EXTERNAL_ACTION" };
+        return { steps: [...steps, "cleared"], advanceExternal: next.advanceExternal };
     }
-    if (!CONVERGES.includes(status)) return { steps };
-
-    const paid = !!process.paidAt;
-    if (!process.contractSignedAt) {
-        // An unsigned row never reaches payment or activation: it waits, cleared, at the agreement step, whose advance moves it on.
+    if (next.do === "awaitSignature") {
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, bgClearedAt: null, contractSignedAt: null, ...fromWhere(status) },
             data: { bgClearedAt: now, status: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now },
         });
         if (!count) return { steps };
         await applyVolunteerFamilyStatus(tx, orgMembershipId, householdId, ACTOR);
-        await record({ status }, { status: "PENDING_EXTERNAL_ACTION", bgCleared: true, reason: `household qualifies on its people's checks; ${paid ? "paid but " : ""}the agreement is unsigned` });
+        await record({ status }, { status: "PENDING_EXTERNAL_ACTION", bgCleared: true, reason: next.reason });
         return { steps: [...steps, "cleared"] };
     }
-    const refunded = paid && !!process.shopifyOrderId && (await isOrderReversed(tx, process.shopifyOrderId));
-    const to: OrgMembershipProcessStatus = refunded ? "PENDING_BG_CLEARANCE" : paid ? "ACTIVE" : "PENDING_PAYMENT";
+    const { to } = next;
+    const refunded = to === "PENDING_BG_CLEARANCE";
     const { count } = await tx.orgMembershipProcess.updateMany({
         where: { id: processId, bgClearedAt: null, ...fromWhere(status) },
         data: { bgClearedAt: now, status: to, stageEnteredAt: now, ...(to === "ACTIVE" ? { activatedAt: now } : {}) },
@@ -319,7 +314,7 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
     await record({ status }, { status: to, bgCleared: true, reason: "household qualifies on its people's checks", ...(refunded ? { refundedOrder: true } : {}) });
     const clearance: ClearanceOutcome = refunded
         ? { status: to, activated: false, processId, householdId: null, isInitial: false, refunded: { shopifyOrderId: process.shopifyOrderId! } }
-        : { status: to, activated: paid, processId, householdId, isInitial: process.kind === "INITIAL" };
+        : { status: to, activated: to === "ACTIVE", processId, householdId, isInitial: process.kind === "INITIAL" };
     return { steps: [...steps, "cleared"], clearance };
 }
 
@@ -393,36 +388,20 @@ export async function releaseDepartedRejection(processId: number, actorId: numbe
 
 const RELEASE_REFUSAL = "You cannot release your own household, or the household of the person it was blocked for — someone outside both must.";
 
-type DepartedPerson = { id: number; householdId: number };
-
-/** Who a release lands on: the released household and each departed person. */
-const releaseSubjects = (householdId: number, people: DepartedPerson[]): GrantSubject[] =>
-    [{ householdId }, ...people.map((p) => ({ personId: p.id, householdId: p.householdId }))];
-
-/** The households a release's subjects are in. */
-const releaseHouseholds = (householdId: number, people: DepartedPerson[]): number[] =>
-    [householdId, ...people.map((p) => p.householdId)];
-
 const notReleasable = () =>
     new ReviewError("wrong_phase", "Only an application blocked by the check review of someone who has left the household can be released.");
 
-/**
- * The still-blocked reviews recorded against this BLOCKED application, with their
- * people, when every one of those people has left the household and nobody in it holds
- * a blocked review; otherwise null.
- */
+/** What a release of this BLOCKED application covers, read and judged by `departedBlock`; null when it can't be released. */
 async function departedRejections(db: DbClient, processId: number, householdId: number) {
     const block = await recordedBlock(db, processId);
-    if (!block) return null;
-    const blocking = await db.orgMembershipProcess.findMany({
-        where: { id: { in: block.reviewIds }, status: "BLOCKED" },
-        select: { id: true, subjectPerson: { select: { id: true, householdId: true } } },
-    });
-    const people = blocking.flatMap((r) => (r.subjectPerson ? [r.subjectPerson] : []));
-    if (!blocking.length || people.length < blocking.length || people.some((p) => p.householdId === householdId)) return null;
-    const present = await db.orgMembershipProcess.count({ where: { kind: "PERSON_BG", status: "BLOCKED", subjectPerson: { householdId } } });
-    if (present) return null;
-    return { from: block.from, reviewIds: blocking.map((r) => r.id), people: [...new Map(people.map((p) => [p.id, p])).values()] };
+    const blocking = block
+        ? await db.orgMembershipProcess.findMany({
+            where: { id: { in: block.reviewIds }, status: "BLOCKED" },
+            select: { id: true, subjectPerson: { select: { id: true, householdId: true } } },
+        })
+        : [];
+    const presentBlocked = await db.orgMembershipProcess.count({ where: { kind: "PERSON_BG", status: "BLOCKED", subjectPerson: { householdId } } });
+    return departedBlock(householdId, block, blocking, presentBlocked);
 }
 
 /**

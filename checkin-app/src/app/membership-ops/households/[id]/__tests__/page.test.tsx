@@ -111,6 +111,45 @@ describe("household detail page", () => {
     expect(screen.getByText(/^Archived/)).toBeInTheDocument();
   });
 
+  it.each([
+    ["the viewer's own household", 7, null, "You cannot archive your own household — someone outside your household must."],
+    ["a denied household", 8, "DENIED", "A denied household cannot be archived."],
+    ["a household with a current membership", 8, "ACTIVE", "This household has a current Treehouse membership. Revoke it before archiving the household."],
+  ])("turns archive off for %s and says why", async (_label, householdId, status, reason) => {
+    setSession({ id: 1, isBoardMember: true, householdId });
+    mockFetchJson({ [ROUTE]: { household: { id: 7, name: "Rivera", orgMembership: status && { status }, householdMembers: [] } } });
+    renderWithProviders(<HouseholdDetailPage params={params} />);
+
+    const archive = await screen.findByRole("button", { name: "Archive household…" });
+    expect(archive).toBeDisabled();
+    expect(archive).toHaveAccessibleDescription(reason);
+    expect(screen.getByText(reason)).toBeInTheDocument();
+  });
+
+  it("offers archive on another household whose membership was revoked", async () => {
+    setSession({ id: 1, isBoardMember: true, householdId: 8 });
+    mockFetchJson({ [ROUTE]: { household: { id: 7, name: "Rivera", orgMembership: { status: "REVOKED" }, householdMembers: [] } } });
+    renderWithProviders(<HouseholdDetailPage params={params} />);
+    expect(await screen.findByRole("button", { name: "Archive household…" })).toBeEnabled();
+  });
+
+  it("offers unarchive on the viewer's own household", async () => {
+    setSession({ id: 1, isBoardMember: true, householdId: 7 });
+    mockFetchJson({ [ROUTE]: { household: { id: 7, name: "Rivera", archivedAt: "2026-11-01T00:00:00.000Z", householdMembers: [] } } });
+    renderWithProviders(<HouseholdDetailPage params={params} />);
+    expect(await screen.findByRole("button", { name: "Unarchive household…" })).toBeEnabled();
+  });
+
+  it("turns Reset signing off on the viewer's own household", async () => {
+    setSession({ id: 1, isBoardMember: true, householdId: 7 });
+    mockFetchJson({ [ROUTE]: {
+      household: { id: 7, name: "Rivera", householdMembers: [] },
+      signing: { processId: 3, contractStarted: true, signerName: "Sam Rivera", contractSignedAt: null },
+    } });
+    renderWithProviders(<HouseholdDetailPage params={params} />);
+    expect(await screen.findByRole("button", { name: "Reset signing…" })).toBeDisabled();
+  });
+
   it("offers unarchive on an archived household", async () => {
     setSession({ id: 1, isBoardMember: true });
     mockFetchJson({ [ROUTE]: { household: { id: 7, name: "Rivera", archivedAt: "2026-11-01T00:00:00.000Z", householdMembers: [] } } });

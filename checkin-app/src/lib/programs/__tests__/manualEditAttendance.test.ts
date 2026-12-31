@@ -177,6 +177,40 @@ describe('a Present mark that creates a visit', () => {
     });
 });
 
+describe('the outcome a mark answers with', () => {
+    const onSession = {
+        id: 9, associatedEventId: 5, arrivedAt: new Date('2026-06-10T18:05:00Z'), departedAt: new Date('2026-06-10T19:55:00Z'),
+        arrivedVia: 'SCANNER', departedVia: 'SCANNER',
+    };
+    const mark = (status: string, visits: unknown[]) => {
+        enrollment = { status: 'ACTIVE', endedAt: null };
+        const tx = {
+            $executeRaw: jest.fn(),
+            visit: {
+                // The mark's own read, then the overlap check's.
+                findMany: jest.fn().mockResolvedValueOnce(visits).mockResolvedValueOnce([]),
+                update: jest.fn().mockResolvedValue({ id: 9 }), updateMany: jest.fn(), create: jest.fn().mockResolvedValue({ id: 21 }),
+            },
+            auditLog: { create: jest.fn(), createMany: jest.fn() },
+        };
+        (prisma.$transaction as jest.Mock).mockImplementation(async (fn: (t: typeof tx) => unknown) => fn(tx));
+        return manualEditAttendance(ctx, { personId: 2, status, arrivedAt: '2026-06-10T18:00:00Z', departedAt: '2026-06-10T20:00:00Z' });
+    };
+
+    it.each([
+        ['left_open', 'an open visit on the session', [{ ...onSession, departedAt: null, departedVia: null }]],
+        ['linked', 'an unlinked visit covering the session', [{ ...onSession, associatedEventId: null }]],
+        ['corrected', 'a closed visit on the session', [onSession]],
+        ['created', 'no visit', []],
+    ])('Present is %s with %s', async (outcome, _case, visits) => {
+        expect(await mark('Present', visits)).toEqual({ ok: true, value: { outcome } });
+    });
+
+    it('Absent has none', async () => {
+        expect(await mark('Absent', [onSession])).toEqual({ ok: true, value: {} });
+    });
+});
+
 it.each([
     ['a departure before the arrival', '2026-06-10T17:00:00Z', 'Departure time must be after arrival time'],
     ['a visit longer than 24 hours', '2026-06-11T18:00:01Z', 'A visit cannot be longer than 24 hours.'],

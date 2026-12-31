@@ -3,6 +3,7 @@ import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { apiError } from "@/lib/api-response";
 import { REGISTRY } from "@/lib/email-templates/registry";
+import { EMAIL_TEXT_MAX_LEN } from "@/lib/email-templates/textLimit";
 import { findUnknownTokens } from "@/lib/email-templates/tokens";
 import { readTemplateFields, writeTemplateFields, type FieldTargets } from "@/lib/email-templates/settingsFields";
 import { upcomingBoundary } from "@/lib/membership/renewal";
@@ -47,7 +48,8 @@ export const GET = withAuth({ roles: ROLES }, async () => {
  * PUT /api/settings/outreach — saves the outreach copy to its `EmailTemplate` rows. Deliberately separate from /api/settings/email (which drives
  * every outbound email's From/Reply-To): this route only ever writes outreach copy, and only
  * the Board and sysadmins may, as on the Email Templates tab. Validate-on-save: any `{{token}}`
- * outside {name, deadline, actionLink} rejects the WHOLE update (400), same shape as
+ * outside {name, deadline, actionLink}, or any text over EMAIL_TEXT_MAX_LEN characters,
+ * rejects the WHOLE update (400), same shape as
  * settings/email's header validation.
  */
 export const PUT = withAuth({ roles: EDIT_ROLES }, async (req, auth) => {
@@ -62,6 +64,7 @@ export const PUT = withAuth({ roles: EDIT_ROLES }, async (req, auth) => {
     for (const field of FIELDS) {
         if (body[field] === undefined) continue;
         const value = (body[field] ?? "").toString();
+        if (value.length > EMAIL_TEXT_MAX_LEN) return apiError(`${field} must be ${EMAIL_TEXT_MAX_LEN} characters or fewer`, 400);
         const unknown = findUnknownTokens(value, TOKENS);
         if (unknown.length) {
             return apiError(`Unknown token {{${unknown[0]}}} in ${field} — only {{name}}, {{deadline}}, {{actionLink}} are allowed.`, 400);

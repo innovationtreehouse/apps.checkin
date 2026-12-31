@@ -1,14 +1,16 @@
 import { z } from "zod";
 import type { Prisma } from "../../generated/prisma/client";
 import { isRecordNotFoundError, isUniqueConstraintError, type Db } from "../db/index";
-import { InventoryProvisionalItemStatus, ReceivedInventoryDeltaStatus } from "../db/schema";
+import { ReceivedInventoryDeltaStatus } from "../db/schema";
 import type { InventoryRepository } from "../repositories/inventoryRepository";
 import { formatGtinDisplay, isProvisionalGtin13 } from "../gtin";
 import { applyQtyChangeIn } from "./inventoryService";
 import { receivingGtin13, reconcileRecorded, type ProvisionalItemService } from "./provisionalItemService";
 import { ServiceError } from "@checkin/component-kit";
 import { NEEDS_STOCK_COUNT, stockCountSchema, stockUnits } from "@checkin/receipt-types";
+import { create } from "@checkin/lifecycle";
 import { FAILED_AGAIN } from "../retry";
+import { provisionalItemMachine } from "../../workflows/provisional-item.machine";
 
 export type ApplyLineItem = {
   gtin13: string;
@@ -59,12 +61,10 @@ function lineUnits(li: Pick<ApplyLineItem, "quantityDelta" | "conversionFactor" 
  * A backordered line's queue columns. A part-unit quantity or a chosen count is queued as its stock
  * units at factor 1, so quantity × factor is always the stock to add.
  */
-function queuedQuantity(li: ApplyLineItem) {
+function queuedQuantity(li: ApplyLineItem & { units: number }) {
   const conversionFactor = li.conversionFactor ?? 1;
   if (li.stockCount === undefined && Number.isInteger(li.quantityDelta)) return { quantity: li.quantityDelta, conversionFactor };
-  const units = lineUnits(li);
-  if (units === null) throw new ServiceError(400, NEEDS_STOCK_COUNT);
-  return { quantity: units, conversionFactor: 1, receiptQuantity: li.quantityDelta, receiptFactor: conversionFactor, stockCount: li.stockCount ?? null };
+  return { quantity: li.units, conversionFactor: 1, receiptQuantity: li.quantityDelta, receiptFactor: conversionFactor, stockCount: li.stockCount ?? null };
 }
 
 const positiveInt = z.number().int().positive();
@@ -87,7 +87,14 @@ const applyInputSchema = z.object({
       conversionFactor: positiveInt.optional(),
       conversionVersion: positiveInt.optional(),
       stockCount: stockCountSchema.optional(),
-    }).refine((li) => lineUnits(li) !== null, { path: ["quantityDelta"], error: NEEDS_STOCK_COUNT }),
+    }).transform((li, ctx) => {
+      const units = lineUnits(li);
+      if (units === null) {
+        ctx.addIssue({ code: "custom", path: ["quantityDelta"], message: NEEDS_STOCK_COUNT });
+        return z.NEVER;
+      }
+      return { ...li, units };
+    }),
   ),
 });
 
@@ -247,18 +254,15 @@ export function createReceiptService({
               where: { provisionalGtin13: li.gtin13, orgId },
             });
             if (!existing) {
-              await tx.inventoryProvisionalItem.create({
-                data: {
-                  provisionalGtin13: li.gtin13,
-                  name: provisionalItemName(li.gtin13, li.provisionalName),
-                  usageBehavior: "Unknown",
-                  orgId,
-                  status: InventoryProvisionalItemStatus.pending,
-                  proposedAt: new Date(),
-                  // Remember the factor this provisional's stock was counted under,
-                  // so a later map-to-existing can detect a unit mismatch.
-                  conversionFactor: li.conversionFactor ?? 1,
-                },
+              await create(tx, provisionalItemMachine, {
+                provisionalGtin13: li.gtin13,
+                name: provisionalItemName(li.gtin13, li.provisionalName),
+                usageBehavior: "Unknown",
+                orgId,
+                proposedAt: new Date(),
+                // Remember the factor this provisional's stock was counted under,
+                // so a later map-to-existing can detect a unit mismatch.
+                conversionFactor: li.conversionFactor ?? 1,
               });
               createdProvisionals.push(li.gtin13);
             }

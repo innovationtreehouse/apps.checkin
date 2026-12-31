@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lineFormBody, lineFormStart, lineFormUnchanged, suggestedStockCount, type LineFormFields } from "../../lib/line-form";
+import { lineFormBody, lineFormErrors, lineFormStart, lineFormUnchanged, suggestedStockCount, type LineFormFields } from "../../lib/line-form";
 import { AssociateBodySchema, ProposeBodySchema } from "../../services/lineItemService";
 
 const complete: LineFormFields = {
@@ -98,5 +98,47 @@ describe("lineFormUnchanged", () => {
 describe("suggestedStockCount", () => {
   it.each([[7.5, 8], [7.4, 7], [6.002, 6], [0.2, 1]])("suggests a whole number for %d: %d", (converted, suggested) => {
     expect(suggestedStockCount(converted)).toBe(suggested);
+  });
+});
+
+describe("what the line routes accept", () => {
+  const associate = { gtin13: "0022222222220", conversionFactor: 6 };
+  const propose = { proposedName: "Towels", proposedCategoryId: 3, proposedSubcategoryId: 12, proposedUsageBehavior: "Durable" as const, conversionFactor: 6 };
+
+  it("accepts a valid body of each kind, with nothing for the form to fix", () => {
+    expect(AssociateBodySchema.parse(associate)).toEqual(associate);
+    expect(ProposeBodySchema.parse(propose)).toEqual(propose);
+    expect(lineFormErrors("associate", associate)).toBeNull();
+    expect(lineFormErrors("propose", propose)).toBeNull();
+  });
+
+  it.each([0, 2.5, -1])("refuses %d units per receipt unit, in plain words", (conversionFactor) => {
+    const words = { conversionFactor: "Enter a whole number from 1 to 2,147,483,647" };
+    expect(lineFormErrors("associate", { ...associate, conversionFactor })).toEqual(words);
+    expect(lineFormErrors("propose", { ...propose, conversionFactor })).toEqual(words);
+  });
+
+  it("takes up to 2,147,483,647 units per receipt unit, and names the limit above it", () => {
+    const words = { conversionFactor: "Enter a whole number from 1 to 2,147,483,647" };
+    expect(lineFormErrors("associate", { ...associate, conversionFactor: 2_147_483_647 })).toBeNull();
+    expect(lineFormErrors("propose", { ...propose, conversionFactor: 2_147_483_647 })).toBeNull();
+    expect(lineFormErrors("associate", { ...associate, conversionFactor: 2_147_483_648 })).toEqual(words);
+    expect(lineFormErrors("propose", { ...propose, conversionFactor: 2_147_483_648 })).toEqual(words);
+  });
+
+  it("names a stock count over the largest the server takes", () => {
+    expect(lineFormErrors("associate", { ...associate, stockCount: 2_147_483_647 })).toBeNull();
+    expect(lineFormErrors("associate", { ...associate, stockCount: 2_147_483_648 })).toEqual({ stockCount: "Enter a whole number from 1 to 2,147,483,647" });
+  });
+
+  it("refuses a blank name", () => {
+    expect(lineFormErrors("propose", { ...propose, proposedName: "" })).toEqual({ proposedName: "Enter a name" });
+  });
+
+  it("refuses a missing choice", () => {
+    expect(AssociateBodySchema.safeParse({ conversionFactor: 6 }).success).toBe(false);
+    for (const field of ["proposedCategoryId", "proposedSubcategoryId", "proposedUsageBehavior"]) {
+      expect(ProposeBodySchema.safeParse({ ...propose, [field]: undefined }).success).toBe(false);
+    }
   });
 });

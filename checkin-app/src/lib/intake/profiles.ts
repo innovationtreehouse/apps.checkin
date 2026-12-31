@@ -38,8 +38,8 @@ export interface IntakeSubmitContext {
     addressPostalCode?: string | null;
     emergencyContacts: { conflictParticipantId: number | null; name: string; phone: string }[];
     primaryName?: string | null;
-    /** Enrollees whose DOB gates an age-restricted program (program-first-time). */
-    participants?: { dob?: string | Date | null; ageGated?: boolean }[];
+    /** Enrollees whose age gates an age-restricted program (program-first-time). */
+    participants?: { dob?: string | Date | null; over25?: boolean; ageGated?: boolean }[];
     /** Every household member, whose age must be on file (membership-initial). */
     members?: { dateOfBirth: Date | null; isDeclaredAdult: boolean }[];
 }
@@ -69,8 +69,8 @@ const FIELD_RULES: Record<FieldKey, { label: string; isSatisfied: (ctx: IntakeSu
     },
     participantDob: {
         label: "date of birth for each enrolled participant",
-        // Only age-gated enrollees need a DOB; no age-gated enrollees → satisfied.
-        isSatisfied: (ctx) => (ctx.participants ?? []).filter((p) => p.ageGated).every((p) => !!p.dob),
+        // Only age-gated enrollees need an age; no age-gated enrollees → satisfied.
+        isSatisfied: (ctx) => (ctx.participants ?? []).filter((p) => p.ageGated).every((p) => hasKnownAge({ dateOfBirth: p.dob ?? null, isDeclaredAdult: p.over25 })),
     },
     memberAges: {
         label: "an age for everyone in the household (a date of birth for each child; a date of birth or \"over 25\" for each adult)",

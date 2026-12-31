@@ -13,7 +13,7 @@ export function OverrideControls({ adultName, latest, status, resettable, isSelf
     unchecked: boolean;
     hasLivePriorApproval: boolean;
     busyId: number | null;
-    override: (reviewId: number, action: string, extra?: Record<string, unknown>) => Promise<void>;
+    override: (reviewId: number, action: string, extra?: Record<string, unknown>) => Promise<boolean>;
     openPrompt: (cfg: NotePrompt) => void;
 }) {
     const revokeLabel = status === "DENIED" && hasLivePriorApproval ? "Revoke approval" : "Revoke";
@@ -42,6 +42,7 @@ export function OverrideControls({ adultName, latest, status, resettable, isSelf
                 loading={busyId === latest.id}
                 onClick={() => openPrompt({
                     title: "Reason for the reset (the review goes back to the board)",
+                    reviewId: latest.id,
                     onSubmit: (reason) => override(latest.id, "reset", { reason }),
                 })}
             >

@@ -14,7 +14,7 @@ import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { signedIn } from '@/test-helpers/signedIn';
-import { PROGRAM_PRICE_REQUIRED } from '@/lib/programs/copy';
+import { PRICE_INVALID, PROGRAM_PRICE_REQUIRED } from '@/lib/programs/rules/programPrice';
 import { SELF_GRANT_REFUSAL_MESSAGE } from '@/lib/membership/selfGrantGuard';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
@@ -112,10 +112,13 @@ describe('copying a program', () => {
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
     });
 
-    it('refuses a copy that is neither free nor priced', async () => {
-        const res = await copy({ free: false });
+    it.each([
+        ['neither free nor priced', { free: false }, PROGRAM_PRICE_REQUIRED],
+        ['priced below $0', { free: false, orgMemberPrice: '-5', nonOrgMemberPrice: '50' }, PRICE_INVALID],
+    ])('refuses a copy that is %s', async (_label, price, message) => {
+        const res = await copy(price);
         expect(res.status).toBe(400);
-        expect((await res.json()).error).toBe(PROGRAM_PRICE_REQUIRED);
+        expect((await res.json()).error).toBe(message);
         expect(await prisma.program.count({ where: { name: `${TAG} next` } })).toBe(0);
     });
 

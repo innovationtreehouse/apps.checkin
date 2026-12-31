@@ -98,6 +98,7 @@ describe('person email edits', () => {
                 orderBy: { id: 'desc' },
             });
             expect((audit.newData as { email?: string }).email).toBe(FRESH);
+            expect(audit.newData).toHaveProperty('householdJoinPending', false);
         });
 
         it('clears a bounce flag when the address is corrected, and keeps it when the address stays', async () => {

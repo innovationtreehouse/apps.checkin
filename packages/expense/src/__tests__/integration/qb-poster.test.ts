@@ -456,7 +456,7 @@ describeDb("QB-2 posting — a failed post is stuck until a retry", () => {
   it("finance's match that links the app's own entry checks off the sweep's review of it", async () => {
     const { id, created } = await timedOutThenSwept();
 
-    await matchExpenseToQb(principal(3, { isFinance: true }), id, "hand-picked");
+    await expect(matchExpenseToQb(principal(3, { isFinance: true }), id, "hand-picked")).rejects.toMatchObject({ status: 409, message: expect.stringContaining(created) });
     expect(await expenseRow(id)).toMatchObject({ qbMatchState: "CREATED", qbTxnId: created });
     expect(await strayFlag(id)).toMatchObject({ checkedOffAt: expect.any(Date), notes: bookingNote(created) });
   });
@@ -1642,17 +1642,32 @@ describeDb("QB closed books — a create that may have landed", () => {
     expect(await expenseRow(id)).toMatchObject({ qbMatchState: "NEEDS_FINANCE", qbFirstFailedAt, qbLastError: expect.stringContaining("the app may already have booked this expense") });
   });
 
-  it("finance's match on an attempted expense links the app's own entry instead", async () => {
+  it("finance's match on an attempted expense links the app's own entry instead, and says so", async () => {
     const { id } = await outboxed("2026-09-10");
     qbo.mode = "accept-then-drop";
     await postExpenseToQb(ORG, id);
     const own = qbo.purchases[0].Id;
     await db.expense.update({ where: { id }, data: { qbMatchState: "UNBOOKED" } });
 
-    await matchExpenseToQb(principal(500, { isFinance: true }), id, "hand-1");
+    await expect(matchExpenseToQb(principal(500, { isFinance: true }), id, "hand-1")).rejects.toMatchObject({
+      status: 409,
+      message: `Not matched: the app had already booked this expense as QuickBooks Purchase ${own}, and it is now linked to that entry`,
+    });
 
     expect(await expenseRow(id)).toMatchObject({ qbMatchState: "CREATED", qbTxnId: own, qbTxnEntity: "Purchase" });
     expect(await db.expenseQbClaim.count({ where: { orgId: ORG, qbTxnEntity: "Purchase", qbTxnId: own } })).toBe(1);
+  });
+
+  it("finance's match succeeds when they pick the app's own entry", async () => {
+    const { id } = await outboxed("2026-09-10");
+    qbo.mode = "accept-then-drop";
+    await postExpenseToQb(ORG, id);
+    const own = qbo.purchases[0].Id;
+    await db.expense.update({ where: { id }, data: { qbMatchState: "UNBOOKED" } });
+
+    await matchExpenseToQb(principal(500, { isFinance: true }), id, own);
+
+    expect(await expenseRow(id)).toMatchObject({ qbMatchState: "CREATED", qbTxnId: own, qbTxnEntity: "Purchase" });
   });
 
   it("finance's match does not link the app's own entry while a sign-off is missing", async () => {
@@ -1681,8 +1696,9 @@ describeDb("QB closed books — a create that may have landed", () => {
     expect(await db.expenseQbClaim.count({ where: { orgId: ORG } })).toBe(0);
 
     await db.expenseTaxApproval.create({ data: { expenseId: id, taxCents: 100, approvedByUserId: 3 } });
-    await matchExpenseToQb(principal(500, { isFinance: true }), id, "hand-1");
-    expect(await expenseRow(id)).toMatchObject({ qbMatchState: "CREATED", qbTxnId: qbo.purchases[0].Id });
+    const own = qbo.purchases[0].Id;
+    await expect(matchExpenseToQb(principal(500, { isFinance: true }), id, "hand-1")).rejects.toMatchObject({ status: 409, message: expect.stringContaining(own) });
+    expect(await expenseRow(id)).toMatchObject({ qbMatchState: "CREATED", qbTxnId: own });
   });
 
   it("finance's match is refused while the app's own entry is held by another expense", async () => {
@@ -1880,7 +1896,7 @@ describeDb("QB closed books — a create that may have landed", () => {
 
     /** Settled: off the Problems list and finance's queue, and no retry, resubmit or drain books it. */
     async function expectSettled(id: string, qbMatchState: string) {
-      const settled = { state: "qb_complete", stage: "qb_complete", qbMatchState, qbFirstFailedAt: null, qbLastError: null, qbFaultText: null };
+      const settled = { state: "qb_complete", qbMatchState, qbFirstFailedAt: null, qbLastError: null, qbFaultText: null };
       expect(await expenseRow(id)).toMatchObject(settled);
       expect(await stuckItems()).toEqual([]);
       expect(await expenseReasons(finance, id)).toEqual([]);
@@ -1915,8 +1931,8 @@ describeDb("QB closed books — a create that may have landed", () => {
       qbo.purchases.push({ Id: "5000", TxnDate: "2026-09-10", TotalAmt: 5, PrivateNote: `[checkin:${qbKey("expense", id)}]` });
       qbo.createdAt.set("5000", new Date());
 
-      if (action === "match") await matchExpenseToQb(finance, id, "hand-1");
-      else await expect(skipExpenseQb(finance, id, CHECKED)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("5000") });
+      const acting = action === "match" ? matchExpenseToQb(finance, id, "hand-1") : skipExpenseQb(finance, id, CHECKED);
+      await expect(acting).rejects.toMatchObject({ status: 409, message: expect.stringContaining("5000") });
 
       expect((await expenseRow(id)).qbTxnId).toBe("5000");
       await expectSettled(id, "CREATED");
@@ -1926,7 +1942,7 @@ describeDb("QB closed books — a create that may have landed", () => {
       const id = await unprepared();
       const { submitterId } = await expenseRow(id);
       await expect(skipExpenseQb(principal(submitterId, { isFinance: true }), id, CHECKED)).rejects.toMatchObject({ status: 403 });
-      expect((await expenseRow(id)).stage).toBe("qb_error");
+      expect((await expenseRow(id)).state).toBe("qb_error");
 
       await db.expense.update({ where: { id }, data: { qbCreateAttemptedAt: new Date() } });
       let release = () => {};
@@ -1937,7 +1953,7 @@ describeDb("QB closed books — a create that may have landed", () => {
       await placeIn(id, "qb_pending");
       release();
       await expect(skipping).rejects.toMatchObject({ status: 409 });
-      expect(await expenseRow(id)).toMatchObject({ stage: "qb_pending", qbMatchState: "UNMATCHED" });
+      expect(await expenseRow(id)).toMatchObject({ state: "qb_pending", qbMatchState: "UNMATCHED" });
     });
 
     it.each([
@@ -2136,7 +2152,7 @@ describeDb("QB posting — an entry finance voided", () => {
     expect(await retryQbPost(ORG, id, RETRIER)).toBe("needs_finance");
     voidEntry(first);
 
-    await matchExpenseToQb(finance, id, "hand-1");
+    await expect(matchExpenseToQb(finance, id, "hand-1")).rejects.toMatchObject({ status: 409, message: expect.stringContaining(live.Id) });
 
     expect(await expenseRow(id)).toMatchObject({ qbMatchState: "CREATED", qbTxnId: live.Id });
   });

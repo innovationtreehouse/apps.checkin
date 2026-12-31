@@ -350,6 +350,59 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         expect(mintSpy).not.toHaveBeenCalled();
     });
 
+    describe('a member who is not a household lead', () => {
+        /** A birth date ten days past the birthday that made them `age`. */
+        const bornFor = (age: number) => {
+            const d = new Date(Date.now() - 10 * DAY_MS);
+            return new Date(Date.UTC(d.getUTCFullYear() - age, d.getUTCMonth(), d.getUTCDate()));
+        };
+        /** Adds a member of the settled household with an unpaid place in the covered program. */
+        const memberAged = async (age: number, label: string) => (await fixtureClient.person.create({
+            data: {
+                email: `${label}-${TAG}@example.com`, name: label, householdId: settledHouseholdId, dateOfBirth: bornFor(age),
+                programParticipants: { create: { programId: coveredProgramId, status: 'PENDING' } },
+            },
+            select: { id: true },
+        })).id;
+        const payAs = (id: number, personIds: number[]) => {
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id } });
+            return post(coveredProgramId, personIds);
+        };
+
+        it('pays for their own place at 25, at the member price', async () => {
+            const id = await memberAged(25, 'own25');
+            const res = await payAs(id, [id]);
+            expect(res.status).toBe(200);
+            expect(verifyCheckout(coveredProgramId, [id], settledHouseholdId, (await res.json()).signature)).toBe(true);
+            expect(mintSpy).toHaveBeenCalledWith(expect.objectContaining({ id: coveredProgramId }), settledHouseholdId, 1000);
+        });
+
+        it.each([18, 24])('is told a lead must pay for their own place at %i', async (age) => {
+            const id = await memberAged(age, `own${age}`);
+            const res = await payAs(id, [id]);
+            expect(res.status).toBe(403);
+            expect(await res.json()).toEqual({ error: 'A household lead must pay for your place.' });
+            expect(mintSpy).not.toHaveBeenCalled();
+        });
+
+        it("can't pay for another member's place, alone or beside their own", async () => {
+            const id = await memberAged(30, 'own30');
+            for (const personIds of [[settledPersonId], [id, settledPersonId]]) {
+                const res = await payAs(id, personIds);
+                expect(res.status).toBe(403);
+                expect(await res.json()).toEqual({ error: 'Only a household lead can pay for the household.' });
+            }
+            expect(mintSpy).not.toHaveBeenCalled();
+        });
+
+        it("has their held place paid by the household's lead at 24", async () => {
+            const id = await memberAged(24, 'held24');
+            const res = await payAs(settledPersonId, [id]);
+            expect(res.status).toBe(200);
+            expect(verifyCheckout(coveredProgramId, [id], settledHouseholdId, (await res.json()).signature)).toBe(true);
+        });
+    });
+
     it('refuses a checkout without personIds', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: settledPersonId } });
         const res = await post(coveredProgramId, []);

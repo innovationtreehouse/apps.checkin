@@ -8,7 +8,8 @@
  */
 import { POST } from '@/app/api/programs/[id]/next-run/route';
 import { startNextRun, type NextRunForm } from '@/lib/programs/nextRun';
-import { PROGRAM_FREE_WITH_PRICE, PROGRAM_PRICE_REQUIRED, lapsedCheckMessage } from '@/lib/programs/copy';
+import { lapsedCheckMessage } from '@/lib/programs/copy';
+import { PRICE_INVALID, PROGRAM_FREE_WITH_PRICE, PROGRAM_PRICE_REQUIRED } from '@/lib/programs/rules/programPrice';
 import { PROGRAM_NAME_TAKEN, programNameFields } from '@/lib/programs/nameKey';
 import { programYearsTouched } from '@/lib/programYear';
 import { SELF_GRANT_REFUSAL_MESSAGE, SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
@@ -147,6 +148,8 @@ describe('starting the next run is refused', () => {
         ['Free as text rather than true', { free: 'true' }, PROGRAM_PRICE_REQUIRED],
         ['only the member price on a run open to non-members', { orgMemberPrice: 10 }, PROGRAM_PRICE_REQUIRED],
         ['only the non-member price', { nonOrgMemberPrice: 20 }, PROGRAM_PRICE_REQUIRED],
+        ['below $0', { orgMemberPrice: '-5', nonOrgMemberPrice: '20' }, PRICE_INVALID],
+        ['text', { orgMemberPrice: 'abc', nonOrgMemberPrice: '20' }, PRICE_INVALID],
     ])('for a price that is %s', async (_, price, message) => {
         const previous = await previousRun();
         await expect(start(previous.id, { ...NEXT_DATES, name: `${TAG} priced ${seq}`, ...price })).rejects.toMatchObject({ status: 400, message });

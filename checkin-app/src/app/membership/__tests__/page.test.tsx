@@ -20,6 +20,7 @@ import { invalidateLoads, NETWORK_FAILURE_TEXT, ViewerProvider } from "@checkin/
 import { viewerFromSession } from "@/components/AuthProvider";
 import TodoCard from "@/components/TodoCard";
 import { settleAfter } from "@/test-helpers/settle";
+import { ORG_DOMAIN } from "@/lib/config";
 import MembershipPage from "../page";
 
 beforeEach(() => { resetRtl(); sessionStorage.clear(); (notifications.show as jest.Mock).mockClear(); });
@@ -88,6 +89,15 @@ describe("membership page", () => {
     renderWithProviders(<MembershipPage />);
 
     expect(await screen.findByText("A parent or other adult needs to sign up and add you before your household can apply.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start application" })).not.toBeInTheDocument();
+  });
+
+  it("tells a staff account to use a personal email, in place of Start", async () => {
+    setSession({ id: 1, email: `front-desk@${ORG_DOMAIN}` });
+    mockFetchJson({ "/api/membership": state({}) });
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByText(/This is a staff account/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start application" })).not.toBeInTheDocument();
   });
 
@@ -671,6 +681,25 @@ describe("membership page", () => {
         await lockAfterSave();
         fireEvent.change(emName(), { target: { value: "Uncle Bo" } });
         expect(reloadBlocked()).toBe(true);
+      });
+
+      it("keeps a nameless child guarded, and in the form once a read succeeds", async () => {
+        setSession({ id: 1 });
+        const mock = mockReads(complete, [false, { error: "down" }, 503]);
+        renderWithProviders(<UnsavedChangesProvider><MembershipPage /></UnsavedChangesProvider>);
+        await screen.findByText("Your household");
+        jest.useFakeTimers();
+        fireEvent.click(screen.getByRole("button", { name: "+ Add child" }));
+        fireEvent.change(screen.getAllByLabelText("Date of birth")[1], { target: { value: "2016-02-02" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save progress" }));
+        await outlastRetries();
+        expect(screen.getByText(reloadWarning)).toBeInTheDocument();
+        expect(reloadBlocked()).toBe(true);
+
+        mock.answer([true, saved]);
+        invalidateLoads();
+        await waitFor(() => expect(screen.queryByText(reloadWarning)).not.toBeInTheDocument());
+        expect(screen.getByDisplayValue("2016-02-02")).toBeInTheDocument();
       });
 
       it("sends no request when save or submit is called", async () => {
@@ -1530,6 +1559,71 @@ describe("membership page", () => {
     const body = await savedPayload();
     expect(body.children).toHaveLength(1);
     expect(body.children[0]).toMatchObject({ name: "Kid One", dob: "2015-01-01", email: "kid1@example.com", allergies: "bees" });
+  });
+
+  describe("people with details but no name", () => {
+    const intake = { process: { id: 1, kind: "INITIAL", status: "INTAKE" } };
+    const kid = { id: 5, name: "Kid A", email: "kid@example.com", dob: "2015-01-01", allergies: null };
+    const rejection = "Anyone listed without a name wasn't saved.";
+    const reloadBlocked = () => {
+      const e = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+
+    async function renderWithNamelessChild(savedState: unknown) {
+      setSession({ id: 1 });
+      const fetchMock = mockFetchJson({
+        "/api/membership/intake": { state: savedState, rejections: [{ message: rejection }] },
+        "/api/membership": state(intake),
+      });
+      renderWithProviders(<UnsavedChangesProvider><MembershipPage /></UnsavedChangesProvider>);
+      await screen.findByText("Your household");
+      fireEvent.click(screen.getByRole("button", { name: "+ Add child" }));
+      fireEvent.change(screen.getAllByLabelText("Date of birth")[1], { target: { value: "2016-02-02" } });
+      return fetchMock;
+    }
+
+    it("keeps a rejected new child in the form after Save progress, as an unsaved change", async () => {
+      const fetchMock = await renderWithNamelessChild(state({ ...intake, children: [kid] }));
+      fireEvent.click(screen.getByRole("button", { name: "Save progress" }));
+
+      expect(await screen.findByText(rejection)).toBeInTheDocument();
+      expect(screen.getByDisplayValue("Kid A")).toBeInTheDocument();
+      expect(screen.getByText("Child 2")).toBeInTheDocument();
+      expect(screen.getByDisplayValue("2016-02-02")).toBeInTheDocument();
+      expect(reloadBlocked()).toBe(true);
+      const call = fetchMock.mock.calls.find(([url]) => String(url).includes("/intake"));
+      expect(JSON.parse(String((call?.[1] as RequestInit).body)).children).toEqual([expect.objectContaining({ name: "", dob: "2016-02-02" })]);
+    });
+
+    it("stops Submit until the child has a name", async () => {
+      const fetchMock = await renderWithNamelessChild(state(intake));
+      fireEvent.click(screen.getByRole("button", { name: "Submit & continue" }));
+
+      expect(await screen.findByText("Enter a name for each child.")).toBeInTheDocument();
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/intake"))).toBe(false);
+
+      fireEvent.change(screen.getAllByLabelText("Full name", { exact: false })[1], { target: { value: "Kid" } });
+      expect(screen.queryByText("Enter a name for each child.")).not.toBeInTheDocument();
+    });
+
+    it("makes the email read-only for a saved guardian and child, and leaves a new child's editable", async () => {
+      setSession({ id: 1 });
+      const secondaryParent = { id: 7, name: "Sam Second", email: "sam@example.com", dob: null, over25: true, allergies: null };
+      mockFetchJson({ "/api/membership": state({ ...intake, secondaryParent, children: [kid] }) });
+      renderWithProviders(<MembershipPage />);
+      await screen.findByText("Your household");
+      fireEvent.click(screen.getByRole("button", { name: "+ Add child" }));
+
+      const [guardian, saved, added] = screen.getAllByLabelText("Email (optional)");
+      expect(guardian).toHaveValue("sam@example.com");
+      expect(guardian).toHaveAttribute("readonly");
+      expect(saved).toHaveValue("kid@example.com");
+      expect(saved).toHaveAttribute("readonly");
+      expect(added).not.toHaveAttribute("readonly");
+      expect(screen.getAllByText("To change this email, go to My Household.")).toHaveLength(2);
+    });
   });
 
   it("leaves the Home link's navigation unblocked", async () => {

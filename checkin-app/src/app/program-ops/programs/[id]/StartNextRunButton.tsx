@@ -8,7 +8,9 @@ import { modals } from '@mantine/modals';
 import { errorMessage, HttpError, showError, showSuccess, showWarning } from '@checkin/component-ui';
 import { api } from '@/lib/api';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
-import { ProgramYearField, YearBoundaryError, formYearsTouched, useMembershipYearBoundary } from '../../ProgramYearField';
+import { parsePrice, PRICE_INVALID, programPriceRefusal, PROGRAM_PRICE_REQUIRED } from '@/lib/programs/rules/programPrice';
+import { parseProgramName } from '@/lib/programs/rules/programEdit';
+import { ProgramYearField, YearBoundaryError, formYearRefusal, formYearsTouched, useMembershipYearBoundary } from '../../ProgramYearField';
 import type { ProgramDetail } from './page';
 
 /**
@@ -24,14 +26,29 @@ export function StartNextRunButton({ program, isBoardMember }: { program: Progra
   const [free, setFree] = useState(false);
   const [orgMemberPrice, setOrgMemberPrice] = useState('');
   const [nonOrgMemberPrice, setNonOrgMemberPrice] = useState('');
+  // A blank price is named only once a submit finds it; a bad one as it is typed.
+  const [priceTried, setPriceTried] = useState(false);
   const [appliesToYear, setAppliesToYear] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   // Dates that cross the membership year boundary take the year from the budget approval; only the Board states it.
   const yearBoundary = useMembershipYearBoundary(opened);
   const years = formYearsTouched(yearBoundary.boundary, startAt, endAt);
   const crossing = years.length > 1;
+  const yearRefusal = formYearRefusal(yearBoundary.boundary, startAt, endAt, { supplied: crossing ? appliesToYear : null, current: null, isBoardMember });
+  const parsedName = parseProgramName(name);
+  const nameRefusal = parsedName.ok ? undefined : parsedName.message;
+
+  const orgMemberCents = free ? null : parsePrice(orgMemberPrice) ?? null;
+  const nonOrgMemberCents = free || program.orgMemberOnly ? null : parsePrice(nonOrgMemberPrice) ?? null;
+  const priceRefusal = programPriceRefusal({ free, orgMemberCents, nonOrgMemberCents, orgMemberOnly: program.orgMemberOnly });
+  const priceError = (cents: number | null) =>
+    Number.isNaN(cents) ? PRICE_INVALID : priceTried && cents === null ? PROGRAM_PRICE_REQUIRED : undefined;
 
   const submit = async (acknowledgeCheck = false) => {
+    if (nameRefusal || yearRefusal || priceRefusal) {
+      setPriceTried(true);
+      return;
+    }
     setSaving(true);
     try {
       const created = await api<{ programId: number; notice: string | null }>(`/api/programs/${program.id}/next-run`, {
@@ -73,18 +90,18 @@ export function StartNextRunButton({ program, isBoardMember }: { program: Progra
             The new run copies this one&apos;s settings and staff, and its participants can be carried over.
             Runs in the same membership year need different names.
           </Text>
-          <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} required />
+          <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} error={nameRefusal} required />
           <Group grow>
             <TextInput type="date" label="Start date" value={startAt} onChange={(e) => setStartAt(e.currentTarget.value)} required />
             <TextInput type="date" label="End date" value={endAt} onChange={(e) => setEndAt(e.currentTarget.value)} required />
           </Group>
-          {crossing && <ProgramYearField years={years} value={appliesToYear} onChange={setAppliesToYear} canEdit={isBoardMember} />}
+          {crossing && <ProgramYearField years={years} value={appliesToYear} onChange={setAppliesToYear} canEdit={isBoardMember} error={yearRefusal} />}
           <YearBoundaryError load={yearBoundary} />
           <Checkbox label="Free" checked={free} onChange={(e) => setFree(e.currentTarget.checked)} />
           {!free && (
             <Group grow>
-              <TextInput label="Treehouse Member price ($)" value={orgMemberPrice} onChange={(e) => setOrgMemberPrice(e.currentTarget.value)} required />
-              {!program.orgMemberOnly && <TextInput label="Full price ($)" value={nonOrgMemberPrice} onChange={(e) => setNonOrgMemberPrice(e.currentTarget.value)} required />}
+              <TextInput label="Treehouse Member price ($)" value={orgMemberPrice} onChange={(e) => setOrgMemberPrice(e.currentTarget.value)} error={priceError(orgMemberCents)} required />
+              {!program.orgMemberOnly && <TextInput label="Full price ($)" value={nonOrgMemberPrice} onChange={(e) => setNonOrgMemberPrice(e.currentTarget.value)} error={priceError(nonOrgMemberCents)} required />}
             </Group>
           )}
           <Group justify="flex-end">

@@ -23,7 +23,7 @@ Status: **ALL 7 chips folded (V1–V7).** Every step tagged vs live code at base
 1. ✅ Intake application
 2. ✅ Board pre-designation of volunteer household — but drives **dues only**, NOT skip-review→payment (that's a separate `bgFresh` path)
 3. ✅ Contract sent + signed (Zoho, embedded)
-4. ✅ BG sent + check started (marked on the person: self, a household lead, or the Board; no Averity API)
+4. ✅ BG sent + check started (marked on the person: self, a household lead, or any background-check reviewer; no Averity API)
 5. ✅ BG review (2-of-N, anti-collusion gates, board override w/ COI gate)
 6. ✅ Reviewer volunteer bit (does NOT gate payment — review runs in parallel)
 7. ✅ Payment via Shopify (member vs volunteer price + discount code)
@@ -105,7 +105,7 @@ _Extraction adds (2026-07-22):_
 
 ### A8. Tool certifier  [bucket Tools]  — validated V4
 1. ✅ Certifier status (`ToolStatus.level = MAY_CERTIFY_OTHERS`; cert reads public-by-design)
-2. ✅ Grant/change tool level — a level below certifier is set only by a certifier on that tool, whatever other roles the caller holds; ladder ceiling enforced (a tool-certifier may NOT mint `MAY_CERTIFY_OTHERS`; only board/sysadmin can; only the Board changes a certifier's level); audit row on every upsert. Two warnings, neither a refusal: naming a certifier whose background check isn't current (`gatePositionCheck`), and lowering the last certifier who can act on the tool
+2. ✅ Grant/change tool level — a level below certifier is set only by a certifier on that tool, whatever other roles the caller holds; ladder ceiling enforced (a tool-certifier may NOT mint `MAY_CERTIFY_OTHERS`; only board/sysadmin can; only the Board changes a certifier's level); audit row on every upsert. Making someone a certifier is refused unless their birth date shows they are 21 or over, or they are declared over 25. Two warnings, neither a refusal: naming a certifier whose background check isn't current (`gatePositionCheck`), and lowering the last certifier who can act on the tool
 3. ✅ Certifier ∈ member-family (`M15`, built) — `POST /api/shop/certifications` refuses unless the **certifier** belongs to an active member family (sysadmin/board exempt), and refuses raising or setting a first level unless the **target** does too; lowering a target's level is allowed whatever their household's standing (`isActiveOrgMember`, `route.ts`). Unit and flow tests cover both refusals and the lowering
 4. ✅ Cert display in shop
 5. 🟡 Oversight: no revoke/expiry review surface — downgrade is just a lower-level POST + audit; certs never expire (**deliberate** — Q72)
@@ -231,7 +231,7 @@ _For each loop: does the whole thing close, and can staff SEE/FIX it? These over
   - ❌ prospect newsletter/program-notify path (`CM14`)
 
 ### B5. Safety / BG loop  [SA]  — validated V4
-- Happy chain **FULLY BUILT**: obligation-open (per-person PERSON_BG triggers, idempotent+locked) ✅ → check started (on the person: self, a household lead, or the Board) ✅ → **2-of-N distinct-reviewer review with anti-collusion** (not-own-household, no double-attest, no shared-household co-reviewer; system never sees the check) ✅ → REJECT→BLOCKED (never activates) ✅ → clearance (2nd APPROVE, per-adult, one check never satisfies another) ✅ → board override w/ COI gate ✅ → renewal re-check (`SA5`, 29mo, enforced at renewal) ✅
+- Happy chain **FULLY BUILT**: obligation-open (per-person PERSON_BG triggers, idempotent+locked) ✅ → check started (on the person: self, a household lead, or any background-check reviewer) ✅ → **2-of-N distinct-reviewer review with anti-collusion** (not-own-household, no double-attest, no shared-household co-reviewer; system never sees the check) ✅ → REJECT→BLOCKED (never activates) ✅ → clearance (2nd APPROVE, per-adult, one check never satisfies another) ✅ → board override w/ COI gate ✅ → renewal re-check (`SA5`, 29mo, enforced at renewal) ✅
 - **Warn-only posture (by design):** an un-cleared PERSON_BG obligation NEVER blocks check-in/renewal — surfaced, not gated (enforcement dropped: warn-only decided, `SA18`)
 - Oversight/breakage:
   - ✅ **compliance dashboard** (board-only): `peopleNeedingBgCheck`, `peopleMissingDob`, household `STALE_BG`/`BG_AWAITING_REVIEWER`/`BG_DISPUTED`/`STUCK_BG_CLEARANCE` — the "can staff SEE it" surface for warn-only

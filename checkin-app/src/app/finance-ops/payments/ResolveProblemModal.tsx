@@ -4,7 +4,7 @@ import { Button, Group, Modal, Text, Textarea } from '@mantine/core';
 import { kindTitle } from './payments';
 
 /** Both forms need a note. `disputeWon`: the Board records a chargeback as won, which clears the order's reversal. */
-export function ResolveProblemModal({ opened, onClose, problemKind, note, onNoteChange, onConfirm, disputeWon = false }: {
+export function ResolveProblemModal({ opened, onClose, problemKind, note, onNoteChange, onConfirm, saving, disputeWon = false }: {
   opened: boolean;
   disputeWon?: boolean;
   onClose: () => void;
@@ -12,11 +12,14 @@ export function ResolveProblemModal({ opened, onClose, problemKind, note, onNote
   note: string;
   onNoteChange: (note: string) => void;
   onConfirm: () => void;
+  /** The save is in flight: the dialog neither closes nor sends again. */
+  saving: boolean;
 }) {
+  const close = () => { if (!saving) onClose(); };
   return (
     <Modal
       opened={opened}
-      onClose={onClose}
+      onClose={close}
       title={<Text span fw={700} fz="lg">{disputeWon ? 'Record Dispute Won' : 'Mark as Handled'}</Text>}
       centered
     >
@@ -43,8 +46,8 @@ export function ResolveProblemModal({ opened, onClose, problemKind, note, onNote
         mb="lg"
       />
       <Group justify="flex-end">
-        <Button variant="default" onClick={onClose}>Cancel</Button>
-        <Button onClick={onConfirm} disabled={note.trim() === ''}>{disputeWon ? 'Record dispute won' : 'Mark as handled'}</Button>
+        <Button variant="default" disabled={saving} onClick={close}>Cancel</Button>
+        <Button onClick={onConfirm} loading={saving} disabled={note.trim() === ''}>{disputeWon ? 'Record dispute won' : 'Mark as handled'}</Button>
       </Group>
     </Modal>
   );

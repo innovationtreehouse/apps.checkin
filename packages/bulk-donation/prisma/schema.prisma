@@ -5,6 +5,11 @@ generator client {
   moduleFormat = "cjs"
 }
 
+// Makes the client refuse an unknown key at any depth of a query's arguments.
+generator strictArgs {
+  provider = "node ../lifecycle/scripts/strict-args-generator.mjs"
+}
+
 // Brings the bulk-donation schema under checkin's security regime:
 // the same generator emits a classifications map, merged in
 // checkin-app/src/security/classificationSources.ts. Output lands beside checkin's own
@@ -569,13 +574,13 @@ model InKindBooking {
   /// @sensitivity:internal
   orgId      String   @map("org_id")
   /// @sensitivity:internal
-  source     String
+  source     InKindSource
   /// @sensitivity:internal
   giftId     Int      @map("gift_id")
   /// @sensitivity:internal
-  side       String
+  side       InKindBookingSide
   /// @sensitivity:internal
-  matchState String   @map("match_state")
+  matchState InKindMatchState @map("match_state")
   /// @sensitivity:internal
   qbEntity   String?  @map("qb_entity")
   /// @sensitivity:internal
@@ -592,6 +597,30 @@ model InKindBooking {
   @@map("in_kind_bookings")
 }
 
+enum InKindMatchState {
+  CREATED
+  DISMISSED
+  DRIFT
+  MATCHED
+  NEEDS_ACCOUNT
+  NEEDS_FINANCE
+  POSTING
+  POST_FAILED
+  UNBOOKED
+}
+
+enum InKindSource {
+  manual
+  receipt
+}
+
+// Declared in alphabetical order, so sorting by side gives the order the text values had.
+enum InKindBookingSide {
+  expense
+  journal
+  revenue
+}
+
 // An in-kind gift's way to QuickBooks: its match state, the drain's claim, the first create
 // attempt, finance's note, and the entry as booked. One row per gift, written by the drain.
 model InKindPosting {
@@ -600,11 +629,11 @@ model InKindPosting {
   /// @sensitivity:internal
   orgId               String    @map("org_id")
   /// @sensitivity:internal
-  source              String
+  source              InKindSource
   /// @sensitivity:internal
   giftId              Int       @map("gift_id")
   /// @sensitivity:internal
-  matchState          String    @map("match_state")
+  matchState          InKindMatchState @map("match_state")
   /// @sensitivity:internal
   claimedAt           DateTime? @map("claimed_at")
   /// @sensitivity:internal
@@ -647,7 +676,7 @@ model InKindDonorLetter {
   /// @sensitivity:internal
   orgId         String    @map("org_id")
   /// @sensitivity:internal
-  source        String
+  source        InKindSource
   /// @sensitivity:internal
   giftId        Int       @map("gift_id")
   /// @sensitivity:internal

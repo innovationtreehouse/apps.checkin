@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { APP_SETTINGS_DEFAULTS } from "@/lib/appSettings";
 import { apiError } from "@/lib/api-response";
 import { handler } from "@/security/handler";
@@ -30,7 +31,7 @@ export const PUT = withAuth({ roles: ["isSysadmin"] }, async (req, auth) => {
         return apiError("Invalid JSON", 400);
     }
 
-    const data: Record<string, string> = {};
+    const data: Pick<Prisma.AppSettingsUncheckedCreateInput, "timezone" | "locale"> = {};
     if (body.timezone !== undefined) {
         const tz = body.timezone.trim();
         if (!Intl.supportedValuesOf("timeZone").includes(tz)) {

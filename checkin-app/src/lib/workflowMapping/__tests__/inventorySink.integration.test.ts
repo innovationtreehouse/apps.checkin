@@ -17,7 +17,7 @@ import {
     receiptService,
     receivingOutcomes,
 } from '@checkin/workflow-mapping';
-import type { CompletedReceipt } from '@checkin/receipt-types';
+import { type CompletedReceipt, DEFAULT_CURRENCY } from '@checkin/receipt-types';
 import { getPrisma as getInventoryPrisma } from '@checkin/local-inventory';
 import { createLocalInventorySink } from '../inventorySink';
 
@@ -106,7 +106,7 @@ async function seedReceipt(receiptId: string, bolts = { quantity: 3, conversionF
         vendorName: null,
         receiptNumber: null,
         orderNumber: null,
-        currency: 'USD',
+        currency: DEFAULT_CURRENCY,
         taxCents: 0,
         shippingCents: 0,
         tipCents: 0, feeCents: 0,

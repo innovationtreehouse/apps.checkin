@@ -8,6 +8,43 @@
  * bug class (a boundary inventing a dollar-named field and forgetting the ÷100).
  */
 
+declare const centsBrand: unique symbol;
+
+/** An amount in whole cents. A plain number at runtime; only this file makes one. A unit price is not one: it can hold a fraction of a cent. */
+export type Cents = number & { readonly [centsBrand]: true };
+
+/** `T` unless it is `Cents`. A converter from dollars takes this, so passing it cents is a type error. */
+export type NotCents<T> = T extends Cents ? never : T;
+
+/** A number already in whole cents, as `Cents`. Throws unless it is a safe integer. */
+export function asCents(n: number): Cents {
+  if (!Number.isSafeInteger(n)) throw new Error(`Cents must be a safe integer, got ${n}`);
+  return n as Cents;
+}
+
+declare const currencyCodeBrand: unique symbol;
+
+/** A currency code of three capital letters. A plain string at runtime; only this file makes one. */
+export type CurrencyCode = string & { readonly [currencyCodeBrand]: true };
+
+/** The form of an ISO 4217 code; money formatting throws on anything that is not three letters. */
+export const CURRENCY_CODE = /^[A-Z]{3}$/;
+/** The currency of an amount that names none. */
+export const DEFAULT_CURRENCY = "USD" as CurrencyCode;
+
+/** A code trimmed and in capitals, with a blank or missing one read as US dollars. Null when it is not three letters. */
+export function currencyCode(value: string | null | undefined): CurrencyCode | null {
+  const code = value?.trim().toUpperCase() || DEFAULT_CURRENCY;
+  return CURRENCY_CODE.test(code) ? (code as CurrencyCode) : null;
+}
+
+/** `currencyCode`, for a code read from a table. Throws the RangeError money formatting gives for a malformed code. */
+export function asCurrencyCode(value: string | null | undefined): CurrencyCode {
+  const code = currencyCode(value);
+  if (code === null) throw new RangeError(`Invalid currency code : ${value}`);
+  return code;
+}
+
 // Plain decimal text only: Number() would also take "0x10", "1e3" and "+5". Needs a digit, so blank ≠ $0.00.
 const PLAIN_DECIMAL = /^\s*-?(\d+\.?\d*|\.\d+)\s*$/;
 
@@ -33,20 +70,21 @@ function parseDollarsToCents(value: string | number): number {
 }
 
 /** Parse a dollar string/number (e.g. "123.45", 123.45) into integer cents. Throws on blank/NaN/Infinity. */
-export function dollarsToCents(value: string | number): number {
-  const cents = parseDollarsToCents(value);
-  if (Number.isNaN(cents)) throw new Error(`Invalid monetary value: ${value}`);
-  return cents;
+export function dollarsToCents<T extends string | number>(value: NotCents<T>): Cents {
+  const dollars: string | number = value;
+  const cents = parseDollarsToCents(dollars);
+  if (Number.isNaN(cents)) throw new Error(`Invalid monetary value: ${dollars}`);
+  return cents as Cents;
 }
 
 /** Parse a dollar string into integer cents. Returns null for empty/missing/invalid input. */
-export function dollarsToCentsOrNull(value: string | undefined): number | null {
+export function dollarsToCentsOrNull(value: string | undefined): Cents | null {
   if (value === undefined) return null;
   const cents = parseDollarsToCents(value);
-  return Number.isNaN(cents) ? null : cents;
+  return Number.isNaN(cents) ? null : (cents as Cents);
 }
 
-/** Integer cents as a dollar number for an external API's wire format (e.g. QuickBooks); never for display. */
+/** Integer cents as a dollar number for an external API's wire format (e.g. QuickBooks); never for display. Throws unless `cents` is a safe integer. */
 export function centsToDollars(cents: number): number {
   if (!Number.isSafeInteger(cents)) throw new Error(`Cents must be a safe integer, got ${cents}`);
   return cents / 100;
@@ -57,7 +95,9 @@ export function centsToDecimalString(cents: number): string {
   return centsToDollars(cents).toFixed(2);
 }
 
-/** Sum integer-cent amounts. Inputs must already be integer cents. */
+/** Sum integer-cent amounts. Inputs must already be integer cents. The sum is `Cents` only when every input is. */
+export function sumCents(...amounts: Cents[]): Cents;
+export function sumCents(...amounts: number[]): number;
 export function sumCents(...amounts: number[]): number {
   return amounts.reduce((acc, n) => acc + n, 0);
 }
@@ -69,8 +109,10 @@ export function sumCents(...amounts: number[]): number {
  * Either sign works for the total and the weights. Weights that sum to zero (all-zero
  * included) split the total equally; a caller that must refuse that case checks before calling.
  * Arithmetic is BigInt so shares stay exact past the safe-integer product range.
+ * Throws unless the total and every weight are safe integers, and unless the total is zero when
+ * there are no parts.
  */
-export function allocateCents(totalCents: number, weights: readonly number[]): number[] {
+export function allocateCents(totalCents: number, weights: readonly number[]): Cents[] {
   for (const n of [totalCents, ...weights]) {
     if (!Number.isSafeInteger(n)) throw new Error(`Allocation amounts must be safe integers, got ${n}`);
   }
@@ -101,7 +143,7 @@ export function allocateCents(totalCents: number, weights: readonly number[]): n
     p.floor += one;
     leftover -= 1;
   }
-  return shares.map((p) => Number(p.floor));
+  return shares.map((p) => Number(p.floor) as Cents);
 }
 
 // Floating-point noise in quantity × unit price, not a real fraction of a cent.
@@ -162,14 +204,15 @@ export function receiptMath(lines: StoredLine[], charges: ReceiptCharges, receip
 /**
  * Canonical money display formatter. Input is INTEGER CENTS; output is a localized
  * currency string with thousands grouping and the currency's symbol, e.g.
- * `formatCents(1234567)` → "$12,345.67", `formatCents(1234567, "EUR")` → "€12,345.67".
+ * `formatCents(1234567)` → "$12,345.67", `formatCents(1234567, asCurrencyCode("EUR"))` → "€12,345.67".
  * Returns "—" for null/undefined. This is the ONLY money display function in the fleet.
  */
-export function formatCents(cents: number | null | undefined, currency = "USD"): string {
+export function formatCents(cents: number | null | undefined, currency: CurrencyCode = DEFAULT_CURRENCY): string {
   if (cents == null) return "—";
   return new Intl.NumberFormat("en-US", {
     style: "currency",
-    currency: currency || "USD",
+    // A page's currency arrives as unchecked JSON, so it can still be blank here.
+    currency: currency || DEFAULT_CURRENCY,
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
     // Adding 0 turns -0 into 0, which Intl would print as "-$0.00".

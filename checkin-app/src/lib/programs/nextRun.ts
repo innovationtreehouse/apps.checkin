@@ -1,7 +1,6 @@
 import prisma from "@/lib/prisma";
 import { ServiceError } from "@checkin/component-kit";
 import { leaderEmailRefusal } from "@/lib/programs/leaderEligibility";
-import { dollarsToCentsOrNull } from "@checkin/money";
 import { orgToday } from "@/lib/appSettings";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
@@ -15,8 +14,9 @@ import { enqueueNewProgramLeader } from "@/lib/changeNotices";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib/programs/nameKey";
 import { parseProgramName, resolveProgramYear } from "@/lib/programs/update";
-import { programPriceRefusal, copyVolunteers, countLapsedChecks, enqueueCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers } from "@/lib/programs/copy";
+import { copyVolunteers, countLapsedChecks, enqueueCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers } from "@/lib/programs/copy";
 import { fullPriceToSave } from "@/lib/programCheckout";
+import { parsePrice, programPriceRefusal } from "@/lib/programs/rules/programPrice";
 import { parseDateOnly } from "@/lib/time";
 
 /** The "Start next run" form: the new run's dates and price, and optionally its name and stated year. */
@@ -70,11 +70,11 @@ export async function startNextRun(previousId: number, form: NextRunForm, actor:
     const year = await resolveProgramYear({ startAt, endAt, supplied: form.appliesToYear, current: null, isBoardMember: actor.isBoardMember });
     if (!year.ok) throw new ServiceError(year.refusal === "forbidden" ? 403 : 400, year.message);
 
-    const orgMemberCents = dollarsToCentsOrNull(form.orgMemberPrice != null ? String(form.orgMemberPrice) : undefined);
+    const orgMemberCents = parsePrice(form.orgMemberPrice) ?? null;
     const nonOrgMemberCents = fullPriceToSave({
         orgMemberOnly: previous.orgMemberOnly,
         orgMemberPriceCents: orgMemberCents,
-        nonOrgMemberPriceCents: dollarsToCentsOrNull(form.nonOrgMemberPrice != null ? String(form.nonOrgMemberPrice) : undefined),
+        nonOrgMemberPriceCents: parsePrice(form.nonOrgMemberPrice) ?? null,
     });
     const priceRefusal = programPriceRefusal({ free: form.free, orgMemberCents, nonOrgMemberCents, orgMemberOnly: previous.orgMemberOnly });
     if (priceRefusal) throw new ServiceError(400, priceRefusal);

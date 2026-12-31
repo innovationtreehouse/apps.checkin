@@ -3,7 +3,8 @@
  *
  * Once a household has a lead, only a lead sets or changes a member's date of
  * birth or over-25 declaration, their own included. A household with no lead is
- * unchanged.
+ * unchanged. A member edit checks the caller's lead status again once it holds the
+ * household lock.
  */
 
 import type { NextRequest } from "next/server";
@@ -33,7 +34,7 @@ jest.mock("@/lib/household/leads", () => ({
 }));
 
 const tx = {
-    person: { update: jest.fn(), create: jest.fn(), findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
+    person: { findFirst: jest.fn().mockResolvedValue({}), update: jest.fn(), create: jest.fn(), findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     auditLog: { create: jest.fn() },
 };
 jest.mock("@/lib/prisma", () => ({
@@ -86,6 +87,8 @@ const addMember = (body: Record<string, unknown>) => call(householdPATCH, "/api/
 beforeEach(() => {
     jest.clearAllMocks();
     findLeads.mockResolvedValue([{ id: LEAD }]);
+    tx.person.findFirst.mockResolvedValue({});
+    tx.person.findMany.mockResolvedValue([]);
     tx.person.update.mockImplementation(({ where }) => Promise.resolve({ id: where.id }));
     tx.person.create.mockImplementation(({ data }) => Promise.resolve({ id: data.id, email: null, name: data.name }));
 });
@@ -168,6 +171,33 @@ describe("PATCH /api/household/member — ages in a household with no lead", () 
         findPerson.mockResolvedValue(person(CHILD, CHILD_DOB));
         expect((await editMember({ personId: CHILD, dob: "2014-03-01" })).status).toBe(403);
         expect(tx.person.update).not.toHaveBeenCalled();
+    });
+});
+
+describe("PATCH /api/household/member — the caller stops leading before the edit takes the household lock", () => {
+    beforeEach(() => {
+        signInAs(LEAD, true);
+        tx.person.findFirst.mockImplementation(({ where }) => Promise.resolve(where.isHouseholdLead ? null : { id: where.id }));
+        tx.person.findMany.mockResolvedValue([{ id: NON_LEAD }]);
+    });
+
+    it.each([
+        ["another member's name", CHILD, { name: "Renamed" }, "Only household leads can edit household members"],
+        ["another member's age", CHILD, { dob: "2014-03-01" }, "Only household leads can edit household members"],
+        ["their own age", LEAD, { dob: "1990-01-01" }, AGE_LEAD_ONLY_REFUSAL],
+    ])("refuses an edit of %s, writing nothing", async (_label, personId, fields, message) => {
+        findPerson.mockResolvedValue(person(personId, personId === CHILD ? CHILD_DOB : null));
+        const res = await editMember({ personId, ...fields });
+        expect(res.status).toBe(403);
+        expect((await res.json()).error).toBe(message);
+        expect(tx.person.update).not.toHaveBeenCalled();
+        expect(tx.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it("still saves an edit of their own record that needs no lead", async () => {
+        findPerson.mockResolvedValue(person(LEAD, null));
+        expect((await editMember({ personId: LEAD, name: "New Name" })).status).toBe(200);
+        expect(tx.person.update.mock.calls[0][0].data.name).toBe("New Name");
     });
 });
 

@@ -2,12 +2,13 @@ import { NextResponse } from "next/server";
 import { logger, logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
-import { parseISO, isBefore, isEqual } from 'date-fns';
+import { parseISO } from 'date-fns';
 import { fromZonedTime } from 'date-fns-tz';
 import { getAppSettings } from "@/lib/appSettings";
 import { apiError } from "@/lib/api-response";
 import { handler } from "@/security/handler";
 import { personActor, recordAudit } from "@/lib/auditActor";
+import { expandRecurrence } from "@/lib/programs/rules/eventSchedule";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 // List standalone (one-time) events — those with no associated program.
@@ -64,12 +65,12 @@ export const POST = withAuth({}, async (req, auth) => {
         const baseDateString = startDate.includes("T") ? startDate.split("T")[0] : startDate; // YYYY-MM-DD
 
         // Days are held at UTC midnight, so the server's own zone never enters the arithmetic.
-        let currentIterDate = parseISO(`${baseDateString}T00:00:00Z`);
+        const firstDay = parseISO(`${baseDateString}T00:00:00Z`);
 
         const [startHr, startMin] = startTime.split(':').map(Number);
         const [endHr, endMin] = endTime.split(':').map(Number);
 
-        if (isNaN(currentIterDate.getTime()) || [startHr, startMin, endHr, endMin].some((n) => isNaN(n))) {
+        if (isNaN(firstDay.getTime()) || [startHr, startMin, endHr, endMin].some((n) => isNaN(n))) {
             return apiError("Invalid date or time", 400);
         }
 
@@ -85,52 +86,28 @@ export const POST = withAuth({}, async (req, auth) => {
             return fromZonedTime(wallClock.toISOString().slice(0, -1), timezone);
         };
 
-        const eventsToCreate: NewEvent[] = [];
-
-        if (!recurrence || !recurrence.daysOfWeek || recurrence.daysOfWeek.length === 0 || !recurrence.until) {
-            // Single event
-            const startD = instantAt(currentIterDate, startHr, startMin);
-            const endD = instantAt(currentIterDate, endHr, endMin);
-
-            eventsToCreate.push({
-                name,
-                description: description || null,
-                programId: programId ? parseInt(programId, 10) : null,
-                startAt: startD,
-                endAt: endD
+        let days: Date[] = [firstDay];
+        let recurringGroupId: string | undefined;
+        if (recurrence !== undefined && recurrence !== null) {
+            const { until, daysOfWeek } = recurrence;
+            const series = expandRecurrence({
+                startDate: baseDateString,
+                until: typeof until === "string" ? until.split("T")[0] : null,
+                daysOfWeek: Array.isArray(daysOfWeek) ? daysOfWeek : null,
             });
-        } else {
-            // Recurring events
-            const untilDate = parseISO(`${recurrence.until.split("T")[0]}T00:00:00Z`);
-            // Limit recurrence to 365 days maximum to prevent infinite loop errors
-            let loopGuard = 0;
-            const recurringGroupId = crypto.randomUUID();
-
-            while ((isBefore(currentIterDate, untilDate) || isEqual(currentIterDate, untilDate)) && loopGuard < 365) {
-                const dayOfWeek = currentIterDate.getUTCDay(); // 0 = Sun, 1 = Mon ...
-
-                if (recurrence.daysOfWeek.includes(dayOfWeek)) {
-                    const startD = instantAt(currentIterDate, startHr, startMin);
-                    const endD = instantAt(currentIterDate, endHr, endMin);
-
-                    eventsToCreate.push({
-                        name,
-                        description: description || null,
-                        programId: programId ? parseInt(programId, 10) : null,
-                        startAt: startD,
-                        endAt: endD,
-                        recurringGroupId
-                    });
-                }
-
-                currentIterDate = new Date(currentIterDate.getTime() + 24 * 60 * 60_000);
-                loopGuard++;
-            }
+            if (!series.ok) return apiError(Object.values(series.errors).filter(Boolean).join(" "), 400);
+            days = series.days;
+            recurringGroupId = crypto.randomUUID();
         }
 
-        if (eventsToCreate.length === 0) {
-            return apiError("No events generated from constraints.", 400);
-        }
+        const eventsToCreate: NewEvent[] = days.map((day) => ({
+            name,
+            description: description || null,
+            programId: programId ? parseInt(programId, 10) : null,
+            startAt: instantAt(day, startHr, startMin),
+            endAt: instantAt(day, endHr, endMin),
+            ...(recurringGroupId && { recurringGroupId }),
+        }));
 
         // One summary row for the batch, not a row per event.
         const sample = eventsToCreate[0];

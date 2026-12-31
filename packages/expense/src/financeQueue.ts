@@ -67,6 +67,7 @@ export interface FinanceQueueRow {
   vendorName: string | null;
   date: string | null;
   amountCents: number;
+  /** As stored on the expense, unchecked, so the page checks it where it shows the amount. */
   currency: string;
   reasons: FinanceQueueReason[];
   waitingSince: string;

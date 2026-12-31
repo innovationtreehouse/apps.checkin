@@ -7,7 +7,7 @@ import type { InventoryProvisionalItemStatus } from "../../lib/db/schema";
 import { orgEventConsumer } from "../../lib/services/orgEventConsumer";
 import { provisionalItems, resolveMergeConflict } from "../../routes/provisional";
 import { configureLocalInventory } from "../../runtime";
-import { describeDb } from "../helpers/db";
+import { describeDb, unsealed } from "../helpers/db";
 import { TEST_ORG_ID, TEST_ORG_ID_2 } from "../helpers/seed";
 import { setupIntegrationDb } from "../helpers/setup";
 
@@ -108,7 +108,7 @@ describeDb("a catalog verdict that contradicts the one already applied", () => {
   ])("holds %s as a failed event and moves no stock", async (_label, status, resolvedToGtin13, verdict) => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const heldUnder = resolvedToGtin13 ?? PROVISIONAL;
-    await db.inventoryProvisionalItem.create({
+    await unsealed().inventoryProvisionalItem.create({
       data: { orgId: TEST_ORG_ID, provisionalGtin13: PROVISIONAL, name: "Widget", usageBehavior: "Unknown", status, resolvedToGtin13 },
     });
     await db.orgItem.create({ data: { orgId: TEST_ORG_ID, gtin13: heldUnder, existingQuantity: 3 } });

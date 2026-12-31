@@ -15,6 +15,7 @@
 import { GET } from '@/app/api/nav/todo-counts/route';
 import { GET as PROGRAM_GET } from '@/app/api/programs/[id]/route';
 import prisma from '@/lib/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { getCronJobStatuses } from '@/lib/cronRuns';
@@ -481,8 +482,8 @@ describe('Nav todo-counts API', () => {
             bgReviewerEmailAddress: `reviewers-${TAG}@example.com`,
             financeContactEmail: `contact-${TAG}@example.com`,
         };
-        const UNSET = Object.fromEntries(Object.keys(ADDRESSES).map((field) => [field, null]));
-        let saved: Record<string, string | null> = {};
+        const UNSET: Prisma.BoardSettingsUncheckedUpdateInput = Object.fromEntries(Object.keys(ADDRESSES).map((field) => [field, null]));
+        let saved: Prisma.BoardSettingsUncheckedUpdateInput = {};
 
         const openIssues = async () => {
             const res = await callAs({ id: boardId, householdId: householdBId, isBoardMember: true });
@@ -505,7 +506,8 @@ describe('Nav todo-counts API', () => {
             await prisma.boardSettings.update({ where: { id: 1 }, data: ADDRESSES });
             const allSet = await openIssues();
 
-            await prisma.boardSettings.update({ where: { id: 1 }, data: { [field]: null } });
+            const unset: Prisma.BoardSettingsUncheckedUpdateInput = { [field]: null };
+            await prisma.boardSettings.update({ where: { id: 1 }, data: unset });
             expect(await openIssues()).toBe(allSet + 1);
         });
 

@@ -3,7 +3,7 @@
 // or QuickBooks until the host binds it.
 import { z } from "zod";
 import { NotWiredError, ServiceError, type OrgIdentity } from "@checkin/component-kit";
-import type { QboAccountList, QuickBooksClient } from "@checkin/quickbooks";
+import type { QbKey, QboAccountList, QuickBooksClient } from "@checkin/quickbooks";
 import {
   CatalogCategorySchema,
   CatalogSubcategorySchema,
@@ -259,7 +259,7 @@ export interface QbVendorClient {
   search(text: string): Promise<QbVendorOption[]>;
   byId(id: string): Promise<QbVendorOption | null>;
   /** An existing Vendor with that name is returned (`created: false`), not created again. */
-  findOrCreate(name: string, key: string): Promise<QbVendorOption & { created: boolean }>;
+  findOrCreate(name: string, key: QbKey): Promise<QbVendorOption & { created: boolean }>;
 }
 
 /** The connection, or null while QuickBooks is off for this deployment. */

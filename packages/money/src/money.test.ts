@@ -1,5 +1,38 @@
 import { describe, it, expect } from "vitest";
-import { centsToDecimalString, centsToDollars, dollarsToCents, dollarsToCentsOrNull, sumCents, formatCents } from "./index";
+import { asCents, asCurrencyCode, type Cents, centsToDecimalString, centsToDollars, type CurrencyCode, currencyCode, DEFAULT_CURRENCY, dollarsToCents, dollarsToCentsOrNull, type NotCents, sumCents, formatCents } from "./index";
+
+describe("asCents", () => {
+  it.each([0, -250, 12345])("takes %s unchanged", (n) => expect(asCents(n)).toBe(n));
+  it.each([1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])("refuses %s", (n) => {
+    expect(() => asCents(n)).toThrow("safe integer");
+  });
+});
+
+describe("Cents at compile time", () => {
+  type Refused<T> = [T] extends [never] ? true : false;
+  type IsCents<T> = [T] extends [Cents] ? true : false;
+
+  it("is refused by the dollar converters, which take a plain number or a string", () => {
+    const refused: [Refused<NotCents<Cents>>, Cents extends Parameters<typeof dollarsToCentsOrNull>[0] ? false : true] = [true, true];
+    const taken: [Refused<NotCents<number>>, Refused<NotCents<string>>] = [false, false];
+    expect(refused.every(Boolean) && !taken.some(Boolean)).toBe(true);
+
+    type Takes<A extends string | number> = typeof dollarsToCents<A> extends (value: A) => Cents ? true : false;
+    const takes: [Takes<Cents>, Takes<number>, Takes<string>] = [false, true, true];
+    expect(takes).toEqual([false, true, true]);
+  });
+
+  it("comes from sumCents only when every input is Cents", () => {
+    const whole = asCents(100);
+    const plain: number = 200;
+    const all = sumCents(whole, whole);
+    const mixed = sumCents(whole, plain);
+    const none = sumCents(plain, plain);
+    const isCents: [IsCents<typeof all>, IsCents<typeof mixed>, IsCents<typeof none>] = [true, false, false];
+    expect(isCents).toEqual([true, false, false]);
+    expect([all, mixed, none]).toEqual([200, 300, 400]);
+  });
+});
 
 describe("centsToDollars", () => {
   it("round-trips through dollarsToCents", () => {
@@ -91,10 +124,39 @@ describe("formatCents", () => {
   it("pads cents below 10 to two digits", () => expect(formatCents(509)).toBe("$5.09"));
   it("groups thousands", () => expect(formatCents(1234567)).toBe("$12,345.67"));
   it("groups large amounts", () => expect(formatCents(99999999)).toBe("$999,999.99"));
-  it("formats a non-USD currency", () => expect(formatCents(1234567, "EUR")).toBe("€12,345.67"));
-  it("defaults to USD for empty currency", () => expect(formatCents(990, "")).toBe("$9.90"));
+  it("formats a non-USD currency", () => expect(formatCents(1234567, asCurrencyCode("EUR"))).toBe("€12,345.67"));
+  it("defaults to USD for empty currency", () => expect(formatCents(990, asCurrencyCode(""))).toBe("$9.90"));
   it("returns em-dash for null", () => expect(formatCents(null)).toBe("—"));
   it("returns em-dash for undefined", () => expect(formatCents(undefined)).toBe("—"));
+});
+
+describe("currencyCode and asCurrencyCode", () => {
+  it.each([
+    ["EUR", "EUR"],
+    ["usd", "USD"],
+    [" cad ", "CAD"],
+    ["", "USD"],
+    ["   ", "USD"],
+    [null, "USD"],
+    [undefined, "USD"],
+  ])("read %j as %s", (value, code) => {
+    expect(currencyCode(value)).toBe(code);
+    expect(asCurrencyCode(value)).toBe(code);
+  });
+
+  it.each(["US", "USDD", "U$D", "U D", "123"])("refuse %j", (value) => {
+    expect(currencyCode(value)).toBeNull();
+    expect(() => asCurrencyCode(value)).toThrow(new RangeError(`Invalid currency code : ${value}`));
+  });
+});
+
+describe("CurrencyCode at compile time", () => {
+  it("is what formatCents takes, so a plain string is refused", () => {
+    type Takes<T> = T extends Parameters<typeof formatCents>[1] ? true : false;
+    const takes: [Takes<CurrencyCode>, Takes<undefined>, Takes<string>, Takes<"USD">] = [true, true, false, false];
+    expect(takes).toEqual([true, true, false, false]);
+    expect(formatCents(100, DEFAULT_CURRENCY)).toBe("$1.00");
+  });
 });
 
 describe("centsToDecimalString", () => {

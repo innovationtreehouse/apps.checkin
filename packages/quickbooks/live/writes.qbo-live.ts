@@ -1,9 +1,10 @@
 // QBO-03, 04, 05, 10 and 11: what the create-only writer relies on. Every entry is keyed
 // vendorcheck:<run>-<case>, carries [checkin-test], and stays in the sandbox: there is no delete path.
 import { describe, expect, it } from "vitest";
+import { asCents } from "@checkin/money";
 import { MAX_KEY_SENT, QboRequestError, appKeyOf, sentLength, type TxnWrite } from "../src/client";
 import { TEST_NOTE_MARKER } from "../src/guard";
-import { CREATE, CREATE_JOURNAL } from "../src/internal";
+import { CREATE, CREATE_JOURNAL, uncheckedKey } from "../src/internal";
 import { createVendor } from "../src/write";
 import { VENDORCHECK_CUSTOMER as CUSTOMER, sandboxAccounts, type SandboxAccounts } from "../src/sandboxSetup";
 import { skipAfterReset } from "./reset";
@@ -20,7 +21,7 @@ const created: { entity: "Deposit" | "Purchase" | "Bill" | "JournalEntry"; id: s
 
 async function deposit(): Promise<TxnWrite> {
   const { bank, income } = await accounts();
-  return { entity: "Deposit", fields: { txnDate: today, depositToAccountId: bank, lines: [{ amountCents: 1_00, accountId: income }], memo: "vendor check" } };
+  return { entity: "Deposit", fields: { txnDate: today, depositToAccountId: bank, lines: [{ amountCents: asCents(1_00), accountId: income }], memo: "vendor check" } };
 }
 
 describe("idempotency key", () => {
@@ -39,7 +40,7 @@ describe("idempotency key", () => {
     for (const prefix of [`vendorcheck-${RUN}-c0-`, `vendorcheck:${RUN}-c1-`, `vendorcheck:h:${RUN}-c2-`]) {
       let longest: string | undefined;
       for (let sent = MAX_KEY_SENT; sent > sentLength(prefix) && longest === undefined; sent--) {
-        const key = prefix.padEnd(prefix.length + sent - sentLength(prefix), "x");
+        const key = uncheckedKey(prefix.padEnd(prefix.length + sent - sentLength(prefix), "x"));
         try {
           const { Id } = await client[CREATE](await deposit(), key);
           created.push({ entity: "Deposit", id: Id, key });
@@ -83,7 +84,7 @@ describe("writable bodies", () => {
     const { Id } = await client[CREATE](
       {
         entity: "Purchase",
-        fields: { txnDate: today, paymentType: "Cash", accountId: a.bank, vendorId, lines: [{ amountCents: 2_00, accountId: a.expense }], memo: "vendor check" },
+        fields: { txnDate: today, paymentType: "Cash", accountId: a.bank, vendorId, lines: [{ amountCents: asCents(2_00), accountId: a.expense }], memo: "vendor check" },
       },
       key,
     );
@@ -94,7 +95,7 @@ describe("writable bodies", () => {
     const a = await accounts();
     const key = vendorcheckKey(RUN, "bill");
     const { Id } = await client[CREATE](
-      { entity: "Bill", fields: { txnDate: today, vendorId, lines: [{ amountCents: 3_00, accountId: a.expense }], memo: "vendor check" } },
+      { entity: "Bill", fields: { txnDate: today, vendorId, lines: [{ amountCents: asCents(3_00), accountId: a.expense }], memo: "vendor check" } },
       key,
     );
     created.push({ entity: "Bill", id: Id, key });
@@ -108,8 +109,8 @@ describe("writable bodies", () => {
         txnDate: today,
         memo: "vendor check",
         lines: [
-          { postingType: "Debit", amountCents: 4_00, accountId: a.expense },
-          { postingType: "Credit", amountCents: 4_00, accountId: a.income },
+          { postingType: "Debit", amountCents: asCents(4_00), accountId: a.expense },
+          { postingType: "Credit", amountCents: asCents(4_00), accountId: a.income },
         ],
       },
       key,

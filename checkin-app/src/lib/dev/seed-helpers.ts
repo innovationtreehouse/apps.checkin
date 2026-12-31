@@ -1,3 +1,4 @@
+import type { Prisma } from "@/generated/prisma/client";
 import type { FixtureClient, FixtureTx } from "@/lib/dev/fixtureClient";
 import { addFoundingHouseholdLead } from "@/lib/household/leads";
 import { KEY_VOLUNTEER_GATED_FLAGS, setRoleFlag, type RoleFlag } from "@/lib/roles";
@@ -421,9 +422,11 @@ export async function seedBaseline(prisma: Db): Promise<void> {
         financeContactEmail: "finance@example.com",
         // No EIN starts with 00, so this one is never real.
         taxIdNumber: "00-1234567",
-    } as const;
+    } as const satisfies Prisma.BoardSettingsUncheckedCreateInput;
     for (const [field, value] of Object.entries(placeholders)) {
-        await prisma.boardSettings.updateMany({ where: { id: 1, [field]: null }, data: { [field]: value } });
+        const unset: Prisma.BoardSettingsWhereInput = { id: 1, [field]: null };
+        const data: Prisma.BoardSettingsUncheckedUpdateManyInput = { [field]: value };
+        await prisma.boardSettings.updateMany({ where: unset, data });
     }
     // Contract signing goes to the in-app mock, never live Zoho, unless someone picks Zoho on the settings page.
     // Only CHECKIN_ENV=dev reads it.

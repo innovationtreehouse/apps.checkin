@@ -37,6 +37,9 @@ New surface? Add a context + profile here first; don't invent a parallel form.
   create or advance an `OrgMembershipProcess` (that's `startIntake`/`submitIntake`).
   A non-membership surface (e.g. program registration) calls `saveIntake`
   directly and never touches a membership process.
+- **`rowProblem.ts`** — `intakeRowProblem(row)`: a second guardian, child or household
+  member with details but no name. The forms stop a full save on it; `saveIntake`
+  saves the rest and answers with a `name_required` rejection.
 - **Shared form components** (`src/components/membership/AddressForm`,
   `ChildrenListForm`, `EmergencyContactForm`) — reuse these; don't rebuild inputs.
 

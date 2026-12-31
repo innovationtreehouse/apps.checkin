@@ -1,4 +1,4 @@
-import { unlinkedPair, type LinkablePayment, type LinkableRequest } from "@/lib/membership/paymentHeal";
+import { unlinkedPair, type LinkablePayment, type LinkableRequest } from "@/lib/membership/rules/paymentHeal";
 
 const certified = (over: Partial<LinkablePayment> = {}): LinkablePayment => ({
     id: 10, kind: "PLAN_CERTIFIED", paying: true, planRequestId: null, refundSource: null, membershipYear: 2026, ...over,

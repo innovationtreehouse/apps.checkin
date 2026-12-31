@@ -1,10 +1,10 @@
-import { STALE_CLAIM_MS, findMatch, qbKey, type MatchCandidate } from "@checkin/quickbooks";
+import { STALE_CLAIM_MS, findMatch, qbKey, type MatchCandidate, type QbKey } from "@checkin/quickbooks";
 import { db } from "../db";
 import type { PayoutReconciliation } from "../generated/prisma/client";
 import { PayoutReconciliationStatus } from "../generated/prisma/enums";
 import type { MirrorPayout, PayoutMirror, QbDeposit } from "../contract";
 import { getIncomeConfig, isoDay, orgDay } from "../runtime";
-import { recordAudit, type TxClient } from "./audit";
+import { recordAudit, type IncomeAuditAction, type TxClient } from "./audit";
 import { RECON_KIND, awaitsDeposit, judgePayout, type PayoutFact } from "./rules/reconciliation";
 import { depositsIn, type DayRange } from "./qb-deposits";
 import { readIncomeSettings } from "../services/settingsService";
@@ -66,7 +66,7 @@ export function windowDays(source: string = DEPOSIT_SOURCE.SHOPIFY, benevityDays
 }
 
 /** The idempotency key of the deposit income creates for a payout. */
-export function incomeKey(payoutGid: string): string {
+export function incomeKey(payoutGid: string): QbKey {
   return qbKey("income", payoutGid);
 }
 
@@ -284,8 +284,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
         const seenAfterOn = onAt !== null && (row ? row.createdAt > onAt : now > onAt);
         const windowElapsed = !seenAfterOn && today > addDays(fact.payoutDate, windowDays(fact.depositSource, benevityDays));
 
-        const matched = match?.kind === "found" ? depositsById.get(match.id) : undefined;
-        const change = judgePayout({ fact, row, match, matched, windowElapsed, seenAfterOn });
+        const change = judgePayout({ fact, row, match, windowElapsed, seenAfterOn });
         if (!change) continue;
         const saved = row
           ? await tx.payoutReconciliation.update({ where: { id: row.id }, data: change.data })
@@ -322,7 +321,7 @@ function withoutFaultText({ qbFaultText, ...row }: PayoutReconciliation): Omit<P
 export function audit(
   tx: TxClient,
   orgId: string,
-  action: string,
+  action: IncomeAuditAction,
   before: PayoutReconciliation | null,
   after: PayoutReconciliation,
   actor: { userId: number | null; username?: string; reason?: string | null; correlationId?: string } = {

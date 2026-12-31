@@ -29,6 +29,58 @@ export type MergeSubjectMembership = {
     liveOthers: number;
 };
 
+export type MergeKeeperMembership = MergeSubjectMembership & { isHouseholdLead: boolean };
+
+/** A lead of others can't be merged away, so a swap needs another lead in place first. */
+function leadsOthers(keep: MergeKeeperMembership): boolean {
+    return keep.isHouseholdLead && keep.liveOthers > 0;
+}
+
+const HAND_OVER_LEAD = "make someone else the lead of the kept record's household and remove the kept record as its lead from the People page, ";
+
+/**
+ * What the operator can do when the merged-away record is alone in an ACTIVE household.
+ * Swapping works unless the kept record can't be merged away either: it leads others, or it
+ * too is alone in an ACTIVE household. Assigning the kept record to the merged-away record's
+ * household doesn't help: that record leads it, and a lead of others can't be merged away.
+ */
+function strandedMembershipAdvice(keep: MergeKeeperMembership): string {
+    if (keep.status === "ACTIVE" && (leadsOthers(keep) || keep.liveOthers === 0)) {
+        const settle = "revoke the merged-away record's household's membership on the Households page, then assign the merged-away record to the kept record's household from the People page, then merge.";
+        if (leadsOthers(keep)) {
+            return `The kept record leads a household with other members, so it can't be merged away either until that changes. To keep both memberships, ${HAND_OVER_LEAD}swap which record is kept, then merge. To keep only the kept record's household's membership, the Board must ${settle}`;
+        }
+        return `Swapping which record is kept doesn't help, because the kept record can't be merged away either. The Board must settle the two memberships first: ${settle}`;
+    }
+    if (leadsOthers(keep)) {
+        return "The kept record leads a household with other members, so it can't be merged away either until that changes. From the People page, make someone else that household's lead and remove the kept record as lead, or assign the other members to the merged-away record's household. Then swap which record is kept, and merge.";
+    }
+    return "Swap which record is kept, then merge.";
+}
+
+/**
+ * How to settle a DENIED or REVOKED household on one side only, so that the merge goes through.
+ * Three rules limit the way on: nobody moves into or out of a DENIED household; someone alone in
+ * an ACTIVE household can't move out of it; and a lead of others can't be merged away.
+ */
+function restrictionAdvice(keep: MergeKeeperMembership, merge: MergeSubjectMembership): string {
+    const aloneInActive = merge.status === "ACTIVE" && merge.liveOthers === 0;
+    const handOverLead = leadsOthers(keep) ? HAND_OVER_LEAD : "";
+    const assign = "assign the merged-away record to the kept record's household from the People page, then merge";
+
+    if (keep.status === "DENIED" || merge.status === "DENIED") {
+        const [denied, other] = keep.status === "DENIED" ? ["kept", "merged-away"] : ["merged-away", "kept"];
+        let afterRestore = "then merge";
+        if (keep.status === "REVOKED" || merge.status === "REVOKED") afterRestore = assign;
+        else if (aloneInActive) afterRestore = `${handOverLead}swap which record is kept, then merge`;
+        return `The Board must settle this on the Households page, because nobody can be moved into or out of a denied household. If the denial stands, deny the ${other} record's household too, which stops everyone in it signing in, then merge. If it doesn't, restore the ${denied} record's household, ${afterRestore}.`;
+    }
+    if (aloneInActive) {
+        return `The Board must decide which status this person keeps. To keep REVOKED, revoke the merged-away record's household's membership on the Households page, then merge. To keep ACTIVE, ${handOverLead}swap which record is kept, assign the record now being merged away to the kept record's household from the People page, then merge.`;
+    }
+    return `If this person belongs in the kept record's household (${keep.status}), ${assign}. If not, swap which record is kept to see how to merge the other way.`;
+}
+
 /**
  * Why this merge must be refused on household membership grounds, or null.
  *
@@ -48,15 +100,15 @@ export type MergeSubjectMembership = {
  * ordinary dedupe, and stays mergeable into a keeper of any status.
  */
 export function membershipMergeBlock(
-    keep: { status: OrgMembershipStatus },
+    keep: MergeKeeperMembership,
     merge: MergeSubjectMembership,
 ): string | null {
     if (keep.status !== merge.status && (isRestricted(keep.status) || isRestricted(merge.status))) {
-        return `Cannot merge: the kept record's household is ${keep.status} and the merged-away record's household is ${merge.status}. Login and facility access are read from the surviving record's household, so this merge would change which restriction applies to this person. Settle that first — assign the person to the right household from the People page, or set the household's membership on the Households page — then merge.`;
+        return `Cannot merge: the kept record's household is ${keep.status} and the merged-away record's household is ${merge.status}. Login and facility access are read from the surviving record's household, so this merge would change which restriction applies to this person. ${restrictionAdvice(keep, merge)}`;
     }
 
     if (merge.status === "ACTIVE" && merge.liveOthers === 0) {
-        return `Cannot merge: the merged-away record is the last live member of a household holding an ACTIVE Treehouse membership, and the kept record is in a different household (${keep.status}). The merge would leave that membership with nobody in it. Swap which record is kept, or assign the kept record to that household from the People page, then merge.`;
+        return `Cannot merge: the merged-away record is the last live member of a household holding an ACTIVE Treehouse membership, and the kept record is in a different household (${keep.status}). The merge would leave that membership with nobody in it. ${strandedMembershipAdvice(keep)}`;
     }
 
     return null;

@@ -1,21 +1,24 @@
 import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import type { Prisma } from "./generated/prisma/client";
 import { db } from "./db";
+import { OCR_FAILED_PREFIX } from "./lib/auditActions";
 import { sendDonorSync } from "./lib/donor-sync";
 import { getOrgSettings, pushReceipt, runFullFlow } from "./lib/receipt-flow";
 import { DAY_MS } from "./lib/limits";
 import { getOrgId, rawMailRetentionDays } from "./runtime";
-import { dismissMailIntakeAlert, isMailIntakeAlertStep, mailIntakeAlertItems, type MailIntakeAlertItem } from "./mailIntakeAlerts";
+import { dismissMailIntakeAlert, isMailIntakeAlertStep, mailIntakeAlertItems, type MailIntakeAlertItem, type MailIntakeAlertStep } from "./mailIntakeAlerts";
 import { processCapturedMessage } from "./services/mailIntake";
 import { retryOutcomeNotice, STUCK_NOTICE } from "./services/outcomeNotices";
 import { stuckSince, stuckUndelivered } from "./repositories/receipt";
 
-const FLOW = "flow";
-const PUSH = "push to mapping";
-const DONOR_SYNC = "donor sync";
+const FLOW = "flow" as const;
+const PUSH = "push to mapping" as const;
+const DONOR_SYNC = "donor sync" as const;
 /** The Problems list's step for a captured email left unprocessed. */
-export const MAIL_MESSAGE = "mail message";
-const OUTCOME_EMAIL = "outcome email";
+export const MAIL_MESSAGE = "mail message" as const;
+const OUTCOME_EMAIL = "outcome email" as const;
+/** Every step `stuckItems` reports. */
+export type ReceiptStuckStep = typeof FLOW | typeof PUSH | typeof DONOR_SYNC | typeof MAIL_MESSAGE | typeof OUTCOME_EMAIL | MailIntakeAlertStep;
 
 /** How long a captured email or a queued receipt waits before the Problems list shows it: past one daily run. */
 export const WAITING_NOTICE_MS = 25 * 60 * 60_000;
@@ -49,7 +52,7 @@ const copyExpired = (capturedAt: Date, now = Date.now()): boolean => now - captu
  * outcome emails not handed to the email outbox, timed by their first failure; and the undismissed mail intake alerts,
  * each with its line.
  */
-export async function stuckItems(): Promise<(StuckItem | MailIntakeAlertItem)[]> {
+export async function stuckItems(): Promise<(StuckItem<ReceiptStuckStep> | MailIntakeAlertItem)[]> {
   const orgId = await getOrgId();
   const steps = [FLOW, PUSH, DONOR_SYNC] as const;
   const [since, mail, notices, alerts] = await Promise.all([
@@ -135,7 +138,7 @@ export async function problemNotices(now = new Date()): Promise<string[]> {
   const { ocrEnabled } = await getOrgSettings(orgId);
   const [failed, waiting] = await Promise.all([
     db.receiptAuditLog.count({
-      where: { action: { startsWith: "ocr_failed:" }, changedAt: { gt: new Date(now.getTime() - DAY_MS) }, receipt: { orgId } },
+      where: { action: { startsWith: OCR_FAILED_PREFIX }, changedAt: { gt: new Date(now.getTime() - DAY_MS) }, receipt: { orgId } },
     }),
     db.receiptDetail.aggregate({
       where: { orgId, stage: "ocr_queued", ocrQueuedAt: { lt: new Date(now.getTime() - WAITING_NOTICE_MS) } },

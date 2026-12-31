@@ -7,14 +7,15 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { MAX_DRIFT_CHECKS_PER_RUN, Pacer, QUICKBOOKS_UNSURE, QboThrottledError, QuickBooksClient, STALE_CLAIM_MS, appKeyOf, type BooksMapRole, type QboAccount, type QboDeposit, type QboJournalEntry, type QboPurchase } from "@checkin/quickbooks";
 import type { FailureReport } from "@checkin/component-kit";
-import type { CompletedReceipt } from "@checkin/receipt-types";
+import { type CompletedReceipt, DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import { describeDb } from "../helpers/db";
 import { db, getPrisma } from "../../db";
 import { configureBulkDonation } from "../../runtime";
 import { ingestInKind, recordInKindDonor } from "../../inKind";
-import { inKindAcceptService, type InKindDecisionInput } from "../../services/inKindAcceptService";
+import { inKindAcceptService } from "../../services/inKindAcceptService";
 import { inKindKey, inKindPostingOnAt, inKindWaitingToPost, runInKindQbPosting } from "../../lib/in-kind-poster";
-import { InKindQbResolveInputSchema, resolveInKindQb, type InKindQbResolveInput } from "../../lib/in-kind-resolve";
+import { resolveInKindQb } from "../../lib/in-kind-resolve";
+import { InKindQbResolveInputSchema, type InKindDecisionInput, type InKindQbResolveInput } from "../../lib/in-kind-schemas";
 import { DEFAULT_DONATION_SETTINGS, readDonationSettings, updateDonationSettings } from "../../services/settingsService";
 import type { InKindAccounts, InKindCapital, OwnerInfo } from "../../contract";
 import { TEST_ORG_ID } from "../helpers/factories";
@@ -203,7 +204,7 @@ async function acceptedGift(opts: { totalCents?: number; date?: string; freeValu
     vendorName: "Hardware Co",
     receiptNumber: null,
     orderNumber: null,
-    currency: "USD",
+    currency: DEFAULT_CURRENCY,
     taxCents: 300,
     shippingCents: 0,
     tipCents: 0, feeCents: 0,
@@ -1279,8 +1280,8 @@ describeDb("in-kind drain settings", () => {
   it("leaves out gifts the drain will not take: unbooked, held for finance, or stuck after a failed post", async () => {
     await switchOn();
     const waiting = await acceptedGift();
-    const held = { UNBOOKED: await acceptedGift(), NEEDS_FINANCE: await acceptedGift(), POST_FAILED: await acceptedGift() };
-    for (const [matchState, giftId] of Object.entries(held)) {
+    const held = [["UNBOOKED", await acceptedGift()], ["NEEDS_FINANCE", await acceptedGift()], ["POST_FAILED", await acceptedGift()]] as const;
+    for (const [matchState, giftId] of held) {
       const qbFirstFailedAt = matchState === "POST_FAILED" ? new Date() : null;
       await db.inKindPosting.create({ data: { orgId, source: "receipt", giftId, matchState, qbFirstFailedAt } });
     }
@@ -1320,6 +1321,19 @@ describeDb("in-kind drain settings", () => {
   it("answers a save with the per-run limit as read, a stored one above 100 as 100", async () => {
     await db.donationOrgSettings.create({ data: { orgId, qbMaxCreatesPerRun: 1_000 } });
     await expect(updateDonationSettings(orgId, { qbMatchWindowDays: 3 }, { isFinance: true, isBoard: false }, ACTOR)).resolves.toEqual({ qbMatchWindowDays: 3, qbMaxCreatesPerRun: 100 });
+  });
+
+  it("refuses finance raising the per-run limit, saving and recording nothing", async () => {
+    await set({ qbMatchWindowDays: 7, qbMaxCreatesPerRun: 25 });
+    const before = await db.donationOrgSettings.findUniqueOrThrow({ where: { orgId } });
+
+    await expect(updateDonationSettings(orgId, { qbMatchWindowDays: 3, qbMaxCreatesPerRun: 26 }, { isFinance: true, isBoard: false }, ACTOR)).rejects.toMatchObject({
+      status: 403,
+      message: "Raising qbMaxCreatesPerRun takes the board",
+    });
+
+    await expect(db.donationOrgSettings.findUniqueOrThrow({ where: { orgId } })).resolves.toEqual(before);
+    await expect(db.workflowEvent.count()).resolves.toBe(0);
   });
 
   it("records a change with its before and after", async () => {

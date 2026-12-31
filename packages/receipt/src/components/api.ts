@@ -1,5 +1,6 @@
 "use client";
-import { createClient, errorMessage, request, showError, showSuccess, useViewer } from "@checkin/component-ui";
+import { clearError, createClient, errorMessage, request, showError, showSuccess, useViewer } from "@checkin/component-ui";
+import type { CurrencyCode } from "@checkin/money";
 import type { PurchaseOutcomeView } from "../lib/purchaseOutcome";
 
 /**
@@ -24,20 +25,28 @@ export function showFlowFailed(success: string): void {
   showError(FLOW_FAILED_MESSAGE, { title: `${success}, but the next step failed` });
 }
 
+/** What a send that did not deliver the receipt shows. Nothing sends a receipt again by itself. */
+export const NOT_DELIVERED_MESSAGE = "This receipt is still waiting to be sent, and stays that way until someone sends it again.";
+
 /**
  * Sends a write, toasts the outcome, and reports whether it succeeded.
  * A failure stays on screen until dismissed, titled `failed` with the server's reason below it.
  * With `runsFlow`, a saved write that answers with the receipt in `flow_error` raises the red
- * flow-failed chip in place of the green one.
+ * flow-failed chip in place of the green one. An answer of `pushed: false` raises the `failed` chip
+ * and still returns true, so the page reloads what the attempt recorded. A later delivery clears either red
+ * chip. Chips are keyed by path and `failed`, since different actions share a path.
  */
 export async function send(path: string, method: string, body: unknown, success: string, failed: string, { runsFlow = false } = {}): Promise<boolean> {
+  const key = `${path} ${failed}`;
   try {
-    const answer = await api<{ state?: string } | null>(path, { method, body: JSON.stringify(body) });
-    if (runsFlow && answer?.state === "flow_error") showFlowFailed(success);
+    const answer = await api<{ state?: string; pushed?: boolean } | null>(path, { method, body: JSON.stringify(body) });
+    if (answer?.pushed) clearError(key);
+    if (answer?.pushed === false) showError(NOT_DELIVERED_MESSAGE, { key, title: failed });
+    else if (runsFlow && answer?.state === "flow_error") showFlowFailed(success);
     else showSuccess(success);
     return true;
   } catch (err) {
-    showError(errorMessage(err), { title: failed });
+    showError(errorMessage(err), { key, title: failed });
     return false;
   }
 }
@@ -57,7 +66,8 @@ export interface ReceiptListRow {
   uploadedByUserId: number;
   retailer: string | null;
   receiptDate: string | null;
-  currency?: string;
+  /** Checked when a receipt is saved; nothing checks the stored code again before it gets here. */
+  currency?: CurrencyCode;
   receiptTotalCents: number | null;
   /** The dollar total finance entered on a receipt in another currency. */
   usdTotalCents?: number | null;
@@ -89,7 +99,8 @@ export interface ReceiptConfirmation {
   state: string;
   retailer: string | null;
   receiptDate: string | null;
-  currency: string;
+  /** Checked when a receipt is saved; nothing checks the stored code again before it gets here. */
+  currency: CurrencyCode;
   shippingCents: number;
   taxCents: number;
   tipCents: number;

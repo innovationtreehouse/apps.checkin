@@ -33,8 +33,8 @@ export function TrustedAdultCard({
     setShared: Dispatch<SetStateAction<Record<number, string>>>;
     noteChoice: Record<number, "reuse" | "new">;
     setNoteChoice: Dispatch<SetStateAction<Record<number, "reuse" | "new">>>;
-    decide: (reviewId: number, decision: string, extra?: Record<string, unknown>) => Promise<void>;
-    override: (reviewId: number, action: string, extra?: Record<string, unknown>) => Promise<void>;
+    decide: (reviewId: number, decision: string, extra?: Record<string, unknown>) => Promise<boolean>;
+    override: (reviewId: number, action: string, extra?: Record<string, unknown>) => Promise<boolean>;
     openPrompt: (cfg: NotePrompt) => void;
 }) {
     const now = new Date();

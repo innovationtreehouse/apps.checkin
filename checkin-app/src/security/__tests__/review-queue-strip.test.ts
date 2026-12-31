@@ -63,6 +63,12 @@ describe('reviewer queue strip', () => {
         expect(strip(row)).toEqual(row);
     });
 
+    it("passes an unmarked person's name and email, and strips the facts behind the list", () => {
+        const person = { id: 3, name: 'Ana Rivera', email: 'ana@example.com' };
+        const row = { ...person, dateOfBirth: new Date('1980-01-01'), lastBackgroundCheck: new Date('2020-01-01') };
+        expect(stripValue('Person', row, REVIEWER_VIEW, ctx)).toEqual(person);
+    });
+
     it('strips a lead field above the reviewer view if one is ever selected', () => {
         const row = {
             id: 11,

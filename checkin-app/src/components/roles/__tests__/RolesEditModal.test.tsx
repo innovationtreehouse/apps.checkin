@@ -32,12 +32,12 @@ const stagingTarget: RolesEditTarget = {
 
 describe("RolesEditModal", () => {
     it("is closed (nothing rendered) when target is null", () => {
-        renderWithProviders(<RolesEditModal target={null} me={{ isBoardMember: true }} onClose={jest.fn()} onSaved={jest.fn()} />);
+        renderWithProviders(<RolesEditModal target={null} me={{ isBoardMember: true }} boardCount={2} onClose={jest.fn()} onSaved={jest.fn()} />);
         expect(screen.queryByText(/Edit Roles/)).not.toBeInTheDocument();
     });
 
     it("renders five switches reflecting the target's current flags", () => {
-        renderWithProviders(<RolesEditModal target={jane} me={{ isBoardMember: true }} onClose={jest.fn()} onSaved={jest.fn()} />);
+        renderWithProviders(<RolesEditModal target={jane} me={{ isBoardMember: true }} boardCount={2} onClose={jest.fn()} onSaved={jest.fn()} />);
 
         expect(screen.getByLabelText("Sysadmin")).not.toBeChecked();
         expect(screen.getByLabelText("Board")).not.toBeChecked();
@@ -52,7 +52,7 @@ describe("RolesEditModal", () => {
             return (
                 <>
                     <button onClick={() => setTarget(bob)}>Switch to Bob</button>
-                    <RolesEditModal target={target} me={{ isBoardMember: true }} onClose={jest.fn()} onSaved={jest.fn()} />
+                    <RolesEditModal target={target} me={{ isBoardMember: true }} boardCount={2} onClose={jest.fn()} onSaved={jest.fn()} />
                 </>
             );
         }
@@ -65,8 +65,8 @@ describe("RolesEditModal", () => {
         expect(screen.getByLabelText("Board")).toBeChecked();
     });
 
-    it("board actor: no switch is disabled, even for a target who is already board", () => {
-        renderWithProviders(<RolesEditModal target={bob} me={{ isBoardMember: true }} onClose={jest.fn()} onSaved={jest.fn()} />);
+    it("board actor: may remove Board and Sysadmin while another board member remains", () => {
+        renderWithProviders(<RolesEditModal target={bob} me={{ isBoardMember: true }} boardCount={2} onClose={jest.fn()} onSaved={jest.fn()} />);
 
         expect(screen.getByLabelText("Board")).toBeEnabled();
         expect(screen.getByLabelText("Sysadmin")).toBeEnabled();
@@ -75,21 +75,21 @@ describe("RolesEditModal", () => {
     it("sysadmin-only actor: Board switch is disabled only when currently on", () => {
         const signedJane = { ...jane, isKeyVolunteer: true, kvaSignedCurrent: true };
         const { unmount } = renderWithProviders(
-            <RolesEditModal target={signedJane} me={{ isSysadmin: true }} onClose={jest.fn()} onSaved={jest.fn()} />,
+            <RolesEditModal target={signedJane} me={{ isSysadmin: true }} boardCount={2} onClose={jest.fn()} onSaved={jest.fn()} />,
         );
         // Jane: board off -> enabled (sysadmin-only may grant it).
         expect(screen.getByLabelText("Board")).toBeEnabled();
         unmount();
 
         renderWithProviders(
-            <RolesEditModal target={bob} me={{ isSysadmin: true }} onClose={jest.fn()} onSaved={jest.fn()} />,
+            <RolesEditModal target={bob} me={{ isSysadmin: true }} boardCount={2} onClose={jest.fn()} onSaved={jest.fn()} />,
         );
         // Bob: board on -> disabled (sysadmin-only may never remove it).
         expect(screen.getByLabelText("Board")).toBeDisabled();
     });
 
     it("gated roles grant only to a Key Volunteer signed at the current version", () => {
-        const { unmount } = renderWithProviders(<RolesEditModal target={jane} me={{ isBoardMember: true }} onClose={jest.fn()} onSaved={jest.fn()} />);
+        const { unmount } = renderWithProviders(<RolesEditModal target={jane} me={{ isBoardMember: true }} boardCount={2} onClose={jest.fn()} onSaved={jest.fn()} />);
         // Not a Key Volunteer: Board, BG reviewer and Finance can't be granted; Keyholder can.
         expect(screen.getByLabelText("Board")).toBeDisabled();
         expect(screen.getByLabelText("BG Reviewer")).toBeDisabled();
@@ -98,7 +98,7 @@ describe("RolesEditModal", () => {
         unmount();
 
         renderWithProviders(
-            <RolesEditModal target={{ ...jane, isKeyVolunteer: true, kvaSignedCurrent: false }} me={{ isBoardMember: true }} onClose={jest.fn()} onSaved={jest.fn()} />,
+            <RolesEditModal target={{ ...jane, isKeyVolunteer: true, kvaSignedCurrent: false }} me={{ isBoardMember: true }} boardCount={2} onClose={jest.fn()} onSaved={jest.fn()} />,
         );
         expect(screen.getByLabelText("Board")).toBeDisabled();
         expect(screen.getByText("Has not signed the current agreement")).toBeInTheDocument();
@@ -106,7 +106,7 @@ describe("RolesEditModal", () => {
 
     it("Key Volunteer: board-only, and not removable while a gated role is on", () => {
         const kv = { ...jane, isBackgroundCheckReviewer: true, isKeyVolunteer: true, kvaSignedCurrent: true, kvaSignedAt: "2026-10-01T12:00:00.000Z" };
-        const { unmount } = renderWithProviders(<RolesEditModal target={kv} me={{ isBoardMember: true }} onClose={jest.fn()} onSaved={jest.fn()} />);
+        const { unmount } = renderWithProviders(<RolesEditModal target={kv} me={{ isBoardMember: true }} boardCount={2} onClose={jest.fn()} onSaved={jest.fn()} />);
         // BG reviewer is on, so Key Volunteer can't be switched off until it is; her Keyholder role doesn't block it.
         expect(screen.getByLabelText("Key Volunteer")).toBeDisabled();
         fireEvent.click(screen.getByLabelText("BG Reviewer"));
@@ -114,13 +114,102 @@ describe("RolesEditModal", () => {
         expect(screen.getByLabelText("Board")).toBeEnabled();
         unmount();
 
-        const { unmount: unmount2 } = renderWithProviders(<RolesEditModal target={stagingTarget} me={{ isSysadmin: true }} onClose={jest.fn()} onSaved={jest.fn()} />);
+        const { unmount: unmount2 } = renderWithProviders(<RolesEditModal target={stagingTarget} me={{ isSysadmin: true }} boardCount={2} onClose={jest.fn()} onSaved={jest.fn()} />);
         expect(screen.getByLabelText("Key Volunteer")).toBeDisabled();
         unmount2();
 
         // A sysadmin manages Key Volunteers while no board member exists.
-        renderWithProviders(<RolesEditModal target={stagingTarget} me={{ isSysadmin: true }} noBoard onClose={jest.fn()} onSaved={jest.fn()} />);
+        renderWithProviders(<RolesEditModal target={stagingTarget} me={{ isSysadmin: true }} boardCount={0} onClose={jest.fn()} onSaved={jest.fn()} />);
         expect(screen.getByLabelText("Key Volunteer")).toBeEnabled();
+    });
+
+    const modal = (target: RolesEditTarget, me: { isSysadmin?: boolean; isBoardMember?: boolean }, boardCount = 2) =>
+        renderWithProviders(<RolesEditModal target={target} me={me} boardCount={boardCount} onClose={jest.fn()} onSaved={jest.fn()} />);
+    const signedKv = { ...stagingTarget, isKeyVolunteer: true, kvaSignedCurrent: true };
+
+    it("the last board member can't be removed, and the switch says so", async () => {
+        modal(bob, { isBoardMember: true }, 1);
+        expect(screen.getByLabelText("Board")).toBeDisabled();
+        fireEvent.mouseEnter(screen.getByLabelText("Board").closest(".mantine-Switch-root")!.parentElement!);
+        expect(await screen.findByText("Cannot remove the last board member")).toBeInTheDocument();
+    });
+
+    it("a sysadmin with no Board seats the first board member, and grants no gated role unsigned", () => {
+        const { unmount } = modal(signedKv, { isSysadmin: true }, 0);
+        expect(screen.getByLabelText("Board")).toBeEnabled();
+        expect(screen.getByLabelText("Key Volunteer")).toBeEnabled();
+        unmount();
+
+        modal(stagingTarget, { isSysadmin: true }, 0);
+        expect(screen.getByLabelText("Board")).toBeDisabled();
+    });
+
+    it("Key Volunteer can't go in the same save as a new gated role", () => {
+        modal(signedKv, { isBoardMember: true });
+        fireEvent.click(screen.getByLabelText("Finance"));
+        expect(screen.getByLabelText("Key Volunteer")).toBeDisabled();
+
+        // Flipped back, the other order: Key Volunteer off first, so Finance can't be granted.
+        fireEvent.click(screen.getByLabelText("Finance"));
+        fireEvent.click(screen.getByLabelText("Key Volunteer"));
+        expect(screen.getByLabelText("Finance")).toBeDisabled();
+        expect(screen.getByLabelText("Keyholder")).toBeEnabled();
+        expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    });
+
+    it("a signature that still counts lets Key Volunteer and a gated role be granted in one save", () => {
+        modal({ ...signedKv, isKeyVolunteer: false }, { isBoardMember: true });
+        expect(screen.getByLabelText("Finance")).toBeDisabled();
+        fireEvent.click(screen.getByLabelText("Key Volunteer"));
+        expect(screen.getByLabelText("Finance")).toBeEnabled();
+    });
+
+    it("a flipped switch can flip back, and Save waits while the combination would be refused", () => {
+        modal({ ...signedKv, isFinance: true }, { isBoardMember: true });
+        fireEvent.click(screen.getByLabelText("Finance"));
+        fireEvent.click(screen.getByLabelText("Key Volunteer"));
+        expect(screen.getByLabelText("Finance")).toBeEnabled();
+
+        fireEvent.click(screen.getByLabelText("Finance"));
+        expect(screen.getByText("Key Volunteer: Remove Board, BG reviewer and Finance first")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+        expect(screen.getByLabelText("Keyholder")).toBeEnabled();
+
+        expect(screen.getByLabelText("Key Volunteer")).toBeEnabled();
+        fireEvent.click(screen.getByLabelText("Key Volunteer"));
+        expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    });
+
+    it("turns everything off, with one line saying why, for the viewer's own household", () => {
+        const kv = { ...stagingTarget, isKeyVolunteer: true, kvaSignedCurrent: false, kvaOpenProcessId: 41 };
+        renderWithProviders(<RolesEditModal target={kv} me={{ isBoardMember: true, isSysadmin: true }} boardCount={2} ownHousehold onClose={jest.fn()} onSaved={jest.fn()} />);
+
+        expect(screen.getByText(/You cannot change roles for yourself or anyone in your own household/)).toBeInTheDocument();
+        screen.getAllByRole("switch").forEach((s) => expect(s).toBeDisabled());
+        expect(screen.getByLabelText(/Staging access/)).toBeDisabled();
+        expect(screen.getByRole("button", { name: "Record signed by hand" })).toBeDisabled();
+        expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    });
+
+    it("a reread of the same person takes the new row and keeps the unsaved flips", () => {
+        function Harness() {
+            const [target, setTarget] = useState<RolesEditTarget>(stagingTarget);
+            return (
+                <>
+                    <button onClick={() => setTarget({ ...stagingTarget, isOperations: true })}>Reread</button>
+                    <RolesEditModal target={target} me={{ isBoardMember: true, isSysadmin: true }} boardCount={2} onClose={jest.fn()} onSaved={jest.fn()} />
+                </>
+            );
+        }
+        renderWithProviders(<Harness />);
+        fireEvent.click(screen.getByLabelText("Keyholder"));
+        fireEvent.click(screen.getByLabelText(/Staging access/));
+
+        fireEvent.click(screen.getByText("Reread"));
+
+        expect(screen.getByLabelText("Keyholder")).toBeChecked();
+        expect(screen.getByLabelText(/Staging access/)).toBeChecked();
+        expect(screen.getByLabelText("Operations")).toBeChecked();
     });
 
     it("records an open agreement as signed by hand", async () => {
@@ -129,7 +218,7 @@ describe("RolesEditModal", () => {
         global.fetch = fetchMock as unknown as typeof fetch;
         const onSaved = jest.fn();
         const kv = { ...stagingTarget, isKeyVolunteer: true, kvaSignedCurrent: false, kvaOpenProcessId: 41 };
-        renderWithProviders(<RolesEditModal target={kv} me={{ isBoardMember: true }} onClose={jest.fn()} onSaved={onSaved} />);
+        renderWithProviders(<RolesEditModal target={kv} me={{ isBoardMember: true }} boardCount={2} onClose={jest.fn()} onSaved={onSaved} />);
 
         fireEvent.click(screen.getByRole("button", { name: "Record signed by hand" }));
 
@@ -143,7 +232,7 @@ describe("RolesEditModal", () => {
     it("no-delta Save closes without opening a confirm modal or calling onSaved", () => {
         const onClose = jest.fn();
         const onSaved = jest.fn();
-        renderWithProviders(<RolesEditModal target={jane} me={{ isBoardMember: true }} onClose={onClose} onSaved={onSaved} />);
+        renderWithProviders(<RolesEditModal target={jane} me={{ isBoardMember: true }} boardCount={2} onClose={onClose} onSaved={onSaved} />);
 
         fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
@@ -155,7 +244,7 @@ describe("RolesEditModal", () => {
     it("Save with a delta opens a confirm modal restating the delta, PATCHes only the delta, calls onSaved + onClose on success", async () => {
         const onSaved = jest.fn();
         const onClose = jest.fn();
-        renderWithProviders(<RolesEditModal target={jane} me={{ isBoardMember: true }} onClose={onClose} onSaved={onSaved} />);
+        renderWithProviders(<RolesEditModal target={jane} me={{ isBoardMember: true }} boardCount={2} onClose={onClose} onSaved={onSaved} />);
 
         fireEvent.click(screen.getByLabelText("Operations")); // grant
         fireEvent.click(screen.getByLabelText("Keyholder")); // revoke (was checked)
@@ -195,19 +284,19 @@ describe("RolesEditModal", () => {
 
     describe("canAccessStaging (ops-stg gate, sysadmin-only, not one of the five ROLE_FLAGS)", () => {
         it("is hidden for a board-only actor (not board-symmetric like the five switches above)", () => {
-            renderWithProviders(<RolesEditModal target={stagingTarget} me={{ isBoardMember: true }} onClose={jest.fn()} onSaved={jest.fn()} />);
+            renderWithProviders(<RolesEditModal target={stagingTarget} me={{ isBoardMember: true }} boardCount={2} onClose={jest.fn()} onSaved={jest.fn()} />);
             expect(screen.queryByLabelText(/Staging access/)).not.toBeInTheDocument();
         });
 
         it("is visible and togglable for a sysadmin actor", () => {
-            renderWithProviders(<RolesEditModal target={stagingTarget} me={{ isSysadmin: true }} onClose={jest.fn()} onSaved={jest.fn()} />);
+            renderWithProviders(<RolesEditModal target={stagingTarget} me={{ isSysadmin: true }} boardCount={2} onClose={jest.fn()} onSaved={jest.fn()} />);
             expect(screen.getByLabelText(/Staging access/)).not.toBeChecked();
         });
 
         it("Save with only a staging delta PATCHes canAccessStaging and nothing else", async () => {
             const onSaved = jest.fn();
             const onClose = jest.fn();
-            renderWithProviders(<RolesEditModal target={stagingTarget} me={{ isSysadmin: true }} onClose={onClose} onSaved={onSaved} />);
+            renderWithProviders(<RolesEditModal target={stagingTarget} me={{ isSysadmin: true }} boardCount={2} onClose={onClose} onSaved={onSaved} />);
 
             fireEvent.click(screen.getByLabelText(/Staging access/));
             fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -240,7 +329,7 @@ describe("RolesEditModal", () => {
     it("reverts the switches and toasts on a 409, without calling onSaved/onClose", async () => {
         const onSaved = jest.fn();
         const onClose = jest.fn();
-        renderWithProviders(<RolesEditModal target={jane} me={{ isBoardMember: true }} onClose={onClose} onSaved={onSaved} />);
+        renderWithProviders(<RolesEditModal target={jane} me={{ isBoardMember: true }} boardCount={2} onClose={onClose} onSaved={onSaved} />);
 
         fireEvent.click(screen.getByLabelText("Operations")); // grant
         fireEvent.click(screen.getByLabelText("Keyholder")); // revoke (was checked)
@@ -274,7 +363,7 @@ describe("RolesEditModal", () => {
 
     it("warns when the grantee's check isn't current, and saves with the acknowledgement on Got it", async () => {
         const onSaved = jest.fn();
-        renderWithProviders(<RolesEditModal target={jane} me={{ isBoardMember: true }} onClose={jest.fn()} onSaved={onSaved} />);
+        renderWithProviders(<RolesEditModal target={jane} me={{ isBoardMember: true }} boardCount={2} onClose={jest.fn()} onSaved={onSaved} />);
 
         fireEvent.click(screen.getByLabelText("Operations"));
         fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -310,7 +399,7 @@ describe("RolesEditModal", () => {
     it("toasts a network error and reverts when the PATCH fetch rejects", async () => {
         const onSaved = jest.fn();
         const onClose = jest.fn();
-        renderWithProviders(<RolesEditModal target={jane} me={{ isBoardMember: true }} onClose={onClose} onSaved={onSaved} />);
+        renderWithProviders(<RolesEditModal target={jane} me={{ isBoardMember: true }} boardCount={2} onClose={onClose} onSaved={onSaved} />);
 
         fireEvent.click(screen.getByLabelText("Operations")); // grant
         fireEvent.click(screen.getByLabelText("Keyholder")); // revoke (was checked)

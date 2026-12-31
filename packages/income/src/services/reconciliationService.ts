@@ -73,8 +73,8 @@ async function windowDeposits(row: { orgId: string; source: string; payoutDate: 
 
 /**
  * Before finance matches or dismisses a payout whose create may already have landed, look for
- * the app's own deposit. Found: the payout is linked to it and returned, and finance's action
- * is not applied. Unread, held by another payout, or unclear: refused with QUICKBOOKS_UNSURE.
+ * the app's own deposit. Found: the payout is linked to it at the payout's net and returned, and
+ * finance's action is not applied. Unread, held by another payout, or unclear: refused with QUICKBOOKS_UNSURE.
  * Nothing found, or never attempted: null, and the action goes ahead.
  */
 async function ownEntryFirst(orgId: string, id: number, actor: Actor) {
@@ -114,7 +114,8 @@ async function ownEntryFirst(orgId: string, id: number, actor: Actor) {
           postClaimedAt: null,
           depositId: d.id,
           depositTxnDate: d.txnDate,
-          depositTotalCents: d.totalCents,
+          // The total expected, not the deposit's own, so reconcile raises a deposit at another amount.
+          depositTotalCents: current.payoutNetCents,
         },
       });
       await audit(tx, orgId, "reconciliation.posted", current, saved, { ...actor, reason: note });
@@ -145,8 +146,9 @@ async function goAhead(orgId: string, id: number, actor: Actor, book: boolean) {
   if (!turn) throw new ServiceError(409, "A reconciliation run is in progress");
   if (turn.outcome === "throttled") throw new ServiceError(503, `Not posted: ${THROTTLED_MESSAGE}`);
   if (turn.outcome === "held") throw new ServiceError(409, `The payout is held: ${turn.row.reason ?? ""}`);
-  if (book && turn.outcome === "waiting") {
-    throw new ServiceError(409, "The payout is not ready to book: it is being posted, its Shopify payout changed, or a books-map role it needs has no account");
+  // A payout another post settled first answers a retry with its settled row.
+  if (turn.outcome === "waiting" && (book || turn.row.status === PayoutReconciliationStatus.OPEN)) {
+    throw new ServiceError(409, "The payout is not ready to book: it is being posted, its Shopify payout changed, a books-map role it needs has no account, or its status changed");
   }
   return turn.row;
 }

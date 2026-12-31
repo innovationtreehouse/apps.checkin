@@ -2,15 +2,18 @@ import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import { THROTTLED_MESSAGE } from "@checkin/quickbooks";
 import { db } from "./db";
 import { getOrgId } from "./runtime";
-import { IN_KIND_HELD_STATES, postGift, type InKindPostOutcome } from "./lib/in-kind-poster";
+import { postGift, type InKindPostOutcome } from "./lib/in-kind-poster";
+import { inKindStatesWhere } from "./lib/in-kind-match-states";
 import { openRun } from "./lib/in-kind-resolve";
 import type { InKindSource } from "./services/inKindAcceptService";
 import { inKindRegistration } from "./services/inKindCapitalService";
 import { retryDonorLetter, stuckLetters } from "./lib/donor-letters";
 
-const QB_POSTING = "QuickBooks posting";
-const CAPITAL_REGISTRATION = "capital asset registration";
-const DONOR_LETTER = "donor letter";
+const QB_POSTING = "QuickBooks posting" as const;
+const CAPITAL_REGISTRATION = "capital asset registration" as const;
+const DONOR_LETTER = "donor letter" as const;
+/** Every step `stuckItems` reports. */
+export type GiftStuckStep = typeof QB_POSTING | typeof CAPITAL_REGISTRATION | typeof DONOR_LETTER;
 const RETRY_ACTOR = { actorUserId: null, actorUsername: "system:problems-retry", correlationId: null };
 /** What a retry that did not reach the books answers; the error itself stays on the gift's own page. */
 const NOT_POSTED = "Retried, and it was not posted; the gift's page shows why";
@@ -25,14 +28,14 @@ const RETRY_REFUSALS: Record<Exclude<InKindPostOutcome, "posted" | "matched"> | 
   busy: [409, "The gift is being posted; try again shortly"],
 };
 
-const giftHref = (source: string, giftId: number) => `/donations/in-kind/${source}/${giftId}`;
+const giftHref = (source: InKindSource, giftId: number) => `/donations/in-kind/${source}/${giftId}`;
 
 /** In-kind gifts whose QuickBooks post, capital asset registration or donor letter hand-over failed, timed by their first failure. The id names the gift, never the donor. */
-export async function stuckItems(): Promise<StuckItem[]> {
+export async function stuckItems(): Promise<StuckItem<GiftStuckStep>[]> {
   const orgId = await getOrgId();
   const [rows, registrations, letters] = await Promise.all([
     db.inKindPosting.findMany({
-      where: { orgId, qbFirstFailedAt: { not: null }, matchState: { in: [...IN_KIND_HELD_STATES] } },
+      where: { orgId, qbFirstFailedAt: { not: null }, matchState: { in: inKindStatesWhere("heldForFinance") } },
       select: { source: true, giftId: true, qbFirstFailedAt: true },
     }),
     inKindRegistration.stuckRegistrations(orgId),
@@ -58,7 +61,7 @@ export async function retryStuckItem({ id, step }: { id: string; step: string })
   if (step === DONOR_LETTER) return retryDonorLetter(source, Number(giftId));
   const stuck =
     step === QB_POSTING && (source === "receipt" || source === "manual") &&
-    (await db.inKindPosting.findFirst({ where: { orgId, source, giftId: Number(giftId) || -1, qbFirstFailedAt: { not: null }, matchState: { in: [...IN_KIND_HELD_STATES] } }, select: { id: true } }));
+    (await db.inKindPosting.findFirst({ where: { orgId, source, giftId: Number(giftId) || -1, qbFirstFailedAt: { not: null }, matchState: { in: inKindStatesWhere("heldForFinance") } }, select: { id: true } }));
   if (!stuck) throw new ServiceError(404, `No failed ${step} for ${id} in gifts`);
   const outcome = await postGift(await openRun(orgId, RETRY_ACTOR, "retry"), source as InKindSource, Number(giftId));
   if (outcome === "posted" || outcome === "matched") return;

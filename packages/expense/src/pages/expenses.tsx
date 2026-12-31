@@ -1,7 +1,7 @@
 "use client";
 import type { ReactNode } from "react";
 import { Anchor, Badge, Checkbox, Group, Pagination, SegmentedControl, Table, Text, Title } from "@mantine/core";
-import { formatCents } from "@checkin/money";
+import { type CurrencyCode, formatCents } from "@checkin/money";
 import { STATE_COLORS, STATE_LABELS } from "../lib/expense-constants";
 import type { ExpenseWaitingOn } from "../lib/waiting-on";
 import { PAGE_SIZE, useLoad } from "../components/api";
@@ -12,7 +12,8 @@ interface ExpenseRow {
   id: string;
   vendorName: string | null;
   receiptTotalCents: number;
-  currency: string;
+  /** Checked at intake; nothing checks the stored code again before it gets here. */
+  currency: CurrencyCode;
   receiptDate: string | null;
   submittedAt: string;
   state: string;

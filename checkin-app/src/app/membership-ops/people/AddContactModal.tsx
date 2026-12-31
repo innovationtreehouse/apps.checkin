@@ -38,12 +38,12 @@ export function AddContactModal({ opened, onClose, onSubmit, sameName, onAddAnyw
             onChange={(e) => { const value = e.currentTarget.value; setName(value); }}
           />
           <TextInput
-            type="email"
+            inputMode="email"
             label="Email"
             required
             value={email}
             error={fieldErrors.email}
-            onChange={(e) => { const value = e.currentTarget.value; setEmail(value); setFieldErrors({}); }}
+            onChange={(e) => { const value = e.currentTarget.value.trim(); setEmail(value); setFieldErrors({}); }}
           />
           <Checkbox
             label="Over 25"

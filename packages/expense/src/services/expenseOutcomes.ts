@@ -3,6 +3,7 @@ import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
 import { z } from "zod";
 import type { ExpenseOutcomeStatus, ExpenseOutcomes } from "../contract";
 import { db } from "../db";
+import type { ExpenseAuditAction } from "../lib/audit";
 import { getOrgId } from "../runtime";
 import type { SkipInput } from "./qbMatchService";
 
@@ -54,15 +55,15 @@ export const expenseOutcomes: ExpenseOutcomes = {
       where: { orgId: await getOrgId(), id: { in: ids } },
       select: {
         id: true,
-        stage: true,
+        state: true,
         qbMatchState: true,
         backfill: true,
         needsReimbursement: true,
         approvals: { select: { status: true, notes: true }, orderBy: { id: "asc" } },
-        auditLog: { where: { action: "qb_skipped" }, select: { valueAfter: true }, orderBy: { id: "desc" }, take: 1 },
+        auditLog: { where: { action: "qb_skipped" satisfies ExpenseAuditAction }, select: { valueAfter: true }, orderBy: { id: "desc" }, take: 1 },
         _count: { select: { lineItems: { where: { signoffs: { none: { seat: "SUBMITTER" } } } } } },
       },
     });
-    return new Map(expenses.map((e) => [e.id, expenseOutcomeOf({ ...e, state: e.stage, skippedAs: e.auditLog[0]?.valueAfter ?? null, unconfirmedLines: e._count.lineItems })]));
+    return new Map(expenses.map((e) => [e.id, expenseOutcomeOf({ ...e, skippedAs: e.auditLog[0]?.valueAfter ?? null, unconfirmedLines: e._count.lineItems })]));
   },
 };

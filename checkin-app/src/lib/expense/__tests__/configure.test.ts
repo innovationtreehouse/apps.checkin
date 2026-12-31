@@ -25,6 +25,7 @@ class QuickBooksNotConnectedError extends Error {}
 jest.mock("@checkin/expense", () => ({ configureExpense, reimburseeVendorId, QuickBooksNotConnectedError }));
 const createVendor = jest.fn();
 jest.mock("@checkin/quickbooks", () => ({ createVendor }));
+const { qbKey } = jest.requireActual<typeof import("@checkin/quickbooks")>("@checkin/quickbooks");
 jest.mock("@/lib/components/host", () => ({ getOrg: jest.fn() }));
 const getQuickBooks = jest.fn();
 jest.mock("@/lib/quickbooks/client", () => ({ getQuickBooks }));
@@ -259,8 +260,8 @@ describe("expense reimbursee Vendor ports", () => {
     await expect(vendors.search("Pat")).resolves.toEqual([{ id: "3", displayName: "Pat Lee" }]);
     await expect(vendors.byId("3")).resolves.toEqual({ id: "3", displayName: "Pat Lee" });
     await expect(vendors.byId("4")).resolves.toBeNull();
-    await expect(vendors.findOrCreate("Pat Lee", "k")).resolves.toEqual({ id: "61", displayName: "Pat Lee (Vendor)", created: false });
-    expect(createVendor).toHaveBeenCalledWith(qb, "Pat Lee", "k");
+    await expect(vendors.findOrCreate("Pat Lee", qbKey("k", "1"))).resolves.toEqual({ id: "61", displayName: "Pat Lee (Vendor)", created: false });
+    expect(createVendor).toHaveBeenCalledWith(qb, "Pat Lee", "k:1");
   });
 
   it("matches a Bill against the reimbursee's linked Vendor", async () => {

@@ -6,6 +6,7 @@ jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn() } 
 import { renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
 import { notifications } from "@mantine/notifications";
 import { AGE_LEAD_ONLY_REFUSAL } from "@/lib/person/adultDob";
+import { PHONE_ERROR } from "@/lib/phone";
 import ProfilePage from "../page";
 
 beforeEach(() => { resetRtl(); (notifications.show as jest.Mock).mockClear(); });
@@ -14,7 +15,7 @@ describe("ProfilePage", () => {
     it("loads an adult's profile and saves an edit", async () => {
         setSession({ id: 1 });
         const fetchMock = mockFetchJson({
-            "/api/profile": { profile: { name: "Jamie Adult", email: "jamie@example.com", phone: "555-1111", dateOfBirth: "1990-01-01" } },
+            "/api/profile": { profile: { name: "Jamie Adult", email: "jamie@example.com", phone: "555-555-1111", dateOfBirth: "1990-01-01" } },
         });
         renderWithProviders(<ProfilePage />);
 
@@ -36,7 +37,7 @@ describe("ProfilePage", () => {
     it("shows the nickname on file and saves an edit to it", async () => {
         setSession({ id: 1 });
         const fetchMock = mockFetchJson({
-            "/api/profile": { profile: { name: "David Smith", nickname: "Dave", email: "d@example.com", phone: "555-1111", dateOfBirth: "1990-01-01" } },
+            "/api/profile": { profile: { name: "David Smith", nickname: "Dave", email: "d@example.com", phone: "555-555-1111", dateOfBirth: "1990-01-01" } },
         });
         renderWithProviders(<ProfilePage />);
 
@@ -54,7 +55,7 @@ describe("ProfilePage", () => {
     it("prefills the over-25 attestation and posts it without a DoB", async () => {
         setSession({ id: 3 });
         const fetchMock = mockFetchJson({
-            "/api/profile": { profile: { name: "Pat Declared", email: "pat@example.com", phone: "555-3333", dateOfBirth: null, isDeclaredAdult: true } },
+            "/api/profile": { profile: { name: "Pat Declared", email: "pat@example.com", phone: "555-555-3333", dateOfBirth: null, isDeclaredAdult: true } },
             "/api/household": { household: null },
         });
         renderWithProviders(<ProfilePage />);
@@ -75,7 +76,7 @@ describe("ProfilePage", () => {
     it("checking over-25 clears and hides the DoB field", async () => {
         setSession({ id: 4 });
         const fetchMock = mockFetchJson({
-            "/api/profile": { profile: { name: "Sam Adult", email: "sam@example.com", phone: "555-4444", dateOfBirth: "1990-01-01" } },
+            "/api/profile": { profile: { name: "Sam Adult", email: "sam@example.com", phone: "555-555-4444", dateOfBirth: "1990-01-01" } },
             "/api/household": { household: null },
         });
         renderWithProviders(<ProfilePage />);
@@ -105,7 +106,7 @@ describe("ProfilePage", () => {
     it("shows the household load failure with a retry and keeps the age fields locked", async () => {
         setSession({ id: 1 });
         const fetchMock = mockFetchJson({
-            "/api/profile": { profile: { name: "Jamie Adult", email: "jamie@example.com", phone: "555-1111", dateOfBirth: "1990-01-01" } },
+            "/api/profile": { profile: { name: "Jamie Adult", email: "jamie@example.com", phone: "555-555-1111", dateOfBirth: "1990-01-01" } },
         });
         renderWithProviders(<ProfilePage />);
 
@@ -127,7 +128,7 @@ describe("ProfilePage", () => {
     it("unlocks the age fields for a household lead", async () => {
         setSession({ id: 1 });
         mockFetchJson({
-            "/api/profile": { profile: { name: "Jamie Adult", email: "jamie@example.com", phone: "555-1111", dateOfBirth: "1990-01-01" } },
+            "/api/profile": { profile: { name: "Jamie Adult", email: "jamie@example.com", phone: "555-555-1111", dateOfBirth: "1990-01-01" } },
             "/api/household": { household: { householdMembers: [{ id: 1, isHouseholdLead: true }, { id: 2, isHouseholdLead: false }] } },
         });
         renderWithProviders(<ProfilePage />);
@@ -140,7 +141,7 @@ describe("ProfilePage", () => {
     it("locks the age fields with the lead-only refusal for a non-lead", async () => {
         setSession({ id: 2 });
         mockFetchJson({
-            "/api/profile": { profile: { name: "Alex Member", email: "alex@example.com", phone: "555-5555", dateOfBirth: "1990-01-01" } },
+            "/api/profile": { profile: { name: "Alex Member", email: "alex@example.com", phone: "555-555-5555", dateOfBirth: "1990-01-01" } },
             "/api/household": { household: { householdMembers: [{ id: 1, isHouseholdLead: true }, { id: 2, isHouseholdLead: false }] } },
         });
         renderWithProviders(<ProfilePage />);
@@ -156,7 +157,7 @@ describe("ProfilePage", () => {
         const fetchMock = mockFetchJson({
             "/api/profile": () => {
                 profileLoads += 1;
-                return { profile: { name: profileLoads === 1 ? "Jamie Adult" : "Changed Elsewhere", email: "jamie@example.com", phone: "555-1111", dateOfBirth: "1990-01-01" } };
+                return { profile: { name: profileLoads === 1 ? "Jamie Adult" : "Changed Elsewhere", email: "jamie@example.com", phone: "555-555-1111", dateOfBirth: "1990-01-01" } };
             },
         });
         renderWithProviders(<ProfilePage />);
@@ -173,12 +174,56 @@ describe("ProfilePage", () => {
     it("locks the form as read-only for a youth", async () => {
         setSession({ id: 2 });
         mockFetchJson({
-            "/api/profile": { profile: { name: "Kid One", email: "kid@example.com", phone: "555-2222", dateOfBirth: "2020-01-01" } },
+            "/api/profile": { profile: { name: "Kid One", email: "kid@example.com", phone: "555-555-2222", dateOfBirth: "2020-01-01" } },
         });
         renderWithProviders(<ProfilePage />);
 
         expect(await screen.findByLabelText(/Full Name/)).toBeDisabled();
         expect(screen.queryByRole("button", { name: "Save Profile" })).not.toBeInTheDocument();
+    });
+
+    it("blocks Save, and keeps the fields open, while an adult's typed date is under 18", async () => {
+        setSession({ id: 1 });
+        const fetchMock = mockFetchJson({
+            "/api/profile": { profile: { name: "Jamie Adult", email: "jamie@example.com", phone: "555-555-1111", dateOfBirth: "1990-01-01" } },
+            "/api/household": { household: null },
+        });
+        renderWithProviders(<ProfilePage />);
+
+        const dob = await screen.findByLabelText("Date of Birth");
+        await waitFor(() => expect(dob).toBeEnabled());
+        const save = screen.getByRole("button", { name: "Save Profile" });
+
+        fireEvent.change(dob, { target: { value: "2020-01-01" } });
+        expect(screen.getByText(/This date is under 18 years ago/)).toBeInTheDocument();
+        expect(save).toBeDisabled();
+        expect(screen.getByLabelText(/Full Name/)).toBeEnabled();
+        expect(dob).toBeEnabled();
+
+        fireEvent.change(dob, { target: { value: "1991-01-01" } });
+        expect(screen.queryByText(/This date is under 18 years ago/)).not.toBeInTheDocument();
+        fireEvent.click(save);
+        await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Profile updated successfully!" })));
+        const [, patchOpts] = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH")!;
+        expect(JSON.parse(patchOpts!.body as string)).toMatchObject({ dob: "1991-01-01", over25: false });
+    });
+
+    it("clears the under-18 error when over 25 is ticked", async () => {
+        setSession({ id: 1 });
+        mockFetchJson({
+            "/api/profile": { profile: { name: "Jamie Adult", email: "jamie@example.com", phone: "555-555-1111", dateOfBirth: "1990-01-01" } },
+            "/api/household": { household: null },
+        });
+        renderWithProviders(<ProfilePage />);
+
+        const dob = await screen.findByLabelText("Date of Birth");
+        await waitFor(() => expect(dob).toBeEnabled());
+        fireEvent.change(dob, { target: { value: "2020-01-01" } });
+        expect(screen.getByRole("button", { name: "Save Profile" })).toBeDisabled();
+
+        fireEvent.click(screen.getByLabelText("I am over 25"));
+        expect(screen.queryByText(/This date is under 18 years ago/)).not.toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Save Profile" })).toBeEnabled();
     });
 
     it.each([
@@ -187,12 +232,33 @@ describe("ProfilePage", () => {
     ])("locks the email with how-to-change help (reply-to %p)", async (boardReplyTo, help) => {
         setSession({ id: 1 });
         mockFetchJson({
-            "/api/profile": { profile: { name: "Jamie Adult", email: "jamie@example.com", phone: "555-1111", dateOfBirth: "1990-01-01" } },
+            "/api/profile": { profile: { name: "Jamie Adult", email: "jamie@example.com", phone: "555-555-1111", dateOfBirth: "1990-01-01" } },
             "/api/household": { household: null, boardReplyTo },
         });
         renderWithProviders(<ProfilePage />);
 
         expect(await screen.findByLabelText("Email Address")).toBeDisabled();
         expect(await screen.findByText(help)).toBeInTheDocument();
+    });
+
+    it("shows a bad phone on its box and saves only once it is fixed, even when it was already on file", async () => {
+        setSession({ id: 1 });
+        const fetchMock = mockFetchJson({
+            "/api/profile": { profile: { name: "Jamie Adult", email: "jamie@example.com", phone: "555-1111", dateOfBirth: "1990-01-01" } },
+        });
+        renderWithProviders(<ProfilePage />);
+        const patches = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH");
+
+        const phone = await screen.findByLabelText(/Phone Number/);
+        expect(screen.queryByText(PHONE_ERROR)).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Save Profile" }));
+        expect(await screen.findByText(PHONE_ERROR)).toBeInTheDocument();
+        expect(patches()).toHaveLength(0);
+
+        fireEvent.change(phone, { target: { value: "(555) 123-4567" } });
+        expect(screen.queryByText(PHONE_ERROR)).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Save Profile" }));
+        await waitFor(() => expect(patches()).toHaveLength(1));
+        expect(JSON.parse(patches()[0][1]!.body as string)).toMatchObject({ phone: "(555) 123-4567" });
     });
 });

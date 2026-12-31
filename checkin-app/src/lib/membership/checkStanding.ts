@@ -4,7 +4,10 @@ import prisma from "@/lib/prisma";
 import { householdLeadsWhere } from "@/lib/household/leads";
 import { householdYear, personBgOpen, type ProcessStatus } from "@/lib/membership/lifecycle";
 import { bgThresholdForYear } from "@/lib/membership/renewal";
+import { jsonField } from "@/lib/membership/rules/jsonField";
 import { liveMembershipYear } from "@/lib/programYear";
+
+export { jsonField };
 
 /**
  * A person's background-check standing, derived from their own check reviews
@@ -67,10 +70,6 @@ export function rejectionHistory(rows: readonly AuditFacts[]): { sentBack: boole
 /** Whether a review's audit rows send it back for its current person (see rejectionHistory). */
 export function sentBackForSubject(rows: readonly AuditFacts[]): boolean {
     return rejectionHistory(rows).sentBack;
-}
-
-export function jsonField(json: Prisma.JsonValue | null, key: string): Prisma.JsonValue | undefined {
-    return json !== null && typeof json === "object" && !Array.isArray(json) ? json[key] : undefined;
 }
 
 /**

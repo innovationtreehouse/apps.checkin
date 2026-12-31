@@ -1,7 +1,7 @@
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
 import { type AgeFacts, isYouthPerson } from "@/lib/programAge";
-import type { TxClient } from "@/lib/db-client";
+import type { DbClient, TxClient } from "@/lib/db-client";
 import { badRequest, forbidden, notFound, ApiResponseError } from "@/security/handler";
 import { personActor } from "@/lib/auditActor";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
@@ -256,14 +256,14 @@ export async function listApproverOptions() {
 }
 
 /** Refuses a missing, org-level or archived bucket, a missing person, and the actor or their household. */
-async function assertMayName(actorId: number, budgetOwnerId: number, personId: number) {
-    const bucket = await prisma.budgetOwner.findUnique({ where: { id: budgetOwnerId }, select: { isOrgLevel: true, archivedAt: true } });
+async function assertMayName(db: DbClient, actorId: number, budgetOwnerId: number, personId: number) {
+    const bucket = await db.budgetOwner.findUnique({ where: { id: budgetOwnerId }, select: { isOrgLevel: true, archivedAt: true } });
     if (!bucket) throw notFound("Bucket not found");
     if (bucket.isOrgLevel) throw new ApiResponseError(409, ORG_LEVEL_HAS_NO_APPROVERS);
     if (bucket.archivedAt) throw new ApiResponseError(409, ARCHIVED_BUCKET_APPROVERS_FIXED);
-    const target = await prisma.person.findFirst({ where: { id: personId }, select: { householdId: true } });
+    const target = await db.person.findFirst({ where: { id: personId }, select: { householdId: true } });
     if (!target) throw notFound("Person not found");
-    if (actorId === personId || (await hasHouseholdConflict(prisma, actorId, target.householdId))) {
+    if (actorId === personId || (await hasHouseholdConflict(db, actorId, target.householdId))) {
         throw forbidden(OWN_HOUSEHOLD_MESSAGE);
     }
 }
@@ -314,7 +314,7 @@ export async function setBucketOwner(actorId: number, budgetOwnerId: number, per
     const before = await prisma.budgetOwner.findUnique({ where: { id: budgetOwnerId }, select: { ownerId: true } });
     if (!before) throw notFound("Bucket not found");
     for (const subject of new Set([personId, before.ownerId])) {
-        if (subject !== null) await assertMayName(actorId, budgetOwnerId, subject);
+        if (subject !== null) await assertMayName(prisma, actorId, budgetOwnerId, subject);
     }
     if (before.ownerId !== personId) {
         const today = await orgToday();
@@ -322,6 +322,8 @@ export async function setBucketOwner(actorId: number, budgetOwnerId: number, per
             await lockProgramBucket(tx, budgetOwnerId);
             const locked = await tx.budgetOwner.findUniqueOrThrow({ where: { id: budgetOwnerId }, select: { name: true, ownerId: true } });
             if (locked.ownerId === personId) return { ackId: null, emails: [] };
+            // The locked row's owner may not be the one checked before the lock.
+            if (locked.ownerId !== null) await assertMayName(tx, actorId, budgetOwnerId, locked.ownerId);
             if (personId !== null) await lockApproverOrRefuse(tx, personId, today);
             const gated = personId === null ? null : await gateCheck(tx, personId, "BUDGET_OWNER", actorId, acknowledgeCheck, today);
             await tx.budgetOwner.update({ where: { id: budgetOwnerId }, data: { ownerId: personId } });
@@ -354,7 +356,7 @@ export async function setBucketOwner(actorId: number, budgetOwnerId: number, per
  * background check isn't current needs `acknowledgeCheck`, and is then emailed.
  */
 export async function setBucketTreasurer(actorId: number, budgetOwnerId: number, personId: number, on: boolean, acknowledgeCheck = false) {
-    await assertMayName(actorId, budgetOwnerId, personId);
+    await assertMayName(prisma, actorId, budgetOwnerId, personId);
     const key = { budgetOwnerId_personId: { budgetOwnerId, personId } };
     const today = await orgToday();
     const { ackId, emails } = await prisma.$transaction(async (tx) => {

@@ -4,7 +4,7 @@ import { handler, unauthorized, ApiResponseError } from "@/security/handler";
 import prisma from "@/lib/prisma";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { activityMembers } from "@/lib/household/activityMembers";
-import { seesHouseholdPaymentStatus } from "@/lib/programs/paymentVisibility";
+import { householdPaymentViewer, seesHouseholdPaymentStatus } from "@/lib/programs/paymentVisibility";
 
 export const GET = handler('GET /api/programs/mine', async ({ auth }) => {
     if (auth.type !== 'session') throw unauthorized();
@@ -32,11 +32,13 @@ export const GET = handler('GET /api/programs/mine', async ({ auth }) => {
         });
         const enrollments = rows.map(({ feeHelpRequest, ...row }) => ({ ...row, isPaymentPlanRequested: feeHelpRequest === "OPEN" }));
 
-        if (await seesHouseholdPaymentStatus(auth.user.id)) return { MyProgramEnrollment: enrollments };
-        // A reservation owes nothing, so its status says nothing about payment.
+        const viewer = await householdPaymentViewer(auth.user.id);
+        if (seesHouseholdPaymentStatus(viewer)) return { MyProgramEnrollment: enrollments };
+        // A reservation owes nothing, so its status says nothing about payment. Any other
+        // status goes only to the person whose place it is, if they are a known adult.
         return {
             MyProgramEnrollment: enrollments.map(({ programId, personId, person, program, status }) => ({
-                programId, personId, person, program, ...(status === "RESERVED" && { status }),
+                programId, personId, person, program, ...((status === "RESERVED" || (viewer && personId === auth.user.id)) && { status }),
             })),
         };
     } catch (error) {

@@ -55,4 +55,20 @@ describe("ReceiptAddresses", () => {
         expect(screen.queryByRole("button", { name: "Add" })).not.toBeInTheDocument();
         expect(screen.queryByText("Other addresses you email receipts from")).not.toBeInTheDocument();
     });
+
+    it("shows an address the server would refuse on its box, and adds it once it is fixed", async () => {
+        const fetchMock = mockFetchJson({ "/api/household/mail-aliases": [] });
+        renderWithProviders(<ReceiptAddresses />);
+        const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+        const box = await screen.findByLabelText("Add an address you email receipts from");
+        fireEvent.change(box, { target: { value: "pat@localhost" } });
+        fireEvent.click(screen.getByRole("button", { name: "Add" }));
+        expect(await screen.findByText("Invalid email format")).toBeInTheDocument();
+        expect(posts()).toHaveLength(0);
+
+        fireEvent.change(box, { target: { value: "pat.new@example.com" } });
+        expect(screen.queryByText("Invalid email format")).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Add" }));
+        await waitFor(() => expect(posts()).toHaveLength(1));
+    });
 });

@@ -1,5 +1,5 @@
 import { stockUnits, type CompletedReceiptLineItem } from "@checkin/receipt-types";
-import type { ReceivedReceiptLineStatusRow } from "../db/schema";
+import type { ReceivedReceiptLineStatusRow, RecognitionStatus } from "../db/schema";
 import { isInventoryLine } from "./legs";
 
 export type CountedLine = Pick<ReceivedReceiptLineStatusRow, "recognitionStatus" | "assignedGtin13" | "provisionalItemGtin13" | "conversionFactor" | "stockCount">;
@@ -14,11 +14,11 @@ export function needsStockCount(line: CountedLine, quantity: number | undefined)
   return isInventoryLine(line) && quantity !== undefined && lineStockUnits(line, quantity) === null;
 }
 
-const DECIDED = ["recognized", "provisional", "non_inventory"];
+const DECIDED: Record<RecognitionStatus, boolean> = { unrecognized: false, recognized: true, provisional: true, non_inventory: true };
 
 /** Whether a line is decided and, when it goes to stock, has a whole count. */
 export function isLineSettled(line: CountedLine, quantity: number | undefined): boolean {
-  return DECIDED.includes(line.recognitionStatus) && !needsStockCount(line, quantity);
+  return DECIDED[line.recognitionStatus] && !needsStockCount(line, quantity);
 }
 
 /** Receipt quantities by receiptLineItemId. */

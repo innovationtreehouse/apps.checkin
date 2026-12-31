@@ -154,6 +154,7 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
                 departedAt: new Date(Date.now() - MIN).toISOString(),
             });
             expect(res.status).toBe(200);
+            expect(await res.json()).toMatchObject({ outcome: 'left_open' });
 
             const visits = await prisma.visit.findMany({ where: { personId: participantId } });
             expect(visits).toHaveLength(1);
@@ -192,6 +193,7 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
 
             const res = await patch(event.id, { action: 'manualEditAttendance', personId: participantId, status: 'Absent' });
             expect(res.status).toBe(200);
+            expect(await res.json()).toEqual({ success: true });
 
             // A lead's Absent mark is as reversible as the member's own delete: the row
             // survives with deletedAt set, and drops out of every LIVE_VISIT read.
@@ -309,6 +311,7 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
 
             const res = await mark(event.id, ago(50), ago(5));
             expect(res.status).toBe(200);
+            expect(await res.json()).toMatchObject({ outcome: 'linked' });
 
             const visits = await prisma.visit.findMany({ where: { personId: participantId } });
             expect(visits).toHaveLength(1);
@@ -327,6 +330,7 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
 
             const res = await mark(event.id, ago(60), ago(5));
             expect(res.status).toBe(200);
+            expect(await res.json()).toMatchObject({ outcome: 'linked' });
 
             const visits = await prisma.visit.findMany({ where: { personId: participantId } });
             expect(visits).toHaveLength(1);
@@ -356,6 +360,7 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
             const event = await makeEvent('create-closed', -1 * HOUR);
             const res = await mark(event.id, ago(60), ago(5));
             expect(res.status).toBe(200);
+            expect(await res.json()).toMatchObject({ outcome: 'created' });
 
             const visit = await prisma.visit.findFirstOrThrow({ where: { personId: participantId } });
             expect(visit.associatedEventId).toBe(event.id);
@@ -474,6 +479,7 @@ describe('PATCH /api/events/[id] — cancel, manual attendance, past-event guard
                 departedAt: new Date(Date.now() - 60 * MIN).toISOString(),
             });
             expect(res.status).toBe(200);
+            expect(await res.json()).toMatchObject({ outcome: 'corrected' });
 
             const after = await prisma.visit.findUniqueOrThrow({ where: { id: existing.id } });
             expect(after.arrivedVia).toBe('SCANNER');

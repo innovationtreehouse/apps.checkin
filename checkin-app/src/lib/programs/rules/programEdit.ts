@@ -1,11 +1,15 @@
 import { parseDateOnly } from "@/lib/time";
-import { ProgramPhase, EnrollmentStatus, type Program } from "@/generated/prisma/client";
+import type { EnrollmentStatus, Program, ProgramPhase } from "@/generated/prisma/client";
 import { validateProgramAgeBounds } from "@/lib/programAge";
 import { membershipYearLabel, programYearsTouched } from "@/lib/programYear";
 import { programNameFields } from "@/lib/programs/nameKey";
 import { judgePriceEdit, type PriceEdit } from "@/lib/programs/priceEdit";
 import { deadlineMoveWarnings, parseReminderDays, passedReminderDays, REMINDERS_FIRST } from "@/lib/programs/reservationRules";
 import { classify, isSaleEnded, saleStockDelta } from "@/lib/programs/saleState";
+
+// Records, so a value added to either enum fails the type check until it is listed here.
+const PHASES: string[] = Object.keys({ PLANNING: true, UPCOMING: true, RUNNING: true, FINISHED: true } satisfies Record<ProgramPhase, true>);
+const ENROLLMENT_STATUSES: string[] = Object.keys({ OPEN: true, CLOSED: true } satisfies Record<EnrollmentStatus, true>);
 
 /** The PATCH body as the edit form sends it; every field is optional. */
 export interface ProgramPatch {
@@ -151,6 +155,8 @@ export function decisionInputsDrifted(read: Program, locked: Program): boolean {
         || time(read.saleEndedAt) !== time(locked.saleEndedAt);
 }
 
+export const YEAR_FROM_THE_BOARD = "These dates cross the membership year boundary, so the program's membership year comes from its budget approval. Ask the Board to set it.";
+
 export type ProgramYearInput = {
     startAt: Date;
     endAt: Date;
@@ -171,7 +177,7 @@ export function judgeProgramYear(boundary: Date, { startAt, endAt, supplied, cur
     const years = programYearsTouched(boundary, startAt, endAt);
     if (years.length === 1) return { ok: true, appliesToYear: years[0] };
 
-    const askTheBoard = refuse("forbidden", "These dates cross the membership year boundary, so the program's membership year comes from its budget approval. Ask the Board to set it.");
+    const askTheBoard = refuse("forbidden", YEAR_FROM_THE_BOARD);
     const keptYear = current && years.includes(current.appliesToYear)
         && programYearsTouched(boundary, current.startAt, current.endAt).length > 1 ? current.appliesToYear : null;
     const stated = supplied as number | null | undefined;
@@ -204,10 +210,10 @@ export function judgeFields(
     if (publiclyVisible !== undefined && typeof publiclyVisible !== "boolean") {
         return refuse("invalid", "publiclyVisible must be a boolean");
     }
-    if (phase !== undefined && !Object.values(ProgramPhase).includes(phase)) {
+    if (phase !== undefined && !PHASES.includes(phase)) {
         return refuse("invalid", "Invalid phase");
     }
-    if (enrollmentStatus !== undefined && !Object.values(EnrollmentStatus).includes(enrollmentStatus)) {
+    if (enrollmentStatus !== undefined && !ENROLLMENT_STATUSES.includes(enrollmentStatus)) {
         return refuse("invalid", "Invalid enrollmentStatus");
     }
 
@@ -248,10 +254,10 @@ export function judgeFields(
 export const publishes = (current: Pick<Program, "phase">, patch: ProgramPatch) => patch.phase === 'UPCOMING' && current.phase !== 'UPCOMING';
 
 /** Whether this save opens enrollment that is closed. */
-const opensEnrollmentOf = (current: Program, patch: ProgramPatch) => patch.enrollmentStatus === 'OPEN' && current.enrollmentStatus !== 'OPEN';
+const opensEnrollmentOf = (current: Pick<Program, "enrollmentStatus">, patch: ProgramPatch) => patch.enrollmentStatus === 'OPEN' && current.enrollmentStatus !== 'OPEN';
 
 /** Why the program can't move to the phase or enrollment state asked for, whatever its schedule; null when it can. */
-export function judgePhase(current: Program, patch: ProgramPatch): Refused | null {
+export function judgePhase(current: Pick<Program, "phase" | "enrollmentStatus">, patch: ProgramPatch): Refused | null {
     const { phase } = patch;
     // An ended program stays ended: no other phase, and enrollment never reopens.
     if (current.phase === 'FINISHED' && phase !== undefined && phase !== 'FINISHED') {

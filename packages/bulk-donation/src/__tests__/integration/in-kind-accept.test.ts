@@ -5,12 +5,13 @@
  * the value); the warnings only warn.
  */
 import { it, expect, beforeEach, vi } from "vitest";
-import type { CompletedReceipt } from "@checkin/receipt-types";
+import { type CompletedReceipt, DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import { describeDb } from "../helpers/db";
 import { db } from "../../db";
 import { configureBulkDonation } from "../../runtime";
 import { ingestInKind, recordInKindDonor, recordInKindWithoutReceipt } from "../../inKind";
-import { inKindAcceptService, InKindDecisionInputSchema, type InKindDecisionInput } from "../../services/inKindAcceptService";
+import { InKindDecisionInputSchema, type InKindDecisionInput } from "../../lib/in-kind-schemas";
+import { inKindAcceptService } from "../../services/inKindAcceptService";
 import type { CapitalAssetLine, CapitalCostLine, CapitalReview, InKindCapital, InKindDirectory, OwnerInfo } from "../../contract";
 import { TEST_ORG_ID } from "../helpers/factories";
 import { inKindCapitalService, registerCapitalLines } from "../../services/inKindCapitalService";
@@ -81,7 +82,7 @@ function receipt(totalCents = 2500): CompletedReceipt {
     vendorName: "Hardware Co",
     receiptNumber: null,
     orderNumber: null,
-    currency: "USD",
+    currency: DEFAULT_CURRENCY,
     taxCents: 0,
     shippingCents: 0,
     tipCents: 0, feeCents: 0,

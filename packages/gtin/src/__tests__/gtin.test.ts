@@ -133,8 +133,12 @@ describe("parseProvisionalSequence", () => {
     expect(parseProvisionalSequence(buildProvisionalGtin13(seq))).toBe(seq);
   });
 
-  it("throws_for_non_provisional_gtin", () => {
-    expect(() => parseProvisionalSequence(buildGtin13("A", 1, 1))).toThrow("Not a provisional GTIN13");
+  it("returns_null_for_non_provisional_gtin", () => {
+    expect(parseProvisionalSequence(buildGtin13("A", 1, 1))).toBeNull();
+  });
+
+  it("returns_NaN_for_non_digits_with_the_provisional_prefix", () => {
+    expect(parseProvisionalSequence("0200ab27cdef0")).toBeNaN();
   });
 });
 

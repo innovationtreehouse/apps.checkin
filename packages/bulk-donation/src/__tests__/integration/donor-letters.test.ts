@@ -4,12 +4,13 @@
  * the EIN is unset, and stuck with Retry when the hand-over fails. Finance corrects the address.
  */
 import { it, expect, beforeEach } from "vitest";
-import type { CompletedReceipt } from "@checkin/receipt-types";
+import { type CompletedReceipt, DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import { describeDb } from "../helpers/db";
 import { db } from "../../db";
 import { configureBulkDonation } from "../../runtime";
 import { ingestInKind, recordInKindDonor, recordInKindWithoutReceipt } from "../../inKind";
-import { inKindAcceptService, type InKindDecisionInput } from "../../services/inKindAcceptService";
+import type { InKindDecisionInput } from "../../lib/in-kind-schemas";
+import { inKindAcceptService } from "../../services/inKindAcceptService";
 import type { DonorLetter, DonorLetterMail, InKindDirectory, InKindDonor } from "../../contract";
 import { parseBenevityCsv } from "../../lib/csv-parser";
 import { uploadedFileService } from "../../services/uploadedFileService";
@@ -69,7 +70,7 @@ function receipt(): CompletedReceipt {
     vendorName: "Hardware Co",
     receiptNumber: null,
     orderNumber: null,
-    currency: "USD",
+    currency: DEFAULT_CURRENCY,
     taxCents: 0,
     shippingCents: 0,
     tipCents: 0, feeCents: 0,

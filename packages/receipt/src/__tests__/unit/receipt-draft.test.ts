@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { asCurrencyCode } from "@checkin/money";
 import {
   canAddLine,
   draftBalance,
@@ -15,6 +16,7 @@ import {
   type ServerReceipt,
 } from "../../components/receiptDraft";
 import { receiptMath } from "../../lib/lineMath";
+import { AddLineItemSchema, EditLineItemSchema, EditReceiptSchema } from "../../lib/schemas";
 
 const line = (id: number, quantity: number, unitPriceCents: number) => ({
   id, lineNumber: id, description: `Item ${id}`, partNumber: null, manufacturer: null,
@@ -170,7 +172,7 @@ describe("planSave", () => {
   });
 
   it("sends a corrected currency, shows amounts in it, and refuses one that is not a code", () => {
-    const euros: ServerReceipt = { ...receipt, currency: "EUR" };
+    const euros: ServerReceipt = { ...receipt, currency: asCurrencyCode("EUR") };
     expect(planSave(euros, { ...EMPTY_DRAFT, header: { currency: "USD" } })).toEqual([{ path: "", method: "PATCH", body: { currency: "USD" } }]);
     expect(draftCurrency(euros, { ...EMPTY_DRAFT, header: { currency: "USD" } })).toBe("USD");
     expect(draftCurrency(euros, { ...EMPTY_DRAFT, header: { currency: "US" } })).toBe("EUR");
@@ -233,6 +235,95 @@ describe("draftProblem", () => {
     expect(draftProblem(receipt, { ...EMPTY_DRAFT, lines: { 1: { partNumber: "x".repeat(101) } } })).toMatch(/at most 100/);
     expect(draftProblem(receipt, { ...EMPTY_DRAFT, added: [{ ...EMPTY_LINE, key: 1, description: "Glue", manufacturer: "x".repeat(101) }] })).toMatch(/at most 100/);
     expect(draftProblem(receipt, { ...EMPTY_DRAFT, lines: { 1: { quantity: "100000", description: "x".repeat(500), partNumber: "x".repeat(100) } } })).toBeNull();
+  });
+});
+
+describe("draftProblem's own checks", () => {
+  const added = { ...EMPTY_LINE, key: 1, description: "Glue" };
+  const cases: [string, Partial<Draft>][] = [
+    ["The retailer is required.", { header: { retailer: " " } }],
+    ["The date is required.", { header: { receiptDate: "" } }],
+    ["The currency must be a 3-letter code, like USD.", { header: { currency: "US" } }],
+    ["Shipping, tax, tip, fee, discount and total must be dollar amounts.", { header: { tax: "lots" } }],
+    ["A receipt keeps at least one line.", { removed: [1, 2] }],
+    ["A receipt holds at most 200 lines; save the removals first.", { added: Array.from({ length: 199 }, (_, i) => ({ ...added, key: i })) }],
+    ["Every line needs a description.", { lines: { 1: { description: " " } } }],
+    ["A description holds at most 500 characters.", { lines: { 1: { description: "x".repeat(501) } } }],
+    ["A part number or manufacturer holds at most 100 characters.", { lines: { 1: { partNumber: "x".repeat(101) } } }],
+    ["Every quantity must be a positive number.", { lines: { 1: { quantity: "0" } } }],
+    ["A quantity can be at most 100,000.", { lines: { 1: { quantity: "100001" } } }],
+    ["Every unit price must be a dollar amount.", { lines: { 1: { unitPrice: "x" } } }],
+    ["Every line total must be a dollar amount.", { lines: { 1: { total: "ten" } } }],
+  ];
+
+  it.each(cases)("says: %s", (words, edits) => {
+    expect(draftProblem(receipt, { ...EMPTY_DRAFT, ...edits })).toBe(words);
+  });
+
+  it("come before the routes' limits", () => {
+    expect(draftProblem(receipt, { ...EMPTY_DRAFT, header: { tax: "21474836.48" }, lines: { 1: { quantity: "0" } } })).toBe("Every quantity must be a positive number.");
+  });
+});
+
+describe("draftProblem on what the routes would refuse", () => {
+  const OVER = "21474836.48";
+  const added = { ...EMPTY_LINE, key: 7, description: "Glue" };
+  const cases: [string, Partial<Draft>][] = [
+    ["The retailer holds at most 500 characters.", { header: { retailer: "x".repeat(501) } }],
+    ["The date must be a real date, like 2026-10-01.", { header: { receiptDate: "2026-02-30" } }],
+    ["Shipping can be at most 21,474,836.47.", { header: { shipping: OVER } }],
+    ["Tax can be at most 21,474,836.47.", { header: { tax: OVER } }],
+    ["Tip can be at most 21,474,836.47.", { header: { tip: OVER } }],
+    ["Fee can be at most 21,474,836.47.", { header: { fee: OVER } }],
+    ["Discount can be at most 21,474,836.47.", { header: { discount: OVER } }],
+    ["Receipt total can be at most 21,474,836.47.", { header: { receiptTotal: OVER } }],
+    ["Line 2 unit price can be at most 21,474,836.47.", { lines: { 2: { unitPrice: OVER } } }],
+    ["Line 2 total can be at most 21,474,836.47.", { lines: { 2: { total: OVER } } }],
+    ["Line 3 unit price can be at most 21,474,836.47.", { added: [{ ...added, unitPrice: OVER }] }],
+    ["Line 3 total can be at most 21,474,836.47.", { added: [{ ...added, total: OVER }] }],
+    ["Line 3: Quantity × unit price must be at most 21,474,836.47.", { added: [{ ...added, quantity: "2", unitPrice: "10737418.24" }] }],
+    ["Line 2: Quantity × unit price must be at most 21,474,836.47.", { lines: { 2: { quantity: "2", unitPrice: "10737418.24" } } }],
+  ];
+
+  it.each(cases)("says: %s", (words, edits) => {
+    expect(draftProblem(receipt, { ...EMPTY_DRAFT, ...edits })).toBe(words);
+  });
+
+  it("checks a new quantity against the line's saved unit price, as the server does", () => {
+    const dear: ServerReceipt = { ...receipt, lineItems: [line(1, 1, 100_000)] };
+    expect(draftProblem(dear, { ...EMPTY_DRAFT, lines: { 1: { quantity: "100000" } } })).toBe("Line 1: Quantity × unit price must be at most 21,474,836.47.");
+    // A typed total is stored as typed, so the product is not checked.
+    expect(draftProblem(dear, { ...EMPTY_DRAFT, lines: { 1: { quantity: "100000", total: "5.00" } } })).toBeNull();
+  });
+
+  it("numbers a line as the editor shows it once an earlier line is removed", () => {
+    expect(draftProblem(receipt, { ...EMPTY_DRAFT, removed: [1], lines: { 2: { unitPrice: OVER } } })).toBe("Line 1 unit price can be at most 21,474,836.47.");
+    expect(draftProblem(receipt, { ...EMPTY_DRAFT, removed: [1], added: [{ ...added, unitPrice: OVER }] })).toBe("Line 2 unit price can be at most 21,474,836.47.");
+  });
+
+  it("takes each amount at exactly the limit", () => {
+    expect(draftProblem(receipt, { ...EMPTY_DRAFT, header: { tax: "21474836.47" }, lines: { 2: { unitPrice: "21474836.47" } } })).toBeNull();
+  });
+
+  it("lets other fields be edited on a receipt whose saved values are outside the limits", () => {
+    const old: ServerReceipt = { ...receipt, retailer: "x".repeat(501), receiptDate: "10/01/2026" };
+    expect(draftProblem(old, { ...EMPTY_DRAFT, header: { tax: "2.00" }, lines: { 1: { unitPrice: "4.00" } } })).toBeNull();
+    expect(draftProblem(old, { ...EMPTY_DRAFT, header: { retailer: "x".repeat(502) } })).toBe("The retailer holds at most 500 characters.");
+  });
+
+  it("passes a draft whose every write its route accepts", () => {
+    const draft: Draft = {
+      header: { retailer: "Acme Hardware", receiptDate: "2026-10-02", currency: "CAD", shipping: "6", tax: "1.00", tip: "2", fee: "3", discount: "4", receiptTotal: "50.00" },
+      lines: { 1: { description: "Saw", partNumber: "S-1", manufacturer: "Fastco", quantity: "1.5", unitPrice: "4.75", total: "7.13", isDelayed: true } },
+      removed: [2],
+      added: [added],
+    };
+    expect(draftProblem(receipt, draft)).toBeNull();
+    const [header, edited, posted, removed] = planSave(receipt, draft);
+    expect(EditReceiptSchema.safeParse(header.body).success).toBe(true);
+    expect(EditLineItemSchema.safeParse(edited.body).success).toBe(true);
+    expect(AddLineItemSchema.safeParse(posted.body).success).toBe(true);
+    expect(removed).toEqual({ path: "/line-items/2", method: "DELETE" });
   });
 });
 

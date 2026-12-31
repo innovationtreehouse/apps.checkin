@@ -1,11 +1,12 @@
 /** In-kind gifts: the finance queue and its accept step, gifts recorded without a receipt, and the approvers' view. */
 import { mapServiceErrors, pageArgs, parseId, query } from "@checkin/component-kit";
 import { z } from "zod";
-import { InKindQbResolveInputSchema, resolveInKindQb } from "../lib/in-kind-resolve";
+import { resolveInKindQb } from "../lib/in-kind-resolve";
+import { InKindDecisionInputSchema, InKindQbResolveInputSchema, ManualInKindInputSchema } from "../lib/in-kind-schemas";
 import { inKindService } from "../services/inKindService";
-import { inKindAcceptService, InKindDecisionInputSchema, type InKindSource } from "../services/inKindAcceptService";
+import { inKindAcceptService, type InKindSource } from "../services/inKindAcceptService";
 import { inKindCapitalService } from "../services/inKindCapitalService";
-import { manualInKindService, ManualInKindInputSchema } from "../services/manualInKindService";
+import { manualInKindService } from "../services/manualInKindService";
 import { getInKindCapital, getOrgId, getPrincipal } from "../runtime";
 import type { DonationRouteHandler, InKindDonor } from "../contract";
 import { DonorEmailInputSchema, setDonorEmail } from "../lib/donor-letters";

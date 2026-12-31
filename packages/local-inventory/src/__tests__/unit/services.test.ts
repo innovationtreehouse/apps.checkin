@@ -5,9 +5,8 @@
  */
 import { expect, it } from "vitest";
 import { describeDb } from "../helpers/db";
-import { db } from "../../lib/db/index";
+import { db, type Tx } from "../../lib/db/index";
 import { inventoryChangeTypeEnum } from "../../lib/db/schema";
-import type { Prisma } from "../../generated/prisma/client";
 import { createLocationRepository } from "../../lib/repositories/locationRepository";
 import { createReceiveQueueRepository } from "../../lib/repositories/receiveQueueRepository";
 import { createInventoryRepository } from "../../lib/repositories/inventoryRepository";
@@ -180,7 +179,7 @@ describeDb("LocationService", () => {
     const racing = new Proxy(db, {
       get(target, key, receiver) {
         if (key !== "$transaction") return Reflect.get(target, key, receiver);
-        return async (fn: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
+        return async (fn: (tx: Tx) => Promise<unknown>) => {
           await db.orgItem.create({ data: { orgId: TEST_ORG_ID, gtin13: "2000000000021", locationId: S } });
           return db.$transaction(fn);
         };

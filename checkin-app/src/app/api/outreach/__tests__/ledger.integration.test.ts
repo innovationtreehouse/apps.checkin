@@ -142,6 +142,22 @@ describe('outreach ledger (send / process-batch / status)', () => {
         expect(data.error).toMatch(/boundary/i);
     });
 
+    it('a preview answers the counts a create would, writes nothing, and leaves the next send free to start', async () => {
+        await makeMemberLead('Preview1', `preview1-${TAG}@example.com`);
+        asBoard(boardId);
+
+        const preview = await SEND(req('POST', { emailType: 'reminder', preview: true }));
+        expect(preview.status).toBe(200);
+        const previewed = await preview.json();
+        expect(previewed.counts.queued).toBeGreaterThanOrEqual(1);
+        expect(await prisma.bulkSend.count()).toBe(0);
+        expect(await prisma.bulkSendItem.count()).toBe(0);
+
+        const created = await SEND(req('POST', { emailType: 'reminder' }));
+        expect(created.status).toBe(201);
+        expect((await created.json()).counts).toEqual(previewed.counts);
+    });
+
     it('create -> batch -> complete: drains every queued item and sets completedAt', async () => {
         await makeMemberLead('Lifecycle1', `lifecycle1-${TAG}@example.com`);
         await makeMemberLead('Lifecycle2', `lifecycle2-${TAG}@example.com`);

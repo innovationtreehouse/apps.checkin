@@ -5,8 +5,8 @@ import { sumCents } from "@checkin/money";
 import { TEST_PREFIX } from "@checkin/quickbooks";
 import { db } from "../db";
 import type { DepositHandOverFailure, DonationDepositLine, DonationExpectedDeposit, IncomeDeposits } from "../contract";
-import type { DisbursementEvent } from "../generated/prisma/client";
-import { recordEvent } from "../repositories/audit";
+import type { DisbursementEvent, Transaction } from "../generated/prisma/client";
+import { recordEvent, type WorkflowEventType } from "../repositories/audit";
 import { getIncomeDeposits } from "../runtime";
 
 /** Disbursement ids per depositStatus read. */
@@ -18,27 +18,33 @@ const DESCRIPTION = { donation: "Benevity donations", match: "Benevity matches" 
 export const depositSendable = (deposits: IncomeDeposits, disbursementId: string) => disbursementId.startsWith(TEST_PREFIX) !== deposits.prod;
 
 /** Marks a disbursement as told to finance, so a batch that never hands over is raised once. */
-const RAISED_EVENT = "DEPOSIT_HANDOVER_RAISED";
+const RAISED_EVENT = "DEPOSIT_HANDOVER_RAISED" satisfies WorkflowEventType;
 
-/** A disbursement no re-send can hand over; its message goes to finance. */
-class DepositNotBuildable extends Error {}
+/** A deposit that can't be built; its reason goes to finance. */
+type Refusal = { ok: false; reason: string };
+const refused = (reason: string): Refusal => ({ ok: false, reason });
 
 type PayoutItem = DisbursementPayloadV1["items"][number];
+type PayoutGift = Pick<Transaction, "transactionId" | "budgetOwnerId" | "isOrganizationalLevel">;
 
 /**
  * A finished batch's deposit lines: one per kind, account and bucket, each fee already netted into
- * its item. `bucketOf` gives each gift's bucket, null for organization level. Zero lines are kept.
+ * its item. An organization-level gift has no bucket. Zero lines are kept. The first item with a
+ * problem refuses the batch.
  */
-export function depositLines(items: PayoutItem[], bucketOf: (transactionId: string) => number | null): DonationDepositLine[] {
+export function depositLines(items: PayoutItem[], gifts: ReadonlyMap<string, PayoutGift>): { ok: true; lines: DonationDepositLine[] } | Refusal {
   const lines = new Map<string, DonationDepositLine>();
   for (const item of items) {
-    const budgetOwnerId = bucketOf(item.transactionId);
+    const gift = gifts.get(item.transactionId);
+    if (!gift) return refused(`gift ${item.transactionId} is not in the disbursement`);
+    if (!gift.isOrganizationalLevel && gift.budgetOwnerId === null) return refused(`gift ${item.transactionId} has no owner`);
     if (item.type === "fees") {
-      throw new DepositNotBuildable("it was finished before fees came out of income, so its fees have no account to book to");
+      return refused("it was finished before fees came out of income, so its fees have no account to book to");
     }
     if (!item.accountId) {
-      throw new DepositNotBuildable("it was finished before its account rules named QuickBooks accounts, so the app can't tell which accounts it books to");
+      return refused("it was finished before its account rules named QuickBooks accounts, so the app can't tell which accounts it books to");
     }
+    const budgetOwnerId = gift.isOrganizationalLevel ? null : gift.budgetOwnerId;
     const key = `${item.type}|${item.accountId}|${budgetOwnerId ?? ""}`;
     lines.set(key, {
       accountId: item.accountId,
@@ -47,34 +53,35 @@ export function depositLines(items: PayoutItem[], bucketOf: (transactionId: stri
       description: DESCRIPTION[item.type],
     });
   }
-  return [...lines.values()];
+  return { ok: true, lines: [...lines.values()] };
 }
 
-/**
- * The deposit a completed disbursement should land as: its lines, without zero ones, and an
- * organization-level gift without a bucket. Throws DepositNotBuildable when it cannot be built.
- */
-export async function expectedDeposit(e: Pick<DisbursementEvent, "orgId" | "disbursementId" | "payload">): Promise<DonationExpectedDeposit> {
-  const payload = DisbursementPayloadV1.parse(JSON.parse(e.payload));
-  if (!payload.disbursementDate) throw new DepositNotBuildable("it has no disbursement date");
-  const gifts = new Map(
-    (
-      await db.transaction.findMany({
-        where: { orgId: e.orgId, disbursementId: e.disbursementId },
-        select: { transactionId: true, budgetOwnerId: true, isOrganizationalLevel: true },
-      })
-    ).map((t) => [t.transactionId, t]),
-  );
-  const bucketOf = (transactionId: string) => {
-    const gift = gifts.get(transactionId);
-    if (!gift) throw new DepositNotBuildable(`gift ${transactionId} is not in the disbursement`);
-    if (!gift.isOrganizationalLevel && gift.budgetOwnerId === null) throw new DepositNotBuildable(`gift ${transactionId} has no owner`);
-    return gift.isOrganizationalLevel ? null : gift.budgetOwnerId;
+/** The deposit a completed disbursement should land as, without zero lines, or why it can't be built. */
+export function depositOf(
+  payload: DisbursementPayloadV1,
+  gifts: PayoutGift[],
+  disbursementId: string,
+): { ok: true; deposit: DonationExpectedDeposit } | Refusal {
+  if (!payload.disbursementDate) return refused("it has no disbursement date");
+  const built = depositLines(payload.items, new Map(gifts.map((g) => [g.transactionId, g])));
+  if (!built.ok) return built;
+  const lines = built.lines.filter((l) => l.amountCents !== 0);
+  const netCents = sumCents(...lines.map((l) => l.amountCents));
+  if (netCents <= 0) return refused("it nets to zero or less, so no deposit is due");
+  return {
+    ok: true,
+    deposit: { txnDate: payload.disbursementDate, netCents, bankRole: "BENEVITY_BANK", lines, memo: `Benevity disbursement ${disbursementId}` },
   };
-  const nonZero = depositLines(payload.items, bucketOf).filter((l) => l.amountCents !== 0);
-  const netCents = sumCents(...nonZero.map((l) => l.amountCents));
-  if (netCents <= 0) throw new DepositNotBuildable("it nets to zero or less, so no deposit is due");
-  return { txnDate: payload.disbursementDate, netCents, bankRole: "BENEVITY_BANK", lines: nonZero, memo: `Benevity disbursement ${e.disbursementId}` };
+}
+
+/** depositOf for a stored disbursement. Throws when its payload does not parse. */
+export async function expectedDeposit(e: Pick<DisbursementEvent, "orgId" | "disbursementId" | "payload">): Promise<ReturnType<typeof depositOf>> {
+  const payload = DisbursementPayloadV1.parse(JSON.parse(e.payload));
+  const gifts = await db.transaction.findMany({
+    where: { orgId: e.orgId, disbursementId: e.disbursementId },
+    select: { transactionId: true, budgetOwnerId: true, isOrganizationalLevel: true },
+  });
+  return depositOf(payload, gifts, e.disbursementId);
 }
 
 /**
@@ -83,13 +90,18 @@ export async function expectedDeposit(e: Pick<DisbursementEvent, "orgId" | "disb
  * the re-send job hands it over later.
  */
 export async function handOverDeposit(orgId: string, disbursementId: string): Promise<void> {
+  const warn = (cause: unknown) =>
+    console.warn(`[bulk-donation] handing disbursement ${disbursementId}'s deposit to income failed; the re-send job retries it`, cause);
   try {
     const deposits = getIncomeDeposits();
     if (!deposits || !depositSendable(deposits, disbursementId)) return;
     const e = await db.disbursementEvent.findFirst({ where: { orgId, disbursementId } });
-    if (e) await deposits.expectDeposit(orgId, disbursementId, await expectedDeposit(e));
+    if (!e) return;
+    const built = await expectedDeposit(e);
+    if (!built.ok) return warn(built.reason);
+    await deposits.expectDeposit(orgId, disbursementId, built.deposit);
   } catch (err) {
-    console.warn(`[bulk-donation] handing disbursement ${disbursementId}'s deposit to income failed; the re-send job retries it`, err);
+    warn(err);
   }
 }
 
@@ -126,6 +138,11 @@ export async function runDonationDepositHandOver(orgId: string): Promise<HandOve
   if (!deposits) return "unbound";
   const counts: HandOverCounts = { acknowledged: 0, sent: 0, failed: 0 };
   const failures: DepositHandOverFailure[] = [];
+  const fail = (disbursementId: string, reason: string, cause: unknown) => {
+    counts.failed++;
+    console.warn(`[bulk-donation] re-sending disbursement ${disbursementId}'s deposit to income failed`, cause);
+    failures.push({ disbursementId, reason });
+  };
   const events = (await db.disbursementEvent.findMany({ where: { orgId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] })).filter((e) =>
     depositSendable(deposits, e.disbursementId),
   );
@@ -138,15 +155,15 @@ export async function runDonationDepositHandOver(orgId: string): Promise<HandOve
         continue;
       }
       try {
-        await deposits.expectDeposit(orgId, e.disbursementId, await expectedDeposit(e));
+        const built = await expectedDeposit(e);
+        if (!built.ok) {
+          fail(e.disbursementId, built.reason, built.reason);
+          continue;
+        }
+        await deposits.expectDeposit(orgId, e.disbursementId, built.deposit);
         counts.sent++;
       } catch (err) {
-        counts.failed++;
-        console.warn(`[bulk-donation] re-sending disbursement ${e.disbursementId}'s deposit to income failed`, err);
-        failures.push({
-          disbursementId: e.disbursementId,
-          reason: err instanceof DepositNotBuildable ? err.message : "income did not take it, and the daily job keeps trying",
-        });
+        fail(e.disbursementId, "income did not take it, and the daily job keeps trying", err);
       }
     }
   }

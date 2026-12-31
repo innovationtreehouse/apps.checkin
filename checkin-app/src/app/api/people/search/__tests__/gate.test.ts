@@ -38,6 +38,7 @@ const directoryRow = {
     email: 'lee@x.test',
     phone: '555-0199',
     dateOfBirth: new Date('1980-01-01'),
+    ageToCome: 'ADULT',
     isDeclaredAdult: false,
     lastBackgroundCheck: new Date('2025-06-01'),
     roles: [{ role: 'BOARD' }, { role: 'KEYHOLDER' }],
@@ -58,7 +59,7 @@ describe('GET /api/people/search — Operations view', () => {
             isBoardMember: true, isKeyholder: true, isSysadmin: false, isOperations: false,
             household: { id: 7, name: 'Rivera', orgMembership: { status: 'ACTIVE' } },
         });
-        for (const field of ['dateOfBirth', 'isDeclaredAdult', 'lastBackgroundCheck']) {
+        for (const field of ['dateOfBirth', 'ageToCome', 'isDeclaredAdult', 'lastBackgroundCheck']) {
             expect(seen).not.toHaveProperty(field);
         }
     });
@@ -71,11 +72,11 @@ describe('GET /api/people/search — Operations view', () => {
         expect(await res.json()).toEqual({ people: [{ id: 20, name: 'Lee Rivera', nickname: 'Lee', year: '2026-2027' }] });
     });
 
-    it('gives the board the full row', async () => {
-        signIn({ isBoardMember: true });
+    it.each(['isBoardMember', 'isSysadmin'])('gives the full row (%s)', async (role) => {
+        signIn({ [role]: true });
         findManyMock.mockResolvedValue([directoryRow]);
         const [seen] = (await (await get('q=lee')).json()).people;
-        expect(seen).toMatchObject({ isDeclaredAdult: false, lastBackgroundCheck: '2025-06-01T00:00:00.000Z', dateOfBirth: '1980-01-01T00:00:00.000Z' });
+        expect(seen).toMatchObject({ ageToCome: 'ADULT', isDeclaredAdult: false, lastBackgroundCheck: '2025-06-01T00:00:00.000Z', dateOfBirth: '1980-01-01T00:00:00.000Z' });
     });
 });
 

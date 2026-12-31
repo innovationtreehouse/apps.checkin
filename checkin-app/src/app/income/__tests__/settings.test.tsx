@@ -48,6 +48,12 @@ const renderPage = () => render(<MantineProvider><IncomeSettingsPage /></Mantine
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 const sentPatch = (): unknown => JSON.parse((mockApi.mock.calls[0][1] as { body: string }).body);
 
+/** Types one key at a time, so the box shows each unfinished amount, like "0.", on the way. */
+function typeKeys(input: HTMLElement, text: string) {
+  fireEvent.change(input, { target: { value: "" } });
+  for (const key of text) fireEvent.change(input, { target: { value: (input as HTMLInputElement).value + key } });
+}
+
 describe("Income settings for FINANCE", () => {
   it("shows the saved values, with each cap noted as lower-only and the window not", () => {
     renderPage();
@@ -100,6 +106,41 @@ describe("Income settings for the Board", () => {
     save();
     await waitFor(() => expect(mockReload).toHaveBeenCalled());
     expect(sentPatch()).toEqual({ benevityMaxCreateCentsPerRun: 3_000_000, benevityMatchWindowDays: 2 });
+  });
+});
+
+describe("Income settings typed key by key", () => {
+  it.each([
+    ["0.50", 50],
+    ["0.37", 37],
+    ["0.05", 5],
+    ["0", 0],
+  ])("sends %s dollars as %d cents", async (text, cents) => {
+    mockApi.mockResolvedValue({});
+    renderPage();
+    typeKeys(screen.getByLabelText(CENTS), text);
+    expect(screen.getByLabelText(CENTS)).toHaveValue(`$${text}`);
+    save();
+    await waitFor(() => expect(mockReload).toHaveBeenCalled());
+    expect(sentPatch()).toEqual({ maxCreateCentsPerRun: cents });
+  });
+
+  it("sends a whole number typed with a leading zero", async () => {
+    mockApi.mockResolvedValue({});
+    renderPage();
+    typeKeys(screen.getByLabelText(COUNT), "05");
+    save();
+    await waitFor(() => expect(mockReload).toHaveBeenCalled());
+    expect(sentPatch()).toEqual({ maxCreatesPerRun: 5 });
+  });
+
+  it.each(["", "."])("leaves out a box holding '%s'", async (text) => {
+    mockApi.mockResolvedValue({});
+    renderPage();
+    typeKeys(screen.getByLabelText(CENTS), text);
+    save();
+    await waitFor(() => expect(mockReload).toHaveBeenCalled());
+    expect(sentPatch()).toEqual({});
   });
 });
 

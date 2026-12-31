@@ -1,11 +1,15 @@
 "use client";
 
 import type { Dispatch, SetStateAction } from "react";
-import { Button, Group, Modal, Paper, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
-import type { EditForm, PersonRow } from "./participants";
+import { Button, Group, Modal, Paper, Radio, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
+import { AGE_GROUP_CHOICES, AGE_GROUP_DESCRIPTION, type EditForm, type PersonRow } from "./participants";
+
+const OVER_25_LABEL = "Adult (25 or older)";
+const OVER_25_DESCRIPTION = "Set this when there's no date of birth on file so the person shows as 'Adult' instead of 'Age Unavailable'.";
+const OVER_25 = "OVER_25";
 
 export function EditPersonModal({
-  opened, onClose, person, form, setForm, canEditEmail, isSysAdminOrBoard, saving, onSubmit,
+  opened, onClose, person, form, setForm, phoneError, isBoard, isSysAdminOrBoard, saving, onSubmit,
   openingAgreement, onOpenAgreement, onEditHousehold, onMoveHousehold,
 }: {
   opened: boolean;
@@ -13,7 +17,9 @@ export function EditPersonModal({
   person: PersonRow | null;
   form: EditForm;
   setForm: Dispatch<SetStateAction<EditForm>>;
-  canEditEmail: boolean;
+  phoneError?: string;
+  /** Only the Board changes an email or records an age group. */
+  isBoard: boolean;
   isSysAdminOrBoard: boolean;
   saving: boolean;
   onSubmit: (e: React.FormEvent) => void;
@@ -35,7 +41,7 @@ export function EditPersonModal({
               call time. Reading it lazily inside the updater intermittently crashed with
               "Cannot read properties of null (reading 'value')". */}
           <TextInput label="Name" description="Printed on name badges exactly as typed — please double-check the spelling." required value={form.name} onChange={(e) => { const value = e.currentTarget.value; setForm(f => ({ ...f, name: value })); }} />
-          <TextInput type="email" label="Email Address" disabled={!canEditEmail} description={canEditEmail ? undefined : "Only a board member can change a person's email."} value={form.email} onChange={(e) => { const value = e.currentTarget.value; setForm(f => ({ ...f, email: value })); }} />
+          <TextInput type="email" label="Email Address" disabled={!isBoard} description={isBoard ? undefined : "Only a board member can change a person's email."} value={form.email} onChange={(e) => { const value = e.currentTarget.value; setForm(f => ({ ...f, email: value })); }} />
           {emailChanged && (
             <Textarea
               label="Reason for the email change"
@@ -47,13 +53,32 @@ export function EditPersonModal({
               onChange={(e) => { const value = e.currentTarget.value; setForm(f => ({ ...f, emailChangeReason: value })); }}
             />
           )}
-          <TextInput type="tel" label="Phone Number" value={form.phone} onChange={(e) => { const value = e.currentTarget.value; setForm(f => ({ ...f, phone: value })); }} placeholder="(555) 123-4567" />
+          <TextInput type="tel" label="Phone Number" value={form.phone} error={phoneError} onChange={(e) => { const value = e.currentTarget.value; setForm(f => ({ ...f, phone: value })); }} placeholder="(555) 123-4567" />
           {person?.dateOfBirth ? (
             <Text size="sm" c="dimmed">Age is derived from date of birth on file; the adult declaration doesn&apos;t apply.</Text>
+          ) : isBoard && person?.isDeclaredAdult ? (
+            <Text size="sm" c="dimmed">Age on file: {OVER_25_LABEL}.</Text>
+          ) : isBoard ? (
+            <Radio.Group
+              label="Age"
+              value={form.isDeclaredAdult ? OVER_25 : form.ageToCome}
+              onChange={(value) => setForm(f => ({
+                ...f,
+                isDeclaredAdult: value === OVER_25,
+                ageToCome: AGE_GROUP_CHOICES.find(({ group }) => group === value)?.group ?? null,
+              }))}
+            >
+              <Stack gap="xs" mt="xs">
+                <Radio value={OVER_25} label={OVER_25_LABEL} description={OVER_25_DESCRIPTION} />
+                {AGE_GROUP_CHOICES.map(({ group, label }) => (
+                  <Radio key={group} value={group} label={label} description={AGE_GROUP_DESCRIPTION} />
+                ))}
+              </Stack>
+            </Radio.Group>
           ) : (
             <Switch
-              label="Adult (25 or older)"
-              description="Set this when there's no date of birth on file so the person shows as 'Adult' instead of 'Age Unavailable'."
+              label={OVER_25_LABEL}
+              description={OVER_25_DESCRIPTION}
               checked={form.isDeclaredAdult}
               onChange={(e) => { const checked = e.currentTarget.checked; setForm(f => ({ ...f, isDeclaredAdult: checked })); }}
             />

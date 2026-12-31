@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../../db";
-import { stateColumns, unsealed } from "./db";
+import { stateNamed, unsealed } from "./db";
 import type { LineItemOwnerApprovalStatus } from "../../generated/prisma/enums";
 import { configureExpense } from "../../runtime";
 import { inertSignoffDirectory, type ExpensePrincipal, type Outbound, type OwnerDirectory, type SignoffDirectory } from "../../contract";
@@ -68,7 +68,7 @@ export async function seedExpense(opts?: {
       discountCents: opts?.discountCents ?? 0,
       receiptTotalCents: opts?.receiptTotalCents ?? 100,
       submittedAt: opts?.submittedAt ?? new Date(),
-      ...stateColumns(opts?.state ?? "pending"),
+      state: stateNamed(opts?.state ?? "pending"),
     },
   });
   return id;

@@ -42,15 +42,15 @@ const row = (over: Partial<PayoutReconciliation> = {}): PayoutReconciliation => 
 const openRow = (kind: string, over: Partial<PayoutReconciliation> = {}) => row({ status: "OPEN", kind, ...over });
 const attemptedAt = new Date(1);
 
-const deposit = { id: "d1", txnDate: "2099-01-02", totalCents: 100, depositToAccount: "1" };
-const byAmount = { match: { kind: "found", id: "d1", via: "amount" }, matched: deposit } as const;
-const byKey = { match: { kind: "found", id: "d1", via: "key" }, matched: deposit } as const;
+const entry = { id: "d1", date: "2099-01-02", amountCents: 100, ref: "1" };
+const byAmount = { match: { kind: "found", entry, via: "amount" } } as const;
+const byKey = { match: { kind: "found", entry, via: "key" } } as const;
 const ambiguous: { match: MatchResult } = { match: { kind: "ambiguous", ids: ["a", "b"] } };
 const badSum = { fact: { ...fact, sumMismatch: true }, match: null };
 const newNet = { ...fact, netCents: 90 };
 
 const judge = (over: Partial<Parameters<typeof judgePayout>[0]> = {}) =>
-  judgePayout({ fact, row: undefined, match: { kind: "not-found" }, matched: undefined, windowElapsed: false, seenAfterOn: false, ...over });
+  judgePayout({ fact, row: undefined, match: { kind: "not-found" }, windowElapsed: false, seenAfterOn: false, ...over });
 
 describe("awaitsDeposit", () => {
   it("holds for a waiting row and an open one, except a drifted row", () => {
@@ -96,10 +96,6 @@ describe("judgePayout", () => {
       const other = "app entry d9 may need voiding";
       expect(judge({ ...byAmount, row: row({ qbNote: other }) })?.data.qbNote).toBe(other);
       expect(judge({ ...byAmount, row: row({ qbNote: "app entry d1 may need voiding" }) })?.data.qbNote).toBeNull();
-    });
-
-    it("throws when the matched deposit is not in the read", () => {
-      expect(() => judge({ ...byAmount, matched: undefined })).toThrow("matched deposit d1 is not in the read");
     });
   });
 

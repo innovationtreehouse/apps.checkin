@@ -4,7 +4,6 @@ import { Prisma, type Event, type Visit } from "@/generated/prisma/client";
 import { parseVisitTime, visitSpanError } from "@/lib/visitTimes";
 import { LIVE_VISIT } from "@/lib/visit/filters";
 import { editSignificance, deleteSignificance, createSignificance } from "@/lib/visit/significance";
-import { intervalsOverlap } from "@/lib/attendanceConflicts";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
 import { OPEN_VISIT_REFUSAL } from "@/lib/visitTimes";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
@@ -15,6 +14,7 @@ import type { TxClient } from "@/lib/db-client";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
 import { formatDate, parseDateOnly } from "@/lib/time";
 import { PAST_EVENT_CODE } from "@/lib/programs/eventRefusalCodes";
+import { judgeAbsent, judgePresent, type PresentOutcome } from "@/lib/programs/rules/attendanceMark";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/roleChecks";
 
 export interface EventEditor {
@@ -254,12 +254,13 @@ export interface AttendanceCorrection {
 /**
  * A lead's Present/Absent correction of one person's visit to this event. A
  * Present mark records attendance: it links a kiosk visit covering the session,
- * or else writes a closed visit. It never opens a visit or ends one.
+ * or else writes a closed visit. It never opens a visit or ends one. A Present
+ * mark answers with its outcome.
  */
 export async function manualEditAttendance(
     ctx: EventEditContext,
     { personId, status, arrivedAt, departedAt }: AttendanceCorrection,
-): Promise<EventEditResult<Record<string, never>>> {
+): Promise<EventEditResult<{ outcome?: PresentOutcome }>> {
     const { event, actorId: userId } = ctx;
     const eventId = event.id;
     if (!ctx.isSysAdminOrBoard && !ctx.isLeadMentor && !ctx.isCoreVolunteer) {
@@ -320,34 +321,25 @@ export async function manualEditAttendance(
     // and /api/attendance/manual: take the per-person advisory xact lock so a
     // correction can't race a kiosk scan or the facility-close sweep, and
     // re-read the visit state inside the lock. Returns an error message to
-    // surface as a refusal, or null on success.
-    const failure = await prisma.$transaction(async (tx): Promise<string | { openSince: Date } | null> => {
+    // surface as a refusal, the Present mark's outcome, or null for any other success.
+    const result = await prisma.$transaction(async (tx): Promise<string | { openSince: Date } | { outcome: PresentOutcome } | null> => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${targetId})`;
         await lockLiveHouseholdsOf(tx, [targetId]);
 
         if (status === 'Absent') {
-            // An open visit (departedAt = null) means they physically scanned in
-            // and are currently on-site. Deleting it would destroy the live
-            // roster of who's in the building — reject instead.
-            const openVisit = await tx.visit.findFirst({
-                where: { personId: targetId, associatedEventId: eventId, departedAt: null, ...LIVE_VISIT }
-            });
-            if (openVisit) {
-                return OPEN_VISIT_REFUSAL;
-            }
-            const closed = await tx.visit.findMany({
+            const visits = await tx.visit.findMany({
                 where: { personId: targetId, associatedEventId: eventId, ...LIVE_VISIT }
             });
-            // A badged visit proves the person was in the building, so Absent
-            // only detaches it from this session; it still counts toward facility hours.
-            const scanned = closed.filter(v => v.arrivedVia === "SCANNER");
-            if (scanned.length > 0) {
+            const absent = judgeAbsent(visits);
+            if (!absent.ok) return OPEN_VISIT_REFUSAL;
+            const { detach, tombstone } = absent;
+            if (detach.length > 0) {
                 await tx.visit.updateMany({
-                    where: { id: { in: scanned.map(v => v.id) }, ...LIVE_VISIT },
+                    where: { id: { in: detach.map(v => v.id) }, ...LIVE_VISIT },
                     data: { associatedEventId: null }
                 });
                 await tx.auditLog.createMany({
-                    data: scanned.map(v => ({
+                    data: detach.map(v => ({
                         actorId: userId,
                         action: "EDIT",
                         tableName: "Visit",
@@ -366,14 +358,13 @@ export async function manualEditAttendance(
                     }))
                 });
             }
-            // Any other visit is cleared as a TOMBSTONE, never a row removal,
-            // so a lead's Absent mark is as reversible and reviewable as the
-            // member's own delete. An already-tombstoned row is left alone: it
-            // is the record of an earlier deletion.
-            const doomed = closed.filter(v => v.arrivedVia !== "SCANNER");
-            if (doomed.length > 0) {
+            // A tombstone, never a row removal, so a lead's Absent mark is as
+            // reversible and reviewable as the member's own delete. An
+            // already-tombstoned row is left alone: it is the record of an
+            // earlier deletion.
+            if (tombstone.length > 0) {
                 await tx.visit.updateMany({
-                    where: { id: { in: doomed.map(v => v.id) }, ...LIVE_VISIT },
+                    where: { id: { in: tombstone.map(v => v.id) }, ...LIVE_VISIT },
                     data: { deletedAt: new Date(), deletedById: userId }
                 });
                 // Every human visit-write logs.
@@ -381,7 +372,7 @@ export async function manualEditAttendance(
                 // tombstoned — no racing delete can strand a DELETE row
                 // crediting this lead with someone else's deletion.
                 await tx.auditLog.createMany({
-                    data: doomed.map(v => ({
+                    data: tombstone.map(v => ({
                         actorId: userId,
                         action: "DELETE",
                         tableName: "Visit",
@@ -406,18 +397,11 @@ export async function manualEditAttendance(
 
         const visits = await tx.visit.findMany({ where: { personId: targetId, ...LIVE_VISIT } });
         const marked = { arrivedAt: arrival!, departedAt: dep };
-        const session = { arrivedAt: event.startAt, departedAt: event.endAt };
-        const existingVisit = visits.find(v => v.associatedEventId === eventId && !v.departedAt)
-            ?? visits.find(v => v.associatedEventId === eventId);
+        const mark = judgePresent(visits, event, marked);
+        if (mark.outcome === "left_open") return { outcome: mark.outcome };
 
-        // Only the kiosk or the nightly close ends an open visit.
-        if (existingVisit && !existingVisit.departedAt) return null;
-
-        const covering = existingVisit ? undefined : visits.find(v => v.associatedEventId === null && (
-            (v.arrivedVia === "SCANNER" && intervalsOverlap(v, session)) ||
-            (!v.departedAt && intervalsOverlap(v, marked))
-        ));
-        if (covering) {
+        if (mark.outcome === "linked") {
+            const covering = mark.visit;
             await tx.visit.update({ where: { id: covering.id }, data: { associatedEventId: eventId } });
             await tx.auditLog.create({
                 data: {
@@ -434,10 +418,10 @@ export async function manualEditAttendance(
                     },
                 }
             });
-            return null;
+            return { outcome: mark.outcome };
         }
 
-        const overlaps = await findVisitOverlaps(tx, targetId, marked, existingVisit?.id);
+        const overlaps = await findVisitOverlaps(tx, targetId, marked, mark.outcome === "corrected" ? mark.visit.id : undefined);
         if (overlaps.openSince) return { openSince: overlaps.openSince };
 
         // arrivedVia records how the arrival was measured, not who last
@@ -456,23 +440,14 @@ export async function manualEditAttendance(
         // Every human visit-write logs, with
         // secondaryAffectedEntity = the subject so a correction review
         // reads actor ≠ subject without a join (§6.6).
-        if (existingVisit) {
-            // Restamp the arrival source only when the lead actually moved
-            // the arrival time — a Present mark that only re-times the
-            // departure leaves the measured arrival, and its source, untouched. Compare at minute
-            // granularity: the client's datetime-local input is minute-
-            // precision, so an untouched sub-minute arrival round-trips to a
-            // slightly different value; only a whole-minute move is a real
-            // correction. ponytail: minute granularity, tighten if a
-            // finer-grained caller ever needs it.
-            const arrivalChanged =
-                Math.floor(arrival!.getTime() / 60000) !== Math.floor(existingVisit.arrivedAt.getTime() / 60000);
+        if (mark.outcome === "corrected") {
+            const existingVisit = mark.visit;
             const updated = await tx.visit.update({
                 where: { id: existingVisit.id },
                 data: {
                     ...times,
                     associatedEventId: eventId,
-                    ...(arrivalChanged ? { arrivedVia: "TYPED" } : {}),
+                    ...(mark.arrivalMoved ? { arrivedVia: "TYPED" } : {}),
                 }
             });
             await tx.auditLog.create({
@@ -508,13 +483,13 @@ export async function manualEditAttendance(
                 }
             });
         }
-        return null;
+        return { outcome: mark.outcome };
     }, { maxWait: 5000, timeout: 15000 }).catch((e: unknown) => {
         if (e instanceof ServiceError) return e;
         throw e;
     });
-    if (failure instanceof ServiceError) return refuse("conflict", failure.message);
-
-    if (failure) return refuse("invalid", typeof failure === "string" ? failure : await openOverlapRefusal(failure.openSince));
-    return { ok: true, value: {} };
+    if (result instanceof ServiceError) return refuse("conflict", result.message);
+    if (typeof result === "string") return refuse("invalid", result);
+    if (result && "openSince" in result) return refuse("invalid", await openOverlapRefusal(result.openSince));
+    return { ok: true, value: result ?? {} };
 }

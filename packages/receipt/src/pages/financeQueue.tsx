@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import Link from "next/link";
 import { Anchor, Badge, Table, Text } from "@mantine/core";
 import { clearError, FAILURE_TEXT, LoadError, showError } from "@checkin/component-ui";
-import { formatCents } from "@checkin/money";
+import { type CurrencyCode, formatCents } from "@checkin/money";
 import { useLoad, type ReceiptListRow } from "../components/api";
 import ReceiptTable from "../components/ReceiptTable";
 import { NOT_PUSHED, queueListPath, reviewDetailHref } from "../components/reviewQueue";
@@ -32,7 +32,8 @@ interface DuplicateQueueRow {
   id: string;
   retailer: string | null;
   receiptDate: string | null;
-  currency?: string;
+  /** Checked when a receipt is saved; nothing checks the stored code again before it gets here. */
+  currency?: CurrencyCode;
   receiptTotalCents: number | null;
   memberCount: number;
   includesRejected: boolean;

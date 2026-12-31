@@ -331,7 +331,7 @@ export async function checkAndProcessExpense(orgId: string, expenseId: string, r
   if (!expense) return;
 
   // A retry of a qb_error expense goes back to qb_pending, so the machine path for qbComplete holds.
-  if (expense.stage === "qb_error") {
+  if (expense.state === "qb_error") {
     await advanceWorkflow({
       db,
       expenseId,
@@ -350,7 +350,7 @@ export async function checkAndProcessExpense(orgId: string, expenseId: string, r
 
   // Historical backfill: already booked in QuickBooks. Skip the QB post entirely and land terminal.
   // Everything upstream (owner approval auto-resolved, capital review + depreciation) has already run.
-  if (expense.backfill && expense.stage === "qb_pending") {
+  if (expense.backfill && expense.state === "qb_pending") {
     await advanceWorkflow({
       db,
       expenseId,
@@ -363,7 +363,7 @@ export async function checkAndProcessExpense(orgId: string, expenseId: string, r
     return;
   }
 
-  if (expense.stage !== "qb_pending" && expense.stage !== "qb_on_hold") return;
+  if (expense.state !== "qb_pending" && expense.state !== "qb_on_hold") return;
 
   const existing = await db.expenseEvent.findFirst({
     where: { orgId, expenseId },
@@ -375,25 +375,25 @@ export async function checkAndProcessExpense(orgId: string, expenseId: string, r
   } catch (err) {
     // A concurrent drain moved the expense first and carries it on; this is not a QB failure.
     if (err instanceof StaleStateError) return;
-    logError("qb_processing_failed", { expenseId, orgId, state: expense.stage }, err);
+    logError("qb_processing_failed", { expenseId, orgId, state: expense.state }, err);
 
     const current = await db.expense.findFirst({ where: { id: expenseId } });
-    if (!current || (current.stage !== "qb_pending" && current.stage !== "qb_on_hold")) throw err;
+    if (!current || (current.state !== "qb_pending" && current.state !== "qb_on_hold")) throw err;
 
     const error = err instanceof Error ? err.message : String(err);
     await advanceWorkflow({
       db,
       expenseId,
       orgId,
-      currentState: current.stage,
+      currentState: current.state,
       event: "qbError",
       actor: SYSTEM_ACTOR,
       action: "qb_processing_failed",
       auditNotes: error,
     }).catch(unlessRaceLost);
     // Stuck in qb_error until a person retries it; the first failure's time is kept.
-    await db.expense.updateMany({ where: { id: expenseId, stage: "qb_error" }, data: { qbLastError: error, qbFaultText: null } });
-    await db.expense.updateMany({ where: { id: expenseId, stage: "qb_error", qbFirstFailedAt: null }, data: { qbFirstFailedAt: new Date() } });
+    await db.expense.updateMany({ where: { id: expenseId, state: "qb_error" }, data: { qbLastError: error, qbFaultText: null } });
+    await db.expense.updateMany({ where: { id: expenseId, state: "qb_error", qbFirstFailedAt: null }, data: { qbFirstFailedAt: new Date() } });
   }
 }
 
@@ -413,12 +413,12 @@ async function processExpenseForQb(orgId: string, expenseId: string, expense: Ex
     await db.$transaction(async (tx) => {
       await lockExpense(tx, expenseId);
       const current = await tx.expense.findUniqueOrThrow({ where: { id: expenseId } });
-      if (current.stage !== "qb_pending" && current.stage !== "qb_on_hold") return;
+      if (current.state !== "qb_pending" && current.state !== "qb_on_hold") return;
       if (await tx.expenseEvent.findFirst({ where: { orgId, expenseId } })) return;
       if (resubmittedBy) await recordLiveRead(tx, resubmittedBy, expenseId, lineItems, rules, resolution);
       else await saveCatalogSnapshots(snapshots, tx);
       await persistConflicts(tx, orgId, expenseId, conflicts);
-      if (current.stage === "qb_pending") {
+      if (current.state === "qb_pending") {
         await advanceWorkflowInTx(tx, {
           expenseId,
           orgId,
@@ -433,7 +433,7 @@ async function processExpenseForQb(orgId: string, expenseId: string, expense: Ex
     return;
   }
 
-  if (expense.stage === "qb_on_hold") {
+  if (expense.state === "qb_on_hold") {
     await advanceWorkflow({
       db,
       expenseId,
@@ -466,7 +466,7 @@ async function processExpenseForQb(orgId: string, expenseId: string, expense: Ex
 export async function recoverStrandedQbExpenses(limit = 50): Promise<{ checked: number; failed: number }> {
   const orgId = await getOrgId();
   const candidates = await db.expense.findMany({
-    where: { orgId, stage: "qb_pending" },
+    where: { orgId, state: "qb_pending" },
     orderBy: { submittedAt: "asc" },
     select: OUTBOX_HOLD_FIELDS,
   });

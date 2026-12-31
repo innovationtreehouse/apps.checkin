@@ -1,7 +1,7 @@
 import type { Person, PersonRoleKind, Prisma } from "@/generated/prisma/client";
 import type { AuthenticatedUser } from "@/types/auth";
 import { type AgeFacts, hasKnownAge } from "@/lib/programAge";
-import { KIND_TO_MIRROR } from "@/lib/roles";
+import { KIND_TO_MIRROR, type MirrorFlag } from "@/lib/roles";
 import type { KeeperUpdate } from "@/lib/person/backgroundCheckCommands";
 import { bgSubjectKey, householdMembershipStatus, membershipMergeBlock, roleMergeBlock } from "./guard";
 import { HOUSEHOLD_LEAD_WITH_OTHERS_CODE } from "./mergeRefusalCodes";
@@ -42,7 +42,7 @@ const SUBJECT_INCLUDE = {
 
 export const KEEP_INCLUDE = {
     ...SUBJECT_INCLUDE,
-    household: { include: { orgMembership: true } },
+    household: { include: { householdMembers: { select: { id: true } }, orgMembership: true } },
 } as const;
 
 export const MERGE_INCLUDE = {
@@ -135,7 +135,7 @@ export function mergeSnapshot(p: Person) {
  * (lib/roles.ts) dual-writes them. Derived from KIND_TO_MIRROR so a new mirrored
  * role is covered the day it exists.
  */
-export function roleMirrors(held: Set<PersonRoleKind>): Record<string, boolean> {
+export function roleMirrors(held: Set<PersonRoleKind>): Partial<Record<MirrorFlag, boolean>> {
     return Object.fromEntries(
         Object.entries(KIND_TO_MIRROR).map(([kind, flag]) => [flag, [...held].some(role => role === kind)]),
     );
@@ -226,7 +226,11 @@ export function subjectRefusal(keep: KeepSubject, merge: MergeSubject, actor: Au
 
     // The count of people who would still be left to use the household's membership.
     const membershipBlock = membershipMergeBlock(
-        { status: householdMembershipStatus(keep.household) },
+        {
+            status: householdMembershipStatus(keep.household),
+            liveOthers: keep.household.householdMembers.filter(p => p.id !== keep.id).length,
+            isHouseholdLead: keep.isHouseholdLead,
+        },
         { status: householdMembershipStatus(merge.household), liveOthers: householdOthersCount },
     );
     if (membershipBlock) return { status: 400, error: membershipBlock };

@@ -102,7 +102,7 @@ The other workspaces are **shared packages** (`money`, `gtin`, `receipt-types`,
 
 The environment-literals check runs for every diff. Then:
 
-1. `prisma generate`, client generators only, for checkin and each package with
+1. `prisma generate`, without the security generator, for checkin and each package with
    its own schema whose generated client is missing or older than the schema.
    When nothing changed this step is not planned.
 2. `tsc --noEmit` for checkin and each affected workspace with a `typecheck`

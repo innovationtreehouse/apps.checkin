@@ -21,8 +21,9 @@ class ConcurrentSendError extends Error {}
 /**
  * POST /api/outreach/send — create a campaign send. Computes the recipient snapshot for the
  * email type's audience and writes it as queued BulkSendItem rows under a brand-new
- * BulkSend. Returns the pre-send counts so the page can show a confirm dialog before the
- * browser starts draining via /api/outreach/process-batch. No email is sent here.
+ * BulkSend, which the browser then drains via /api/outreach/process-batch. No email is
+ * sent here. With `preview: true` it answers the same counts and writes nothing, so the page
+ * can show them before anyone commits to the send.
  *
  * Concurrency: a Serializable transaction wraps the "is anything else in flight" check and
  * the insert, so two overlapping creates can't both pass the check — Postgres aborts the
@@ -30,7 +31,7 @@ class ConcurrentSendError extends Error {}
  * 409 a plain check-then-insert would only approximate.
  */
 export const POST = withAuth({ roles: ROLES }, async (req, auth) => {
-    let body: { emailType?: string };
+    let body: { emailType?: string; preview?: unknown };
     try {
         body = await req.json();
     } catch {
@@ -38,6 +39,7 @@ export const POST = withAuth({ roles: ROLES }, async (req, auth) => {
     }
     const emailType = body.emailType;
     if (!emailType || !EMAIL_TYPES.has(emailType)) return apiError('emailType must be "opening" or "reminder"', 400);
+    if (body.preview !== undefined && typeof body.preview !== "boolean") return apiError("preview must be true or false", 400);
 
     try {
         await resolveBoundary(new Date());
@@ -47,6 +49,12 @@ export const POST = withAuth({ roles: ROLES }, async (req, auth) => {
     }
 
     const snapshot = await computeRecipientSnapshot(emailType as EmailType);
+    const counts = {
+        queued: snapshot.items.length,
+        leadsWithoutEmail: snapshot.leadsWithoutEmail,
+        total: snapshot.items.length,
+    };
+    if (body.preview) return NextResponse.json({ counts });
 
     try {
         const bulkSend = await prisma.$transaction(
@@ -68,17 +76,7 @@ export const POST = withAuth({ roles: ROLES }, async (req, auth) => {
             { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
         );
 
-        return NextResponse.json(
-            {
-                bulkSend,
-                counts: {
-                    queued: snapshot.items.length,
-                    leadsWithoutEmail: snapshot.leadsWithoutEmail,
-                    total: snapshot.items.length,
-                },
-            },
-            { status: 201 },
-        );
+        return NextResponse.json({ bulkSend, counts }, { status: 201 });
     } catch (e) {
         if (e instanceof ConcurrentSendError) return apiError("A send is already in progress.", 409);
         if (isPrismaError(e, "P2034")) {

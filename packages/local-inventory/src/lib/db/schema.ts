@@ -23,6 +23,7 @@ export type MergeConflictType = (typeof mergeConflictTypeEnum)[number];
 
 export {
   InventoryProvisionalItemStatus,
+  InventoryProvisionalResolutionKind,
   InventoryMergeConflictStatus,
   InventoryReceivedOrgEventStatus,
   ReceivedInventoryDeltaStatus,

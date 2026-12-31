@@ -135,6 +135,25 @@ describe("membership-ops/people/merge page", () => {
     expect(screen.getByRole("button", { name: "Proceed to Preview" })).toBeDisabled();
   });
 
+  it.each([
+    ["says swapping clears a block when the kept record can be merged away", false],
+    ["doesn't say so when the kept record leads others", true],
+  ])("%s", async (_label, leadsOthers) => {
+    setSession({ id: 1, isSysadmin: true });
+    const kept = { ...participantA, household: { id: 10, name: "Adams House", householdMembers: [{ id: 1, isHouseholdLead: true }, ...(leadsOthers ? [{ id: 3 }] : [])] } };
+    mockFetchJson({
+      "/api/membership-ops/people/merge/analyze": { participants: [kept, participantB], membershipBlock: { aAsKeeper: "Nobody would be left.", bAsKeeper: null } },
+      "/api/people/search?q=Alice": { people: [participantA] },
+      "/api/people/search?q=Bob": { people: [participantB] },
+    });
+    renderWithProviders(<MergeParticipants />);
+
+    await selectBoth();
+
+    expect(await screen.findByText("Nobody would be left.", { exact: false })).toBeInTheDocument();
+    expect(screen.queryAllByText("Swapping which record is kept clears this.", { exact: false })).toHaveLength(leadsOthers ? 0 : 1);
+  });
+
   it("names the colliding attestation ids from the analysis", async () => {
     setSession({ id: 1, isSysadmin: true });
     mockFetchJson({

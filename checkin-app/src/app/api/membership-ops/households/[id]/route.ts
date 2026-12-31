@@ -8,11 +8,8 @@ import { apiError } from "@/lib/api-response";
 import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { parseDateOnly } from "@/lib/time";
-import { DENIED_MARK_REFUSAL } from "@/lib/membership/volunteerDesignation";
+import { DENIED_MARK_REFUSAL, DeniedMarkError } from "@/lib/membership/volunteerDesignation";
 import type { EmergencyContact, OrgMembershipStatus } from "@/generated/prisma/client";
-
-/** A deny committed between the pre-check and the membership row lock. */
-class DeniedMarkError extends Error {}
 
 function auditedContact(c: EmergencyContact | null) {
     return {

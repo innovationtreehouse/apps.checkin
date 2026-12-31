@@ -36,6 +36,7 @@ function router(routes: Record<string, Partial<Record<string, Route>> | Route>) 
 
 beforeEach(() => {
   resetRtl();
+  jest.mocked(notifications.show).mockClear();
   setSession({ id: 1, isBoardMember: true });
 });
 
@@ -120,6 +121,46 @@ describe("OutreachSettingsPage", () => {
     expect(screen.getByRole("button", { name: "Send Opening-of-renewals campaign" })).toBeEnabled();
   });
 
+  it("limits each subject and body to 5,000 characters", async () => {
+    router({
+      "/api/settings/outreach": { body: { settings: SETTINGS, nextDeadline: "2026-08-01" } },
+      "/api/outreach/status": { body: EMPTY_STATUS },
+    });
+    renderWithProviders(<OutreachSettingsPage />);
+    await screen.findByDisplayValue("Time to renew");
+
+    const boxes = [...screen.getAllByLabelText("Subject"), ...screen.getAllByLabelText("Body")];
+    expect(boxes).toHaveLength(4);
+    for (const box of boxes) expect(box).toHaveAttribute("maxlength", "5000");
+  });
+
+  it.each([{ campaign: "opening", index: 0 }, { campaign: "reminder", index: 1 }])("counts the $campaign body against the limit only once it is near it", async ({ index }) => {
+    router({
+      "/api/settings/outreach": { body: { settings: SETTINGS, nextDeadline: "2026-08-01" } },
+      "/api/outreach/status": { body: EMPTY_STATUS },
+    });
+    renderWithProviders(<OutreachSettingsPage />);
+    await screen.findByDisplayValue("Time to renew");
+
+    const type = (length: number) => fireEvent.change(screen.getAllByLabelText("Body")[index], { target: { value: "x".repeat(length) } });
+    type(4499);
+    expect(screen.queryByText(/of 5,000 characters/)).not.toBeInTheDocument();
+    type(5000);
+    expect(screen.getByText("5,000 of 5,000 characters")).toBeInTheDocument();
+  });
+
+  it("loads saved text over the limit whole", async () => {
+    const body = "x".repeat(6000);
+    router({
+      "/api/settings/outreach": { body: { settings: { ...SETTINGS, outreachOpeningBody: body }, nextDeadline: "2026-08-01" } },
+      "/api/outreach/status": { body: EMPTY_STATUS },
+    });
+    renderWithProviders(<OutreachSettingsPage />);
+    await screen.findByDisplayValue("Time to renew");
+
+    expect(screen.getAllByLabelText("Body")[0]).toHaveValue(body);
+  });
+
   it("sends a test email for a template", async () => {
     const fetchMock = router({
       "/api/settings/outreach": { body: { settings: SETTINGS, nextDeadline: "2026-08-01" } },
@@ -155,42 +196,170 @@ describe("OutreachSettingsPage", () => {
     );
   });
 
-  it("send panel: confirm dialog shows counts, then draining reaches 100%", async () => {
-    router({
-      "/api/settings/outreach": { body: { settings: SETTINGS, nextDeadline: "2026-08-01" } },
-      "/api/outreach/status": { body: EMPTY_STATUS },
-      "/api/outreach/send": { body: { bulkSend: { id: 1 }, counts: { queued: 10, leadsWithoutEmail: 1, total: 10 } } },
-      "/api/outreach/process-batch": { body: { bulkSendId: 1, processed: 10, remaining: 0 } },
+  describe("sending a campaign", () => {
+    type Answer = Route | Promise<Route>;
+    const counts = (queued: number, leadsWithoutEmail = 0) => ({ queued, leadsWithoutEmail, total: queued });
+    const IN_FLIGHT = { id: 5, emailType: "reminder", startedAt: new Date().toISOString(), completedAt: null, counts: { queued: 3, sent: 7, failed: 0, skipped_denied: 0, skipped_not_member: 0, skipped_not_audience: 0, sending: 0, stuck: 0, dismissed: 0, total: 10 } };
+
+    /** Answers the send route's preview and create separately, and records what the page posted. */
+    function sendRoutes({ preview, create, status }: { preview: Route; create?: () => Answer; status?: () => unknown }) {
+      const posted: Array<{ url: string; body: Record<string, unknown> }> = [];
+      global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        if (init?.method === "POST") posted.push({ url, body });
+        let route: Route = { status: 404, body: {} };
+        if (url.includes("/api/settings/outreach")) route = { body: { settings: SETTINGS, nextDeadline: "2026-08-01" } };
+        else if (url.includes("/api/outreach/status")) route = { body: status?.() ?? EMPTY_STATUS };
+        else if (url.includes("/api/outreach/process-batch")) route = { body: { bulkSendId: 1, processed: 10, remaining: 0 } };
+        else if (url.includes("/api/outreach/send")) route = body.preview === true ? preview : await (create?.() ?? route);
+        const code = route.status ?? 200;
+        return { ok: code < 400, status: code, json: async () => route.body, text: async () => JSON.stringify(route.body) } as Response;
+      }) as unknown as typeof fetch;
+      return {
+        creates: () => posted.filter((p) => p.url === "/api/outreach/send" && p.body.preview !== true).map((p) => p.body),
+        previews: () => posted.filter((p) => p.url === "/api/outreach/send" && p.body.preview === true).map((p) => p.body),
+        drains: () => posted.filter((p) => p.url === "/api/outreach/process-batch").map((p) => p.body),
+      };
+    }
+
+    async function openConfirm(button = "Send Opening-of-renewals campaign") {
+      fireEvent.click(await screen.findByRole("button", { name: button }));
+      return screen.findByRole("dialog", { name: "Confirm send" });
+    }
+    const dialogGone = () => waitFor(() => expect(screen.queryByRole("dialog", { name: "Confirm send" })).not.toBeInTheDocument());
+
+    it("shows the counts first, and creates and drains the send only on Send now", async () => {
+      const calls = sendRoutes({
+        preview: { body: { counts: counts(10, 1) } },
+        create: () => ({ status: 201, body: { bulkSend: { id: 1 }, counts: counts(10, 1) } }),
+      });
+      renderWithProviders(<OutreachSettingsPage />);
+
+      const modal = await openConfirm();
+      expect(within(modal).getByText(/This will send to/)).toHaveTextContent("This will send to 10 recipient(s). 1 household lead(s) have no email");
+      expect(calls.creates()).toEqual([]);
+
+      fireEvent.click(within(modal).getByRole("button", { name: "Send now" }));
+
+      await waitFor(() => expect(calls.drains()).toEqual([{ bulkSendId: 1 }]));
+      expect(calls.creates()).toEqual([{ emailType: "opening" }]);
+      await dialogGone();
+      expect(notifications.show).not.toHaveBeenCalled();
     });
-    renderWithProviders(<OutreachSettingsPage />);
-    await screen.findByDisplayValue("Time to renew");
 
-    fireEvent.click(screen.getByRole("button", { name: "Send Opening-of-renewals campaign" }));
+    it("has no audience picker; each email type previews and sends only its type", async () => {
+      const calls = sendRoutes({
+        preview: { body: { counts: counts(2) } },
+        create: () => ({ status: 201, body: { bulkSend: { id: 2 }, counts: counts(2) } }),
+      });
+      renderWithProviders(<OutreachSettingsPage />);
 
-    const modal = await screen.findByRole("dialog", { name: "Confirm send" });
-    expect(within(modal).getByText(/10/)).toBeInTheDocument();
-    expect(within(modal).getByText(/1 household lead\(s\) have no email/)).toBeInTheDocument();
-
-    fireEvent.click(within(modal).getByRole("button", { name: "Send now" }));
-
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Confirm send" })).not.toBeInTheDocument());
-  });
-
-  it("send panel has no audience picker; each email type sends only its type", async () => {
-    const fetchMock = router({
-      "/api/settings/outreach": { body: { settings: SETTINGS, nextDeadline: "2026-08-01" } },
-      "/api/outreach/status": { body: EMPTY_STATUS },
-      "/api/outreach/send": { body: { bulkSend: { id: 2 }, counts: { queued: 0, leadsWithoutEmail: 0, total: 0 } } },
+      const modal = await openConfirm("Send Reminder campaign");
+      expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+      expect(calls.previews()).toEqual([{ emailType: "reminder", preview: true }]);
+      fireEvent.click(within(modal).getByRole("button", { name: "Send now" }));
+      await waitFor(() => expect(calls.creates()).toEqual([{ emailType: "reminder" }]));
     });
-    renderWithProviders(<OutreachSettingsPage />);
-    await screen.findByDisplayValue("Time to renew");
 
-    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Send Reminder campaign" }));
+    it.each([
+      ["Cancel", (modal: HTMLElement) => fireEvent.click(within(modal).getByRole("button", { name: "Cancel" }))],
+      ["Escape", (modal: HTMLElement) => fireEvent.keyDown(modal, { key: "Escape" })],
+    ])("%s creates nothing, and another campaign can then be started", async (_label, dismiss) => {
+      const calls = sendRoutes({ preview: { body: { counts: counts(10) } } });
+      renderWithProviders(<OutreachSettingsPage />);
 
-    await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith("/api/outreach/send", expect.objectContaining({ body: JSON.stringify({ emailType: "reminder" }) })),
-    );
+      dismiss(await openConfirm());
+      await dialogGone();
+      await openConfirm("Send Reminder campaign");
+
+      expect(calls.previews().map((p) => p.emailType)).toEqual(["opening", "reminder"]);
+      expect(calls.creates()).toEqual([]);
+      expect(calls.drains()).toEqual([]);
+    });
+
+    it("says there is nobody to send to, and offers no Send now", async () => {
+      sendRoutes({ preview: { body: { counts: counts(0, 3) } } });
+      renderWithProviders(<OutreachSettingsPage />);
+
+      const modal = await openConfirm();
+      expect(within(modal).getByText(/There is nobody to send to\. 3 household lead\(s\) have no email/)).toBeInTheDocument();
+      expect(within(modal).queryByRole("button", { name: "Send now" })).not.toBeInTheDocument();
+      fireEvent.click(within(modal).getByRole("button", { name: "Close" }));
+      await dialogGone();
+    });
+
+    it.each([
+      ["drains it", 8, [{ bulkSendId: 1 }]],
+      ["drains nothing when nobody is left", 0, []],
+    ])("says how many the send really goes to when that changed, and %s", async (_label, real, drained) => {
+      const calls = sendRoutes({
+        preview: { body: { counts: counts(10) } },
+        create: () => ({ status: 201, body: { bulkSend: { id: 1 }, counts: counts(real) } }),
+      });
+      renderWithProviders(<OutreachSettingsPage />);
+
+      fireEvent.click(within(await openConfirm()).getByRole("button", { name: "Send now" }));
+
+      await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({
+        color: "yellow", message: expect.stringContaining(`This send goes to ${real} recipient(s), not 10.`),
+      })));
+      await dialogGone();
+      expect(calls.drains()).toEqual(drained);
+    });
+
+    it("posts one create however often Send now is pressed, and stays open until it answers", async () => {
+      let answer: (r: Route) => void = () => {};
+      const calls = sendRoutes({
+        preview: { body: { counts: counts(10) } },
+        create: () => new Promise<Route>((resolve) => { answer = resolve; }),
+      });
+      renderWithProviders(<OutreachSettingsPage />);
+
+      const modal = await openConfirm();
+      const sendNow = within(modal).getByRole("button", { name: "Send now" });
+      fireEvent.click(sendNow);
+      fireEvent.click(sendNow);
+      fireEvent.keyDown(modal, { key: "Escape" });
+      expect(within(modal).getByRole("button", { name: "Cancel" })).toBeDisabled();
+      await waitFor(() => expect(calls.creates()).toHaveLength(1));
+
+      answer({ status: 201, body: { bulkSend: { id: 1 }, counts: counts(10) } });
+      await dialogGone();
+      expect(calls.creates()).toHaveLength(1);
+    });
+
+    it("shows a refused create's message and keeps the window open", async () => {
+      const calls = sendRoutes({
+        preview: { body: { counts: counts(10) } },
+        create: () => ({ status: 400, body: { error: "Boundary not set" } }),
+      });
+      renderWithProviders(<OutreachSettingsPage />);
+
+      const modal = await openConfirm();
+      fireEvent.click(within(modal).getByRole("button", { name: "Send now" }));
+
+      await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Boundary not set" })));
+      await waitFor(() => expect(within(modal).getByRole("button", { name: "Send now" })).toBeEnabled());
+      expect(calls.drains()).toEqual([]);
+    });
+
+    it("on a 409, shows the message, closes the window and shows the send already in progress", async () => {
+      let started = false;
+      const calls = sendRoutes({
+        preview: { body: { counts: counts(10) } },
+        create: () => { started = true; return { status: 409, body: { error: "A send is already in progress." } }; },
+        status: () => (started ? { inFlight: IN_FLIGHT, lastCompleted: null } : EMPTY_STATUS),
+      });
+      renderWithProviders(<OutreachSettingsPage />);
+
+      fireEvent.click(within(await openConfirm()).getByRole("button", { name: "Send now" }));
+
+      expect(await screen.findByRole("button", { name: "Resume send" })).toBeInTheDocument();
+      expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "A send is already in progress." }));
+      await dialogGone();
+      expect(calls.drains()).toEqual([]);
+    });
   });
 
   it("offers Resume for an in-flight send reported by status", async () => {

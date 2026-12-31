@@ -1,3 +1,4 @@
+import type { Prisma } from "@/generated/prisma/client";
 import type { DbClient } from "@/lib/db-client";
 import prisma from "@/lib/prisma";
 import { householdLeadsWhere, leadMembersWhere } from "@/lib/household/leads";
@@ -77,7 +78,7 @@ const LIST_FIELDS = {
     board: { field: "boardEmailAddress", bounced: "boardEmailBouncedAt", label: "Board address" },
     sysadmin: { field: "sysadminEmailAddress", bounced: "sysadminEmailBouncedAt", label: "sysadmin list" },
     bgReviewer: { field: "bgReviewerEmailAddress", bounced: "bgReviewerEmailBouncedAt", label: "background-check reviewer list" },
-} as const;
+} as const satisfies Record<string, { field: Prisma.BoardSettingsScalarFieldEnum; bounced: Prisma.BoardSettingsScalarFieldEnum; label: string }>;
 
 export type EmailList = keyof typeof LIST_FIELDS;
 
@@ -115,7 +116,9 @@ export async function markListBounced(address: string, now = new Date()): Promis
     const target = normalizeEmail(address);
     if (!target) return;
     for (const { field, bounced } of Object.values(LIST_FIELDS)) {
-        await prisma.boardSettings.updateMany({ where: { id: 1, [field]: sameAddress(target) }, data: { [bounced]: now } });
+        const where: Prisma.BoardSettingsWhereInput = { id: 1, [field]: sameAddress(target) };
+        const data: Prisma.BoardSettingsUncheckedUpdateManyInput = { [bounced]: now };
+        await prisma.boardSettings.updateMany({ where, data });
     }
 }
 
@@ -125,7 +128,7 @@ export function isListAddressField(field: string): boolean {
 }
 
 /** The cleared bounced mark of each list whose address field is among `saved`. */
-export function clearedBounces(saved: readonly string[]): Record<string, null> {
+export function clearedBounces(saved: readonly string[]): Partial<Record<(typeof LIST_FIELDS)[EmailList]["bounced"], null>> {
     return Object.fromEntries(Object.values(LIST_FIELDS).filter(({ field }) => saved.includes(field)).map(({ bounced }) => [bounced, null]));
 }
 

@@ -1,5 +1,5 @@
 import { dollarsToCents } from "@checkin/money";
-import { appKeysOf, qboDate } from "./client";
+import { appKeysOf, qboDate, type QbKey } from "./client";
 import type { QboBill, QboDeposit, QboJournalEntry, QboPurchase } from "./types";
 
 /** A YYYY-MM-DD day moved by whole days, in UTC so it never crosses a zone. */
@@ -27,7 +27,7 @@ export interface MatchRequest {
   /** When set, a hand entry must be booked to this account or vendor. */
   ref?: string;
   /** The caller's idempotency key for this record. */
-  key: string;
+  key: QbKey;
   /** Inclusive YYYY-MM-DD range every hit's date must fall in; callers pad it with a grace on both sides. */
   window: { from: string; to: string };
   /** Entries other records of the lane already hold. */
@@ -36,8 +36,8 @@ export interface MatchRequest {
   excludedIds: ReadonlySet<string>;
 }
 
-export type MatchResult =
-  | { kind: "found"; id: string; via: "key" | "amount" }
+export type MatchResult<C extends MatchCandidate = MatchCandidate> =
+  | { kind: "found"; entry: C; via: "key" | "amount" }
   | { kind: "ambiguous"; ids: string[] }
   | { kind: "not-found" };
 
@@ -53,7 +53,7 @@ export type MatchResult =
  * and must never fall through to a create. A voided entry keeps its memo at a zero total, so a $0
  * entry does not count as the record's own unless the record's amount is $0 too.
  */
-export function findMatch(candidates: readonly MatchCandidate[], req: MatchRequest): MatchResult {
+export function findMatch<C extends MatchCandidate>(candidates: readonly C[], req: MatchRequest): MatchResult<C> {
   qboDate(req.date);
   qboDate(req.window.from);
   qboDate(req.window.to);
@@ -67,12 +67,12 @@ export function findMatch(candidates: readonly MatchCandidate[], req: MatchReque
   const free = (c: MatchCandidate) => !req.excludedIds.has(c.id) && !req.claimedIds.has(c.id);
 
   const own = candidates.filter((c) => c.appKey?.split(" ").includes(req.key) && (c.amountCents !== 0 || req.amountCents === 0));
-  if (own.length === 1 && own[0].appKey === req.key && fits(own[0]) && free(own[0])) return { kind: "found", id: own[0].id, via: "key" };
+  if (own.length === 1 && own[0].appKey === req.key && fits(own[0]) && free(own[0])) return { kind: "found", entry: own[0], via: "key" };
   if (own.length > 0) return { kind: "ambiguous", ids: own.map((c) => c.id) };
 
   const hits = candidates.filter((c) => fits(c) && free(c));
   const hand = hits.filter((c) => c.appKey === undefined);
-  if (hand.length === 1 && hits.length === 1) return { kind: "found", id: hand[0].id, via: "amount" };
+  if (hand.length === 1 && hits.length === 1) return { kind: "found", entry: hand[0], via: "amount" };
   if (hits.length > 0) return { kind: "ambiguous", ids: hits.map((c) => c.id) };
 
   return { kind: "not-found" };
@@ -112,7 +112,7 @@ export type OwnEntryMatch<E> =
  */
 export function ownEntryOf<E extends { TotalAmt: number; PrivateNote?: string }>(
   read: { entries: E[]; full: boolean },
-  key: string,
+  key: QbKey,
   zeroMayBeOwn: boolean,
 ): OwnEntryMatch<E> {
   if (read.full) return { kind: "unsure", reason: "fullPage" };

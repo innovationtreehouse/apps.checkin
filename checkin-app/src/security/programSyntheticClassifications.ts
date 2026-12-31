@@ -63,8 +63,10 @@
  * Program columns of tier `public`, each at its column's tier, and
  * `enrollmentClosedBy`, why a new claim would be refused ("FULL", "SALE_ENDED",
  * "CLOSED") or null. That reason is computed from public columns and the
- * enrolled count the catalog already shows, so it is `public` too. Its
- * `_count` gates on the real ProgramParticipant, ProgramVolunteer and Event models.
+ * enrolled count the catalog already shows, so it is `public` too.
+ * `viewerAdministers` says only whether the caller is an administrator of that
+ * program, never who else is. The row's `_count` gates on the real
+ * ProgramParticipant, ProgramVolunteer and Event models.
  *
  * Hand-authored, not generated: this describes an API response, not a table.
  * This is a security-boundary artifact — changes ship in a boundary PR.
@@ -98,6 +100,7 @@ export const classifications = {
     confirmationDeadline: "public",
     confirmationReminderDays: "public",
     enrollmentClosedBy: "public",
+    viewerAdministers: "public",
   },
   EligibleCandidate: {
     id: "public",

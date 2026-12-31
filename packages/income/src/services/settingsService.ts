@@ -38,24 +38,28 @@ export async function readIncomeSettings(client: TxClient | typeof db, orgId: st
 
 const capped = (row: IncomeSettings): IncomeSettings => ({ ...row, maxCreatesPerRun: Math.min(row.maxCreatesPerRun, MAX_CREATES_PER_RUN_CEILING) });
 
-/** The validated changes in `patch` against `current`; throws a 400 or 403 the route returns as is. */
-export function settingsChanges(current: IncomeSettings, patch: unknown, actor: SettingsActor): Partial<IncomeSettings> {
-  if (!actor.isFinance && !actor.isBoard) throw new ServiceError(403, "Only finance or the board can change income settings");
-  if (typeof patch !== "object" || patch === null || Array.isArray(patch)) throw new ServiceError(400, "Settings must be an object");
+/** The validated changes in `patch` against `current`; a refusal is for the first problem found, in the order the keys were sent. */
+export function settingsChanges(
+  current: IncomeSettings,
+  patch: unknown,
+  actor: SettingsActor,
+): { ok: true; changes: Partial<IncomeSettings> } | { ok: false; status: 400 | 403; message: string } {
+  if (!actor.isFinance && !actor.isBoard) return { ok: false, status: 403, message: "Only finance or the board can change income settings" };
+  if (typeof patch !== "object" || patch === null || Array.isArray(patch)) return { ok: false, status: 400, message: "Settings must be an object" };
   const changes: Partial<IncomeSettings> = {};
   for (const [key, value] of Object.entries(patch)) {
-    if (!KEYS.includes(key as keyof IncomeSettings)) throw new ServiceError(400, `Unknown setting "${key}"`);
+    if (!KEYS.includes(key as keyof IncomeSettings)) return { ok: false, status: 400, message: `Unknown setting "${key}"` };
     if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_INT4) {
-      throw new ServiceError(400, `${key} must be a positive whole number`);
+      return { ok: false, status: 400, message: `${key} must be a positive whole number` };
     }
     const k = key as keyof IncomeSettings;
-    if (k === "maxCreatesPerRun" && value > MAX_CREATES_PER_RUN_CEILING) throw new ServiceError(400, `${key} must be at most ${MAX_CREATES_PER_RUN_CEILING}`);
-    if (k === "benevityMatchWindowDays" && value > MAX_MATCH_WINDOW_DAYS) throw new ServiceError(400, `${key} must be at most ${MAX_MATCH_WINDOW_DAYS}`);
+    if (k === "maxCreatesPerRun" && value > MAX_CREATES_PER_RUN_CEILING) return { ok: false, status: 400, message: `${key} must be at most ${MAX_CREATES_PER_RUN_CEILING}` };
+    if (k === "benevityMatchWindowDays" && value > MAX_MATCH_WINDOW_DAYS) return { ok: false, status: 400, message: `${key} must be at most ${MAX_MATCH_WINDOW_DAYS}` };
     if (value === current[k]) continue;
-    if (k !== "benevityMatchWindowDays" && value > current[k] && !actor.isBoard) throw new ServiceError(403, `Raising ${key} takes the board`);
+    if (k !== "benevityMatchWindowDays" && value > current[k] && !actor.isBoard) return { ok: false, status: 403, message: `Raising ${key} takes the board` };
     changes[k] = value;
   }
-  return changes;
+  return { ok: true, changes };
 }
 
 export async function getIncomeSettings(orgId: string): Promise<IncomeSettings> {
@@ -64,16 +68,16 @@ export async function getIncomeSettings(orgId: string): Promise<IncomeSettings> 
 
 export async function updateIncomeSettings(orgId: string, patch: unknown, actor: SettingsActor): Promise<IncomeSettings> {
   return db.$transaction(async (tx) => {
+    // The row is created first so an org's first save has one to lock.
+    await tx.incomeOrgSettings.createMany({ data: [{ orgId }], skipDuplicates: true });
+    await tx.$queryRaw`SELECT org_id FROM org_settings WHERE org_id = ${orgId} FOR UPDATE`;
     const current = await readIncomeSettings(tx, orgId);
-    const changes = settingsChanges(current, patch, actor);
+    const result = settingsChanges(current, patch, actor);
+    if (!result.ok) throw new ServiceError(result.status, result.message);
+    const { changes } = result;
     const keys = Object.keys(changes) as (keyof IncomeSettings)[];
     if (keys.length === 0) return current;
-    const next = await tx.incomeOrgSettings.upsert({
-      where: { orgId },
-      create: { orgId, ...changes },
-      update: changes,
-      select: SELECT,
-    });
+    const next = await tx.incomeOrgSettings.update({ where: { orgId }, data: changes, select: SELECT });
     await recordAudit(tx, {
       orgId,
       actorUserId: actor.userId,

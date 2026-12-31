@@ -6,7 +6,6 @@
 import { ServiceError, isServiceError } from "@checkin/component-kit";
 import { dollarsToCents } from "@checkin/money";
 import { LINE_ACCOUNT_TYPES, QUICKBOOKS_LIST_STALE, QUICKBOOKS_UNSURE, THROTTLED_MESSAGE, staleListRefusal, appKeyOf, roleAccountIds, readCloseDate } from "@checkin/quickbooks";
-import { z } from "zod";
 import { db, isUniqueConstraintError } from "../db";
 import { readDonationSettings } from "../services/settingsService";
 import { recordEvent } from "../repositories/audit";
@@ -14,30 +13,12 @@ import { getInKindQbPosting, getQuickBooksAccounts, orgDay } from "../runtime";
 import { inKindAcceptService, inKindReadiness, type GiftToBook, type InKindSource } from "../services/inKindAcceptService";
 import type { AuditContext } from "../workflows/disbursement.actor";
 import {
-  IN_KIND_HELD_STATES, IN_KIND_NOTE_CLEARED, answeredEntryRef, claimedDepositIds, inKindAccountsReady, inKindKey, inKindPostingOnAt,
+  IN_KIND_NOTE_CLEARED, answeredEntryRef, claimedDepositIds, inKindAccountsReady, inKindKey, inKindPostingOnAt,
   chartOfAccounts, lockPosting, lookupOwnJournal, postGift, strayEntriesOf, writeSettlement, type Run, type Settlement,
 } from "./in-kind-poster";
-import { QB_MATCH_STATE } from "./qb-match";
-
-const qbId = z.string().trim().min(1).max(64);
-/** The states finance may match or skip; a drifted gift is never booked. */
-const RESOLVABLE_STATES: readonly string[] = [...IN_KIND_HELD_STATES, QB_MATCH_STATE.DRIFT];
-
-export const InKindQbResolveInputSchema = z.union([
-  z.object({ action: z.literal("book") }).strict(),
-  z.object({
-    action: z.literal("skip"),
-    basis: z.enum(["booked_by_hand", "not_to_book"]),
-    reason: z.string().trim().min(1, "A reason is required to skip").max(500),
-    /** Finance checked QuickBooks themselves: skip even when the app can't tell whether it booked the gift. */
-    checkedQuickBooks: z.boolean().optional(),
-  }).strict(),
-  z.object({ action: z.literal("match"), journalEntryId: qbId }).strict(),
-  z.object({ action: z.literal("match"), depositId: qbId, purchaseId: qbId }).strict(),
-  z.object({ action: z.literal("clear"), reason: z.string().trim().min(1, "A reason is required to clear a note").max(500) }).strict(),
-  z.object({ action: z.literal("set-account"), lineId: z.number().int().positive(), quickBooksAccountId: z.string().trim().regex(/^\d{1,64}$/, "A QuickBooks account id is digits") }).strict(),
-]);
-export type InKindQbResolveInput = z.infer<typeof InKindQbResolveInputSchema>;
+import { InKindMatchState } from "../generated/prisma/enums";
+import { IN_KIND_MATCH_RULES, type InKindMatchRule } from "./in-kind-match-states";
+import type { InKindQbResolveInput } from "./in-kind-schemas";
 
 type Actor = AuditContext & { actorUserId: number };
 type GiftRef = Pick<GiftToBook, "source" | "id" | "entityType" | "entityId">;
@@ -54,10 +35,10 @@ async function giftRef(orgId: string, source: InKindSource, id: number): Promise
 
 type HeldPosting = Awaited<ReturnType<typeof heldPosting>>;
 
-/** The gift's posting, refused unless the drain handed it to finance. */
-async function heldPosting(orgId: string, source: InKindSource, id: number, states = RESOLVABLE_STATES) {
+/** The gift's posting, refused unless `rule` holds for its state. */
+async function heldPosting(orgId: string, source: InKindSource, id: number, rule: InKindMatchRule = "mayMatchOrSkip") {
   const posting = await db.inKindPosting.findUnique({ where: { orgId_source_giftId: { orgId, source, giftId: id } } });
-  if (!posting || !states.includes(posting.matchState)) {
+  if (!posting || !IN_KIND_MATCH_RULES[posting.matchState][rule]) {
     throw new ServiceError(409, "Only a gift the QuickBooks drain handed to finance can be booked, skipped or matched");
   }
   return posting;
@@ -93,10 +74,10 @@ async function settleByFinance(orgId: string, gift: GiftRef, read: HeldPosting, 
   try {
     await db.$transaction(async (tx) => {
       const posting = await lockPosting(tx, orgId, gift.source, gift.id);
-      if (!posting || !RESOLVABLE_STATES.includes(posting.matchState)) throw new ServiceError(409, "Already resolved");
+      if (!posting || !IN_KIND_MATCH_RULES[posting.matchState].mayMatchOrSkip) throw new ServiceError(409, "Already resolved");
       if (posting.updatedAt.getTime() !== read.updatedAt.getTime()) throw new ServiceError(409, "The app may have tried to book this gift meanwhile; reload and try again");
       // A drifted gift's new entries replace the ones it held; a skip keeps them on record.
-      if (posting.matchState === QB_MATCH_STATE.DRIFT && s.entries.length > 0) {
+      if (posting.matchState === InKindMatchState.DRIFT && s.entries.length > 0) {
         await tx.inKindBooking.deleteMany({ where: { orgId, source: gift.source, giftId: gift.id } });
       }
       const answered = answersEveryStray ? { answeredEntries: strayEntriesOf(posting.qbNote).map(answeredEntryRef) } : {};
@@ -115,14 +96,14 @@ async function settleByFinance(orgId: string, gift: GiftRef, read: HeldPosting, 
  * A drifted gift already settled its create, so finance's pick stands.
  */
 async function linkOwnFirst(orgId: string, gift: GiftRef, read: HeldPosting, actor: Actor): Promise<boolean> {
-  if (!read.qbCreateAttemptedAt || read.matchState === QB_MATCH_STATE.DRIFT) return false;
+  if (!read.qbCreateAttemptedAt || read.matchState === InKindMatchState.DRIFT) return false;
   const client = await getInKindQbPosting()?.client();
   if (!client) throw new ServiceError(503, "QuickBooks is not connected", QUICKBOOKS_UNSURE);
   const own = await lookupOwnJournal({ orgId, client }, gift, read.qbCreateAttemptedAt);
   if (!own) return false;
   if (own.throttled) throw new ServiceError(503, THROTTLED_MESSAGE, QUICKBOOKS_UNSURE);
   if (own.failure) throw new ServiceError(503, "The QuickBooks check for the app's own entry failed; try again shortly", QUICKBOOKS_UNSURE);
-  if (own.state !== QB_MATCH_STATE.CREATED) throw new ServiceError(409, own.note ?? "The app may already have booked this gift", QUICKBOOKS_UNSURE);
+  if (own.state !== InKindMatchState.CREATED) throw new ServiceError(409, own.note ?? "The app may already have booked this gift", QUICKBOOKS_UNSURE);
   await settleByFinance(orgId, gift, read, own, actor, { note: "the app had already booked this gift" });
   return true;
 }
@@ -148,7 +129,7 @@ async function readMatch(run: Run, gift: GiftToBook, input: Extract<InKindQbReso
     const appKey = appKeyOf(je);
     if (appKey !== undefined && appKey !== key) throw new ServiceError(409, `JournalEntry ${je.Id} was created for another record`);
     return {
-      state: appKey === key ? QB_MATCH_STATE.CREATED : QB_MATCH_STATE.MATCHED,
+      state: appKey === key ? InKindMatchState.CREATED : InKindMatchState.MATCHED,
       note: null,
       entries: [{ side: "journal", entity: "JournalEntry", id: je.Id, txnDate: je.TxnDate }],
       booked: { totalCents: gift.totalCents, txnDate: je.TxnDate },
@@ -170,7 +151,7 @@ async function readMatch(run: Run, gift: GiftToBook, input: Extract<InKindQbReso
   const own = await db.inKindBooking.findFirst({ where: { orgId: run.orgId, source: gift.source, giftId: gift.id, qbEntity: "Deposit", qbTxnId: deposit.Id }, select: { id: true } });
   if (claimed.has(deposit.Id) && !own) throw new ServiceError(409, `Deposit ${deposit.Id} is already held by another record`);
   return {
-    state: QB_MATCH_STATE.MATCHED,
+    state: InKindMatchState.MATCHED,
     note: null,
     entries: [
       { side: "revenue", entity: "Deposit", id: deposit.Id, txnDate: deposit.TxnDate },
@@ -205,7 +186,7 @@ async function skip(orgId: string, source: InKindSource, id: number, input: Extr
     if (!input.checkedQuickBooks || !isServiceError(err) || err.code !== QUICKBOOKS_UNSURE) throw err;
     confirmed = { checkedQuickBooks: true, unsureWhy: err.message };
   }
-  await settleByFinance(orgId, ref, posting, { state: QB_MATCH_STATE.DISMISSED, note: null, entries: [] }, actor, { basis: input.basis, reason: why, ...confirmed }, true);
+  await settleByFinance(orgId, ref, posting, { state: InKindMatchState.DISMISSED, note: null, entries: [] }, actor, { basis: input.basis, reason: why, ...confirmed }, true);
 }
 
 /**
@@ -215,7 +196,7 @@ async function skip(orgId: string, source: InKindSource, id: number, input: Extr
  */
 async function book(orgId: string, source: InKindSource, id: number, actor: Actor): Promise<void> {
   const ref = await giftRef(orgId, source, id);
-  await heldPosting(orgId, source, id, IN_KIND_HELD_STATES);
+  await heldPosting(orgId, source, id, "heldForFinance");
   const run = await openRun(orgId, actor);
   if (!run.close.ok) throw new ServiceError(503, "The QuickBooks books closing date could not be read");
   if (run.close.date === null && run.on === null) {
@@ -230,10 +211,10 @@ async function book(orgId: string, source: InKindSource, id: number, actor: Acto
   if (outcome === "throttled") throw new ServiceError(503, `Not booked: ${THROTTLED_MESSAGE}`);
   const saved = await db.inKindPosting.findUniqueOrThrow({ where: { orgId_source_giftId: { orgId, source, giftId: id } } });
   switch (saved.matchState) {
-    case QB_MATCH_STATE.CREATED:
-    case QB_MATCH_STATE.MATCHED:
+    case InKindMatchState.CREATED:
+    case InKindMatchState.MATCHED:
       return;
-    case QB_MATCH_STATE.UNBOOKED:
+    case InKindMatchState.UNBOOKED:
       throw new ServiceError(409, "The gift is dated in closed books; it can only be skipped");
     default:
       throw new ServiceError(409, `Not booked: the gift now waits as ${saved.matchState}${saved.qbNote ? ` (${saved.qbNote.replaceAll("\n", ", ")})` : ""}`);
@@ -251,7 +232,7 @@ async function clearNote(orgId: string, source: InKindSource, id: number, reason
   await db.$transaction(async (tx) => {
     const posting = await lockPosting(tx, orgId, source, id);
     if (!posting?.qbNote) throw new ServiceError(409, "The gift has no note");
-    if (posting.matchState === QB_MATCH_STATE.POSTING) throw new ServiceError(409, "The gift is being posted; try again shortly");
+    if (posting.matchState === InKindMatchState.POSTING) throw new ServiceError(409, "The gift is being posted; try again shortly");
     await tx.inKindPosting.update({ where: { id: posting.id }, data: { qbNote: null } });
     await recordEvent(tx, {
       orgId,
@@ -282,7 +263,7 @@ async function setLineAccount(orgId: string, source: InKindSource, id: number, l
   await refuseWrongType(orgId, source, id, lineId, quickBooksAccountId);
   await db.$transaction(async (tx) => {
     const posting = await lockPosting(tx, orgId, source, id);
-    if (!posting || !IN_KIND_HELD_STATES.includes(posting.matchState)) throw new ServiceError(409, "Only a gift the QuickBooks drain handed to finance can have a line's account set");
+    if (!posting || !IN_KIND_MATCH_RULES[posting.matchState].heldForFinance) throw new ServiceError(409, "Only a gift the QuickBooks drain handed to finance can have a line's account set");
     const where = { id: lineId, donationId: id };
     const line = source === "receipt"
       ? await tx.inKindDonationLine.findFirst({ where, select: { quickBooksAccountId: true } })

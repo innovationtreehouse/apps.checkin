@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { Alert, Badge, Button, Card, Center, Checkbox, Loader, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
+import { LengthCount } from "@/components/ui/LengthCount";
 import { useUnsavedGuard, shallowEqual } from "@/components/UnsavedChangesProvider";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { useSeedForm } from "@/hooks/useSeedForm";
@@ -13,6 +14,7 @@ import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { normalizeTaxIdNumber } from "@/lib/taxIdNumber";
 import { DONOR_LETTER_ORG_NAME_MAX_LEN, normalizeDonorLetterOrgName } from "@/lib/donorLetterOrgName";
 import { REGISTRY } from "@/lib/email-templates/registry";
+import { EMAIL_TEXT_MAX_LEN } from "@/lib/email-templates/textLimit";
 
 const ACK_MEMBERSHIP = REGISTRY["scholarship.ackMembership"];
 const ACK_PROGRAM = REGISTRY["scholarship.ackProgram"];
@@ -345,28 +347,37 @@ export default function EmailSettingsPage() {
               label="Scholarship ACK subject"
               description={'Subject line for the applicant\'s request-received email. Blank = default shown below.'}
               placeholder={ACK_MEMBERSHIP.defaultSubject}
+              maxLength={EMAIL_TEXT_MAX_LEN}
               w={440}
               value={ackSubject}
               onChange={(e) => setAckSubject(e.currentTarget.value)}
             />
-            <Textarea
-              label="Scholarship ACK body — membership fee request"
-              description="Plain text (blank lines separate paragraphs) — not HTML. Blank = default shown below."
-              placeholder={ACK_MEMBERSHIP.defaultBody}
-              minRows={3}
-              autosize
-              value={ackMembershipBody}
-              onChange={(e) => setAckMembershipBody(e.currentTarget.value)}
-            />
-            <Textarea
-              label="Scholarship ACK body — program request"
-              description={'Plain text (blank lines separate paragraphs) — not HTML. "{{programName}}" is replaced with the program\'s name. Blank = default shown below.'}
-              placeholder={ACK_PROGRAM.defaultBody}
-              minRows={3}
-              autosize
-              value={ackProgramBody}
-              onChange={(e) => setAckProgramBody(e.currentTarget.value)}
-            />
+            <div>
+              <Textarea
+                label="Scholarship ACK body — membership fee request"
+                description="Plain text (blank lines separate paragraphs) — not HTML. Blank = default shown below."
+                placeholder={ACK_MEMBERSHIP.defaultBody}
+                maxLength={EMAIL_TEXT_MAX_LEN}
+                minRows={3}
+                autosize
+                value={ackMembershipBody}
+                onChange={(e) => setAckMembershipBody(e.currentTarget.value)}
+              />
+              <LengthCount value={ackMembershipBody} max={EMAIL_TEXT_MAX_LEN} />
+            </div>
+            <div>
+              <Textarea
+                label="Scholarship ACK body — program request"
+                description={'Plain text (blank lines separate paragraphs) — not HTML. "{{programName}}" is replaced with the program\'s name. Blank = default shown below.'}
+                placeholder={ACK_PROGRAM.defaultBody}
+                maxLength={EMAIL_TEXT_MAX_LEN}
+                minRows={3}
+                autosize
+                value={ackProgramBody}
+                onChange={(e) => setAckProgramBody(e.currentTarget.value)}
+              />
+              <LengthCount value={ackProgramBody} max={EMAIL_TEXT_MAX_LEN} />
+            </div>
           </Stack>
 
           <Button mt="lg" disabled={saving} loading={saving} onClick={save} style={{ alignSelf: "flex-start" }}>

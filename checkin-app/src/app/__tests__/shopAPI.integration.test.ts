@@ -84,6 +84,7 @@ describe('Shop API Integration Tests', () => {
                 ...signedIn(),
                 email: 'common-shop-api-test@example.com',
                 name: 'Common',
+                isDeclaredAdult: true,
                 // Volunteer member: the household holds an ACTIVE, isVolunteerFamily membership.
                 householdId: await householdWithLead(fixtureClient, { name: 'Test HH', orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: true } } })
             }
@@ -101,6 +102,7 @@ describe('Shop API Integration Tests', () => {
                 ...signedIn(),
                 email: 'certifier-shop-api-test@example.com',
                 name: 'Certifier',
+                isDeclaredAdult: true,
                 householdId: await householdWithLead(fixtureClient, { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } }),
                 toolStatuses: {
                     create: { toolId: mockToolId, level: 'MAY_CERTIFY_OTHERS' }

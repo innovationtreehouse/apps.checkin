@@ -89,6 +89,7 @@ jest.mock('@/lib/logger', () => ({
 jest.mock('@/lib/attendance/scan', () => ({
     processCheckin: jest.fn(),
     processCheckout: jest.fn(),
+    recordReplayedShortDeparture: jest.fn().mockResolvedValue(undefined),
     SUPERVISION_CONFIRM_MS: 15_000,
     SUPERVISION_CONFIRM_DEADFRONT_MS: 1_000,
 }));

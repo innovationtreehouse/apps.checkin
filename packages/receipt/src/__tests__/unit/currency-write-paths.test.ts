@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatCents } from "@checkin/money";
+import { asCurrencyCode, formatCents } from "@checkin/money";
 import { CompletedReceiptSchema, DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import { OcrDataSchema } from "../../contract";
 import { mapRawToOcrData } from "../../lib/ocr";
@@ -52,9 +52,9 @@ const completed = (currency?: string) => ({
   lineItems: [{ receiptLineItemId: 1, lineNumber: 1, description: "Bolt", partNumber: null, manufacturer: null, quantity: 1, unitPriceCents: 500, totalPriceCents: 500, isDelayed: false }],
 });
 
-describe("a code money formatting cannot render", () => {
-  it.each(["US$", "USDX", "$"])("%j crashes formatCents", (code) => {
-    expect(() => formatCents(500, code)).toThrow(RangeError);
+describe("a stored code money formatting cannot render", () => {
+  it.each(["US$", "USDX", "$"])("%j throws where its amount is formatted", (code) => {
+    expect(() => formatCents(500, asCurrencyCode(code))).toThrow(RangeError);
   });
 });
 

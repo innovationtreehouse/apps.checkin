@@ -1,5 +1,5 @@
 import { KindedError } from "@checkin/component-kit";
-import type { CompletedReceipt } from "@checkin/receipt-types";
+import { type CompletedReceipt, DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import { db } from "../../db";
 import type { FailureKind } from "@checkin/component-kit";
 import type { InKindDonor, OcrProvider, ReceiptConfig, ReceiptPrincipal } from "../../contract";
@@ -142,7 +142,7 @@ export const okOcr = (over: Record<string, unknown> = {}): OcrProvider => ({
     data: Object.assign({
       retailer: "OCR Hardware",
       receiptDate: new Date().toISOString().slice(0, 10),
-      currency: "USD",
+      currency: DEFAULT_CURRENCY,
       shipping: 0,
       tax: 0,
       tip: 0,

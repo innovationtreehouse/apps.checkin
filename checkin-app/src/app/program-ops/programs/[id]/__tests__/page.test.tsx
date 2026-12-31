@@ -10,6 +10,9 @@ import { notifications } from "@mantine/notifications";
 import { modals } from "@mantine/modals";
 import { jsonBody } from "@/test-helpers/jsonBody";
 import { renderWithProviders, mockFetchJson, setSession, resetRtl, router } from "@/test-helpers/rtl";
+import { YEAR_FROM_THE_BOARD } from "@/lib/programs/rules/programEdit";
+import { PRICE_INVALID } from "@/lib/programs/rules/programPrice";
+import { NO_FUTURE_DEADLINE, REMINDERS_FIRST, RESERVATIONS_OFF } from "@/lib/programs/reservationRules";
 import ProgramDetailsPage from "../page";
 
 // `mockFetchJson` always answers a matched URL with 200; several branches below
@@ -221,7 +224,7 @@ describe("ProgramDetailsPage", () => {
 
     expect(await screen.findByText("Forbidden: Not authorized to manage this program.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(router.push).toHaveBeenCalledWith("/program-ops/programs");
+    expect(router.push).toHaveBeenCalledWith("/programs");
   });
 
   it("edits general-tab fields and saves settings successfully", async () => {
@@ -1288,6 +1291,88 @@ describe("program prices", () => {
   });
 });
 
+describe("refusals named before the save", () => {
+  beforeAll(() => {
+    window.HTMLElement.prototype.scrollIntoView = jest.fn();
+  });
+  const unsold = { ...programData, participants: [], orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 5000 };
+
+  async function open(program: object, user: { id: number; isBoardMember?: boolean; isSysadmin?: boolean }) {
+    setSession(user);
+    const fetchMock = routedFetch([
+      { url: "/api/settings/membership", result: { body: { settings: { BoardSettings: { orgMembershipYearBoundary: "2000-09-01T00:00:00.000Z" }, MembershipYearVariant: [] } } } },
+      { url: "/api/programs/1", method: "PATCH", result: { body: {} } },
+      { url: "/api/programs/1", method: "GET", result: { body: program } },
+    ]);
+    renderPage();
+    await screen.findByRole("heading", { name: "Robotics Club", level: 1 });
+    return () => fetchMock.mock.calls
+      .filter(([, init]) => init?.method === "PATCH")
+      .map(([, init]) => JSON.parse(String(init?.body)));
+  }
+  const save = () => fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
+  const choose = async (select: string, option: string) => {
+    fireEvent.click(screen.getByRole("textbox", { name: select }));
+    fireEvent.click(await screen.findByText(option, { selector: '[role="option"] span' }));
+  };
+
+  it("keeps an ended program from an earlier phase or open enrollment, each on its own select", async () => {
+    const sent = await open({ ...unsold, phase: "FINISHED", enrollmentStatus: "CLOSED" }, { id: 1, isBoardMember: true });
+    await choose("Program Phase", "Upcoming (Published)");
+    expect(screen.getByRole("textbox", { name: "Program Phase" })).toHaveAccessibleDescription("This program has ended, so it can't return to an earlier phase.");
+    save();
+    await choose("Program Phase", "Finished");
+    await choose("Enrollment Status", "Open for Enrollment");
+    expect(screen.getByRole("textbox", { name: "Program Phase" })).not.toHaveAccessibleDescription();
+    expect(screen.getByRole("textbox", { name: "Enrollment Status" })).toHaveAccessibleDescription("This program has ended, so enrollment can't be opened.");
+    save();
+    expect(sent()).toHaveLength(0);
+  });
+
+  it("asks a Board member for the year on the year field when the dates cross", async () => {
+    await open({ ...unsold, appliesToYear: 2025 }, { id: 1, isBoardMember: true });
+    fireEvent.change(screen.getByLabelText("End Date"), { target: { value: "2026-10-01" } });
+    expect(await screen.findByText("These dates cross the membership year boundary. Choose the membership year from the budget approval: 2025-2026 or 2026-2027.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save Settings" })).toBeDisabled();
+  });
+
+  it("sends a sysadmin off the Board to the Board when the dates cross", async () => {
+    await open({ ...unsold, appliesToYear: 2025 }, { id: 1, isSysadmin: true });
+    fireEvent.change(screen.getByLabelText("End Date"), { target: { value: "2026-10-01" } });
+    expect(await screen.findByText(YEAR_FROM_THE_BOARD)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save Settings" })).toBeDisabled();
+  });
+
+  it("leaves crossing dates to the server for a leader, whose page has no year boundary", async () => {
+    const sent = await open({ ...unsold, appliesToYear: 2025 }, { id: 5 });
+    fireEvent.change(screen.getByLabelText("End Date"), { target: { value: "2026-10-01" } });
+    expect(screen.queryByText(YEAR_FROM_THE_BOARD)).not.toBeInTheDocument();
+    save();
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0]).toMatchObject({ endAt: "2026-10-01" });
+  });
+
+  it("names a bad price on its own box as it is typed, and sends nothing", async () => {
+    const sent = await open(unsold, { id: 1, isBoardMember: true });
+    fireEvent.change(screen.getByLabelText(/^Full Price/), { target: { value: "-5" } });
+    expect(screen.getByLabelText(/^Full Price/)).toHaveAccessibleDescription(PRICE_INVALID);
+    expect(screen.getByLabelText(/^Treehouse Member Price/)).not.toHaveAccessibleDescription();
+    save();
+    expect(sent()).toHaveLength(0);
+  });
+
+  it("sends a plain valid save as the form holds it", async () => {
+    const sent = await open({ ...unsold, appliesToYear: 2025 }, { id: 1, isBoardMember: true });
+    fireEvent.change(screen.getByLabelText("Minimum Age (Optional)"), { target: { value: "12" } });
+    save();
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0]).toEqual({
+      startAt: "2026-01-10", endAt: "2026-05-10", minAge: 12, maxAge: 18, maxParticipants: 20,
+      phase: "RUNNING", enrollmentStatus: "OPEN", orgMemberOnly: false, publiclyVisible: false, announceOnOpen: false, leadMentorId: 5,
+    });
+  });
+});
+
 describe("a load that lands while the Board is editing", () => {
   const patchBody = (fetchMock: jest.Mock) => {
     const call = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "PATCH");
@@ -1438,6 +1523,59 @@ describe("the reservations tab", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Reservations" }));
     expect(await screen.findByText("Confirmation reminders")).toBeInTheDocument();
     expect(screen.queryByText("Board settings")).not.toBeInTheDocument();
+  });
+
+  const taking = { ...programData, reservationsEnabled: true, confirmationDeadline: "2099-01-01T00:00:00.000Z", remindersSaved: true };
+  async function openTab(program: object) {
+    setSession({ id: 5 });
+    const fetchMock = routedFetch([
+      { url: "/api/programs/1/administrators", result: { body: { administrators: [] } } },
+      { url: "/api/programs/1/eligible-participants", result: { body: { members: [{ id: 555, name: "Wendy West", ageWarning: null }] } } },
+      { url: "/api/programs/1", method: "PATCH", result: { body: {} } },
+      { url: "/api/programs/1", method: "GET", result: { body: program } },
+    ]);
+    renderPage();
+    await screen.findByRole("heading", { name: "Robotics Club", level: 1 });
+    fireEvent.click(screen.getByRole("tab", { name: "Reservations" }));
+    await screen.findByText("Reserve a place");
+    return () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH").map(([, init]) => JSON.parse(String(init?.body)));
+  }
+  const pickWendy = async () => {
+    fireEvent.change(screen.getByRole("textbox", { name: "Person" }), { target: { value: "Wendy" } });
+    fireEvent.click(await screen.findByText("Wendy West"));
+  };
+
+  it("names bad reminder days on the box and sends nothing, then sends good ones", async () => {
+    const sent = await openTab(taking);
+    const days = screen.getByLabelText("Days before the deadline");
+    const saveDays = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(days).not.toHaveAccessibleDescription();
+    saveDays();
+    expect(days).toHaveAccessibleDescription("Choose at least one day before the deadline to remind families.");
+    fireEvent.change(days, { target: { value: "3, x" } });
+    expect(days).toHaveAccessibleDescription("Each reminder is a whole number of days from 1 to 365 before the deadline.");
+    saveDays();
+    expect(sent()).toHaveLength(0);
+    fireEvent.change(days, { target: { value: "14, 3" } });
+    saveDays();
+    await waitFor(() => expect(sent()).toEqual([{ confirmationReminderDays: [14, 3] }]));
+  });
+
+  it.each([
+    ["reservations are off", { reservationsEnabled: false }, RESERVATIONS_OFF],
+    ["the deadline has passed", { confirmationDeadline: "2020-01-01T00:00:00.000Z" }, NO_FUTURE_DEADLINE],
+    ["the reminders are not saved", { remindersSaved: false }, REMINDERS_FIRST],
+  ])("keeps Reserve off, saying why, when %s", async (_label, change, reason) => {
+    await openTab({ ...taking, ...change });
+    await pickWendy();
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reserve" })).toBeDisabled();
+  });
+
+  it("turns Reserve on for a picked person when the run takes reservations", async () => {
+    await openTab(taking);
+    await pickWendy();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reserve" })).toBeEnabled());
   });
 });
 

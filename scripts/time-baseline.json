@@ -12,7 +12,7 @@
     "checkin-app/src/app/profile/page.tsx": 1,
     "checkin-app/src/app/program-ops/programs/[id]/ProgramGeneralTab.tsx": 6,
     "checkin-app/src/app/program-ops/programs/[id]/ProgramReservationsTab.tsx": 1,
-    "checkin-app/src/app/program-ops/sessions/new/page.tsx": 7,
+    "checkin-app/src/app/program-ops/sessions/new/page.tsx": 2,
     "checkin-app/src/app/settings/membership/page.tsx": 1,
     "checkin-app/src/components/admin/AdminEditHouseholdModal.tsx": 1,
     "checkin-app/src/components/admin/UnsyncedScansPanel.tsx": 1,

@@ -8,6 +8,7 @@ import type { NextRequest } from "next/server";
 import prisma from "@/lib/prisma";
 import { NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
 import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
+import { householdLeadship } from "@/lib/household/leads";
 import { changeProgramStockWith } from "@/lib/shopify/stock";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { ENROLLMENT_CLOSED, lockProgramForClaim, ProgramOffSaleError, SALE_ENDED } from "@/lib/program/capacity";
@@ -194,6 +195,13 @@ describe("POST /api/programs/[id]/discount-code", () => {
         const res = await discountCode(post({ personIds: [CHILD] }), params);
         expect(res.status).toBe(200);
         expect((await res.json()).signature).toEqual(expect.any(String));
+    });
+
+    it("refuses someone with no household, even for their own place", async () => {
+        (householdLeadship as jest.Mock).mockResolvedValueOnce(null);
+        const res = await discountCode(post({ personIds: [LEAD.id] }), params);
+        expect(res.status).toBe(403);
+        expect(await res.json()).toEqual({ error: "Only a household lead can pay for the household." });
     });
 });
 

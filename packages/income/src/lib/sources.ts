@@ -1,7 +1,7 @@
 // Where income's expected deposits come from, and what differs between those sources: the key
 // income books under, the QuickBooks accounts a deposit resolves to, the match window, and the
 // queue note on a deposit dated in closed books. Everything else runs the same on every source.
-import { MATCH_WINDOW_DAYS, qbKey, type BooksMapRole } from "@checkin/quickbooks";
+import { MATCH_WINDOW_DAYS, qbKey, type BooksMapRole, type QbKey } from "@checkin/quickbooks";
 import type { PayoutReconciliation } from "../generated/prisma/client";
 import { getIncomeConfig } from "../runtime";
 import type { DepositAccount } from "./deposit-lines";
@@ -47,7 +47,7 @@ export async function bucketClasses(): Promise<ReadonlyMap<number, string>> {
 }
 
 /** The key income creates a row's deposit under. */
-export function rowKey(row: Pick<PayoutReconciliation, "source" | "payoutGid">): string {
+export function rowKey(row: Pick<PayoutReconciliation, "source" | "payoutGid">): QbKey {
   return isBenevity(row) ? qbKey("income", `benevity:${row.payoutGid}`) : qbKey("income", row.payoutGid);
 }
 

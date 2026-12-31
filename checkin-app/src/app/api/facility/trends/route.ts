@@ -1,5 +1,6 @@
 import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { getAppSettings } from "@/lib/appSettings";
 import { handler, ApiResponseError, badRequest } from "@/security/handler";
 import { toZonedTime } from "date-fns-tz";
@@ -62,7 +63,7 @@ export const GET = handler(
 
             const since = getPeriodStart(new Date(), period, timezone, PAST_PERIODS[period]);
 
-            const whereClause: Record<string, unknown> = {
+            const whereClause: Prisma.VisitWhereInput = {
                 arrivedAt: { gte: since },
                 departedAt: { not: null },
                 deletedAt: null,

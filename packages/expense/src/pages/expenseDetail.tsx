@@ -4,7 +4,7 @@ import {
   Alert, Anchor, Badge, Button, Checkbox, Group, Mark, Menu, Modal, NumberInput, Paper, Radio, Select, Stack, Switch, Table, Text, TextInput, Textarea, Title,
 } from "@mantine/core";
 import { formatGtinDisplay } from "@checkin/gtin";
-import { centsToDecimalString, formatCents } from "@checkin/money";
+import { centsToDecimalString, type CurrencyCode, formatCents } from "@checkin/money";
 import { QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
 import { NOT_SENT, QB_OFF, STATE_COLORS, STATE_LABELS } from "../lib/expense-constants";
 import type { ExpenseWaitingOn } from "../lib/waiting-on";
@@ -67,7 +67,8 @@ interface Expense {
   tipCents: number;
   feeCents: number;
   discountCents: number;
-  currency: string;
+  /** Checked at intake; nothing checks the stored code again before it gets here. */
+  currency: CurrencyCode;
   /** The currency and total printed on a receipt that is not in US dollars. */
   originalCurrency?: string | null;
   originalTotalCents?: number | null;
@@ -296,7 +297,7 @@ function Marked({ on, children }: { on: boolean; children: ReactNode }) {
 }
 
 /** "Waiting on finance:" and "Waiting on the Board:", one line per open reason and where it is answered. */
-function ReasonsAlert({ reasons, currency }: { reasons: QueueReason[]; currency: string }) {
+function ReasonsAlert({ reasons, currency }: { reasons: QueueReason[]; currency: CurrencyCode }) {
   const groups = [
     { title: "Waiting on finance:", rows: reasons.filter((r) => r.tab !== "board") },
     { title: "Waiting on the Board:", rows: reasons.filter((r) => r.tab === "board") },
@@ -393,8 +394,8 @@ const QB_SKIP_REASONS = new Set<ReasonCode>(["QB_UNBOOKED", "QB_AWAITING_MATCH",
 
 /**
  * Skips the expense for good, with the required basis and reason. When the app can't tell whether it
- * booked the expense, the dialog stays open and finance may confirm they checked and skip anyway. Any
- * other refusal may have changed the expense, so the page rereads.
+ * booked the expense, finance may confirm they checked and skip anyway. Any other refusal may have
+ * changed the expense, so the page rereads; the dialog stays open while Skip is still offered.
  */
 function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: () => void; onRefused: () => void }) {
   const [asking, setAsking] = useState(false);
@@ -402,6 +403,7 @@ function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: (
   const [why, setWhy] = useState("");
   const [unsureWhy, setUnsureWhy] = useState<string | null>(null);
   const [checkedQuickBooks, setCheckedQuickBooks] = useState(false);
+  const [saving, setSaving] = useState(false);
   const ask = () => {
     setBasis(null);
     setWhy("");
@@ -411,6 +413,7 @@ function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: (
   };
   const skip = async () => {
     let unsure = false;
+    setSaving(true);
     const skipped = await send(
       `${base}/qb-resolve`,
       "POST",
@@ -418,15 +421,16 @@ function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: (
       "Skipped in QuickBooks",
       { [QUICKBOOKS_UNSURE]: (message) => { unsure = true; setUnsureWhy(message); } },
     );
-    if (unsure) return;
-    setAsking(false);
-    if (skipped) onDecided();
-    else onRefused();
+    setSaving(false);
+    if (skipped) {
+      setAsking(false);
+      onDecided();
+    } else if (!unsure) onRefused();
   };
   return (
     <>
       <Button size="xs" variant="default" onClick={ask}>Skip</Button>
-      <Modal opened={asking} onClose={() => setAsking(false)} title="Skip this expense in QuickBooks">
+      <Modal opened={asking} onClose={() => { if (!saving) setAsking(false); }} title="Skip this expense in QuickBooks">
         <Stack>
           <Text size="sm">The app will never book or match this expense again. This cannot be undone.</Text>
           <Radio.Group label="Why skip it" required value={basis} onChange={setBasis}>
@@ -442,15 +446,18 @@ function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: (
               <Checkbox label="I checked QuickBooks; skip anyway" checked={checkedQuickBooks} onChange={(ev) => setCheckedQuickBooks(ev.currentTarget.checked)} />
             </>
           )}
-          <Button disabled={!basis || !why.trim()} onClick={() => void skip()}>Skip this expense</Button>
+          <Button loading={saving} disabled={!basis || !why.trim()} onClick={() => void skip()}>Skip this expense</Button>
         </Stack>
       </Modal>
     </>
   );
 }
 
-/** QuickBooks entries the expense may match: pick one, or exclude one that belongs to nothing, with a reason. */
-function MatchPicker({ base, currency, entity, onDecided }: { base: string; currency: string; entity: "Bill" | "Purchase"; onDecided: () => void }) {
+/**
+ * QuickBooks entries the expense may match: pick one, or exclude one that belongs to nothing, with a reason.
+ * A refused pick may have linked the expense to the app's own entry, so the page rereads.
+ */
+function MatchPicker({ base, currency, entity, onDecided, onRefused }: { base: string; currency: CurrencyCode; entity: "Bill" | "Purchase"; onDecided: () => void; onRefused: () => void }) {
   const candidates = useLoad<Candidate[]>(`${base}/qb-candidates`);
   const [excluding, setExcluding] = useState<string | null>(null);
   const [why, setWhy] = useState("");
@@ -463,7 +470,7 @@ function MatchPicker({ base, currency, entity, onDecided }: { base: string; curr
         <Stack key={c.id} gap={4}>
           <Group>
             <Text size="sm">{c.txnDate} · {formatCents(c.totalCents, currency)}{c.vendorRef ? ` · ${c.vendorRef}` : ""} · entry #{c.id}</Text>
-            <Button size="compact-xs" onClick={async () => { if (await send(`${base}/qb-match`, "POST", { qbTxnId: c.id }, "Matched to the QuickBooks entry")) onDecided(); }}>Pick</Button>
+            <Button size="compact-xs" onClick={async () => { if (await send(`${base}/qb-match`, "POST", { qbTxnId: c.id }, "Matched to the QuickBooks entry")) onDecided(); else { candidates.reload(); onRefused(); } }}>Pick</Button>
             <Button size="compact-xs" variant="subtle" onClick={() => { setExcluding(c.id); setWhy(""); }}>Exclude</Button>
           </Group>
           {excluding === c.id && (
@@ -580,7 +587,10 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
     setDialog({ action, approval });
   }
 
-  if (expense.error) return <LoadError what="the expense" message={expense.error} onRetry={expense.reload} />;
+  // A reread the server didn't answer keeps the page, so an open dialog keeps its text. One it refused replaces the page.
+  const loadError = expense.error && <LoadError what="the expense" message={expense.error} onRetry={expense.reload} />;
+  const refused = expense.status !== null && expense.status < 500;
+  if (loadError && (!e || refused)) return loadError;
   if (!e) return <Text c="dimmed">Loading…</Text>;
 
   const capitalRows = e.lineItems.map((l) => ({ line: l, value: capital[l.id] ?? { isCapital: l.isCapital, years: l.depreciationYears ?? "", owner: l.capitalBudgetOwnerId ? String(l.capitalBudgetOwnerId) : "" } }));
@@ -602,6 +612,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
   return (
     <Stack>
       <Anchor href={listHref} size="sm">← Back</Anchor>
+      {loadError}
       <Group>
         <Title order={3}>{e.vendorName ?? e.id}</Title>
         <Badge color={STATE_COLORS[e.state] ?? "gray"} variant="light">{waitingOnOf(expense.data) ?? STATE_LABELS[e.state] ?? e.state}</Badge>
@@ -632,7 +643,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
               >
                 Retry
               </Button>
-              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} />
+              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} onRefused={reloadAll} />
             </Stack>
           )}
           {e.qbMatchState === "NEEDS_FINANCE" && (
@@ -644,7 +655,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
               >
                 Retry QuickBooks post
               </Button>
-              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} />
+              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} onRefused={reloadAll} />
             </Stack>
           )}
           {open("QB_UNBOOKED") && (
@@ -656,13 +667,13 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
               >
                 Book it
               </Button>
-              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} />
+              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} onRefused={reloadAll} />
             </Stack>
           )}
           {open("QB_AWAITING_MATCH") && (
             <Stack gap="xs">
               <Text size="sm">Several QuickBooks entries match; pick one.</Text>
-              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} />
+              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} onRefused={reloadAll} />
             </Stack>
           )}
           {open("QB_VENDOR_MISSING") && (

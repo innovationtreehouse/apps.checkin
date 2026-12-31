@@ -1,6 +1,7 @@
 import { ServiceError } from "@checkin/component-kit";
 import { isUniqueConstraintError } from "@checkin/pg-kit";
 import { db } from "./db";
+import type { Prisma } from "./generated/prisma/client";
 import { getOrgId, ports } from "./runtime";
 
 /** The Problems list's step for each mail intake alert, by the `kind` its row is stored under. */
@@ -10,6 +11,7 @@ export const MAIL_INTAKE_ALERT_STEPS = {
 } as const;
 
 export type MailIntakeAlertKind = keyof typeof MAIL_INTAKE_ALERT_STEPS;
+export type MailIntakeAlertStep = (typeof MAIL_INTAKE_ALERT_STEPS)[MailIntakeAlertKind];
 
 const KINDS = Object.keys(MAIL_INTAKE_ALERT_STEPS) as MailIntakeAlertKind[];
 
@@ -43,7 +45,7 @@ export async function mailIntakeAlertLine(kind: MailIntakeAlertKind, detail: unk
 /** A raised mail intake alert as the Problems list shows it: dismiss-only, timed from when it was raised. */
 export interface MailIntakeAlertItem {
   id: string;
-  step: string;
+  step: MailIntakeAlertStep;
   href: string;
   failedAt: Date;
   alert: true;
@@ -77,10 +79,12 @@ export const isMailIntakeAlertStep = (step: string): boolean => kindOf(step) !==
  * loses a race to add it refreshes the winner's row instead.
  */
 export async function raiseMailIntakeAlert<K extends MailIntakeAlertKind>(orgId: string, kind: K, detail: MailIntakeAlertDetail[K], now = new Date()): Promise<void> {
-  const refresh = () => db.receiptMailIntakeAlert.updateMany({ where: { orgId, kind, dismissedAt: null }, data: { lastSeenAt: now, detail } });
+  const listed: Prisma.ReceiptMailIntakeAlertWhereInput = { orgId, kind, dismissedAt: null };
+  const row: Prisma.ReceiptMailIntakeAlertUncheckedCreateInput = { orgId, kind, raisedAt: now, lastSeenAt: now, detail };
+  const refresh = () => db.receiptMailIntakeAlert.updateMany({ where: listed, data: { lastSeenAt: now, detail: row.detail } });
   if ((await refresh()).count > 0) return;
   try {
-    await db.receiptMailIntakeAlert.create({ data: { orgId, kind, raisedAt: now, lastSeenAt: now, detail } });
+    await db.receiptMailIntakeAlert.create({ data: row });
   } catch (err) {
     if (!isUniqueConstraintError(err)) throw err;
     await refresh();

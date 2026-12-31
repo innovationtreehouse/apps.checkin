@@ -7,8 +7,10 @@ import { getOrgId, requireActor } from "./runtime";
 import { retryFailedOrgEvent } from "./services/orgEventConsumer";
 import { receiptService } from "./services/receiptService";
 
-const APPLY = "apply";
-const CATALOG_EVENT = "catalog event";
+const APPLY = "apply" as const;
+const CATALOG_EVENT = "catalog event" as const;
+/** Every step `stuckItems` reports. */
+export type MappingStuckStep = typeof APPLY | typeof CATALOG_EVENT;
 // The error itself is shown only on the item's own page.
 const FAILED_AGAIN = "The retry failed again; the item stays stuck";
 
@@ -16,7 +18,7 @@ const FAILED_AGAIN = "The retry failed again; the item stays stuck";
 const STUCK_RECEIPT = { OR: [{ state: "apply_failed" }, { state: "applying", applyFirstFailedAt: { not: null } }] } satisfies Prisma.ReceivedReceiptWhereInput;
 
 /** Stuck receipts and catalog events whose reaction failed, each timed by its first failure. */
-export async function stuckItems(): Promise<StuckItem[]> {
+export async function stuckItems(): Promise<StuckItem<MappingStuckStep>[]> {
   const orgId = await getOrgId();
   const [receipts, events] = await Promise.all([
     db.receivedReceipt.findMany({ where: { orgId, ...STUCK_RECEIPT }, select: { receiptId: true, state: true, applyFirstFailedAt: true, updatedAt: true } }),

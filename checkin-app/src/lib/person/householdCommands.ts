@@ -24,8 +24,14 @@ export async function createPersonInHousehold(tx: TxClient, householdId: number,
 }
 
 /** {@link createPersonInHousehold}, returning the columns `select` names. */
-export async function createPersonInHouseholdSelecting<S extends Prisma.PersonSelect>(tx: TxClient, householdId: number, data: NewPersonData, select: S) {
-    return people(tx).create({ data: { ...data, id: await mintPersonId(tx), householdId }, select });
+export async function createPersonInHouseholdSelecting<S extends Prisma.PersonSelect>(
+    tx: TxClient,
+    householdId: number,
+    data: NewPersonData,
+    select: S & Prisma.StrictArgs<S, Prisma.PersonSelect>,
+): Promise<Prisma.PersonGetPayload<{ select: S }>> {
+    const columns: Prisma.PersonSelect = select;
+    return people(tx).create({ data: { ...data, id: await mintPersonId(tx), householdId }, select: columns }) as Prisma.PrismaPromise<Prisma.PersonGetPayload<{ select: S }>>;
 }
 
 /**

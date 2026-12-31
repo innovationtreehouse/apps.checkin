@@ -111,10 +111,10 @@ describeDb("holds, reviews and settings routes", () => {
 
     await expect(call(finance.holdResubmit, BOARD, { expenseId: id })).rejects.toMatchObject(refused(403));
     expect(await db.expenseEvent.count({ where: { expenseId: id } })).toBe(0);
-    expect((await expenseRow(id)).stage).toBe("qb_on_hold");
+    expect((await expenseRow(id)).state).toBe("qb_on_hold");
 
     await call(finance.holdResubmit, FINANCE, { expenseId: id });
-    expect((await expenseRow(id)).stage).toBe("qb_complete");
+    expect((await expenseRow(id)).state).toBe("qb_complete");
     expect(await db.expenseEvent.count({ where: { expenseId: id } })).toBe(1);
     expect((await db.expenseLineItem.findUniqueOrThrow({ where: { id: lineItemId } })).resolvedQbAccount).toBe("5000");
     expect((await db.expenseHold.findFirstOrThrow({ where: { expenseId: id } })).status).toBe("RESOLVED");
@@ -211,10 +211,10 @@ describeDb("line decision routes", () => {
 
     await expect(call(expenses.reject, FINANCE, params, { notes: "" })).rejects.toMatchObject(refused(400));
     await expect(call(expenses.reject, BOARD, params, { notes: "no" })).rejects.toMatchObject(refused(403));
-    expect((await expenseRow(id)).stage).toBe("owner_approval");
+    expect((await expenseRow(id)).state).toBe("owner_approval");
     await call(expenses.reject, FINANCE, params, { notes: "personal purchase" });
     expect(await approvalRow(approvalId)).toMatchObject({ status: "rejected", notes: "personal purchase" });
-    expect((await expenseRow(id)).stage).toBe("rejected");
+    expect((await expenseRow(id)).state).toBe("rejected");
     expect(await db.expenseEvent.count({ where: { expenseId: id } })).toBe(0);
   });
 
@@ -268,9 +268,9 @@ describeDb("capital, tax and reimbursee Vendor routes", () => {
     const designation = { lineItems: [{ lineItemId, isCapital: true, capitalBudgetOwnerId: 100 }] };
 
     await expect(call(expenses.capitalReview, BOARD, { id }, designation)).rejects.toMatchObject(refused(403));
-    expect((await expenseRow(id)).stage).toBe("capital_review");
+    expect((await expenseRow(id)).state).toBe("capital_review");
     await call(expenses.capitalReview, FINANCE, { id }, designation);
-    expect((await expenseRow(id)).stage).toBe("set_depreciation_cycle");
+    expect((await expenseRow(id)).state).toBe("set_depreciation_cycle");
 
     const cycle = (depreciationYears: number) => ({ items: [{ lineItemId, depreciationYears, budgetOwnerId: 100 }] });
     await expect(call(expenses.depreciationCycle, FINANCE, { id }, cycle(0))).rejects.toMatchObject(refused(400));
@@ -279,7 +279,7 @@ describeDb("capital, tax and reimbursee Vendor routes", () => {
 
     const assets = await db.capitalAsset.findMany({ where: { sourceLineItemId: lineItemId }, orderBy: { unitIndex: "asc" }, select: { description: true, costCents: true, depreciationYears: true } });
     expect(assets).toEqual([5_500, 5_500].map((costCents) => ({ description: "Laser", costCents, depreciationYears: 5 })));
-    expect((await expenseRow(id)).stage).toBe("qb_pending");
+    expect((await expenseRow(id)).state).toBe("qb_pending");
   });
 
   it("finance's tax approval covers the amount on the expense, and a blank note is stored as none", async () => {

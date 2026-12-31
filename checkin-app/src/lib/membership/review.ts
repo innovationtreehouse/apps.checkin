@@ -15,6 +15,7 @@ import { personActor, recordAudit, type AuditActor } from "@/lib/auditActor";
 import { sharesHousehold } from "@/lib/conflictOfInterest";
 import { type DbClient, type TxClient } from "@/lib/db-client";
 import { awaitingBgReview, fromWhere, personBgOpen } from "@/lib/membership/lifecycle";
+import { blockedResetStatus, reopenRefusal, resetRequestRefusal, resetTarget, undoRefusal, type BlockedResetRow } from "@/lib/membership/rules/checkReviewReset";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
 import { householdLeadsWhere } from "@/lib/household/leads";
@@ -22,8 +23,11 @@ import { lockPersonRows, lockProcessRows } from "@/lib/lockOrder";
 import { SIGN_IN_VERIFIED_PERSON } from "@/lib/person/filters";
 import { householdCheckStarted, jsonField, reviewHoldsRejection } from "@/lib/membership/checkStanding";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
+import { attesterRefusal, attestOutcome, reviewStep, volunteerTick } from "@/lib/membership/rules/checkReview";
 import { rolesToFlags } from "@/lib/roles";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE, type GrantSubject, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
+
+export { blockedResetStatus };
 
 // Loaded on use: settleHouseholdBg imports review.ts, and a static import closes that cycle at load.
 const settleModule = () => import("@/lib/membership/settleHouseholdBg");
@@ -42,8 +46,6 @@ const settleModule = () => import("@/lib/membership/settleHouseholdBg");
  *
  * The system never sees the check itself — only the attestations.
  */
-
-const REQUIRED_APPROVALS = 2;
 
 /**
  * Board members are implicit background-check reviewers (small-org policy):
@@ -267,13 +269,11 @@ export async function attest(reviewerId: number, processId: number, input: Attes
             include: { attestations: { include: { reviewer: { select: { householdId: true } } } } },
         });
         if (!process) throw new ReviewError("not_found", "Application not found.");
-        if (process.kind !== "PERSON_BG") throw new ReviewError("wrong_phase", "This application is decided by its people's check reviews, not reviewed itself.");
-        if (input.result === "APPROVE" && process.status === "BLOCKED" && process.attestations.some((a) => a.reviewerId === reviewerId && a.result === "REJECT")) {
+        const next = reviewStep(process, reviewerId, input.result);
+        if (next.step === "refuse") throw new ReviewError(next.code, next.message);
+        if (next.step === "switch") {
             await throwIfMoved(tx, process, lockedSubject, lockedHouseholds);
             return switchRejectionToApprove(tx, reviewerId, process, input);
-        }
-        if (!awaitingBgReview.has({ kind: process.kind, status: process.status, bgConsentAt: !!process.bgConsentAt, bgClearedAt: !!process.bgClearedAt })) {
-            throw new ReviewError("wrong_phase", "This background check is not awaiting review.");
         }
 
         await throwIfOwnReview(tx, reviewerId, process, { attestation: input.result });
@@ -282,9 +282,11 @@ export async function attest(reviewerId: number, processId: number, input: Attes
         const target = { ...process, subjectPersonId };
         await throwIfMoved(tx, target, lockedSubject, lockedHouseholds);
         if (naming) await throwIfOwnReview(tx, reviewerId, target, { attestation: input.result });
-        if (process.attestations.some((a) => a.reviewerId === reviewerId)) throw new ReviewError("already_attested", "You have already reviewed this background check.");
-        const reviewerHouseholdId = await lockedReviewerHousehold(tx, reviewerId, reviewer.householdId);
-        if (process.attestations.some((a) => sharesHousehold(reviewerHouseholdId, a.reviewer.householdId))) throw new ReviewError("same_household_reviewer", "Another reviewer from your household has already reviewed this background check.");
+        // A household move locks the household it leaves, so the reviewer can't move while
+        // lockReview holds theirs; attesterRefusal refuses a move that committed before the lock.
+        const reviewerNow = await tx.person.findUnique({ where: { id: reviewerId }, select: { householdId: true } });
+        const refusal = attesterRefusal({ id: reviewerId, householdId: reviewerNow?.householdId ?? null, lockedHouseholdId: reviewer.householdId }, process.attestations);
+        if (refusal) throw new ReviewError(refusal.code, refusal.message);
 
         if (naming) await nameSubject(tx, reviewerId, processId, subjectPersonId);
         if (input.isMarkedVolunteerFamily) await markVolunteerFamily(tx, reviewerId, process.requestedForHouseholdId, processId, subjectPersonId);
@@ -298,7 +300,10 @@ export async function attest(reviewerId: number, processId: number, input: Attes
             data: { processId, reviewerId, subjectPersonId, result: input.result, isMarkedVolunteerFamily: false, note: input.note ?? null },
         });
 
-        if (input.result === "REJECT") {
+        const decided = attestOutcome(input.result, { id: subjectPersonId, householdId: await applicantHousehold(tx, target) }, process.attestations);
+        // Thrown, not returned, so the transaction rolls back.
+        if (decided.outcome === "refuse") throw new ReviewError(decided.code, decided.message);
+        if (decided.outcome === "block") {
             const now = new Date();
             const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, ...awaitingBgReview.where }, data: { status: "BLOCKED", stageEnteredAt: now, blockedAt: now } });
             if (!count) throw movedOn();
@@ -306,14 +311,7 @@ export async function attest(reviewerId: number, processId: number, input: Attes
             return { status: "BLOCKED" as const, rejected: true as const, households };
         }
 
-        const approvals = process.attestations.filter((a) => a.result === "APPROVE").length + 1;
-        if (approvals < REQUIRED_APPROVALS) return { status: process.status, approvals, households };
-        // An earlier approver is re-checked against the person as they stand now: one
-        // who moved into the person's household since approving no longer counts.
-        const subjectHouseholdId = await applicantHousehold(tx, target);
-        const dependent = process.attestations.some((a) => a.result === "APPROVE"
-            && (a.reviewerId === subjectPersonId || sharesHousehold(a.reviewer.householdId, subjectHouseholdId)));
-        if (dependent) throw new ReviewError("same_household_reviewer", "An earlier approver is now in this person's household, so this review cannot clear. Ask the board to reset it.");
+        if (decided.outcome === "wait") return { status: process.status, approvals: decided.approvals, households };
         const clearance = await clearBackgroundCheck(tx, processId, reviewerId, awaitingBgReview);
         return { status: clearance.status, clearance, households };
     };
@@ -411,22 +409,19 @@ async function nameSubject(tx: TxClient, reviewerId: number, processId: number, 
  * household's mark can't change, so the tick is skipped there and the decision still lands.
  */
 async function markVolunteerFamily(tx: TxClient, reviewerId: number, householdId: number | null, processId: number, subjectPersonId: number) {
-    if (householdId === null) throw new ReviewError("invalid_input", "This background check was not requested by a household, so it cannot mark a Volunteer Family.");
     const subject = await tx.person.findUnique({ where: { id: subjectPersonId }, select: { householdId: true, isHouseholdLead: true } });
-    if (subject?.householdId !== householdId || !subject.isHouseholdLead) {
-        throw new ReviewError("invalid_input", "Only a review of one of the household's leads can mark a Volunteer Family.");
-    }
-    const membership = await tx.orgMembership.findUnique({ where: { householdId }, select: { id: true, status: true, isVolunteerFamily: true } });
-    if (!membership) throw new ReviewError("invalid_input", "The household this check was requested for has no membership to mark.");
-    if (membership.isVolunteerFamily || membership.status === "DENIED") return;
-    await throwIfOwnHousehold(tx, reviewerId, { householdId }, { isVolunteerFamily: true });
-    await tx.orgMembership.update({ where: { id: membership.id }, data: { isVolunteerFamily: true } });
+    const membership = householdId === null ? null : await tx.orgMembership.findUnique({ where: { householdId }, select: { id: true, status: true, isVolunteerFamily: true } });
+    const decided = volunteerTick(householdId, subject, membership);
+    if (decided.tick === "refuse") throw new ReviewError(decided.code, decided.message);
+    if (decided.tick === "skip") return;
+    await throwIfOwnHousehold(tx, reviewerId, { householdId: decided.householdId }, { isVolunteerFamily: true });
+    await tx.orgMembership.update({ where: { id: decided.membershipId }, data: { isVolunteerFamily: true } });
     await tx.auditLog.create({
         data: {
             ...personActor(reviewerId),
             action: "EDIT",
             tableName: "OrgMembership",
-            affectedEntityId: membership.id,
+            affectedEntityId: decided.membershipId,
             secondaryAffectedEntity: processId,
             oldData: { isVolunteerFamily: false },
             newData: { isVolunteerFamily: true, via: "background-check review" },
@@ -493,13 +488,10 @@ export async function undoOwnApproval(reviewerId: number, processId: number, rea
         await tx.$queryRaw`SELECT id FROM "OrgMembershipProcess" WHERE id = ${processId} FOR UPDATE`;
         const process = await tx.orgMembershipProcess.findUnique({ where: { id: processId }, include: { attestations: true } });
         if (!process) throw new ReviewError("not_found", "Application not found.");
-        const own = process.attestations.find((a) => a.reviewerId === reviewerId);
-        if (!own) throw new ReviewError("not_undoable", "You have no attestation on this application to undo.");
-        if (own.result !== "APPROVE") throw new ReviewError("not_undoable", "A rejection cannot be undone. Ask the board to reset the review.");
-        if (process.bgClearedAt) throw new ReviewError("not_undoable", "This background check has already cleared, so the approval cannot be undone.");
-        if (!awaitingBgReview.has({ kind: process.kind, status: process.status, bgConsentAt: !!process.bgConsentAt, bgClearedAt: false })) {
-            throw new ReviewError("wrong_phase", "This application is no longer awaiting background-check review.");
-        }
+        const found = process.attestations.find((a) => a.reviewerId === reviewerId);
+        const refusal = undoRefusal(process, found?.result ?? null);
+        if (refusal) throw new ReviewError(refusal.code, refusal.message);
+        const own = found!; // undoRefusal refuses a reviewer with no attestation
         await tx.backgroundCheckAttestation.delete({ where: { id: own.id } });
         await tx.auditLog.create({
             data: {
@@ -735,13 +727,9 @@ export async function boardResetReview(processId: number, actorId: number, opts:
     const process = await prisma.orgMembershipProcess.findUnique({ where: { id: processId } });
     if (!process) throw new ReviewError("not_found", "Application not found.");
     if (opts.closeAsWrongPerson) return closeAsWrongPerson(process, actorId, opts.reason);
-    const isReview = process.kind === "PERSON_BG";
-    if (!isReview && (process.status !== "BLOCKED" || await (await settleModule()).blockedByCheckReview(prisma, processId))) {
-        throw new ReviewError("wrong_phase", "This application is decided by its people's check reviews. Reset the person's check review instead.");
-    }
-    if (opts.wrongPerson && (!isReview || process.requestedForHouseholdId === null || process.subjectPersonId === null)) {
-        throw new ReviewError("invalid_input", "Only a check review a household asked for, with a person named, can be reset as the wrong person.");
-    }
+    const blockedByReview = process.kind !== "PERSON_BG" && process.status === "BLOCKED" && await (await settleModule()).blockedByCheckReview(prisma, processId);
+    const refusal = resetRequestRefusal(process, blockedByReview, !!opts.wrongPerson);
+    if (refusal) throw new ReviewError(refusal.code, refusal.message);
 
     const households = await boardReviewHouseholds(process, actorId, "reset");
 
@@ -758,11 +746,9 @@ export async function boardResetReview(processId: number, actorId: number, opts:
         await throwIfDenied(tx, opts.wrongPerson ? { ...fresh, subjectPersonId: null } : fresh, households, "reset");
         await throwIfActorJoined(tx, actorId, households, "reset");
         const blocked = fresh.status === "BLOCKED";
-        if (!blocked && !awaitingBgReview.has({ kind: fresh.kind, status: fresh.status, bgConsentAt: !!fresh.bgConsentAt, bgClearedAt: !!fresh.bgClearedAt })) {
-            throw new ReviewError("wrong_phase", "This background-check review is neither blocked nor still in progress.");
-        }
-        const clearsSubject = !!opts.wrongPerson && fresh.subjectPersonId !== null;
-        const reviewStatus = blocked ? blockedResetStatus(fresh, await applicationCheckStarted(tx, process.orgMembershipId)) : fresh.status;
+        const target = resetTarget(fresh, blocked && await applicationCheckStarted(tx, process.orgMembershipId), !!opts.wrongPerson);
+        if (!target.ok) throw new ReviewError(target.code, target.message);
+        const { status: reviewStatus, clearsSubject } = target;
         // The deleted attestations, a rejection and its note included, live on only in the audit row.
         const attestations = await tx.backgroundCheckAttestation.findMany({ where: { processId }, orderBy: { id: "asc" } });
         await tx.backgroundCheckAttestation.deleteMany({ where: { processId } });
@@ -921,12 +907,10 @@ export async function boardReopenWrongPersonClose(processId: number, actorId: nu
             },
             select: { id: true },
         });
-        if (later) throw new ReviewError("wrong_phase", `Another check review (#${later.id}) has been opened since, so this one cannot be reopened.`);
         const cleared = await tx.person.findMany({ where: { id: { in: people }, lastBackgroundCheck: { not: null } }, select: { lastBackgroundCheck: true } });
         const closedOn = await orgToday(closedAt, tx);
-        if (cleared.some((p) => p.lastBackgroundCheck! >= closedOn)) {
-            throw new ReviewError("wrong_phase", "A check this review was for has cleared since it was closed, so it cannot be reopened.");
-        }
+        const refusal = reopenRefusal(later?.id ?? null, cleared.map((p) => p.lastBackgroundCheck), closedOn);
+        if (refusal) throw new ReviewError(refusal.code, refusal.message);
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...fromWhere("ARCHIVED") },
             data: { status: target, archivedFromStatus: null, stageEnteredAt: new Date(), archivedAt: null, archivedReason: null },
@@ -961,20 +945,6 @@ async function lockReview(tx: TxClient, households: number[], people: (number | 
     await lockProcessRows(tx, [processId]);
 }
 
-/**
- * The acting reviewer's household as it stands under lockReview's lock on it, for the
- * same-household reviewer bar. A household move locks the household it leaves, so
- * while attest() holds that lock the reviewer cannot move; a move that committed
- * before the lock is refused here rather than judged on the household they left.
- */
-async function lockedReviewerHousehold(tx: TxClient, reviewerId: number, lockedHouseholdId: number | null): Promise<number | null> {
-    const now = await tx.person.findUnique({ where: { id: reviewerId }, select: { householdId: true } });
-    if ((now?.householdId ?? null) !== lockedHouseholdId) {
-        throw new ReviewError("wrong_phase", "Your household changed while you were reviewing. Reload and try again.");
-    }
-    return lockedHouseholdId;
-}
-
 /** The locks were chosen before they were taken; refuse if the review's person or households have changed since. */
 export async function throwIfMoved(tx: TxClient, fresh: ReviewTarget, lockedSubject: number | null, lockedHouseholds: number[]) {
     if (fresh.subjectPersonId !== lockedSubject) throw movedOn();
@@ -982,33 +952,11 @@ export async function throwIfMoved(tx: TxClient, fresh: ReviewTarget, lockedSubj
     if (now.length !== lockedHouseholds.length || now.some((id) => !lockedHouseholds.includes(id))) throw movedOn();
 }
 
-type BlockedResetRow = {
-    kind: string;
-    paidAt: Date | null;
-    contractSignedAt: Date | null;
-};
-
 /** `householdCheckStarted` for a household application's own household; false for a check review. */
 async function applicationCheckStarted(db: DbClient, orgMembershipId: number | null): Promise<boolean> {
     if (orgMembershipId === null) return false;
     const membership = await db.orgMembership.findUnique({ where: { id: orgMembershipId }, select: { householdId: true } });
     return !!membership && householdCheckStarted(db, membership.householdId);
-}
-
-/**
- * The step a BLOCKED review or application resumes at when its block is lifted. A
- * check review returns to waiting for review. A paid, signed household application
- * waits at PENDING_BG_CLEARANCE whatever its check track says: payment is never asked
- * for again. Any other
- * goes back to the external step when its check is not started
- * (`householdCheckStarted`) or the agreement is missing, so it never reaches payment
- * or activation unsigned; an unpaid one otherwise goes to PENDING_PAYMENT.
- */
-export function blockedResetStatus(process: BlockedResetRow, checkStarted: boolean): OrgMembershipProcessStatus {
-    return process.kind === "PERSON_BG" ? "PENDING_BG_REVIEW"
-        : process.paidAt && process.contractSignedAt ? "PENDING_BG_CLEARANCE"
-        : !checkStarted || !process.contractSignedAt ? "PENDING_EXTERNAL_ACTION"
-        : "PENDING_PAYMENT";
 }
 
 function audit(db: DbClient, actor: AuditActor, processId: number, oldData: object, newData: object) {

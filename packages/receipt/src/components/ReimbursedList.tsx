@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Alert, Anchor, Table, Text } from "@mantine/core";
 import { latestOutcome, receiptStateLabel, useLoad, type PurchaseOutcomeView } from "./api";
 import { totalText } from "../lib/usDollars";
+import type { CurrencyCode } from "@checkin/money";
 
 /** A reimbursement naming the caller that someone else uploaded, at any stage. */
 export interface ReimbursedRow {
@@ -10,7 +11,8 @@ export interface ReimbursedRow {
   state: string;
   retailer: string | null;
   receiptDate: string | null;
-  currency?: string;
+  /** Checked when a receipt is saved; nothing checks the stored code again before it gets here. */
+  currency?: CurrencyCode;
   receiptTotalCents: number | null;
   usdTotalCents?: number | null;
   rejectionReason: string | null;

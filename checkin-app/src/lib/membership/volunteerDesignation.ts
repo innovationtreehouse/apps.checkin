@@ -28,3 +28,6 @@ export async function designatedEmailRefusalForBoard(): Promise<string> {
 
 /** Shown when a Board write would set or clear a denied household's Volunteer Family mark. */
 export const DENIED_MARK_REFUSAL = "This household has been denied membership, so its Volunteer Family mark can't change.";
+
+/** A deny committed between a mark write's pre-check and its membership row lock. */
+export class DeniedMarkError extends Error {}

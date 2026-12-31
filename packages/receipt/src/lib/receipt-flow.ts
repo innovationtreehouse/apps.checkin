@@ -1,10 +1,12 @@
 import { KindedError, kindOf } from "@checkin/component-kit";
+import { asCurrencyCode } from "@checkin/money";
 import { CompletedReceiptSchema, DEFAULT_CURRENCY, type FinancialReviewReason } from "@checkin/receipt-types";
 import { db, type Db, type Tx } from "../db";
 import type { ReceiptOrgSettings } from "../generated/prisma/client";
 import { ingestResultSchema } from "../contract";
 import { audit, CLEARED, logUnrecorded, ReceiptStateConflictError, receiptRepo, recordFailure, type Actor, type AuditEntry, type ReceiptMove, type ReceiptRow } from "../repositories/receipt";
 import { getOrgId, ports } from "../runtime";
+import type { ReceiptAuditAction } from "./auditActions";
 import { sendDonorSync } from "./donor-sync";
 import { duplicateGroup } from "./duplicateGroup";
 import { liveIds } from "./livePeople";
@@ -48,7 +50,7 @@ async function reviewFlags(row: ReceiptRow, settings: ReceiptOrgSettings) {
   const edits = await db.receiptAuditLog.findMany({
     where: {
       receiptId: row.id,
-      action: "field_edit",
+      action: "field_edit" satisfies ReceiptAuditAction,
       userId: { in: await ports().personIds.storedIdsOf(row.uploadedByUserId) },
       fieldChanged: { in: [...SUBMITTER_CORRECTION_FIELDS] },
     },
@@ -96,7 +98,7 @@ export async function getOrgSettings(orgId: string, client: Db | Tx = db): Promi
 }
 
 /** The audit action of a mailed body discarded as a copy of a receipt from its own message. */
-export const BODY_COPY_DISCARDED = "body_copy_discarded";
+export const BODY_COPY_DISCARDED = "body_copy_discarded" satisfies ReceiptAuditAction;
 
 /**
  * The earliest live member of this receipt's duplicate group still undecided against it, or
@@ -167,7 +169,7 @@ export async function pushReceipt(receiptId: string, actor: Actor | null): Promi
 }
 
 /** The audit entry of a failed push, with the failure's kind in `valueBefore`. */
-const pushFailed = (err: unknown) => ({ action: "push_failed", valueBefore: kindOf(err), valueAfter: err instanceof Error ? err.message : String(err) });
+const pushFailed = (err: unknown): AuditEntry => ({ action: "push_failed", valueBefore: kindOf(err), valueAfter: err instanceof Error ? err.message : String(err) });
 
 /** Records a failed push inside its transaction; a write that fails here rolls back to the outer catch. */
 async function recordPushFailure(tx: Tx, receiptId: string, actor: Actor | null, err: unknown): Promise<void> {
@@ -330,7 +332,7 @@ export async function runFullFlow(receiptId: string, actor: Actor | null): Promi
     const noLines = lineItems.length === 0;
     const math = receiptMath(lineItems, row, total);
     const valid = !noLines && math.balanced;
-    const disagreeing = math.disagreeing.map((i) => disagreementText(lineItems[i], i, row.currency));
+    const disagreeing = math.disagreeing.map((i) => disagreementText(lineItems[i], i, asCurrencyCode(row.currency)));
     const { taxReview, ageReview, futureReview, corrected, corrections, ageLimitDays, diffDays } = await reviewFlags(row, settings);
 
     // QB-linked backfill is already reconciled in QuickBooks: the submitter step is implied and the

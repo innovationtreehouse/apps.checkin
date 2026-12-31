@@ -5,6 +5,7 @@ import { useSession } from 'next-auth/react';
 import { errorMessage, showError, showSuccess } from '@checkin/component-ui';
 import { Badge, Button, Group, Stack, Text, TextInput } from '@mantine/core';
 import { api, useLoad } from '@/lib/api';
+import { isValidEmail } from '@/lib/emergencyContacts/identity';
 import { canSubmitReceipts } from '@/lib/volunteer';
 
 interface OwnAddress {
@@ -22,9 +23,14 @@ export default function ReceiptAddresses() {
   const submitter = canSubmitReceipts(useSession().data?.user);
   const own = useLoad<OwnAddress[]>(submitter ? '/household/mail-aliases' : null);
   const [address, setAddress] = useState('');
+  const [addressError, setAddressError] = useState<string>();
   if (own.status === 403 || (own.data === null && !own.error)) return null;
 
   const add = async () => {
+    if (!isValidEmail(address)) {
+      setAddressError('Invalid email format');
+      return;
+    }
     try {
       await api('/api/household/mail-aliases', { method: 'POST', body: JSON.stringify({ address }) });
       setAddress('');
@@ -56,7 +62,7 @@ export default function ReceiptAddresses() {
         </Group>
       ))}
       <Group gap="xs" align="end" wrap="nowrap">
-        <TextInput size="xs" inputMode="email" aria-label="Add an address you email receipts from" placeholder="name@example.com" value={address} onChange={(e) => setAddress(e.currentTarget.value)} style={{ flex: 1 }} />
+        <TextInput size="xs" inputMode="email" aria-label="Add an address you email receipts from" placeholder="name@example.com" value={address} error={addressError} onChange={(e) => { setAddress(e.currentTarget.value); setAddressError(undefined); }} style={{ flex: 1 }} />
         <Button type="button" size="xs" variant="light" disabled={!address.trim()} onClick={() => void add()}>Add</Button>
       </Group>
     </Stack>

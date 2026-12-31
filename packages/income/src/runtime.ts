@@ -18,6 +18,8 @@ export interface IncomePosting {
    * replay cannot hand the create path a reverted payout. Anything else creates nothing.
    */
   mirrorNewestWins: boolean;
+  /** Milliseconds between the two looks for a deposit whose create went unanswered. Defaults to 3000; tests set 0. */
+  recheckMs?: number;
 }
 
 /** One outbox drain stopped at a cap with payouts still due, or parked a payout over it. */

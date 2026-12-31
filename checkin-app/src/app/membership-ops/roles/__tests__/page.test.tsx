@@ -69,6 +69,94 @@ describe("RolesPage — holders-first roles editor", () => {
     });
 });
 
+describe("the viewer's own household", () => {
+    const WHY = /You cannot change roles for yourself or anyone in your own household/;
+    const household = { household: { householdMembers: [{ id: 99 }, { id: 1 }] } };
+    const open = async (viewerId: number, name: string, routes: Record<string, unknown>) => {
+        setSession({ id: viewerId, isBoardMember: true });
+        mockFetchJson({ "/api/roles": { people }, ...routes });
+        renderWithProviders(<RolesPage />);
+        await settleAfter("/api/household");
+        fireEvent.click(await screen.findByText(name));
+        await screen.findByText(`Edit Roles — ${name}`);
+    };
+
+    it("turns the switches off for a household member", async () => {
+        await open(99, "Ann Admin", { "/api/household": household });
+        expect(await screen.findByText(WHY)).toBeInTheDocument();
+        expect(screen.getByLabelText("Keyholder")).toBeDisabled();
+    });
+
+    it("turns the switches off for the viewer", async () => {
+        await open(2, "Bob Board", { "/api/household": { household: { householdMembers: [{ id: 2 }] } } });
+        expect(screen.getByText(WHY)).toBeInTheDocument();
+        expect(screen.getByLabelText("Keyholder")).toBeDisabled();
+    });
+
+    it("leaves the switches on for someone outside it", async () => {
+        await open(99, "Bob Board", { "/api/household": household });
+        expect(screen.queryByText(WHY)).not.toBeInTheDocument();
+        expect(screen.getByLabelText("Keyholder")).toBeEnabled();
+    });
+
+    it("leaves the switches on when the household can't be read", async () => {
+        await open(99, "Ann Admin", {});
+        expect(screen.queryByText(WHY)).not.toBeInTheDocument();
+        expect(screen.getByLabelText("Keyholder")).toBeEnabled();
+    });
+});
+
+describe("recording a signature by hand", () => {
+    it("shows the open window as signed, offers the gated switches and keeps an unsaved flip", async () => {
+        setSession({ id: 99, isBoardMember: true });
+        const kim = { id: 5, name: "Kim Volunteer", email: "kim@example.com", isKeyVolunteer: true, kvaSignedCurrent: false, kvaOpenProcessId: 41 };
+        let row: Record<string, unknown> = kim;
+        mockFetchJson({
+            "/api/roles": () => ({ people: [...people, row] }),
+            "/api/membership-ops/applications/external": () => {
+                row = { ...kim, kvaSignedCurrent: true, kvaOpenProcessId: null };
+                return {};
+            },
+        });
+        renderWithProviders(<RolesPage />);
+        fireEvent.click(await screen.findByText("Kim Volunteer · not signed"));
+        expect(await screen.findByLabelText("Finance")).toBeDisabled();
+        fireEvent.click(screen.getByLabelText("Keyholder"));
+
+        fireEvent.click(screen.getByRole("button", { name: "Record signed by hand" }));
+
+        expect(await screen.findByText("Signed the current agreement")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Record signed by hand" })).not.toBeInTheDocument();
+        expect(screen.getByLabelText("Finance")).toBeEnabled();
+        expect(screen.getByLabelText("Keyholder")).toBeChecked();
+    });
+});
+
+describe("while the roles load", () => {
+    it("a sysadmin can't open a picked person, so isn't offered Key Volunteer as if there were no Board", async () => {
+        setSession({ id: 99, isSysadmin: true });
+        const dana = { id: 4, name: "Dana Candidate", email: "dana@example.com" };
+        const answered = mockFetchJson({ "/api/roles": { people: [...people, dana] }, "/api/people/search": { people: [dana] } });
+        let release = () => {};
+        const held = new Promise<void>((resolve) => { release = resolve; });
+        global.fetch = (async (...args: Parameters<typeof fetch>) => {
+            if (String(args[0]).includes("/api/roles")) await held;
+            return answered(...args);
+        }) as typeof fetch;
+        renderWithProviders(<RolesPage />);
+
+        fireEvent.change(screen.getByPlaceholderText("Search people by name, email, or ID..."), { target: { value: "dana" } });
+        fireEvent.click(await screen.findByText("Dana Candidate"));
+        expect(screen.getByText("Roles haven't loaded yet")).toBeInTheDocument();
+        expect(screen.queryByText(/Edit Roles/)).not.toBeInTheDocument();
+
+        release();
+        await screen.findByText("Ann Admin");
+        fireEvent.click(screen.getByText("Dana Candidate"));
+        expect(await screen.findByLabelText("Key Volunteer")).toBeDisabled();
+    });
+});
+
 describe("failed load", () => {
     it("shows an error with a retry, never 'No one holds this role.'", async () => {
         setSession({ id: 99, isBoardMember: true });

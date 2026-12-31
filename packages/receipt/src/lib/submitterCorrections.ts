@@ -1,4 +1,5 @@
-import { formatCents } from "@checkin/money";
+import { asCurrencyCode, formatCents } from "@checkin/money";
+import type { ReceiptAuditAction } from "./auditActions";
 /**
  * A submitter's tax or date edits, told apart as entered (the field was blank) or changed (it held
  * a value). A plain module, so the server's review reason and the receipt page word them alike.
@@ -18,7 +19,7 @@ export interface SubmitterCorrection {
 }
 
 /** The audit action of a reading that filled in the details and lines no person had set. */
-export const READING_APPLIED = "ocr_complete";
+export const READING_APPLIED = "ocr_complete" satisfies ReceiptAuditAction;
 
 const isBlank = (value: string | null) => value === null || value.trim() === "" || value === "null";
 
@@ -36,8 +37,9 @@ export function submitterCorrections(edits: FieldEdit[], current: { taxCents: nu
   }
   const tax = first("taxCents");
   if (tax) {
-    const before = isBlank(tax.valueBefore) ? null : formatCents(Number(tax.valueBefore), current.currency);
-    corrections.push({ field: "tax", kind: before === null ? "entered" : "changed", before, after: formatCents(current.taxCents ?? 0, current.currency) });
+    const currency = asCurrencyCode(current.currency);
+    const before = isBlank(tax.valueBefore) ? null : formatCents(Number(tax.valueBefore), currency);
+    corrections.push({ field: "tax", kind: before === null ? "entered" : "changed", before, after: formatCents(current.taxCents ?? 0, currency) });
   }
   return corrections;
 }

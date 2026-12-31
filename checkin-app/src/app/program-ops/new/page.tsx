@@ -7,6 +7,7 @@ import { Alert, Box, Button, Card, Checkbox, Group, NumberInput, SimpleGrid, Sta
 import { errorMessage, HttpError, LoadError, showError, showWarning } from '@checkin/component-ui';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { api, useLoad } from '@/lib/api';
+import { parsePrice, PRICE_INVALID, PROGRAM_PRICE_REQUIRED, programPriceRefusal } from '@/lib/programs/rules/programPrice';
 import { PEOPLE_PICKER_LIMIT, peoplePickerUrl } from '@/lib/peopleSearch';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
@@ -120,12 +121,13 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
   const years = formYearsTouched(yearBoundary.boundary, startAt, endAt);
   const crossing = years.length > 1;
   const yearMissing = crossing && (!isBoardMember || appliesToYear == null || !years.includes(appliesToYear));
-  // A program with both prices null reads as free, so it needs Free ticked or every price its audience pays.
-  const priceMissing = !isFree && (!orgMemberPrice || (!orgMemberOnly && !nonOrgMemberPrice));
+  const orgMemberCents = parsePrice(orgMemberPrice) ?? null;
+  const nonOrgMemberCents = orgMemberOnly ? null : parsePrice(nonOrgMemberPrice) ?? null;
+  const priceRefusal = programPriceRefusal({ free: isFree, orgMemberCents, nonOrgMemberCents, orgMemberOnly });
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || datesInvalid) return;
+    if (!name || datesInvalid || priceRefusal) return;
 
     setSaving(true);
 
@@ -263,13 +265,13 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
               <>
                 {/* Trimming leading zeros on blur would blank a typed 0, which is a price. */}
                 <SimpleGrid cols={{ base: 1, sm: orgMemberOnly ? 1 : 2 }}>
-                  <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} onChange={(v) => setOrgMemberPrice(String(v))} min={0} placeholder="0" trimLeadingZeroesOnBlur={false} />
+                  <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} onChange={(v) => setOrgMemberPrice(String(v))} min={0} clampBehavior="none" error={Number.isNaN(orgMemberCents) && PRICE_INVALID} placeholder="0" trimLeadingZeroesOnBlur={false} />
                   {!orgMemberOnly && (
-                    <NumberInput label="Full Price ($)" value={nonOrgMemberPrice} onChange={(v) => setNonOrgMemberPrice(String(v))} min={0} placeholder="0" trimLeadingZeroesOnBlur={false} />
+                    <NumberInput label="Full Price ($)" value={nonOrgMemberPrice} onChange={(v) => setNonOrgMemberPrice(String(v))} min={0} clampBehavior="none" error={Number.isNaN(nonOrgMemberCents) && PRICE_INVALID} placeholder="0" trimLeadingZeroesOnBlur={false} />
                   )}
                 </SimpleGrid>
                 <Text size="xs" c="dimmed">Setting a price automatically creates a checkout flow on Shopify.</Text>
-                {priceMissing && (
+                {priceRefusal === PROGRAM_PRICE_REQUIRED && (
                   <Text size="sm" c="red">Set the Treehouse Member{orgMemberOnly ? '' : ' and full'} price, or mark the program free.</Text>
                 )}
                 {!orgMemberOnly && Number(orgMemberPrice) > Number(nonOrgMemberPrice) && (
@@ -316,7 +318,7 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
             )}
 
             <Group justify="flex-end">
-              <Button type="submit" disabled={saving || (!!lapsedNotice && !acknowledgeCheck) || !name.trim() || !leadMentorId || !startAt || !endAt || !maxParticipants || datesInvalid || yearMissing || priceMissing} loading={saving}>
+              <Button type="submit" disabled={saving || (!!lapsedNotice && !acknowledgeCheck) || !name.trim() || !leadMentorId || !startAt || !endAt || !maxParticipants || datesInvalid || yearMissing || !!priceRefusal} loading={saving}>
                 {source ? "Copy Program" : "Create Program"}
               </Button>
             </Group>

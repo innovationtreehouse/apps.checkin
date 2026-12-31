@@ -8,6 +8,7 @@ import { formatGtinDisplay } from "@checkin/gtin";
 import { formatCents } from "@checkin/money";
 import { DONOR_EMAIL_MAX, DonorEmailSchema, NO_DONOR_EMAIL_LABEL } from "@checkin/receipt-types";
 import { LoadError, showError, showSuccess } from "@checkin/component-ui";
+import { IN_KIND_EVENT_TYPES, type InKindEventType } from "../components/inKindEvents";
 import { IN_KIND_STATE, type InKindSource, type WaitingOn } from "../components/inKindState";
 
 interface GiftLine {
@@ -88,9 +89,10 @@ const LETTER: Record<LetterState, { label: string; color: string }> = {
 
 const OUTCOME: Record<string, string> = { ACCEPTED: "Accepted", REFUSED: "Refused", RETURNED: "Returned" };
 
-const EVENT: Record<string, string> = {
+const EVENT: Record<InKindEventType, string> = {
   IN_KIND_MONEY_RECEIVED: "Receipt values received",
   IN_KIND_DONOR_RECORDED: "Donor recorded",
+  IN_KIND_WITHDRAWN: "In-kind mark removed from the receipt",
   IN_KIND_REPLAY_CONFLICT: "Receipt resent with different values",
   IN_KIND_REPLAY_SETTLED: "Kept the first values",
   IN_KIND_DECIDED: "Decided",
@@ -101,11 +103,22 @@ const EVENT: Record<string, string> = {
   IN_KIND_CAPITAL_REGISTERED: "Assets registered",
   IN_KIND_DONOR_EMAIL_SET: "Donor email set",
   IN_KIND_DONOR_LETTER_HANDED_OVER: "Donor letter handed to the outbox",
+  IN_KIND_LINE_ACCOUNT_SET: "QuickBooks account set on a line",
+  IN_KIND_QB_BOOK_REQUESTED: "Booking in QuickBooks requested",
+  IN_KIND_QB_SETTLED: "QuickBooks booking status updated",
+  IN_KIND_QB_NOTE_CLEARED: "QuickBooks note cleared",
+  IN_KIND_QB_DRIFT: "Changed in QuickBooks since booking",
 };
+
+/** A stored event the list lacks shows its raw code. */
+function eventLabel(eventType: string): string {
+  const known = IN_KIND_EVENT_TYPES.find((t) => t === eventType);
+  return known ? EVENT[known] : eventType;
+}
 
 /** The one detail of an event's payload worth a reader's time: an outcome. */
 function eventDetail(e: GiftEvent): string {
-  if (e.eventType !== "IN_KIND_DECIDED" || !e.payload) return "";
+  if (e.eventType !== ("IN_KIND_DECIDED" satisfies InKindEventType) || !e.payload) return "";
   try {
     const outcome = (JSON.parse(e.payload) as { outcome?: unknown }).outcome;
     return typeof outcome === "string" ? ` (${OUTCOME[outcome] ?? outcome})` : "";
@@ -295,7 +308,7 @@ function CapitalPanel({ gift, onDone }: { gift: Gift; onDone: () => void }) {
         {capital.map((l) => (
           <Group key={l.id} align="flex-end">
             <Text size="sm" w={220}>{lineName(l)}</Text>
-            <NumberInput label="Years" min={1} w={100} value={years[l.id] ?? ""} onChange={(v) => setYears({ ...years, [l.id]: typeof v === "number" ? v : "" })} />
+            <NumberInput label="Years" min={1} allowDecimal={false} w={100} value={years[l.id] ?? ""} onChange={(v) => setYears({ ...years, [l.id]: typeof v === "number" ? v : "" })} />
             <Select label="Owner" data={ownerOptions} w={240} value={owner(l) || null} onChange={(v) => setOwnerOf({ ...ownerOf, [l.id]: v })} />
           </Group>
         ))}
@@ -401,7 +414,7 @@ function InKindGiftPage({ source }: { source: InKindSource }) {
         {g.events.length === 0 && <Text size="xs" c="dimmed">No history recorded.</Text>}
         {g.events.map((e) => (
           <Text key={e.id} size="xs">
-            {when(e.occurredAt)} · {e.actorUsername ?? "system"} · {EVENT[e.eventType] ?? e.eventType}{eventDetail(e)}
+            {when(e.occurredAt)} · {e.actorUsername ?? "system"} · {eventLabel(e.eventType)}{eventDetail(e)}
           </Text>
         ))}
       </Paper>

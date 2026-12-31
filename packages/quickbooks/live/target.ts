@@ -2,7 +2,7 @@
 // docs/ops/vendor-assumptions.md "Guards". The token is never printed or put in an error.
 import { readFileSync } from "node:fs";
 import { assertQboClientId, assertQboTarget } from "../src/guard";
-import { QuickBooksClient, qbKey } from "../src/client";
+import { QuickBooksClient, qbKey, type QbKey } from "../src/client";
 import type { QboRealm } from "../src/types";
 
 export interface LiveTarget {
@@ -48,6 +48,6 @@ export function liveClient(target: LiveTarget = loadLiveTarget()): QuickBooksCli
 export const RUN = process.env.GITHUB_RUN_ID ?? `local${Date.now()}`;
 
 /** This run's key for one case: `vendorcheck:<run>-<case>`, so the dev app's matcher never takes it for its own. */
-export function vendorcheckKey(run: string, testCase: string): string {
+export function vendorcheckKey(run: string, testCase: string): QbKey {
   return qbKey("vendorcheck", `${run}-${testCase}`);
 }

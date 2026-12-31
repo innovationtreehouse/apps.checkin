@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { formatCents } from "@checkin/money";
+import { DEFAULT_CURRENCY, formatCents } from "@checkin/money";
 import { parseStoredReceipt } from "../../lib/parse-receipt";
 import { buildReceiptPayload } from "../helpers/setup";
 
@@ -26,7 +26,7 @@ describe("parseStoredReceipt", () => {
   it("keeps the receiving list rendering when a stored row's currency is not a code", () => {
     const result = parseStoredReceipt(JSON.stringify({ ...buildReceiptPayload(), currency: "US$" }));
     const row = result.ok ? result.receipt : null;
-    expect(formatCents(row?.receiptTotalCents ?? null, row?.currency ?? "USD")).toBe("—");
+    expect(formatCents(row?.receiptTotalCents ?? null, row?.currency ?? DEFAULT_CURRENCY)).toBe("—");
   });
 
   it("shows a stored blank currency as a normal USD receipt", () => {

@@ -13,6 +13,7 @@ import { checkApprovalAutoTransition, deriveSystemApprovals, drainExpense } from
 import { SYSTEM_ACTOR } from "../lib/system-actor";
 import { boardApprovalNeeded, clearFrom, householdAtSigning, isConflicted, filledSeatsByLine, lineHolds, lockBucketLines, lockExpense, signoffFactsByLine, signoffFactsForExpenses, unsignedLines } from "../lib/signoff-facts";
 import { APPROVABLE_STATUSES, CLOSED_STATES, approvesAsStandIn, blockedSeats, boardAuthorizationRefusal, missingSeats, reimburseeUnknown, signoffRefusal, type FilledSeat, type Seat, type SignoffFacts } from "../lib/signoff";
+import { lockedReimburseeRefusal, reimburseeStateRefusal, sameNameRefusal } from "../lib/rules/reimbursee";
 import { approvalWaitsOnBoard, lineActions, mayRecordBoardAuthorization, signatureTab, type LineActionsInput } from "../lib/line-actions";
 import { lookupCatalogInfo, saveCatalogSnapshots } from "../lib/expense-qb-processor";
 import { logError } from "../lib/logger";
@@ -35,7 +36,7 @@ export async function linesAwaitingBoardSeat(bucketId: number, client: Db = db):
       orgId: await getOrgId(),
       backfill: false,
       needsReimbursement: false,
-      stage: { notIn: [...CLOSED_STATES] },
+      state: { notIn: [...CLOSED_STATES] },
       OR: [{ everydayWithinLimits: false }, { everydayWithinLimits: null }],
       approvals: { some: { budgetOwnerId: bucketId } },
     },
@@ -54,7 +55,7 @@ export async function linesAwaitingBoardSeat(bucketId: number, client: Db = db):
 /** Open card-charge expenses with a line in the bucket, by id. */
 async function openCardChargesIn(client: Db, bucketId: number): Promise<string[]> {
   const rows = await client.expense.findMany({
-    where: { orgId: await getOrgId(), backfill: false, needsReimbursement: false, stage: { notIn: [...CLOSED_STATES] }, approvals: { some: { budgetOwnerId: bucketId } } },
+    where: { orgId: await getOrgId(), backfill: false, needsReimbursement: false, state: { notIn: [...CLOSED_STATES] }, approvals: { some: { budgetOwnerId: bucketId } } },
     select: { id: true },
     orderBy: { id: "asc" },
   });
@@ -90,9 +91,9 @@ export async function holdBucketLines<T>(bucketId: number, orgLevel: boolean, ch
 }
 
 /** Refuses an expense that takes no sign-off now. */
-function requireSignable(expense: { backfill: boolean; stage: ExpenseState; needsReimbursement: boolean; reimburseePersonId: number | null }): void {
+function requireSignable(expense: { backfill: boolean; state: ExpenseState; needsReimbursement: boolean; reimburseePersonId: number | null }): void {
   if (expense.backfill) throw new ServiceError(400, "A backfilled expense is already booked; it takes no sign-off");
-  if (CLOSED_STATES.has(expense.stage)) throw new ServiceError(400, `Expense is ${expense.stage}`);
+  if (CLOSED_STATES.has(expense.state)) throw new ServiceError(400, `Expense is ${expense.state}`);
   if (reimburseeUnknown(expense)) throw new ServiceError(409, "The reimbursee is unknown; FINANCE sets it before anyone signs");
 }
 
@@ -120,7 +121,7 @@ async function afterSigning(actor: Actor, expense: Expense, signed: SignedLine[]
   for (const { lineItemId, seat, facts, filled } of signed) {
     if (missingSeats(facts, [...filled, { seat, signerUserId: actor.userId }]).length === 0) await snapshotCatalog(lineItemId, expense.vendorName ?? "", expense.id);
   }
-  if (expense.stage === "qb_pending" && (await unsignedLines(db, expense)).size === 0) {
+  if (expense.state === "qb_pending" && (await unsignedLines(db, expense)).size === 0) {
     await drainExpense(expense.orgId, expense.id);
   }
 }
@@ -194,8 +195,6 @@ async function snapshotCatalog(lineItemId: number, vendorName: string, expenseId
   }
 }
 
-const REIMBURSEE_KNOWN = "The reimbursee is already set and cannot be changed";
-
 /** At most this many people answer one reimbursee search. */
 const REIMBURSEE_SEARCH_LIMIT = 20;
 
@@ -246,10 +245,8 @@ export const setReimbursee: SetReimbursee = async (orgId, expenseId, choice, pri
 
   const expense = await db.expense.findFirst({ where: { id: expenseId, orgId } });
   if (!expense) throw new ServiceError(404, "Expense not found");
-  if (!expense.needsReimbursement) throw new ServiceError(400, "Expense is not a reimbursement");
-  if (expense.backfill) throw new ServiceError(400, "A backfilled expense is already booked; it takes no reimbursee");
-  if (CLOSED_STATES.has(expense.stage)) throw new ServiceError(400, `Expense is ${expense.stage}`);
-  if (!reimburseeUnknown(expense)) throw new ServiceError(409, REIMBURSEE_KNOWN);
+  const stateRefusal = reimburseeStateRefusal({ ...expense, reimburseeUnknown: reimburseeUnknown(expense) });
+  if (stateRefusal) throw new ServiceError(stateRefusal.status, stateRefusal.message);
   const dir = getExpenseRuntime().signoff;
   const conflicted = "You cannot name the reimbursee on an expense that you or your household submitted or would be reimbursed for";
   // A new person's household holds only them, so only the submitter's side can conflict; checked before anyone is added.
@@ -258,13 +255,12 @@ export const setReimbursee: SetReimbursee = async (orgId, expenseId, choice, pri
   }
   if ("newPerson" in choice && !choice.newPerson.acknowledgeSameName) {
     const matches = await dir.possibleAdultsNamed(choice.newPerson.name);
-    if (matches.length > 0) {
-      const ownHousehold = await ownHouseholdOf(dir, actor.userId);
-      const others = matches.filter((p) => !ownHousehold.has(p.personId));
+    const sameName = sameNameRefusal(matches, matches.length > 0 ? await ownHouseholdOf(dir, actor.userId) : new Set<number>());
+    if (sameName) {
       throw new ServiceError(409, sameNameMessage(choice.newPerson.name.trim(), {
-        canPick: others.some((p) => p.isAdult),
-        ageMissing: others.some((p) => !p.isAdult),
-        household: others.length < matches.length ? `A person with this name is you or in your household. ${conflicted}, so someone else in finance has to name them.` : undefined,
+        canPick: sameName.canPick,
+        ageMissing: sameName.ageMissing,
+        household: sameName.inOwnHousehold ? `A person with this name is you or in your household. ${conflicted}, so someone else in finance has to name them.` : undefined,
       }), SAME_NAME_CODE);
     }
   }
@@ -278,8 +274,8 @@ export const setReimbursee: SetReimbursee = async (orgId, expenseId, choice, pri
   const state = await db.$transaction(async (tx) => {
     await lockExpense(tx, expenseId);
     const current = (await tx.expense.findUnique({ where: { id: expenseId } }))!;
-    if (CLOSED_STATES.has(current.stage)) throw new ServiceError(400, `Expense is ${current.stage}`);
-    if (!reimburseeUnknown(current)) throw new ServiceError(409, REIMBURSEE_KNOWN);
+    const refusal = lockedReimburseeRefusal({ state: current.state, reimburseeUnknown: reimburseeUnknown(current) });
+    if (refusal) throw new ServiceError(refusal.status, refusal.message);
     // reimbursementFor stays as the receipt's free-text payee; reimburseePersonId is authoritative.
     await tx.expense.update({ where: { id: expenseId }, data: { reimburseePersonId: personId } });
     await writeAudit(tx, actor, {
@@ -295,7 +291,7 @@ export const setReimbursee: SetReimbursee = async (orgId, expenseId, choice, pri
     } else {
       await clearFrom(tx, actor, expenseId, null, "TREASURER", "the reimbursee was set");
     }
-    return current.stage;
+    return current.state;
   });
 
   if (state === "qb_pending") await drainExpense(orgId, expenseId);
@@ -308,7 +304,7 @@ async function openExpense(tx: Tx, expenseId: string) {
   const expense = await tx.expense.findFirst({ where: { id: expenseId, orgId: await getOrgId() } });
   if (!expense) throw new ServiceError(404, "Expense not found");
   if (expense.backfill) throw new ServiceError(400, "A backfilled expense is already booked");
-  if (CLOSED_STATES.has(expense.stage)) throw new ServiceError(400, `Expense is ${expense.stage}`);
+  if (CLOSED_STATES.has(expense.state)) throw new ServiceError(400, `Expense is ${expense.state}`);
   return expense;
 }
 
@@ -345,7 +341,7 @@ export async function recordBoardAuthorization(principal: ExpensePrincipal, expe
       },
     });
     await writeAudit(tx, actor, { expenseId, action: "board_authorization_recorded", fieldChanged: "boardAuthorization", valueAfter: text });
-    return expense.stage;
+    return expense.state;
   });
   if (state === "qb_pending") await drainExpense(await getOrgId(), expenseId);
 }
@@ -383,7 +379,7 @@ export async function callerLinesFor(principal: ExpensePrincipal, expenses: Expe
   return new Map(
     expenses.map((expense) => {
       const { byLine, filled, approvals, boardApprovalNeeded: approvalNeeded } = state.get(expense.id)!;
-      const held = { state: expense.stage, backfill: expense.backfill, reimburseeUnknown: reimburseeUnknown(expense) };
+      const held = { state: expense.state, backfill: expense.backfill, reimburseeUnknown: reimburseeUnknown(expense) };
       const mayRecord = mayRecordBoardAuthorization({
         callerId: caller.id,
         expense: { ...held, boardAuthorization: expense.boardAuthorization },
@@ -425,7 +421,7 @@ export async function signaturesWaiting(principal: ExpensePrincipal): Promise<Si
   const where: Prisma.ExpenseWhereInput = {
     orgId: await getOrgId(),
     backfill: false,
-    stage: { notIn: [...CLOSED_STATES] },
+    state: { notIn: [...CLOSED_STATES] },
     NOT: { needsReimbursement: true, reimburseePersonId: null },
     approvals: { some: { status: LineItemOwnerApprovalStatus.approved, OR: [unsigned("TREASURER"), unsigned("BOARD")] } },
   };
@@ -472,7 +468,7 @@ export async function boardApprovalsWaiting(principal: ExpensePrincipal): Promis
     where: {
       orgId: await getOrgId(),
       backfill: false,
-      stage: "owner_approval",
+      state: "owner_approval",
       NOT: { needsReimbursement: true, reimburseePersonId: null },
       approvals: { some: { status: { in: [...APPROVABLE_STATUSES] } } },
     },

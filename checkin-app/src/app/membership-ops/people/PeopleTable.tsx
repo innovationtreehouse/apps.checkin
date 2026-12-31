@@ -5,16 +5,16 @@ import { Button, Group, Table, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronUp, IconSelector } from "@tabler/icons-react";
 import { RoleBadge } from "@/components/ui/RoleBadge";
 import { ROLE_FLAGS } from "@/lib/roles";
-import type { PersonRow, SortColumn } from "./participants";
+import { AGE_GROUP_CHOICES, type PersonRow, type SortColumn } from "./participants";
 
-export function PeopleTable({ results, sortBy, sortDir, onToggleSort, isSysAdminOrBoard, showLeads, onEditHousehold, onAssign, onDetails }: {
+export function PeopleTable({ results, sortBy, sortDir, onToggleSort, isSysAdminOrBoard, noAgeOnly, onEditHousehold, onAssign, onDetails }: {
   results: PersonRow[];
   sortBy: SortColumn;
   sortDir: "asc" | "desc";
   onToggleSort: (col: SortColumn) => void;
   isSysAdminOrBoard: boolean;
-  /** Mark each household lead beside their roles. */
-  showLeads: boolean;
+  /** The list holds only people with no age on file: show each one's recorded age group, and mark household leads. */
+  noAgeOnly: boolean;
   onEditHousehold: (householdId: number) => void;
   onAssign: (person: PersonRow) => void;
   onDetails: (person: PersonRow) => void;
@@ -61,6 +61,7 @@ export function PeopleTable({ results, sortBy, sortDir, onToggleSort, isSysAdmin
                 </Table.Th>
               );
             })}
+            {noAgeOnly && <Table.Th>Age group</Table.Th>}
             <Table.Th>
               <Group gap={4} wrap="nowrap">
                 Roles
@@ -77,9 +78,14 @@ export function PeopleTable({ results, sortBy, sortDir, onToggleSort, isSysAdmin
               <Table.Td fw={600}>{p.name}</Table.Td>
               <Table.Td>{p.email || <Text span c="dimmed">No email</Text>}</Table.Td>
               <Table.Td>{p.household?.name || <Text span c="dimmed">No household</Text>}</Table.Td>
+              {noAgeOnly && (
+                <Table.Td>
+                  {AGE_GROUP_CHOICES.find(({ group }) => group === p.ageToCome)?.label ?? <Text span c="dimmed">None recorded</Text>}
+                </Table.Td>
+              )}
               <Table.Td>
                 <Group gap={4} wrap="wrap">
-                  {showLeads && p.household?.householdMembers.some((m) => m.id === p.id && m.isHouseholdLead) && (
+                  {noAgeOnly && p.household?.householdMembers.some((m) => m.id === p.id && m.isHouseholdLead) && (
                     <RoleBadge role="householdLead" label="Household lead" size="sm" />
                   )}
                   {ROLE_FLAGS.filter((f) => p[f]).map((f) => (

@@ -101,6 +101,7 @@ jest.mock('@/lib/prisma', () => ({
 beforeEach(() => {
     jest.clearAllMocks();
     tx.budgetOwnerTreasurer.findUnique.mockResolvedValue(null);
+    tx.budgetOwner.findUnique.mockImplementation(async ({ where }: { where: { id: number } }) => buckets[where.id] ?? null);
     tx.person.findFirst.mockResolvedValue({ dateOfBirth: new Date('1980-05-01') });
     tx.$queryRaw.mockResolvedValue([{ isOrgLevel: false }]);
     for (const read of [expenseUses, donationUses, incomeUses]) jest.mocked(read).mockResolvedValue([]);

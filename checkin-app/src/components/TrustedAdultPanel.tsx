@@ -17,7 +17,8 @@ import { modals } from "@mantine/modals";
 import { IconPlus } from "@tabler/icons-react";
 import { errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { api, useLoad } from "@/lib/api";
-import { normalizePhone, isValidEmail } from "@/lib/emergencyContacts/identity";
+import { isValidEmail } from "@/lib/emergencyContacts/identity";
+import { isValidPhone } from "@/lib/phone";
 import { useDisplayTimezone } from "@/components/TimezoneProvider";
 import { TrustedAdultContact } from "@/components/TrustedAdultContact";
 import { isAuthorizedApproval, renewalOpenBefore, reviewDay } from "@/lib/trusted-adult/filters";
@@ -186,7 +187,7 @@ export default function TrustedAdultPanel() {
     const phoneTrim = trustedAdultPhone.trim();
     const emailTrim = trustedAdultEmail.trim();
     const missingContact = !phoneTrim && !emailTrim;
-    const phoneBad = !!phoneTrim && normalizePhone(phoneTrim).length < 10;
+    const phoneBad = !!phoneTrim && !isValidPhone(phoneTrim);
     const emailBad = !!emailTrim && !isValidEmail(emailTrim);
     const contactInvalid = missingContact || phoneBad || emailBad;
 

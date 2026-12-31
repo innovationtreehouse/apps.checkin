@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
-import type { BoardSettings } from "@/generated/prisma/client";
+import type { BoardSettings, Prisma } from "@/generated/prisma/client";
 import { apiError } from "@/lib/api-response";
 import { BOARD_SETTINGS_DEFAULTS } from "@/lib/boardSettings";
 import { isValidEmailHeader, parseEmailHeaderList } from "@/lib/emailHeader";
@@ -9,6 +9,7 @@ import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { handler } from "@/security/handler";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { unknownTokenError, writeTemplateFields, type FieldTargets } from "@/lib/email-templates/settingsFields";
+import { EMAIL_TEXT_MAX_LEN } from "@/lib/email-templates/textLimit";
 import { clearedBounces, isListAddressField } from "@/lib/emailRecipients";
 import { normalizeTaxIdNumber } from "@/lib/taxIdNumber";
 import { DONOR_LETTER_ORG_NAME_MAX_LEN, normalizeDonorLetterOrgName } from "@/lib/donorLetterOrgName";
@@ -30,8 +31,6 @@ const SELECT = {
     sysadminEmailBouncedAt: true,
     bgReviewerEmailBouncedAt: true,
 } as const;
-
-const ACK_BODY_MAX_LEN = 5000;
 
 const ADDRESS_FIELDS = ["financeAlertEmailAddress", "boardEmailAddress", "sysadminEmailAddress", "bgReviewerEmailAddress", "financeContactEmail"] as const;
 
@@ -88,7 +87,7 @@ export const GET = handler('GET /api/settings/email', async () => {
  * the organization's name in that letter and on program store items; while it is unset both state
  * Org.name. The ACK
  * subject/bodies are plain text (HTML-escaped when sent, not interpreted as markup) capped at
- * ACK_BODY_MAX_LEN chars. A malformed value rejects the whole update (400) so the
+ * EMAIL_TEXT_MAX_LEN chars. A malformed value rejects the whole update (400) so the
  * previous value survives. Blank/empty clears back to null (env default From; no
  * Reply-To; default ACK copy). The From must be on a Resend-verified domain to
  * actually deliver. Changing a list address clears its bounced mark; `sendAgain`, a list of
@@ -116,7 +115,10 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
         return apiError("Invalid JSON", 400);
     }
 
-    const data: Record<string, string | null> = {};
+    const data: Pick<
+        Prisma.BoardSettingsUncheckedCreateInput,
+        "emailFromAddress" | "emailReplyToAddress" | (typeof ADDRESS_FIELDS)[number] | "taxIdNumber" | "donorLetterOrgName"
+    > = {};
     if (body.emailFromAddress !== undefined) {
         const from = body.emailFromAddress?.trim();
         if (from && !isValidEmailHeader(from)) return apiError("emailFromAddress must be an email address or \"Name <addr@domain>\"", 400);
@@ -152,7 +154,7 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
     for (const field of ACK_FIELDS) {
         if (body[field] === undefined) continue;
         const v = body[field]?.trim();
-        if (v && v.length > ACK_BODY_MAX_LEN) return apiError(`${field} must be ${ACK_BODY_MAX_LEN} characters or fewer`, 400);
+        if (v && v.length > EMAIL_TEXT_MAX_LEN) return apiError(`${field} must be ${EMAIL_TEXT_MAX_LEN} characters or fewer`, 400);
         ack[field] = v || null;
     }
 
