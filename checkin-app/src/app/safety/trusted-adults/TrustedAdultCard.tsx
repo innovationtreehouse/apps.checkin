@@ -43,8 +43,11 @@ export function TrustedAdultCard({
     const latest = ta.reviews[0];
     const status = latest?.status ?? "PENDING_BOARD_REVIEW";
     const pending = status === "PENDING_BOARD_REVIEW";
+    const denied = status === "DENIED";
+    // Approval copies the proposed facts onto the adult, so they are a proposal only before it or after a denial.
+    const showsProposal = latest?.proposedName != null && (pending || status === "PENDING_SUBJECT_ACTION" || denied);
     // Mirrors resetReview: a denial, or an approval in force that is not an approved change.
-    const resettable = status === "DENIED"
+    const resettable = denied
         || (latest?.status === "APPROVED" && latest.proposedName == null && isAuthorizedApproval(latest, now, timeZone));
     const sharedVal = latest ? shared[latest.id] ?? "" : "";
     const prior = priorDecisionReview(ta.reviews);
@@ -116,13 +119,17 @@ export function TrustedAdultCard({
                 </Text>
             )}
             <Text size="sm" mt={6}><b>Family context (board only):</b> {ta.familyContext}</Text>
-            {latest?.proposedName != null && status !== "REVOKED" && (
+            {showsProposal && (
                 <Card withBorder radius="sm" padding="xs" mt={6} bg="var(--mantine-color-blue-light)">
-                    <Text size="sm" fw={600} c="blue">Proposed changes — not in effect until you approve</Text>
+                    <Text size="sm" fw={600} c="blue">
+                        {denied ? "Proposed changes: denied, not in effect" : "Proposed changes — not in effect until you approve"}
+                    </Text>
                     <Text size="sm">Name: {latest.proposedName}</Text>
                     <TrustedAdultContact phone={latest.proposedPhone} email={latest.proposedEmail} />
                     <Text size="sm">Context: {latest.proposedContext}</Text>
-                    <Text size="xs" c="dimmed" mt={2}>The facts above are the family&apos;s current record; these replace them on approval.</Text>
+                    {!denied && (
+                        <Text size="xs" c="dimmed" mt={2}>The facts above are the family&apos;s current record; these replace them on approval.</Text>
+                    )}
                 </Card>
             )}
             {latest?.familyReply && (
