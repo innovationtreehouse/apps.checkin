@@ -14,6 +14,7 @@ import { POST } from "@/app/api/membership-ops/people/route";
 import { AGE_REQUIRED_REFUSAL } from "@/lib/person/adultDob";
 import { HouseholdLeadYouthError } from "@/lib/household/leads";
 import { logBackendError } from "@/lib/logger";
+import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { createInOwnHousehold } from "@/lib/person/ownHousehold";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
@@ -76,6 +77,36 @@ describe("POST /api/membership-ops/people — a malformed parent's email", () =>
         expect((await res.json()).error).toBe("Invalid parent email format");
         expect(prisma.$transaction).not.toHaveBeenCalled();
         expect(createInOwnHousehold).not.toHaveBeenCalled();
+    });
+});
+
+describe("POST /api/membership-ops/people — one email for the child and the parent", () => {
+    it.each([
+        ["a parent not on file", null],
+        ["a parent already on file", { id: 7, householdId: 70 }],
+    ])("answers 400 on the parent's email for %s, however it is typed, creating nothing", async (_label, onFile) => {
+        findPerson.mockResolvedValue(onFile);
+
+        const res = await post({ ...CHILD, email: "Shared@Example.com", parentEmail: "shared@example.com", parentOver25: true });
+
+        expect(res.status).toBe(400);
+        const body = await res.json();
+        expect(body.error).toMatch(/participant and their parent can't share an email.*leave theirs blank/);
+        expect(body.fields).toEqual(["parentEmail"]);
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+});
+
+describe("POST /api/membership-ops/people — removing receipt addresses", () => {
+    it("removes both sign-in emails' aliases before it creates a new parent and the child", async () => {
+        (createInOwnHousehold as jest.Mock).mockResolvedValue({ id: 502, householdId: 72, email: "new.parent@example.com", name: "New Parent" });
+        tx.person.create.mockResolvedValue({ id: 500, householdId: 72, email: "kid@example.com", name: "Kid" });
+
+        expect((await post({ ...CHILD, email: "kid@example.com", parentOver25: true })).status).toBe(200);
+
+        const remove = removeAliasesForSignInEmail as jest.Mock;
+        expect(remove.mock.calls.map(([, email]) => email)).toEqual(["new.parent@example.com", "kid@example.com"]);
+        expect(remove.mock.invocationCallOrder[1]).toBeLessThan((createInOwnHousehold as jest.Mock).mock.invocationCallOrder[0]);
     });
 });
 
@@ -145,14 +176,14 @@ describe("POST /api/membership-ops/people — the audit row", () => {
         });
     });
 
-    it("writes a row for a new parent and a row for the child, each in its own transaction", async () => {
+    it("writes a row for a new parent and a row for the child, in one transaction", async () => {
         (createInOwnHousehold as jest.Mock).mockResolvedValue({ id: 502, householdId: 72, email: "new.parent@example.com", name: "New Parent" });
         tx.person.create.mockResolvedValue({ id: 500, householdId: 72, email: null, name: "Kid" });
 
         const res = await post({ ...CHILD, parentOver25: true });
 
         expect(res.status).toBe(200);
-        expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+        expect(prisma.$transaction).toHaveBeenCalledTimes(1);
         expect(tx.auditLog.create).toHaveBeenCalledTimes(2);
         expect(tx.auditLog.create.mock.calls.map(([arg]) => arg.data)).toEqual([
             expect.objectContaining({ actorId: BOARD_ID, affectedEntityId: 502, newData: { householdId: 72, email: "new.parent@example.com", name: "New Parent" } }),

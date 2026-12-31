@@ -8,7 +8,7 @@ import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { type EmergencyContactWarning, reconcileAndWarn } from "@/lib/emergencyContacts/service";
 import { acceptedAgeToCome, AGE_REQUIRED_REFUSAL, InvalidDobError, normalizeAdultDob } from "@/lib/person/adultDob";
 import { nameWrite } from "@/lib/person/name";
-import { createInOwnHousehold } from "@/lib/person/ownHousehold";
+import { createInOwnHousehold, type OwnHouseholdPerson } from "@/lib/person/ownHousehold";
 import { createPersonInHousehold } from "@/lib/person/householdCommands";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor, recordAudit } from "@/lib/auditActor";
@@ -40,6 +40,7 @@ class SelfGrantAddError extends Error {
 }
 
 const OWN_HOUSEHOLD_ADD = "You cannot add someone to your own household — someone outside your household must.";
+const SHARED_EMAIL_REFUSAL = "The participant and their parent can't share an email. If the participant doesn't have their own, leave theirs blank.";
 
 type AddedPerson = { id: number; householdId: number; email: string | null; name: string };
 
@@ -99,6 +100,10 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
              return apiError("Invalid parent email format", 400);
         }
 
+        if (email && parentEmail && normalizeEmail(email) === normalizeEmail(parentEmail)) {
+            return NextResponse.json({ error: SHARED_EMAIL_REFUSAL, fields: ["parentEmail"] }, { status: 400 });
+        }
+
         if (email) {
             const existingUser = await prisma.person.findUnique({
                 where: { email: normalizeEmail(email) }
@@ -129,17 +134,15 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
         // Every participant must belong to a household, so resolve it before
         // creating: the parent's household, the household given, or a new household
         // of their own. A parent and a household given together must agree.
-        let householdIdToAssign: number | null = null;
-        // Set when the person joins a household that already existed before this request.
-        let joinsExistingHousehold = false;
+        let existingHouseholdId: number | null = null;
+        let newParent: (OwnHouseholdPerson & { email: string }) | null = null;
 
         const today = await orgToday();
-        // Read before anything is written, so a bad date can't leave a new parent behind.
         const age = ageToCome ? { ageToCome } : normalizeAdultDob(dob, today, !!over25);
         if (parentEmail) {
             // Reads are not normalized by the client extension, so a case variant of a
             // stored address must still find that parent and their household.
-            let parent = await prisma.person.findUnique({
+            const parent = await prisma.person.findUnique({
                 where: { email: normalizeEmail(parentEmail) }
             });
 
@@ -161,26 +164,20 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                     return NextResponse.json({ error: AGE_REQUIRED_REFUSAL, fields: ["parentDob"] }, { status: 400 });
                 }
                 const parentAge = parentToCome ? { ageToCome: parentToCome } : normalizeAdultDob(parentDob, today, !!parentOver25);
-                parent = await withTx(prisma, async (tx) => {
-                    await removeAliasesForSignInEmail(tx, parentEmail, personActor(auth.user.id), "participant_add");
-                    return auditAdd(tx, auth.user.id, await createInOwnHousehold(tx, { email: parentEmail, name: parentName.trim(), ...parentAge }));
-                });
+                newParent = { email: parentEmail, name: parentName.trim(), ...parentAge };
             } else {
-                joinsExistingHousehold = true;
+                existingHouseholdId = parent.householdId;
             }
-
-            householdIdToAssign = parent.householdId;
         } else if (householdId) {
-            householdIdToAssign = householdId;
-            joinsExistingHousehold = true;
+            existingHouseholdId = householdId;
         }
 
         // Adding someone to the actor's own household would get around the own-household
         // rule on grants, since an active household's members are members.
-        const joinAttempt = { table: "Person" as const, attempted: { householdId: householdIdToAssign, name: personName } };
+        const joinAttempt = { table: "Person" as const, attempted: { householdId: existingHouseholdId, name: personName } };
         const ownHouseholdRefusal = (db: DbClient, householdId: number) =>
-            joinsExistingHousehold ? findSelfGrantRefusal(db, auth.user.id, { householdId }, joinAttempt) : Promise.resolve(null);
-        const selfGrant = householdIdToAssign ? await ownHouseholdRefusal(prisma, householdIdToAssign) : null;
+            findSelfGrantRefusal(db, auth.user.id, { householdId }, joinAttempt);
+        const selfGrant = existingHouseholdId ? await ownHouseholdRefusal(prisma, existingHouseholdId) : null;
         if (selfGrant) {
             await recordSelfGrantRefusal(prisma, selfGrant);
             return apiError(OWN_HOUSEHOLD_ADD, 403);
@@ -188,8 +185,8 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
 
         let newParticipant;
         let warning: EmergencyContactWarning | null = null;
-        if (householdIdToAssign) {
-            const targetHouseholdId = householdIdToAssign;
+        if (existingHouseholdId) {
+            const targetHouseholdId = existingHouseholdId;
             ({ person: newParticipant, warning } = await withTx(prisma, async (tx) => {
                 // Nobody joins a DENIED household. The BOARD lock comes first, as a deny
                 // takes it, so a deny of this household serializes with the add.
@@ -215,6 +212,20 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                 // The new person may be one of the household's emergency contacts: flag that contact and warn.
                 return { person, warning: await reconcileAndWarn(tx, targetHouseholdId) };
             }));
+        } else if (newParent) {
+            const parentData = newParent;
+            // One transaction, so a child who can't be saved leaves no parent or household behind.
+            newParticipant = await withTx(prisma, async (tx) => {
+                // Both address locks come before the first create, which locks the person id counter.
+                await removeAliasesForSignInEmail(tx, parentData.email, personActor(auth.user.id), "participant_add");
+                if (email) await removeAliasesForSignInEmail(tx, email, personActor(auth.user.id), "participant_add");
+                const parent = await auditAdd(tx, auth.user.id, await createInOwnHousehold(tx, parentData));
+                return auditAdd(tx, auth.user.id, await createPersonInHousehold(tx, parent.householdId, {
+                    name: personName,
+                    ...(email && { email }),
+                    ...age,
+                }));
+            });
         } else {
             newParticipant = await withTx(prisma, async (tx) => {
                 if (email) await removeAliasesForSignInEmail(tx, email, personActor(auth.user.id), "participant_add");

@@ -193,7 +193,7 @@ function NewParticipantForm() {
               required={!isYouthSelected && !householdId}
               value={email}
               error={fieldErrors.email}
-              onChange={(e) => { setEmail(e.currentTarget.value.trim()); setFieldErrors((fe) => ({ ...fe, email: undefined })); }}
+              onChange={(e) => { setEmail(e.currentTarget.value.trim()); setFieldErrors({}); }}
               placeholder="jane.doe@example.com"
             />
 
