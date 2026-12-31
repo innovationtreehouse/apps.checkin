@@ -8,7 +8,7 @@ import { retryOutcomeNotice, sendOutcomeNotices, sweepOutcomeNotices } from "../
 vi.mock("../../db", () => ({
   db: {
     expenseOutcomeNotice: { findMany: vi.fn(), findFirst: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
-    expense: { findUniqueOrThrow: vi.fn() },
+    expense: { findUniqueOrThrow: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
   },
 }));
 vi.mock("../../runtime", () => ({ getOrgId: vi.fn().mockResolvedValue("org-1"), getExpenseRuntime: vi.fn() }));

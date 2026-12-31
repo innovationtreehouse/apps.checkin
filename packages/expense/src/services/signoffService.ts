@@ -18,6 +18,7 @@ import { approvalWaitsOnBoard, lineActions, mayRecordBoardAuthorization, signatu
 import { lookupCatalogInfo, saveCatalogSnapshots } from "../lib/expense-qb-processor";
 import { logError } from "../lib/logger";
 import { SIGNOFF_BADGE_EXPENSE_CAP } from "./badgeCounts";
+import { oweConfirmationRequest, sendOutcomeNotices } from "../lib/outcome-notices";
 import { voidSubmitterConfirmation } from "./submitterSeatService";
 import { isServiceError, ServiceError } from "@checkin/component-kit";
 import { SAME_NAME_CODE, sameNameMessage } from "@checkin/component-kit/sameName";
@@ -291,8 +292,10 @@ export const setReimbursee: SetReimbursee = async (orgId, expenseId, choice, pri
     } else {
       await clearFrom(tx, actor, expenseId, null, "TREASURER", "the reimbursee was set");
     }
+    await oweConfirmationRequest(tx, orgId, expenseId);
     return current.state;
   });
+  await sendOutcomeNotices([expenseId]);
 
   if (state === "qb_pending") await drainExpense(orgId, expenseId);
   if (state === "owner_approval") await checkApprovalAutoTransition(expenseId, actor);

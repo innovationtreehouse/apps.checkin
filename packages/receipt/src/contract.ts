@@ -397,10 +397,15 @@ export interface ReceiptReplies {
   post(ack: MailAcknowledgement, idempotencyKey: string): Promise<void>;
 }
 
-/** A receipt outcome its uploader, and the person reimbursed when different, are each emailed once. */
+/**
+ * A receipt outcome its uploader, and the person reimbursed when different, are each emailed once; or
+ * a confirmation the person reimbursed is asked for, or reminded of, which goes to them alone.
+ */
 export interface OutcomeNotice {
   receiptId: string;
-  outcome: "receipt_rejected";
+  outcome: "receipt_rejected" | "confirmation_requested" | "confirmation_reminder";
+  /** The person reimbursed uploaded it too, so they confirm on the receipt's own page, not the confirm page. */
+  confirmsOnReceipt?: boolean;
   uploaderPersonId: number;
   reimburseePersonId: number | null;
   retailer: string | null;

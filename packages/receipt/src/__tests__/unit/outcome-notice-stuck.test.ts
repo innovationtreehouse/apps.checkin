@@ -12,7 +12,7 @@ const { findReceipt } = vi.hoisted(() => ({ findReceipt: vi.fn<() => Promise<Not
 vi.mock("../../db", () => ({
   db: {
     receiptOutcomeNotice: { findMany: vi.fn(), findFirst: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
-    receipt: { findUniqueOrThrow: findReceipt },
+    receipt: { findUniqueOrThrow: findReceipt, findMany: vi.fn().mockResolvedValue([]) },
   },
 }));
 vi.mock("../../runtime", async (importOriginal) => ({

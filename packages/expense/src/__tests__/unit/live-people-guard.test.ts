@@ -14,6 +14,8 @@ const REVIEWED = [
   // Passed to withLiveParties on the next lines.
   "lib/outcome-notices.ts: select: { submitterId: true, reimburseePersonId: true, vendorName: true, receiptDate: true },",
   "routes/expenses.ts: submitterId: true,",
+  "lib/confirmationWaits.ts: reimburseePersonId: true,",
+  "lib/confirmationWaits.ts: where: { orgId, ...AWAITS_SUBMITTER_SEAT, reimburseePersonId: { not: null }, ...(expenseId && { id: expenseId }) },",
   // Passed to the resolver on the same line.
   "services/reimburseeVendorService.ts: const personId = await liveIdOf(expense.reimburseePersonId);",
   "services/reimburseeVendorService.ts: const personId = await liveIdOf(expense.reimburseePersonId);",

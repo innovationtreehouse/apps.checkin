@@ -18,6 +18,7 @@ import {
   type ReimburseeOption,
 } from "../contract";
 import type { ReceiptAuditAction } from "../lib/auditActions";
+import { REIMBURSEMENT_IN_REVIEW } from "../lib/confirmationWaits";
 import { sendDonorSync } from "../lib/donor-sync";
 import { EXPENSE_REJECTED, REJECTED_AS_COPY } from "../lib/describeReceipt";
 import { describeKept, describeReceipts, duplicateGroup as computeGroup, liveGroup, type DuplicateGroup, type DuplicateMember } from "../lib/duplicateGroup";
@@ -879,7 +880,7 @@ async function onBehalfConfirmations(actor: ReceiptPrincipal): Promise<{ rows: A
   const orgId = await getOrgId();
   const awaited = await awaitedConfirmations();
   const reimburseeOnExpense = new Map(awaited.map((a) => [a.receiptId, a.reimburseePersonId]));
-  const inReview = await receiptRepo.list({ orgId, needsReimbursement: true, reimburseePersonId: { not: null }, details: { stage: "submitter_review" } });
+  const inReview = await receiptRepo.list({ orgId, ...REIMBURSEMENT_IN_REVIEW, reimburseePersonId: { not: null } });
   const sent = await receiptRepo.list({ orgId, id: { in: awaited.map((a) => a.receiptId) } });
   // Once the expense exists, its reimbursee is the one confirming: finance may have named them there.
   const candidates = [
@@ -907,7 +908,7 @@ async function awaitedConfirmations(storedReimburseeIds?: number[]) {
 /** Reimbursements in submitter review that this person confirms, under any id a row may hold for them. */
 async function inReviewFor(personId: number): Promise<Prisma.ReceiptWhereInput> {
   const [orgId, ids] = await Promise.all([getOrgId(), ports().personIds.storedIdsOf(personId)]);
-  return { orgId, needsReimbursement: true, reimburseePersonId: { in: ids }, uploadedByUserId: { notIn: ids }, details: { stage: "submitter_review" } };
+  return { orgId, ...REIMBURSEMENT_IN_REVIEW, reimburseePersonId: { in: ids }, uploadedByUserId: { notIn: ids } };
 }
 
 /**
@@ -916,7 +917,7 @@ async function inReviewFor(personId: number): Promise<Prisma.ReceiptWhereInput> 
  */
 async function ownUploadsInReview(personId: number): Promise<Array<ReceiptRow & { reimburseePersonId: number }>> {
   const [orgId, ids] = await Promise.all([getOrgId(), ports().personIds.storedIdsOf(personId)]);
-  const rows = await receiptRepo.list({ orgId, needsReimbursement: true, reimburseePersonId: { in: ids }, uploadedByUserId: { in: ids }, details: { stage: "submitter_review" } });
+  const rows = await receiptRepo.list({ orgId, ...REIMBURSEMENT_IN_REVIEW, reimburseePersonId: { in: ids }, uploadedByUserId: { in: ids } });
   return rows.filter((r): r is typeof r & { reimburseePersonId: number } => r.reimburseePersonId !== null && missingDetails(r).length === 0);
 }
 

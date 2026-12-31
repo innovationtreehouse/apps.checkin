@@ -487,6 +487,20 @@ export const REGISTRY = {
         defaultBody: "Hi {{name}},\n\nFinance did not accept {{receipt}}.\n\nRetailer: {{retailer}}\nDate: {{date}}\n\nThe reason is on the receipt. {{actionLink}}",
     },
 
+    // To the person reimbursed alone, so the copy names no one else.
+    "receipt.confirmationRequested": {
+        allowedTokens: { name: text, receipt: text, retailer: text, date: text, actionLink: link("Check and confirm the receipt") },
+        sampleCtx: { name: "Alex Rivera", receipt: "a receipt for your reimbursement", retailer: "Hardware Depot", date: "March 7, 2026", actionLink: SAMPLE_URL },
+        defaultSubject: "Please confirm a receipt for your reimbursement",
+        defaultBody: "Hi {{name}},\n\nPlease confirm {{receipt}}. It is waiting for you, and it can't be approved or paid until you do.\n\nRetailer: {{retailer}}\nDate: {{date}}\n\n{{actionLink}}",
+    },
+    "receipt.confirmationReminder": {
+        allowedTokens: { name: text, receipt: text, retailer: text, date: text, actionLink: link("Check and confirm the receipt") },
+        sampleCtx: { name: "Alex Rivera", receipt: "a receipt for your reimbursement", retailer: "Hardware Depot", date: "March 7, 2026", actionLink: SAMPLE_URL },
+        defaultSubject: "Reminder: please confirm a receipt for your reimbursement",
+        defaultBody: "Hi {{name}},\n\nPlease confirm {{receipt}}. It has been waiting for you for at least a week, and it can't be approved or paid until you do.\n\nRetailer: {{retailer}}\nDate: {{date}}\n\n{{actionLink}}",
+    },
+
     // ── expense ─────────────────────────────────────────────────────────────
     // receipt: as for receipt.rejected.
     "expense.lineRejected": {

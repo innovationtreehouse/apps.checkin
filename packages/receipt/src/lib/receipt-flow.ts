@@ -11,6 +11,7 @@ import { sendDonorSync } from "./donor-sync";
 import { duplicateGroup } from "./duplicateGroup";
 import { liveIds } from "./livePeople";
 import { route } from "@checkin/lifecycle";
+import { oweConfirmationRequest, sendOutcomeNotices } from "../services/outcomeNotices";
 import { NEUTRAL_CONTEXT, type ReceiptMachineContext } from "../workflows/receipt.guards";
 import type { ReceiptEvent } from "../workflows/receipt.machine";
 import { runPipeline } from "../workflows/receipt.routing";
@@ -304,12 +305,18 @@ export async function runFullFlow(receiptId: string, actor: Actor | null): Promi
   if (!row || (row.state !== "uploaded" && row.state !== "flow_error")) return;
 
   const transition = async (event: ReceiptEvent, detail: ReceiptMove["detail"], valueAfter: string) => {
+    const move: ReceiptMove = {
+      core: CLEARED,
+      detail,
+      audit: { action: "pipeline_transition", fieldChanged: "state", valueBefore: row.state, valueAfter },
+    };
     try {
-      await receiptRepo.move(row, event, {
-        core: CLEARED,
-        detail,
-        audit: { action: "pipeline_transition", fieldChanged: "state", valueBefore: row.state, valueAfter },
-      }, actor);
+      if (event !== "routeToSubmitter" || !row.needsReimbursement) return await receiptRepo.move(row, event, move, actor);
+      await db.$transaction(async (tx) => {
+        await receiptRepo.move(row, event, move, actor, tx);
+        await oweConfirmationRequest(tx, row, actor);
+      });
+      await sendOutcomeNotices([row.id]);
     } catch (err) {
       if (err instanceof ReceiptStateConflictError) return;
       throw err;

@@ -1,23 +1,18 @@
 // The reimbursement submitter's seat (Financial Policy Art. IX §IX.3). The person reimbursed signs
 // by confirming the receipt as read, or a Board member does on behalf of one with no account; the
 // seat on each line cites that confirmation.
-import type { Expense, Prisma } from "../generated/prisma/client";
+import type { Expense } from "../generated/prisma/client";
 import { db, type Db, type Tx } from "../db";
 import type { SubmitterConfirmations } from "../contract";
-import { writeAudit, type ExpenseAuditAction } from "../lib/audit";
+import { writeAudit } from "../lib/audit";
+import { AWAITS_SUBMITTER_SEAT, SUBMITTER_CONFIRMATION_VOIDED, TAKES_SUBMITTER_SEAT } from "../lib/confirmationWaits";
 import { liveIdOf } from "../lib/livePeople";
 import { drainExpense } from "../lib/financial-flow";
 import { clearFrom, filledSeatsByLine, householdAtSigning, lockExpense, signoffFactsByLine, unsignedLines } from "../lib/signoff-facts";
-import { CLOSED_STATES, submitterSeatRefusal } from "../lib/signoff";
+import { submitterSeatRefusal } from "../lib/signoff";
 import { ServiceError } from "@checkin/component-kit";
 import type { Actor } from "../lib/workflow-engine";
 import { getOrgId } from "../runtime";
-
-/** The expense audit action naming the fields of a finance change that cleared the submitter's confirmation. */
-export const SUBMITTER_CONFIRMATION_VOIDED = "submitter_confirmation_voided" satisfies ExpenseAuditAction;
-
-/** An open reimbursement that takes sign-off: the only kind with a submitter seat. */
-const TAKES_SUBMITTER_SEAT = { needsReimbursement: true, backfill: false, state: { notIn: [...CLOSED_STATES] } } satisfies Prisma.ExpenseWhereInput;
 
 /**
  * Signs the submitter seat on each given line still without one, by `signer`: the person
@@ -88,9 +83,8 @@ async function awaitingConfirmation(reimburseePersonIds?: number[]): Promise<Arr
   const expenses = await db.expense.findMany({
     where: {
       orgId: await getOrgId(),
-      ...TAKES_SUBMITTER_SEAT,
+      ...AWAITS_SUBMITTER_SEAT,
       reimburseePersonId: { not: null, ...(reimburseePersonIds ? { in: reimburseePersonIds } : {}) },
-      lineItems: { some: { signoffs: { none: { seat: "SUBMITTER" } } } },
     },
     select: { id: true, reimburseePersonId: true },
   });
