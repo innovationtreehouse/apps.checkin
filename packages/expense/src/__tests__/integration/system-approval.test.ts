@@ -3,7 +3,7 @@
  * approves it when the line lands in the bucket, takes the approval back when it leaves, and derives
  * it again when the bucket's org-level flag changes. Against the real database.
  */
-import { beforeEach, it, expect } from "vitest";
+import { beforeEach, it, expect, vi } from "vitest";
 import { describeDb } from "../helpers/db";
 import { db } from "../../db";
 import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, seedOrgSettings, seedPartOwner, ORG } from "../helpers/seed";
@@ -175,6 +175,21 @@ describeDb("changing a bucket's org-level flag", () => {
 
     await expect(holdBucketLines(7, false, async () => {})).rejects.toMatchObject({ status: 409, message: `Expense ${id}: The expense is already in QuickBooks; correct it there` });
 
+    expect(await approvalOf(approvalId)).toMatchObject({ status: "approved", budgetOwnerId: 7 });
+  });
+
+  it("a failure while its lines are read stops the change and is not blamed on the expense", async () => {
+    const { id, approvalId } = await line({ state: "owner_approval", budgetOwnerId: 7, status: "approved" });
+    await seedApproval(id, await seedLineItem(id), { budgetOwnerId: 100, status: "pending" });
+    // Within the Everyday limits, so the count of lines awaiting the Board never reads the expense's buckets.
+    await db.expense.update({ where: { id }, data: { everydayWithinLimits: true } });
+    const down = new Error("checkin is down");
+    bindPorts({ signoff: { ...directory({ orgLevel: [7] }), bucketApprovers: async () => { throw down; } } });
+    const change = vi.fn(async () => {});
+
+    await expect(holdBucketLines(7, false, change)).rejects.toBe(down);
+
+    expect(change).not.toHaveBeenCalled();
     expect(await approvalOf(approvalId)).toMatchObject({ status: "approved", budgetOwnerId: 7 });
   });
 

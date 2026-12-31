@@ -263,6 +263,20 @@ describeDb("mail intake", () => {
     ]);
   });
 
+  it("adds a put-off file refused on a later run to the note finance already holds", async () => {
+    const fit = Math.floor(MAIL_HELD_BYTES / MAX_FILE_BYTES);
+    for (let i = 0; i < fit; i++) send(`big${i}`, { from: [`big${i}@example.org`], parts: [attachment(`att-big${i}`, pdf(`big${i}`), { body: { attachmentId: `att-big${i}`, size: MAX_FILE_BYTES } })] });
+    const doc = { mimeType: "application/msword", filename: "r.doc", body: { data: b64("PK"), size: 2 } };
+    send("m1", { from: ["stranger@example.org"], parts: [attachment("a", "not a pdf"), doc] });
+    const notes = () => db.receiptMailItem.findMany({ where: { gmailMessageId: "m1", status: "held" }, select: { id: true, refusal: true } });
+    await runMail();
+    const [note] = await notes();
+    expect(note.refusal).toEqual([{ file: "r.doc", reason: "wrong_type" }]);
+
+    await runMail();
+    expect(await notes()).toEqual([{ id: note.id, refusal: [{ file: "r.doc", reason: "wrong_type" }, { file: "a.pdf", reason: "wrong_type" }] }]);
+  });
+
   it("holds an unverified sender's refused file, and none of a submitter's", async () => {
     const docx = { mimeType: "application/msword", filename: "r.doc", body: { data: b64("PK"), size: 2 } };
     send("forged", { auth: [], parts: [docx] });
@@ -1609,6 +1623,9 @@ describeDb("a mailed message read as one unit", () => {
   const drain = () => drainOcrQueue(Date.now() + 60_000);
 
   beforeEach(() => withOcrAllowance(100));
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
   it("holds a body while its attachment's reading waits for the allowance, and discards it once the attachment is read", async () => {
     withOcrAllowance(1);
@@ -1635,6 +1652,37 @@ describeDb("a mailed message read as one unit", () => {
     actAs(FINANCE);
     await mailQueueService.discard(held.id, { reason: "not a receipt" });
     expect(await stateOf(bodyId)).toBe("discarded");
+  });
+
+  it("discards the held file finance refused even when deciding its message's body fails", async () => {
+    const { bodyId } = await bodyFirst();
+    const held = await db.receiptMailItem.create({
+      data: { orgId: TEST_ORG_ID, gmailMessageId: "m1", attachmentHash: "held", receivedAt: new Date(), senderAddress: "alice@example.org", status: "held", heldAt: new Date(), fileKey: await storeFile(Buffer.from(pdf("held"))), mimeType: "application/pdf" },
+    });
+    await drain();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failure = new Error("connection lost");
+    vi.spyOn(getPrisma().receiptMailItem, "findMany").mockRejectedValueOnce(failure);
+
+    actAs(FINANCE);
+    expect(await mailQueueService.discard(held.id, { reason: "not a receipt" })).toMatchObject({ id: held.id, status: "discarded" });
+    expect(logged).toHaveBeenCalledWith("[receipt] settling mail message m1 failed:", failure);
+    expect(await stateOf(bodyId)).toBe("uploaded");
+  });
+
+  it("flags a body that copies its attachment as a duplicate when discarding it fails, so neither is paid twice", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failure = new Error("connection lost");
+    const move = receiptRepo.move.bind(receiptRepo);
+    vi.spyOn(receiptRepo, "move").mockImplementation(async (...args) => {
+      if (args[1] === "discard") throw failure;
+      return move(...args);
+    });
+    const { bodyId } = await bodyFirst();
+    await drain();
+
+    expect(logged).toHaveBeenCalledWith("[receipt] body copy check failed for one receipt:", failure);
+    expect(await stateOf(bodyId)).toBe("duplicate_flagged");
   });
 
   it("decides a body once a sibling still waiting to be read is discarded, and keeps it when nothing else repeats it", async () => {

@@ -91,4 +91,30 @@ describeDb("GET account-mapping catalog", () => {
     await expect(finance.mappingCatalog({ req: new Request("http://test/api/expense/account-mapping/catalog"), params: {}, principal: principal(3, { isFinance: true }) }))
       .rejects.toMatchObject({ status: 503, message: "Catalog categories are unavailable; try again" });
   });
+
+  it("passes on a failure that is no outage, not a 503 telling finance to try again", async () => {
+    const bug = new TypeError("name is undefined");
+    bindPorts({ catalog: { ...catalogResolving({}), listCategories: async () => { throw bug; } } });
+
+    await expect(finance.mappingCatalog({ req: new Request("http://test/api/expense/account-mapping/catalog"), params: {}, principal: principal(3, { isFinance: true }) })).rejects.toBe(bug);
+  });
+});
+
+describeDb("GET provisional-items", () => {
+  it("lists this org's proposed parts newest first, with the bucket of each one mapped", async () => {
+    bindPorts({});
+    await db.provisionalItemMap.createMany({
+      data: [
+        { orgId: ORG, provisionalGtin13: "P-OLD", proposedAt: new Date("2026-10-01T12:00:00Z") },
+        { orgId: ORG, provisionalGtin13: "P-NEW", proposedAt: new Date("2026-10-02T12:00:00Z") },
+        { orgId: "org-other", provisionalGtin13: "P-OTHER", proposedAt: new Date("2026-10-03T12:00:00Z") },
+      ],
+    });
+    await db.partOwnerMap.createMany({ data: [{ orgId: ORG, gtin13: "P-OLD", budgetOwnerId: 100 }, { orgId: "org-other", gtin13: "P-NEW", budgetOwnerId: 101 }] });
+
+    const res = await finance.provisionalItems({ req: new Request("http://test/api/expense/provisional-items"), params: {}, principal: principal(3, { isFinance: true }) });
+
+    expect(res.ProvisionalItemMap).toEqual([expect.objectContaining({ provisionalGtin13: "P-NEW" }), expect.objectContaining({ provisionalGtin13: "P-OLD" })]);
+    expect(res.PartOwnerMap).toEqual([expect.objectContaining({ gtin13: "P-OLD", budgetOwnerId: 100 })]);
+  });
 });

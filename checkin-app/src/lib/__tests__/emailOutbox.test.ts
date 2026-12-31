@@ -554,6 +554,19 @@ describe("an unset list", () => {
     });
 });
 
+describe("an unset finance alert address", () => {
+    it.each([[null], ["  "]])("sends a finance alert to no one, the Board included, and lists it on Problems naming the missing address (%p)", async (address) => {
+        financeAddress = address;
+        await postToList("finance", "finance.bucketClassUnusable", { bucketName: "Robotics", issue: "Robotics's Class is inactive.", actionLink: "https://example.org/budgets" });
+        await sweepEmailOutbox();
+
+        expect(mockDeliver).not.toHaveBeenCalled();
+        expect(await outboxStuckItems()).toEqual([expect.objectContaining({
+            detail: "Budget bucket Class alert to the finance alert address. The finance alert address is not set (Settings → Email)",
+        })]);
+    });
+});
+
 describe("a bounced list", () => {
     const notRenewing = () => emailListDecision("board", "board.notRenewing", { householdName: "Smith", personName: "Sam Smith", year: "2027-2028", actionLink: "https://example.org" });
 

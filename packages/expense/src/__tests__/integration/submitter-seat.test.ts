@@ -5,11 +5,13 @@
 import { beforeEach, it, expect } from "vitest";
 import { fixture } from "@checkin/receipt-contract-fixtures";
 import { describeDb } from "../helpers/db";
-import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem } from "../helpers/seed";
+import { bindPorts, directory, principal, seedApproval, seedExpense, seedHold, seedLineItem, seedSubmitterSeat } from "../helpers/seed";
 import { db } from "../../db";
 import { receiveCompletedReceipt } from "../../services/intakeService";
 import { signLine, signoffStatus } from "../../services/signoffService";
-import { approveLine } from "../../services/approvalService";
+import { approveLine, financeAssign } from "../../services/approvalService";
+import { submitCapitalReview } from "../../services/capitalService";
+import { setHeldLineAccount } from "../../services/holdService";
 import { auditConfirmationVoided, submitterConfirmations } from "../../services/submitterSeatService";
 
 type Receipt = { receiptId: string; orgId: string; submitterId: number; needsReimbursement: boolean; lineItems: unknown[] };
@@ -181,5 +183,48 @@ describeDb("confirming again through the receipt", () => {
     await seedLineItem(closed);
     expect(await submitterConfirmations.confirm(closed, 1, { id: 1, name: "person-1" }, null)).toBe(false);
     expect(await submitterSeats(id)).toEqual([]);
+  });
+});
+
+describeDb("a finance change that leaves the confirmation standing", () => {
+  const FINANCE = principal(3, { isFinance: true });
+  beforeEach(() => bindPorts({ signoff: directory({ approvers: { 100: [2], 101: [4] }, finance: [3], board: [5] }) }));
+
+  /** A reimbursement in `state` whose one line the person reimbursed has confirmed. */
+  async function confirmed(state: string, status: "approved" | "exception_raised") {
+    const id = await seedExpense({ state, needsReimbursement: true, reimburseePersonId: 1 });
+    const line = await seedLineItem(id);
+    const approval = await seedApproval(id, line, { budgetOwnerId: 100, status });
+    await seedSubmitterSeat(line, 1);
+    return { id, line, approval, seats: await submitterSeats(id) };
+  }
+
+  /** The same seat stands, and the person reimbursed is asked for nothing more. */
+  async function expectStanding(id: string, seats: Awaited<ReturnType<typeof submitterSeats>>) {
+    expect(seats).toHaveLength(1);
+    expect(await submitterSeats(id)).toEqual(seats);
+    expect(await submitterConfirmations.awaiting()).toEqual([]);
+  }
+
+  it("moving a line to another bucket", async () => {
+    const { id, approval, seats } = await confirmed("owner_approval", "exception_raised");
+    await financeAssign(FINANCE, id, approval, 101);
+    expect(await db.lineItemOwnerApproval.findUniqueOrThrow({ where: { id: approval } })).toMatchObject({ budgetOwnerId: 101 });
+    await expectStanding(id, seats);
+  });
+
+  it("setting a held line's account", async () => {
+    const { id, line, seats } = await confirmed("qb_pending", "approved");
+    await seedHold(id, line);
+    await setHeldLineAccount(FINANCE, id, line, "5000");
+    expect(await db.expenseLineItem.findUniqueOrThrow({ where: { id: line } })).toMatchObject({ manualQbAccount: "5000" });
+    await expectStanding(id, seats);
+  });
+
+  it("marking a line capital", async () => {
+    const { id, line, seats } = await confirmed("capital_review", "approved");
+    await submitCapitalReview(FINANCE, id, { lineItems: [{ lineItemId: line, isCapital: true, capitalBudgetOwnerId: 100 }] });
+    expect(await db.expenseLineItem.findUniqueOrThrow({ where: { id: line } })).toMatchObject({ isCapital: true });
+    await expectStanding(id, seats);
   });
 });
