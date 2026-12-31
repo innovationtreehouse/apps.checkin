@@ -7,7 +7,7 @@ import { receipts as routes } from "../../routes";
 import type { DonorCheck } from "../../services/receiptService";
 import { receiptService } from "../../services/receiptService";
 import { describeDb } from "../helpers/db";
-import { ALICE, BOB, FINANCE, actAs, actions, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, storedBytes, textFile, unmergedPersonIds, uploadRead } from "../helpers/setup";
+import { ALICE, BOB, FINANCE, actAs, actions, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, storedBytes, textFile, unmergedPersonIds, uploadRead, confirmAsReimbursee, shownNow } from "../helpers/setup";
 
 const URL_BASE = "https://app.example.org/api/receipts";
 const NO_ACCOUNT = 300;
@@ -167,7 +167,7 @@ describeDb("confirming a reimbursement for someone else", () => {
     expect(await stateOf(r.id)).toBe("submitter_review");
     expect(ports.calls.pushes).toEqual([]);
 
-    await routes.confirmation(call({ id: r.id }, json({ reason: "Nora has no email address" })));
+    await routes.confirmation(call({ id: r.id }, json({ shown: await shownNow(r.id), reason: "Nora has no email address" })));
     expect(ports.calls.pushes[0].submitterConfirmation).toMatchObject({ confirmedByPersonId: NO_ACCOUNT, onBehalfByPersonId: BOARD.id, onBehalfReason: "Nora has no email address" });
   });
 
@@ -185,10 +185,10 @@ describeDb("confirming a reimbursement for someone else", () => {
     });
     const r = await uploadRead(textFile(), "text/plain", { details: manualDetails(), needsReimbursement: true, reimburseePersonId: BOB.id });
     actAs(BOB);
-    await receiptService.confirmAsReimbursee(r.id);
+    await confirmAsReimbursee(r.id);
     awaiting = [{ receiptId: r.id, reimburseePersonId: BOB.id, changedFields: ["reimbursee"] }];
 
-    await expect(routes.confirmation(call({ id: r.id }, json({})))).rejects.toMatchObject({ status: 409 });
+    await expect(routes.confirmation(call({ id: r.id }, json({ shown: await shownNow(r.id) })))).rejects.toMatchObject({ status: 409 });
     expect(await actions(r.id)).not.toContain("submitter_reconfirmed");
   });
 });

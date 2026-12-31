@@ -129,13 +129,13 @@ describe("receipts — submitter journey", () => {
     const auto = await untilRead(submitter, saved);
     expect(auto.json).toMatchObject({ state: "submitter_review", retailer: "Fixture Hardware", uploadedByUserId: submitter.personaId });
     expect(auto.json).not.toHaveProperty("fileBlob");
-    expect((await post(submitter, `/api/receipts/${auto.json.id}/submitter-confirm`)).json.state).toBe("receipt_finalized");
+    expect((await post(submitter, `/api/receipts/${auto.json.id}/submitter-confirm`, { shown: (await readReceipt(submitter, auto.json.id)).json })).json.state).toBe("receipt_finalized");
 
     // Owed: stops at the submitter's review, then finalizes on confirm.
     const owed = await upload(submitter, `owed receipt ${stamp}`, { details: details(`Flow Store ${stamp}`), needsReimbursement: true });
     expect(owed.status).toBe(200);
     expect(owed.json.state).toBe("submitter_review");
-    const confirmed = await post(submitter, `/api/receipts/${owed.json.id}/submitter-confirm`);
+    const confirmed = await post(submitter, `/api/receipts/${owed.json.id}/submitter-confirm`, { shown: (await readReceipt(submitter, owed.json.id)).json });
     expect(confirmed.status).toBe(200);
     expect(confirmed.json.state).toBe("receipt_finalized");
 

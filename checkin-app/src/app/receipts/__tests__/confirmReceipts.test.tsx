@@ -1,16 +1,17 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import ConfirmReceiptsPage from "../confirm/page";
 
 let mockConfirmations: unknown[] = [];
 let mockReimbursed: unknown[] = [];
+const mockReload = jest.fn();
 const mockSend = jest.fn<Promise<boolean>, unknown[]>();
 
 // An adult with no membership and no role.
 jest.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: 2, ageBand: "adult" } } }) }));
 jest.mock("@checkin/receipt/components/api", () => ({
   ...jest.requireActual("@checkin/receipt/components/api"),
-  useLoad: (path: string) => ({ data: path === "/reimbursements" ? mockReimbursed : mockConfirmations, error: null, reload: jest.fn() }),
+  useLoad: (path: string) => ({ data: path === "/reimbursements" ? mockReimbursed : mockConfirmations, error: null, reload: mockReload }),
   send: (...args: unknown[]) => mockSend(...args),
 }));
 
@@ -27,14 +28,21 @@ beforeAll(() => {
 const confirmation = (over: Record<string, unknown> = {}) => ({
   id: "f", state: "receipt_finalized", retailer: "Fasteners Inc", receiptDate: "2026-10-01", currency: "USD", shippingCents: 0, taxCents: 0,
   discountCents: 0, receiptTotalCents: 1000, onBehalf: false, changedFields: [],
-  lineItems: [{ id: 1, lineNumber: 1, description: "Hinge", quantity: 2, totalPriceCents: 1000, isDelayed: false }],
+  lineItems: [{ id: 1, lineNumber: 1, description: "Hinge", quantity: 2, unitPriceCents: 500, totalPriceCents: 1000, isDelayed: false }],
   ...over,
 });
 
 beforeEach(() => {
   mockReimbursed = [];
+  mockReload.mockReset();
   mockSend.mockReset();
   mockSend.mockResolvedValue(true);
+});
+
+const shown = (over: Record<string, unknown> = {}) => ({
+  receiptDate: "2026-10-01", currency: "USD", shippingCents: 0, taxCents: 0, tipCents: 0, feeCents: 0, discountCents: 0, receiptTotalCents: 1000, usdTotalCents: null,
+  lineItems: [{ description: "Hinge", quantity: 2, unitPriceCents: 500, totalPriceCents: 1000 }],
+  ...over,
 });
 
 const wrap = () => render(<MantineProvider><ConfirmReceiptsPage /></MantineProvider>);
@@ -52,7 +60,15 @@ describe("Receipts to confirm", () => {
     expect(screen.getByText("Hinge")).toBeInTheDocument();
     expect(screen.queryByLabelText(/Why the Board confirms/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "These lines and amounts are right" }));
-    expect(mockSend).toHaveBeenCalledWith("/f/confirmation", "POST", {}, "Confirmed", "Couldn't confirm this receipt", { runsFlow: true });
+    expect(mockSend).toHaveBeenCalledWith("/f/confirmation", "POST", { shown: shown() }, "Confirmed", "Couldn't confirm this receipt", { runsFlow: true });
+  });
+
+  it("reloads the current figures when the confirmation is refused", async () => {
+    mockConfirmations = [confirmation()];
+    mockSend.mockResolvedValue(false);
+    wrap();
+    fireEvent.click(screen.getByRole("button", { name: "These lines and amounts are right" }));
+    await waitFor(() => expect(mockReload).toHaveBeenCalledTimes(1));
   });
 
   it("shows a receipt in another currency with its printed amounts and the dollars finance entered", () => {
@@ -71,7 +87,7 @@ describe("Receipts to confirm", () => {
     expect(confirm).toBeDisabled();
     fireEvent.change(screen.getByLabelText(/Why the Board confirms on their behalf/), { target: { value: "No email address" } });
     fireEvent.click(confirm);
-    expect(mockSend).toHaveBeenCalledWith("/f/confirmation", "POST", { reason: "No email address" }, "Confirmed", "Couldn't confirm this receipt", { runsFlow: true });
+    expect(mockSend).toHaveBeenCalledWith("/f/confirmation", "POST", { shown: shown(), reason: "No email address" }, "Confirmed", "Couldn't confirm this receipt", { runsFlow: true });
   });
 });
 

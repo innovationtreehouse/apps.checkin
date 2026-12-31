@@ -3,7 +3,7 @@ import { db } from "../../db";
 import type { DuplicateMember } from "../../lib/duplicateGroup";
 import { receiptService } from "../../services/receiptService";
 import { describeDb } from "../helpers/db";
-import { ALICE, BOB, FINANCE, actAs, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
+import { ALICE, BOB, FINANCE, actAs, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead, submitterConfirm } from "../helpers/setup";
 
 // Three receipts for one purchase, A uploaded first, then B, then C. Each test drives finance's
 // decisions through the service and asserts the group behaviour.
@@ -213,7 +213,7 @@ describeDb("every member is held before it can finalize", () => {
     expect(await stateOf(a.id)).toBe("submitter_review");
     expect(await groupOf(a.id)).toEqual([a.id, b.id]);
 
-    await receiptService.submitterConfirm(a.id);
+    await submitterConfirm(a.id);
     expect(await statesOf(a.id, b.id)).toEqual(["duplicate_flagged", "duplicate_flagged"]);
   });
 });

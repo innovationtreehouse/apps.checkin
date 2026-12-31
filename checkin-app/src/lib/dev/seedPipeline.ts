@@ -221,7 +221,7 @@ const stateOf = async (id: string) => (await receiptDb.receiptDetail.findUniqueO
 async function finalize(prisma: Db, submitter: string, id: string): Promise<void> {
     if ((await stateOf(id)) === "submitter_review") {
         await actAs(prisma, submitter);
-        await receiptService.submitterConfirm(id);
+        await receiptService.submitterConfirm(id, await receiptService.get(id, "submitter"));
     }
     if ((await stateOf(id)) === "financial_review") {
         await actAs(prisma, "finance@example.com");

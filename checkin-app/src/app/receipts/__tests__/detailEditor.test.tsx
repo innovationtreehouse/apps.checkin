@@ -34,6 +34,14 @@ const receipt = {
   mimeType: "application/pdf", taxCents: 150, shippingCents: 500, discountCents: 0, financialReviewReasons: [],
   lineItems: [line(11, "Screws", 2, 500), line(12, "Bolts", 1, 1000)],
 };
+// The figures the confirm request carries for `receipt`.
+const figures = {
+  receiptDate: "2026-10-01", currency: "USD", shippingCents: 500, taxCents: 150, tipCents: 0, feeCents: 0, discountCents: 0, receiptTotalCents: 2700, usdTotalCents: null,
+  lineItems: [
+    { description: "Screws", quantity: 2, unitPriceCents: 500, totalPriceCents: 1000 },
+    { description: "Bolts", quantity: 1, unitPriceCents: 1000, totalPriceCents: 1000 },
+  ],
+};
 let mockReceipt: unknown = receipt;
 let mockAudit: unknown = null;
 let mockIsFinance = false;
@@ -334,7 +342,7 @@ describe("reviewing an OCR-read receipt", () => {
     wrap();
     type("Retailer", "Acme Hardware");
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/r1/submitter-confirm", "POST", {}, "Confirmed", "Couldn't confirm this receipt", { runsFlow: true }));
+    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/r1/submitter-confirm", "POST", { shown: figures }, "Confirmed", "Couldn't confirm this receipt", { runsFlow: true }));
     expect(mockApi).toHaveBeenCalledWith("/r1", { method: "PATCH", body: JSON.stringify({ retailer: "Acme Hardware" }) });
   });
 
@@ -459,7 +467,15 @@ describe("the submitter's confirmation of a reimbursement", () => {
     wrap();
     expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "These lines and amounts are right" }));
-    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/r1/submitter-confirm", "POST", {}, "Confirmed", "Couldn't confirm this receipt", { runsFlow: true }));
+    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/r1/submitter-confirm", "POST", { shown: figures }, "Confirmed", "Couldn't confirm this receipt", { runsFlow: true }));
+  });
+
+  it("reloads the current figures when the confirmation is refused", async () => {
+    mockReceipt = { ...receipt, state: "submitter_review", validationNotes: null, needsReimbursement: true, reimburseePersonId: 1 };
+    mockSend.mockResolvedValue(false);
+    wrap();
+    fireEvent.click(screen.getByRole("button", { name: "These lines and amounts are right" }));
+    await waitFor(() => expect(mockReload).toHaveBeenCalled());
   });
 
   it("for someone else's reimbursement, leaves the confirmation to the person reimbursed", () => {

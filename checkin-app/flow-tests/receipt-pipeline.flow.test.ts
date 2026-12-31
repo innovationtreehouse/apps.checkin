@@ -5,7 +5,7 @@
  * refuses restarts and edits, and a re-send is answered as a replay. Real HTTP against the
  * running dev server.
  */
-import { api, BASE, differentPurchases, loginAs, untilRead, type Session } from "./helpers";
+import { api, BASE, differentPurchases, loginAs, readReceipt, untilRead, type Session } from "./helpers";
 
 const SUBMITTER = "inventory.manager@example.com";
 const FINANCE = "finance@example.com";
@@ -52,7 +52,7 @@ describe("receipt pipeline — receipt to workflow mapping", () => {
     expect(state).toBe("submitter_review");
     expect((await received(submitter, auto.json.id))).toHaveLength(0);
 
-    expect((await post<Receipt>(submitter, `/api/receipts/${auto.json.id}/submitter-confirm`)).json.state).toBe("receipt_finalized");
+    expect((await post<Receipt>(submitter, `/api/receipts/${auto.json.id}/submitter-confirm`, { shown: (await readReceipt(submitter, auto.json.id)).json })).json.state).toBe("receipt_finalized");
     const audit = await api<{ action: string }[]>(finance, `/api/receipts/${auto.json.id}/audit-logs`);
     expect(audit.json.map((a) => a.action)).toContain("pushed");
 

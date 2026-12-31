@@ -32,7 +32,7 @@ import { toRaw } from "../helpers/mime";
 import type { ReceiptLimits } from "../../lib/limits";
 import { intakeMailedReceipt, receiptService } from "../../services/receiptService";
 import { receiptRepo } from "../../repositories/receipt";
-import { actAs, ALICE, BOB, clearAll, configure, FINANCE, manualDetails, okOcr, retryRead, stateOf, storedBytes, storeFile, TEST_ORG_ID, textFile, uploadRead } from "../helpers/setup";
+import { actAs, ALICE, BOB, clearAll, configure, FINANCE, manualDetails, okOcr, retryRead, stateOf, storedBytes, storeFile, TEST_ORG_ID, textFile, uploadRead, submitterConfirm } from "../helpers/setup";
 
 const GOOGLE_PASS = "mx.google.com; dkim=pass header.i=@example.org; spf=pass; dmarc=pass (p=NONE sp=NONE) header.from=example.org";
 const b64 = (s: string) => Buffer.from(s).toString("base64url");
@@ -301,7 +301,7 @@ describeDb("mail intake", () => {
       valueAfter: `same as attachment ${pdfId}`,
     });
     actAs(ALICE);
-    await receiptService.submitterConfirm(pdfId as string);
+    await submitterConfirm(pdfId as string);
     expect(await stateOf(pdfId as string)).not.toBe("duplicate_flagged");
   });
 

@@ -139,7 +139,16 @@ export const retryOcr: ReceiptRouteHandler = async ({ params, access }) => ({ Re
 
 export const restartFlow: ReceiptRouteHandler = async ({ params }) => ({ ReceiptView: await receiptService.restartFlow(params.id) });
 
-export const submitterConfirm: ReceiptRouteHandler = async ({ params }) => ({ ReceiptView: await receiptService.submitterConfirm(params.id) });
+/** A confirm request: the figures the page showed, which the service checks, and a Board member's reason. */
+async function confirmBody(req: Request): Promise<{ shown?: unknown; reason: string | null }> {
+  const body: unknown = await req.json().catch(() => ({}));
+  if (typeof body !== "object" || body === null) return { reason: null };
+  return { shown: "shown" in body ? body.shown : undefined, reason: "reason" in body && typeof body.reason === "string" ? body.reason : null };
+}
+
+export const submitterConfirm: ReceiptRouteHandler = async ({ req, params }) => ({
+  ReceiptView: await receiptService.submitterConfirm(params.id, (await confirmBody(req)).shown),
+});
 
 export const submitterDiscard: ReceiptRouteHandler = async ({ params }) => ({ ReceiptView: await receiptService.submitterDiscard(params.id) });
 
@@ -154,9 +163,8 @@ export const rotation: ReceiptRouteHandler = async ({ req, params, access }) => 
 });
 
 export const confirmation: ReceiptRouteHandler = async ({ req, params }) => {
-  const body: unknown = await req.json().catch(() => ({}));
-  const reason = typeof body === "object" && body !== null && "reason" in body && typeof body.reason === "string" ? body.reason : null;
-  return { ReceiptConfirmationView: await receiptService.confirmAsReimbursee(params.id, reason) };
+  const { shown, reason } = await confirmBody(req);
+  return { ReceiptConfirmationView: await receiptService.confirmAsReimbursee(params.id, shown, reason) };
 };
 
 /** `checkDonor` as on `upload`. */

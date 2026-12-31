@@ -5,7 +5,7 @@ import type { AwaitedConfirmation, PurchaseOutcome, PurchaseOutcomes, ReceiptRei
 import { receiptService } from "../../services/receiptService";
 import { RECEIPT_STATES } from "../../workflows/receipt.machine";
 import { describeDb, placeIn } from "../helpers/db";
-import { ALICE, BOB, FINANCE, actAs, clearAll, configure, manualDetails, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
+import { ALICE, BOB, FINANCE, actAs, clearAll, configure, manualDetails, recordingPorts, stateOf, textFile, uploadRead, confirmAsReimbursee, submitterConfirm } from "../helpers/setup";
 
 // 101 Alice uploads · 102 Bob is reimbursed · 104 Lee's membership lapsed · 300 has no account · 500 and 501 are on the Board
 const NO_ACCOUNT = { id: 300, name: "Nora Noaccount" };
@@ -61,7 +61,7 @@ const voids = (id: string) => db.receiptAuditLog.findMany({ where: { receiptId: 
 async function confirmedInValidation() {
   const r = await uploadRead(textFile(), "text/plain", { details: manualDetails(), needsReimbursement: true });
   await receiptService.edit(r.id, "submitter", { receiptTotal: 25 });
-  await receiptService.submitterConfirm(r.id);
+  await submitterConfirm(r.id);
   expect(await stateOf(r.id)).toBe("validation_failed");
   expect(await reviewedAt(r.id)).not.toBeNull();
   const [line] = await db.receiptLineItem.findMany({ where: { receiptId: r.id } });
@@ -77,7 +77,7 @@ describeDb("the submitter's confirmation of a reimbursement", () => {
 
   it("travels to expense naming who confirmed and when", async () => {
     const r = await uploadRead(textFile(), "text/plain", { details: manualDetails(), needsReimbursement: true });
-    await receiptService.submitterConfirm(r.id);
+    await submitterConfirm(r.id);
     const at = await reviewedAt(r.id);
     expect(ports.calls.pushes[0].submitterConfirmation).toEqual({ confirmedByPersonId: ALICE.id, onBehalfByPersonId: undefined, confirmedAt: at!.toISOString() });
   });
@@ -167,7 +167,7 @@ async function uploadFor(reimburseePersonId: number) {
 describeDb("the person reimbursed confirms, not the uploader", () => {
   it("the uploader cannot confirm a reimbursement for someone else", async () => {
     const id = await uploadFor(BOB.id);
-    await expect(receiptService.submitterConfirm(id)).rejects.toMatchObject({ status: 403 });
+    await expect(submitterConfirm(id)).rejects.toMatchObject({ status: 403 });
     expect(await stateOf(id)).toBe("submitter_review");
   });
 
@@ -185,7 +185,7 @@ describeDb("the person reimbursed confirms, not the uploader", () => {
   it("the reimbursee's confirmation moves the receipt on and travels as theirs", async () => {
     const id = await uploadFor(BOB.id);
     actAs(BOB);
-    await receiptService.confirmAsReimbursee(id);
+    await confirmAsReimbursee(id);
     expect(await stateOf(id)).toBe("receipt_finalized");
     expect((await db.receiptDetail.findUniqueOrThrow({ where: { id } })).reviewedByUserId).toBe(BOB.id);
     expect(ports.calls.pushes[0].submitterConfirmation).toMatchObject({ confirmedByPersonId: BOB.id, onBehalfByPersonId: undefined });
@@ -194,9 +194,9 @@ describeDb("the person reimbursed confirms, not the uploader", () => {
   it("nobody else confirms it: not finance, and not a Board member while the reimbursee has an account", async () => {
     const id = await uploadFor(BOB.id);
     actAs(FINANCE);
-    await expect(receiptService.confirmAsReimbursee(id)).rejects.toMatchObject({ status: 403 });
+    await expect(confirmAsReimbursee(id)).rejects.toMatchObject({ status: 403 });
     actAs(BOARD);
-    await expect(receiptService.confirmAsReimbursee(id)).rejects.toMatchObject({ status: 403 });
+    await expect(confirmAsReimbursee(id)).rejects.toMatchObject({ status: 403 });
     expect(await receiptService.listConfirmations()).toEqual([]);
   });
 
@@ -204,7 +204,7 @@ describeDb("the person reimbursed confirms, not the uploader", () => {
     const id = await uploadFor(LAPSED.id);
     actAs(LAPSED);
     expect(await receiptService.listConfirmations()).toEqual([expect.objectContaining({ id })]);
-    await receiptService.confirmAsReimbursee(id);
+    await confirmAsReimbursee(id);
     expect(ports.calls.pushes[0].submitterConfirmation).toMatchObject({ confirmedByPersonId: LAPSED.id });
     expect(await receiptService.get(id, "submitter")).toMatchObject({ id, reimburseePersonId: LAPSED.id });
     await expect(receiptService.discard(id, "submitter")).rejects.toMatchObject({ status: 404 });
@@ -214,7 +214,7 @@ describeDb("the person reimbursed confirms, not the uploader", () => {
     const id = await uploadFor(BOB.id);
     actAs(LAPSED);
     expect(await receiptService.listConfirmations()).toEqual([]);
-    await expect(receiptService.confirmAsReimbursee(id)).rejects.toMatchObject({ status: 403 });
+    await expect(confirmAsReimbursee(id)).rejects.toMatchObject({ status: 403 });
     expect(await stateOf(id)).toBe("submitter_review");
   });
 
@@ -224,14 +224,14 @@ describeDb("the person reimbursed confirms, not the uploader", () => {
     actAs({ ...ALICE, cannotSubmit: true });
     expect(await receiptService.listConfirmations()).toEqual([expect.objectContaining({ id, reimburseePersonId: ALICE.id, onBehalf: false })]);
     expect(await receiptService.countToConfirm(ALICE.id, false, true)).toBe(1);
-    await receiptService.confirmAsReimbursee(id);
+    await confirmAsReimbursee(id);
     expect(ports.calls.pushes[0].submitterConfirmation).toMatchObject({ confirmedByPersonId: ALICE.id, onBehalfByPersonId: undefined });
     expect(await receiptService.countToConfirm(ALICE.id, false, true)).toBe(0);
   });
 
   it("an uploader reimbursing themself confirms in their own review, as before", async () => {
     const r = await uploadRead(textFile(), "text/plain", { details: manualDetails(), needsReimbursement: true });
-    await receiptService.submitterConfirm(r.id);
+    await submitterConfirm(r.id);
     expect(ports.calls.pushes[0].submitterConfirmation).toMatchObject({ confirmedByPersonId: ALICE.id, onBehalfByPersonId: undefined });
   });
 });
@@ -242,7 +242,7 @@ describeDb("the uploader edits after someone else confirmed", () => {
     const id = await uploadFor(reimburseePersonId);
     await receiptService.edit(id, "submitter", { receiptTotal: 25 });
     actAs(confirmer);
-    await receiptService.confirmAsReimbursee(id, reason);
+    await confirmAsReimbursee(id, reason);
     expect(await stateOf(id)).toBe("validation_failed");
     expect(await reviewedAt(id)).not.toBeNull();
     actAs(ALICE);
@@ -283,10 +283,10 @@ describeDb("the uploader edits after someone else confirmed", () => {
     await receiptService.resubmit(id, "submitter");
     expect(await stateOf(id)).toBe("submitter_review");
     expect(ports.calls.pushes).toHaveLength(0);
-    await expect(receiptService.submitterConfirm(id)).rejects.toMatchObject({ status: 403 });
+    await expect(submitterConfirm(id)).rejects.toMatchObject({ status: 403 });
     actAs(BOB);
     expect(await receiptService.listConfirmations()).toEqual([expect.objectContaining({ id, receiptTotalCents: 2000 })]);
-    await receiptService.confirmAsReimbursee(id);
+    await confirmAsReimbursee(id);
     expect(await stateOf(id)).toBe("receipt_finalized");
     expect(ports.calls.pushes[0].submitterConfirmation).toMatchObject({ confirmedByPersonId: BOB.id, onBehalfByPersonId: undefined });
   });
@@ -297,7 +297,7 @@ describeDb("a Board member confirms for a reimbursee with no account", () => {
     const id = await uploadFor(NO_ACCOUNT.id);
     actAs(BOARD);
     expect(await receiptService.listConfirmations()).toEqual([expect.objectContaining({ id, onBehalf: true })]);
-    await receiptService.confirmAsReimbursee(id, "  Nora has no email address  ");
+    await confirmAsReimbursee(id, "  Nora has no email address  ");
     expect((await db.receiptDetail.findUniqueOrThrow({ where: { id } })).reviewedOnBehalfReason).toBe("Nora has no email address");
     expect(ports.calls.pushes[0].submitterConfirmation).toMatchObject({
       confirmedByPersonId: NO_ACCOUNT.id,
@@ -314,7 +314,7 @@ describeDb("a Board member confirms for a reimbursee with no account", () => {
     const id = await uploadFor(NO_ACCOUNT.id);
     actAs(BOARD);
     for (const reason of [undefined, null, "", "   "]) {
-      await expect(receiptService.confirmAsReimbursee(id, reason)).rejects.toMatchObject({ status: 400 });
+      await expect(confirmAsReimbursee(id, reason)).rejects.toMatchObject({ status: 400 });
     }
     expect(await stateOf(id)).toBe("submitter_review");
   });
@@ -330,14 +330,14 @@ describeDb("a Board member confirms for a reimbursee with no account", () => {
   it("a Board member who is party to the receipt cannot", async () => {
     const id = await uploadFor(NO_ACCOUNT.id);
     actAs({ ...ALICE, isBoardMember: true });
-    await expect(receiptService.confirmAsReimbursee(id)).rejects.toMatchObject({ status: 403 });
+    await expect(confirmAsReimbursee(id)).rejects.toMatchObject({ status: 403 });
     expect(await receiptService.listConfirmations()).toEqual([]);
   });
 
   it("someone who is not on the Board cannot", async () => {
     const id = await uploadFor(NO_ACCOUNT.id);
     actAs(BOB);
-    await expect(receiptService.confirmAsReimbursee(id)).rejects.toMatchObject({ status: 403 });
+    await expect(confirmAsReimbursee(id)).rejects.toMatchObject({ status: 403 });
   });
 });
 
@@ -345,7 +345,7 @@ describeDb("confirming again once the expense exists", () => {
   async function sentFor(reimburseePersonId: number) {
     const id = await uploadFor(reimburseePersonId);
     actAs(reimburseePersonId === BOB.id ? BOB : BOARD);
-    await receiptService.confirmAsReimbursee(id, reimburseePersonId === BOB.id ? null : "no account");
+    await confirmAsReimbursee(id, reimburseePersonId === BOB.id ? null : "no account");
     awaiting = [{ receiptId: id, reimburseePersonId, changedFields: ["reimbursee"] }];
     return id;
   }
@@ -360,7 +360,7 @@ describeDb("confirming again once the expense exists", () => {
   it("the reimbursee's confirmation records it on the expense, audited on the receipt", async () => {
     const id = await sentFor(BOB.id);
     actAs(BOB);
-    expect(await receiptService.confirmAsReimbursee(id)).toMatchObject({ id, changedFields: [] });
+    expect(await confirmAsReimbursee(id)).toMatchObject({ id, changedFields: [] });
     expect(confirmed).toEqual([{ receiptId: id, reimburseePersonId: BOB.id, signerId: BOB.id }]);
     expect(await db.receiptAuditLog.count({ where: { receiptId: id, action: "submitter_reconfirmed", userId: BOB.id } })).toBe(1);
     expect(await receiptService.listConfirmations()).toEqual([]);
@@ -369,8 +369,8 @@ describeDb("confirming again once the expense exists", () => {
   it("a Board member confirms again for a reimbursee with no account, giving the reason", async () => {
     const id = await sentFor(NO_ACCOUNT.id);
     actAs(BOARD);
-    await expect(receiptService.confirmAsReimbursee(id, " ")).rejects.toMatchObject({ status: 400 });
-    await receiptService.confirmAsReimbursee(id, "still no account");
+    await expect(confirmAsReimbursee(id, " ")).rejects.toMatchObject({ status: 400 });
+    await confirmAsReimbursee(id, "still no account");
     expect(confirmed).toEqual([{ receiptId: id, reimburseePersonId: NO_ACCOUNT.id, signerId: BOARD.id, reason: "still no account" }]);
   });
 
@@ -381,7 +381,7 @@ describeDb("confirming again once the expense exists", () => {
     actAs(BOB);
     expect(await receiptService.countToConfirm(BOB.id)).toBe(1);
     expect(await receiptService.listConfirmations()).toEqual([expect.objectContaining({ id, reimburseePersonId: BOB.id, changedFields: ["reimbursee"] })]);
-    await receiptService.confirmAsReimbursee(id);
+    await confirmAsReimbursee(id);
     expect(confirmed).toEqual([{ receiptId: id, reimburseePersonId: BOB.id, signerId: BOB.id }]);
   });
 
@@ -391,7 +391,7 @@ describeDb("confirming again once the expense exists", () => {
     actAs(AUTHORIZER);
     expect(await receiptService.listConfirmations()).toEqual([]);
     expect(await receiptService.countToConfirm(AUTHORIZER.id, true)).toBe(0);
-    await expect(receiptService.confirmAsReimbursee(id, "no account")).rejects.toMatchObject({ status: 403 });
+    await expect(confirmAsReimbursee(id, "no account")).rejects.toMatchObject({ status: 403 });
     actAs(BOARD);
     expect(await receiptService.listConfirmations()).toEqual([expect.objectContaining({ id, onBehalf: true })]);
     expect(await receiptService.countToConfirm(BOARD.id, true)).toBe(1);
@@ -401,7 +401,7 @@ describeDb("confirming again once the expense exists", () => {
     const id = await sentFor(BOB.id);
     awaiting = [];
     actAs(BOB);
-    await expect(receiptService.confirmAsReimbursee(id)).rejects.toMatchObject({ status: 409 });
+    await expect(confirmAsReimbursee(id)).rejects.toMatchObject({ status: 409 });
   });
 });
 
@@ -422,7 +422,7 @@ describeDb("what became of the purchase", () => {
   async function finalizedFor(personId: number) {
     const id = await uploadFor(personId);
     actAs(BOB);
-    await receiptService.confirmAsReimbursee(id);
+    await confirmAsReimbursee(id);
     expect(await stateOf(id)).toBe("receipt_finalized");
     actAs(ALICE);
     return id;

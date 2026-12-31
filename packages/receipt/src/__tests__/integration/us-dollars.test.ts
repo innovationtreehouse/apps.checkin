@@ -5,7 +5,7 @@ import { importReceipts } from "../../services/importService";
 import { orgSettingsService } from "../../services/orgSettingsService";
 import { receiptService } from "../../services/receiptService";
 import { describeDb, placeIn } from "../helpers/db";
-import { ALICE, BOB, FINANCE, TEST_ORG_ID, actAs, actions, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
+import { ALICE, BOB, FINANCE, TEST_ORG_ID, actAs, actions, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead, confirmAsReimbursee, submitterConfirm } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
 const reimbursees = {
@@ -110,7 +110,7 @@ describeDb("a receipt in another currency", () => {
     const r = await uploadRead(textFile(), "text/plain", {});
     expect(r.state).toBe("submitter_review");
     await receiptService.edit(r.id, "submitter", { currency: "USD" });
-    await receiptService.submitterConfirm(r.id);
+    await submitterConfirm(r.id);
     expect(await stateOf(r.id)).toBe("receipt_finalized");
     expect(ports.calls.pushes[0]).toMatchObject({ currency: "USD", receiptTotalCents: 500 });
     expect(ports.calls.pushes[0]).not.toHaveProperty("originalCurrency");
@@ -121,7 +121,7 @@ describeDb("a reimbursement in another currency", () => {
   /** Confirmed on its printed figures, then given its dollars, so it waits to be confirmed again. */
   async function dollarsEntered() {
     const r = await upload({ needsReimbursement: true });
-    await receiptService.submitterConfirm(r.id);
+    await submitterConfirm(r.id);
     expect(await stateOf(r.id)).toBe("financial_review");
     await approve(r.id, { usdTotal: 108.4 });
     expect(await stateOf(r.id)).toBe("submitter_review");
@@ -133,7 +133,7 @@ describeDb("a reimbursement in another currency", () => {
     expect(ports.calls.pushes).toHaveLength(0);
     expect(await auditOf(id, "submitter_confirmation_voided")).toEqual([expect.objectContaining({ fieldChanged: "usdTotalCents" })]);
     actAs(ALICE);
-    await receiptService.submitterConfirm(id);
+    await submitterConfirm(id);
     expect(await stateOf(id)).toBe("receipt_finalized");
     expect((await actions(id)).filter((a) => a === "financial_approved")).toHaveLength(1);
     expect(ports.calls.pushes[0]).toMatchObject({ receiptTotalCents: 10_840, submitterConfirmation: { confirmedByPersonId: ALICE.id } });
@@ -143,7 +143,7 @@ describeDb("a reimbursement in another currency", () => {
     const r = await upload({ needsReimbursement: true });
     await db.receipt.update({ where: { id: r.id }, data: { reimburseePersonId: BOB.id } });
     actAs(BOB);
-    await receiptService.confirmAsReimbursee(r.id, null);
+    await confirmAsReimbursee(r.id, null);
     await approve(r.id, { usdTotal: 108.4 });
     actAs(BOB);
     expect(await receiptService.listConfirmations()).toEqual([
@@ -164,7 +164,7 @@ describeDb("a reimbursement in another currency", () => {
     await change(id);
     expect(await detailOf(id)).toMatchObject({ usdTotalCents: null, approvedAt: null });
     expect(await auditOf(id, "usd_total_cleared")).toEqual([expect.objectContaining({ userId: ALICE.id, valueBefore: "10840" })]);
-    await receiptService.submitterConfirm(id);
+    await submitterConfirm(id);
     expect(await stateOf(id)).toBe("financial_review");
     await expect(approve(id)).rejects.toMatchObject({ status: 400 });
   });
@@ -174,7 +174,7 @@ describeDb("a reimbursement in another currency", () => {
     actAs(ALICE);
     await receiptService.edit(id, "submitter", { currency: "USD" });
     expect((await detailOf(id)).usdTotalCents).toBeNull();
-    await receiptService.submitterConfirm(id);
+    await submitterConfirm(id);
     expect(ports.calls.pushes[0]).toMatchObject({ currency: "USD", receiptTotalCents: 10_000, taxCents: 2000 });
   });
 });

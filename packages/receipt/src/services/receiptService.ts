@@ -32,6 +32,7 @@ import { MAX_REASON } from "../lib/reasonLimits";
 import { oweOutcomeNotice, sendOutcomeNotices } from "./outcomeNotices";
 import { BODY_COPY_DISCARDED, checkDuplicate, financialReviewReasons, getOrgSettings, pushReceipt, runFullFlow, SUBMITTER_CORRECTION_FIELDS } from "../lib/receipt-flow";
 import { listWords, missingDetails } from "../lib/missingDetails";
+import { showsFigures } from "../lib/shownFigures";
 import { READING_APPLIED } from "../lib/submitterCorrections";
 import { inUsDollars, isForeign } from "../lib/usDollars";
 import {
@@ -292,7 +293,7 @@ async function writeAccess(row: ReceiptRow, access: Access, actor: ReceiptPrinci
 
 /** The printed figures finance's dollar total stands for: receipt fields, and the lines as a whole. */
 const PRINTED_FIGURES: ReadonlySet<string> = new Set(["currency", "shippingCents", "taxCents", "tipCents", "feeCents", "discountCents", "receiptTotalCents", "lineItems"]);
-/** What a reimbursement's submitter claimed or is paid. */
+/** What a reimbursement's submitter claimed or is paid. `shownFigures` carries the same fields, with the dollar total. */
 const CLAIM_FIELDS: ReadonlySet<string> = new Set([...PRINTED_FIGURES, "receiptDate"]);
 
 /** After an edit to `fields`: clears the dollar total entered for the old figures, and voids the confirmation of them. */
@@ -931,6 +932,22 @@ async function awaitingConfirmation(personId: number): Promise<{ inReview: Recei
   return { inReview, sent };
 }
 
+/** Refuses with a 409 a confirmation of figures other than the receipt's current ones. */
+async function assertShown(row: ReceiptRow, shown: unknown, tx?: Tx): Promise<void> {
+  if (showsFigures(shown, { ...row, lineItems: await receiptRepo.listLineItems(row.id, tx) })) return;
+  throw new ServiceError(409, "This receipt changed since you opened it; check it and confirm again");
+}
+
+/** Moves a receipt on from submitter review as confirmed, when its figures under the row lock are the ones shown. */
+async function confirmShown(row: ReceiptRow, shown: unknown, detail: ReceiptMove["detail"], actor: ReceiptPrincipal, onBehalf: string | null = null): Promise<void> {
+  await db.$transaction(async (tx) => {
+    const locked = await lockReceipt(tx, row);
+    // A receipt that has left the state it was read in is refused by the move itself.
+    if (locked?.state === row.state) await assertShown(locked, shown, tx);
+    await step(row, "confirmBySubmitter", { detail }, actor, "submitter_review_confirmed", onBehalf, tx);
+  });
+}
+
 /** Runs the flow after a step that has committed. A failure is recorded on the receipt as `flow_error`, so the step still answers as done. */
 async function runFlowLogged(id: string, actor: Actor | null): Promise<void> {
   await runFullFlow(id, actor).catch((err: unknown) => {
@@ -1534,8 +1551,11 @@ export const receiptService = {
     return load(id, access, actor);
   },
 
-  /** The uploader confirms the receipt as read. A reimbursement for someone else is the reimbursee's to confirm. */
-  async submitterConfirm(id: string) {
+  /**
+   * The uploader confirms the receipt as read, sending the figures shown to them. A reimbursement
+   * for someone else is the reimbursee's to confirm.
+   */
+  async submitterConfirm(id: string, shown: unknown) {
     const actor = await requireActor();
     const row = await loadForChange(id, "submitter", actor);
     if (row.needsReimbursement && !row.reimbursementFor?.trim()) {
@@ -1544,7 +1564,8 @@ export const receiptService = {
     const missing = missingDetails(row);
     if (missing.length > 0) throw new ServiceError(400, `Fill in the ${listWords(missing)} before confirming this receipt`);
     if (reimburseeConfirms(row)) throw new ServiceError(403, "The person reimbursed confirms this receipt");
-    await step(row, "confirmBySubmitter", { detail: { reviewedAt: new Date(), reviewedByUserId: actor.id, validationNotes: null } }, actor, "submitter_review_confirmed");
+    assertMove(row, "confirmBySubmitter");
+    await confirmShown(row, shown, { reviewedAt: new Date(), reviewedByUserId: actor.id, validationNotes: null }, actor);
     await runFlowLogged(id, actor);
     return toSubmitterView(await load(id, "submitter", actor));
   },
@@ -1573,9 +1594,10 @@ export const receiptService = {
   /**
    * The person reimbursed confirms the receipt as read, or a Board member does on behalf of a
    * reimbursee with no account, giving the reason. Before finance it moves the receipt on from
-   * submitter review; once the expense exists it signs the lines still waiting there.
+   * submitter review; once the expense exists it signs the lines still waiting there. `shown` holds
+   * the figures the page showed.
    */
-  async confirmAsReimbursee(id: string, rawReason?: string | null) {
+  async confirmAsReimbursee(id: string, shown: unknown, rawReason?: string | null) {
     const actor = await requireActor();
     const row = await receiptRepo.find(id, await getOrgId());
     if (!row || !row.needsReimbursement) throw new ServiceError(404, "Receipt not found");
@@ -1590,6 +1612,8 @@ export const receiptService = {
     const onBehalf = reason ? `on behalf of ${reimbursee}: ${reason}` : null;
 
     if (onExpense) {
+      // A sent receipt's figures are fixed, and its expense keeps the ones it was sent with.
+      await assertShown(row, shown);
       if (!(await ports().submitterConfirmations.confirm(id, onExpense.storedReimburseeId, actor, reason))) {
         throw new ServiceError(409, "This receipt is not waiting for a confirmation");
       }
@@ -1599,7 +1623,7 @@ export const receiptService = {
       const missing = missingDetails(row);
       if (missing.length > 0) throw new ServiceError(400, `Fill in the ${listWords(missing)} before confirming this receipt`);
       const detail = { reviewedAt: new Date(), reviewedByUserId: actor.id, reviewedOnBehalfReason: reason, validationNotes: null };
-      await step(row, "confirmBySubmitter", { detail }, actor, "submitter_review_confirmed", onBehalf);
+      await confirmShown(row, shown, detail, actor, onBehalf);
       await runFlowLogged(id, actor);
     }
     const after = (await receiptRepo.find(id, row.orgId))!;

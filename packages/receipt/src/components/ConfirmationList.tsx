@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Alert, Badge, Button, Paper, Stack, Table, Text, Textarea } from "@mantine/core";
 import { send, useLoad, type ReceiptConfirmation, type ReceiptListRow } from "./api";
 import { formatCents } from "@checkin/money";
+import { shownFigures } from "../lib/shownFigures";
 
 /** A reimbursement's confirm is the submitter's signature on its lines and amounts. */
 export const CONFIRM_AS_READ = "These lines and amounts are right";
@@ -42,8 +43,10 @@ export default function ConfirmationList({ empty = null }: { empty?: React.React
   if (!list.data) return null;
   if (list.data.length === 0) return <>{empty}</>;
   const confirm = async (c: ReceiptConfirmation) => {
-    const body = c.onBehalf ? { reason: reasons[c.id]?.trim() } : {};
-    if (await send(`/${c.id}/confirmation`, "POST", body, "Confirmed", "Couldn't confirm this receipt", { runsFlow: true })) list.reload();
+    const body = { shown: shownFigures(c), ...(c.onBehalf ? { reason: reasons[c.id]?.trim() } : {}) };
+    await send(`/${c.id}/confirmation`, "POST", body, "Confirmed", "Couldn't confirm this receipt", { runsFlow: true });
+    // A refusal reloads too: the receipt may have changed since it was shown.
+    list.reload();
   };
   return (
     <Stack mb="lg">

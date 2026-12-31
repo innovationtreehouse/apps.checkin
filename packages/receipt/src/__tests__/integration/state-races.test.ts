@@ -6,7 +6,7 @@ import { Prisma } from "../../generated/prisma/client";
 import { pushReceipt, runFullFlow } from "../../lib/receipt-flow";
 import { receiptService } from "../../services/receiptService";
 import { describeDb, placeIn } from "../helpers/db";
-import { ALICE, FINANCE, actAs, actions, clearAll, configure, manualDetails, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
+import { ALICE, BOB, FINANCE, actAs, actions, clearAll, configure, manualDetails, recordingPorts, shownNow, stateOf, textFile, uploadRead } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
 
@@ -188,6 +188,96 @@ describeDb("a finance approval queued behind another write decides from the rece
     expect(result).toMatchObject({ status: "rejected", reason: { status: 409 } });
     expect(await stateOf(id)).toBe("rejected");
     expect(await reviewOf(id)).toBeNull();
+  });
+});
+
+describeDb("a confirmation of figures that changed after the page loaded", () => {
+  const CHANGED = { status: 409, message: "This receipt changed since you opened it; check it and confirm again" };
+  const line = (set: Prisma.Sql) => (id: string) => Prisma.sql`UPDATE receipt_line_items SET ${set} WHERE receipt_id = ${id}`;
+  const detail = (set: Prisma.Sql) => (id: string) => Prisma.sql`UPDATE receipt_details SET ${set} WHERE id = ${id}`;
+  const BOARD = { ...FINANCE, id: 901, isBoardMember: true };
+  const reimbursees = {
+    search: async () => [],
+    byId: async (personId: number) => ({ id: personId, name: "Bob Baker", isAdult: true }),
+    withoutAccount: async (ids: number[]) => ids,
+    named: async () => [],
+    addNonMemberAdult: async (name: string) => ({ id: 301, name, isAdult: true }),
+  };
+
+  const confirms = [
+    ["the uploader", ALICE, (id: string, shown: unknown) => receiptService.submitterConfirm(id, shown)],
+    ["the person reimbursed", BOB, (id: string, shown: unknown) => receiptService.confirmAsReimbursee(id, shown)],
+    ["a Board member on their behalf", BOARD, (id: string, shown: unknown) => receiptService.confirmAsReimbursee(id, shown, "no account")],
+  ] as const;
+
+  /** A reimbursement waiting for `by` to confirm it. */
+  async function waitingFor(by: { id: number }): Promise<string> {
+    configure({ receiptSink: ports.receiptSink, reimbursees });
+    const id = await receiptIn("submitter_review");
+    const reimbursee = by.id === ALICE.id ? ALICE : BOB;
+    await db.receipt.update({ where: { id }, data: { needsReimbursement: true, reimbursementFor: reimbursee.name, reimburseePersonId: reimbursee.id } });
+    return id;
+  }
+
+  const claimed = [
+    ["total", detail(Prisma.sql`receipt_total_cents = 4500`)],
+    ["date", detail(Prisma.sql`receipt_date = '2026-01-02'`)],
+    ["dollar total", detail(Prisma.sql`usd_total_cents = 4500`)],
+    ["line amount", line(Prisma.sql`total_price_cents = 4500`)],
+  ] as const;
+
+  it.each(confirms.flatMap(([who, by, confirm]) => claimed.map(([what, change]) => [who, what, by, confirm, change] as const)))(
+    "by %s is refused when the %s changed, and nothing is written",
+    async (_who, _what, by, confirm, change) => {
+      const id = await waitingFor(by);
+      const shown = await shownNow(id);
+      await db.$executeRaw(change(id));
+      actAs(by);
+      await expect(confirm(id, shown)).rejects.toMatchObject(CHANGED);
+      expect(await db.receiptDetail.findUniqueOrThrow({ where: { id } })).toMatchObject({ stage: "submitter_review", reviewedAt: null });
+      expect(await actions(id)).not.toContain("submitter_review_confirmed");
+    },
+  );
+
+  it.each(confirms)("by %s is accepted when only the retailer and a part number changed", async (_who, by, confirm) => {
+    const id = await waitingFor(by);
+    const shown = await shownNow(id);
+    await db.$executeRaw(detail(Prisma.sql`retailer = 'Acme Tools'`)(id));
+    await db.$executeRaw(line(Prisma.sql`part_number = 'B-1'`)(id));
+    actAs(by);
+    await confirm(id, shown);
+    expect(await actions(id)).toContain("submitter_review_confirmed");
+  });
+
+  it("is refused when the change commits while the confirmation waits for the row", async () => {
+    const id = await waitingFor(BOB);
+    const shown = await shownNow(id);
+    actAs(BOB);
+    const result = await racing([detail(Prisma.sql`receipt_total_cents = 4500`)(id)], () => receiptService.confirmAsReimbursee(id, shown));
+    expect(result).toMatchObject({ status: "rejected", reason: CHANGED });
+    expect(await stateOf(id)).toBe("submitter_review");
+  });
+
+  it("is refused when the request names no figures", async () => {
+    const id = await waitingFor(BOB);
+    actAs(BOB);
+    await expect(receiptService.confirmAsReimbursee(id, undefined)).rejects.toMatchObject(CHANGED);
+  });
+
+  it("is refused once the expense exists, when the page still shows earlier figures", async () => {
+    const id = await waitingFor(BOB);
+    const earlier = await shownNow(id);
+    await db.$executeRaw(detail(Prisma.sql`stage = 'receipt_finalized', receipt_total_cents = 4500`)(id));
+    await db.receipt.update({ where: { id }, data: { pushedAt: new Date() } });
+    const signed: string[] = [];
+    const awaiting = async () => [{ receiptId: id, reimburseePersonId: BOB.id, changedFields: ["reimbursee"] }];
+    const submitterConfirmations = { awaiting, awaitingFor: awaiting, confirmable: async (ids: string[]) => ids, confirm: async (receiptId: string) => signed.push(receiptId) > 0 };
+    configure({ receiptSink: ports.receiptSink, reimbursees, submitterConfirmations });
+    actAs(BOB);
+    await expect(receiptService.confirmAsReimbursee(id, earlier)).rejects.toMatchObject(CHANGED);
+    expect(signed).toEqual([]);
+    await receiptService.confirmAsReimbursee(id, await shownNow(id));
+    expect(signed).toEqual([id]);
   });
 });
 

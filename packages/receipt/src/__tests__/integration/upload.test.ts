@@ -7,7 +7,7 @@ import { receiptService } from "../../services/receiptService";
 import { drainOcrQueue } from "../../services/ocrDrain";
 import { OCR_INTERRUPTED_AFTER_MS, sweepInterruptedOcr } from "../../services/catchUp";
 import { describeDb, placeIn } from "../helpers/db";
-import { ALICE, BOB, FINANCE, MINOR, actAs, actions, clearAll, configure, failingOcr, manualDetails, okOcr, recordingPorts, settleReads, stateOf, TEST_ORG_ID, textFile, uploadRead, retryRead } from "../helpers/setup";
+import { ALICE, BOB, FINANCE, MINOR, actAs, actions, clearAll, configure, failingOcr, manualDetails, okOcr, recordingPorts, settleReads, stateOf, TEST_ORG_ID, textFile, uploadRead, retryRead, confirmAsReimbursee, submitterConfirm } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
 
@@ -116,7 +116,7 @@ describeDb("manual upload", () => {
       });
 
       actAs(BOB);
-      await receiptService.confirmAsReimbursee(r.id);
+      await confirmAsReimbursee(r.id);
       const payload = CompletedReceiptSchema.parse(ports.calls.pushes.at(-1));
       expect(payload).toMatchObject({ submitterId: ALICE.id, needsReimbursement: true, reimburseePersonId: BOB.id, reimbursementFor: "Bob Baker" });
       expect(payload.submitterConfirmation).toMatchObject({ confirmedByPersonId: BOB.id });
@@ -281,7 +281,7 @@ describeDb("auto upload (OCR at intake)", () => {
     const r = await uploadRead(textFile(), "text/plain", {});
     expect(r.retailer).toBe("OCR Hardware");
     expect(r.state).toBe("submitter_review");
-    await receiptService.submitterConfirm(r.id);
+    await submitterConfirm(r.id);
     expect(await actions(r.id)).toEqual(expect.arrayContaining(["uploaded", "ocr_complete", "finalized", "pushed"]));
   });
 
@@ -396,7 +396,7 @@ describeDb("typing the details of a receipt OCR could not read", () => {
     expect(after.validationNotes).toBeNull();
     expect(await actions(r.id)).toEqual(expect.arrayContaining(["field_edit", "line_added", "resubmitted"]));
     // The date was blank, so entering it goes to finance review once the uploader confirms.
-    expect((await receiptService.submitterConfirm(r.id)).state).toBe("financial_review");
+    expect((await submitterConfirm(r.id)).state).toBe("financial_review");
   });
 
   it("holds lines that do not add up, as a manual upload does", async () => {
@@ -458,7 +458,7 @@ describeDb("typing the details of a receipt OCR could not read", () => {
     configure({ receiptSink: ports.receiptSink, ocr: okOcr({ receiptTotal: 8 }) });
     await retryRead(r.id, "submitter");
     expect(await db.receiptDetail.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({ receiptDate: "2020-01-01", taxCents: 300 });
-    expect((await receiptService.submitterConfirm(r.id)).state).toBe("financial_review");
+    expect((await submitterConfirm(r.id)).state).toBe("financial_review");
     const log = await db.receiptAuditLog.findFirst({ where: { receiptId: r.id, valueAfter: { startsWith: "financial_review" } } });
     expect(log?.valueAfter).toContain("the submitter entered the date (2020-01-01)");
     expect(log?.valueAfter).toContain("the submitter changed the tax from $0.00 to $3.00");
@@ -470,7 +470,7 @@ describeDb("typing the details of a receipt OCR could not read", () => {
     configure({ receiptSink: ports.receiptSink, ocr: okOcr() });
     await retryRead(r.id, "submitter");
     await receiptService.edit(r.id, "submitter", { tax: 1, receiptTotal: 6 });
-    expect((await receiptService.submitterConfirm(r.id)).state).toBe("financial_review");
+    expect((await submitterConfirm(r.id)).state).toBe("financial_review");
     const log = await db.receiptAuditLog.findFirst({ where: { receiptId: r.id, valueAfter: { startsWith: "financial_review" } } });
     expect(log?.valueAfter).toContain("the submitter changed the tax from $0.00 to $1.00");
     expect(log?.valueAfter).toContain("the submitter entered the date (2020-01-01)");
@@ -484,7 +484,7 @@ describeDb("typing the details of a receipt OCR could not read", () => {
     await receiptService.edit(r.id, "submitter", { retailer: "Typed Hardware", receiptTotal: 5 });
     await receiptService.addLine(r.id, "submitter", { description: "Bolt", quantity: 1, unitPrice: 5 });
     await receiptService.resubmit(r.id, "submitter");
-    expect((await receiptService.submitterConfirm(r.id)).state).toBe("financial_review");
+    expect((await submitterConfirm(r.id)).state).toBe("financial_review");
   });
 
   it("does not let another submitter type the details", async () => {

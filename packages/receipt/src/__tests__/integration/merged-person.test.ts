@@ -6,7 +6,7 @@ import { inertReimbursees } from "../../runtime";
 import { sendOutcomeNotices } from "../../services/outcomeNotices";
 import { receiptService } from "../../services/receiptService";
 import { describeDb, placeIn } from "../helpers/db";
-import { ALICE, BOB, FINANCE, actAs, clearAll, configure, manualDetails, recordingPorts, textFile, uploadRead } from "../helpers/setup";
+import { ALICE, BOB, FINANCE, actAs, clearAll, configure, manualDetails, recordingPorts, textFile, uploadRead, confirmAsReimbursee, submitterConfirm } from "../helpers/setup";
 
 /** ALICE merged into SURVIVOR; GONE names nobody. */
 const SURVIVOR: ReceiptPrincipal = { id: 201, name: "sam", firstName: "Sam", lastName: "Stays", isAdult: true };
@@ -154,7 +154,7 @@ describeDb("after merging A into B", () => {
     actAs(SURVIVOR);
     expect((await receiptService.listConfirmations()).map((c) => [c.id, c.reimburseePersonId])).toEqual([[id, SURVIVOR.id]]);
     expect(await receiptService.countToConfirm(SURVIVOR.id)).toBe(1);
-    await receiptService.confirmAsReimbursee(id);
+    await confirmAsReimbursee(id);
     expect((await db.receiptDetail.findUniqueOrThrow({ where: { id } })).reviewedByUserId).toBe(SURVIVOR.id);
   });
 
@@ -166,13 +166,13 @@ describeDb("after merging A into B", () => {
     afterMerge();
     actAs(SURVIVOR);
     expect((await receiptService.listConfirmations()).map((c) => c.id)).toEqual([id]);
-    await receiptService.confirmAsReimbursee(id);
+    await confirmAsReimbursee(id);
     expect(confirmedFor).toEqual([ALICE.id]);
   });
 
   it("A's own confirmation travels as the survivor's, not as signed on someone's behalf", async () => {
     const id = await aliceUploads({ needsReimbursement: true });
-    await receiptService.submitterConfirm(id);
+    await submitterConfirm(id);
     await db.receipt.update({ where: { id }, data: { pushedAt: null } });
     ports.calls.pushes.length = 0;
     afterMerge();
@@ -248,7 +248,7 @@ describeDb("after merging A into B", () => {
     actAs(BOARD);
     expect(await receiptService.listConfirmations()).toEqual([]);
     expect(await receiptService.countToConfirm(BOARD.id, true)).toBe(0);
-    await expect(receiptService.confirmAsReimbursee(id, "no account")).rejects.toMatchObject({ status: 403 });
+    await expect(confirmAsReimbursee(id, "no account")).rejects.toMatchObject({ status: 403 });
     expect((await db.receiptDetail.findUniqueOrThrow({ where: { id } })).stage).toBe("submitter_review");
 
     await db.receipt.update({ where: { id }, data: { reimburseePersonId: NO_ACCOUNT } });

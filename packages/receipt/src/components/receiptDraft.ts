@@ -169,6 +169,37 @@ function storedLine(line: DraftLine, typed: boolean, saved?: ServerLine): Stored
   return { ...after, totalPriceCents: saved ? lineTotalAfterEdit(saved, after) : Math.round(quantity * unitPriceCents) };
 }
 
+/** The receipt as saving the draft would leave it: the figures the screen shows. Read only once `draftProblem` finds none. */
+export function draftedReceipt<R extends ServerReceipt & { usdTotalCents?: number | null }>(r: R, draft: Draft) {
+  const { header } = draft;
+  const amount = (typed: string | undefined, saved: number | null | undefined) => (typed === undefined ? saved : parseCents(typed));
+  const drafted = (line: DraftLine, typed: boolean, saved?: ServerLine) => {
+    const stored = storedLine(line, typed, saved);
+    return stored ? [{ ...stored, description: line.description }] : [];
+  };
+  const kept = r.lineItems.filter((l) => !draft.removed.includes(l.id));
+  // The server clears finance's dollar total when a printed figure or a line changes.
+  const clearsDollars = planSave(r, draft).some((op) => op.path !== "" || Object.keys(op.body ?? {}).some((f) => f !== "retailer" && f !== "receiptDate"));
+  return {
+    receiptDate: header.receiptDate ?? r.receiptDate,
+    currency: header.currency?.trim() ?? r.currency,
+    shippingCents: amount(header.shipping, r.shippingCents),
+    taxCents: amount(header.tax, r.taxCents),
+    tipCents: amount(header.tip, r.tipCents),
+    feeCents: amount(header.fee, r.feeCents),
+    discountCents: amount(header.discount, r.discountCents),
+    receiptTotalCents: amount(header.receiptTotal, r.receiptTotalCents) ?? null,
+    usdTotalCents: clearsDollars ? null : r.usdTotalCents,
+    lineItems: [
+      ...kept.flatMap((l) => {
+        const edits = draft.lines[l.id];
+        return edits ? drafted({ ...lineFromServer(l), ...edits }, totalTyped(edits.total), l) : [l];
+      }),
+      ...draft.added.flatMap((a) => drafted(a, totalTyped(a.total))),
+    ],
+  };
+}
+
 export interface Balance {
   /** Each line's total as the server would store it, kept lines then added ones. */
   lineTotalsCents: (number | null)[];
