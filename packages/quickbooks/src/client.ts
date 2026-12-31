@@ -44,6 +44,26 @@ async function faultOf(res: Response): Promise<{ codes: string[]; text: FaultTex
   }
 }
 
+/**
+ * A good answer's JSON body. One that breaks off or isn't JSON is a system failure, as no answer
+ * is: QuickBooks may have applied the request.
+ */
+async function bodyOf(res: Response, what: string, tid: string | null): Promise<unknown> {
+  const failure = `QBO ${what} answered ${res.status} (intuit_tid=${tid}) but the body`;
+  let text: string;
+  try {
+    text = await res.text();
+  } catch (e) {
+    throw new KindedError("system", `${failure} could not be read: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    // The parse error quotes the body, which can echo names and memos, so it is not kept as the cause.
+    throw new KindedError("system", `${failure} is not JSON`);
+  }
+}
+
 /** A refused login is connection; 403 is too until the logged fault codes show which 403s are settings. */
 function statusKind(status: number): FailureKind {
   if (status === 401 || status === 403) return "connection";
@@ -583,7 +603,7 @@ export class QuickBooksClient {
           console.warn("[quickbooks] request failed", { lane, operation: what, status: res.status, codes, requestId: tid });
           throw new QboRequestError(`QBO ${what} failed ${res.status} (intuit_tid=${tid})`, res.status, tid, codes, text);
         }
-        return { body: await res.json(), tid };
+        return { body: await bodyOf(res, what, tid), tid };
       } finally {
         done();
       }

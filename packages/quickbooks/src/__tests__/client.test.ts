@@ -165,6 +165,42 @@ describe("QuickBooksClient", () => {
     expect(String(err)).toContain(thrown.message);
   });
 
+  /** A 200 whose body sends `part`, then fails with `error`. */
+  const brokenOff = (part: string, error: Error) => {
+    let sent = false;
+    const body = new ReadableStream({
+      pull(c) {
+        if (sent) return c.error(error);
+        sent = true;
+        c.enqueue(new TextEncoder().encode(part));
+      },
+    });
+    return new Response(body, { headers: { intuit_tid: "tid-b" } });
+  };
+
+  it.each([
+    new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+    new TypeError("terminated"),
+  ])("sorts a 200 whose body breaks off (%s) as system, keeping the cause and sending once", async (thrown) => {
+    fetchMock.mockResolvedValueOnce(brokenOff('{"QueryResponse":{"Bill":[{"PrivateNote":"Jane Donor', thrown));
+    const err = await new QuickBooksClient(tokens, sandbox).billsBetween("2025-01-01", "2025-01-02").catch((e: unknown) => e);
+    expect(kindOf(err)).toBe("system");
+    expect(String(err)).toMatch(/QBO query .*intuit_tid=tid-b/);
+    expect(String(err)).toContain(thrown.message);
+    expect((err as Error).cause).toBe(thrown);
+    expect(inspect(err, { depth: 5 })).not.toContain("Jane");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["Jane Donor", "<html>Jane Donor</html>", '{"PrivateNote":"Jane Donor', ""])("sorts a 200 whose body is not JSON (%j) as system, showing none of it and sending once", async (body) => {
+    fetchMock.mockResolvedValueOnce(new Response(body, { headers: { intuit_tid: "tid-b" } }));
+    const err = await new QuickBooksClient(tokens, sandbox).billsBetween("2025-01-01", "2025-01-02").catch((e: unknown) => e);
+    expect(kindOf(err)).toBe("system");
+    expect(String(err)).toMatch(/QBO query .*intuit_tid=tid-b.*not JSON/);
+    expect(inspect(err, { depth: 5 })).not.toContain("Jane");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["purchasesBetween", "Purchase"],
     ["billsBetween", "Bill"],
