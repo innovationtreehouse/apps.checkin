@@ -176,7 +176,8 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
             // The new name, phone or email may match an emergency contact, or stop matching one.
             await reconcileHouseholdConflicts(tx, updated.householdId);
             // The audit row says that an age group was recorded, never which one. It shows the
-            // household question closing only on an email change.
+            // household question closing only on an email change: a Board save of a youth that
+            // keeps the email closes it with nothing about that in the row.
             const { ageToCome: _group, householdJoinPending, ...audited } = updateData;
             await tx.auditLog.create({
                 data: {
