@@ -6,7 +6,8 @@ import { errorMessage, HttpError, showError, showSuccess } from "@checkin/compon
 import { api } from "@/lib/api";
 import { modals } from "@mantine/modals";
 import { roleLabel } from "@/components/ui/RoleBadge";
-import { KEY_VOLUNTEER_GATED_FLAGS, ROLE_FLAGS, type RoleFlag } from "@/lib/roles";
+import { orderRoleChanges, ROLE_FLAGS, type RoleFlag } from "@/lib/roles";
+import { managesKeyVolunteers, roleChangeRefusal, type RoleChangeRefusal } from "@/lib/person/rules/roles";
 import { useOrgTime } from "@/components/TimezoneProvider";
 import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
 
@@ -32,7 +33,7 @@ export type RolesEditTarget = {
   canAccessStaging?: boolean;
 };
 
-/** The subset of the session actor this modal needs to compute the client-side authority matrix. */
+/** The subset of the session actor this modal needs to decide which role changes to offer. */
 export type RolesEditActor = {
   isSysadmin?: boolean;
   isBoardMember?: boolean;
@@ -41,10 +42,10 @@ export type RolesEditActor = {
 export interface RolesEditModalProps {
   /** Person being edited; the modal is open iff this is non-null. */
   target: RolesEditTarget | null;
-  /** The acting session user (for the client-side matrix — UX only, the endpoint enforces it). */
+  /** The acting session user (decides which switches are offered; the endpoint enforces the rule). */
   me: RolesEditActor | undefined;
-  /** True while no one holds the board role: a sysadmin may then manage Key Volunteers. */
-  noBoard?: boolean;
+  /** How many people hold the board role, the target included. */
+  boardCount: number;
   onClose: () => void;
   /** Called with the server's post-write user (five booleans + id/email/name) after a successful save. */
   onSaved: (updatedUser: RolesEditTarget) => void;
@@ -56,11 +57,58 @@ function flagsFromTarget(t: RolesEditTarget | null): Record<RoleFlag, boolean> {
   return Object.fromEntries(ROLE_FLAGS.map((f) => [f, !!t?.[f]])) as Record<RoleFlag, boolean>;
 }
 
+/** The role changes between the saved roles and the form. */
+function changedRoles(saved: Record<RoleFlag, boolean>, form: Record<RoleFlag, boolean>): Partial<Record<RoleFlag, boolean>> {
+  const changed: Partial<Record<RoleFlag, boolean>> = {};
+  for (const field of ROLE_FLAGS) {
+    if (form[field] !== saved[field]) changed[field] = form[field];
+  }
+  return changed;
+}
+
+const REFUSAL_WORDING: Record<Exclude<RoleChangeRefusal["reason"], "matrix">, string> = {
+  "last-board-member": "Cannot remove the last board member",
+  "denied-household": "This person's household has been denied membership",
+  "agreement-required": "Granted only to a Key Volunteer who has signed the current Key Volunteer Agreement",
+  "removal-order": "Remove Board, BG reviewer and Finance first",
+};
+
+const refusalWording = (refusal: RoleChangeRefusal) =>
+  refusal.reason === "matrix" ? refusal.message : REFUSAL_WORDING[refusal.reason];
+
+/** Each change the server would refuse if `form` were saved, judged in the order the server writes them. */
+function refusedChanges(
+  target: RolesEditTarget,
+  form: Record<RoleFlag, boolean>,
+  me: RolesEditActor | undefined,
+  boardCount: number,
+): Map<RoleFlag, RoleChangeRefusal> {
+  const held = flagsFromTarget(target);
+  const refused = new Map<RoleFlag, RoleChangeRefusal>();
+  for (const [flag, on] of orderRoleChanges(changedRoles(held, form))) {
+    const refusal = roleChangeRefusal({
+      flag,
+      on,
+      move: false,
+      actor: { isBoardMember: !!me?.isBoardMember, isSysadmin: !!me?.isSysadmin },
+      held,
+      boardExists: boardCount > 0,
+      boardCount,
+      // The window isn't told the household's standing, so it offers the grant; the server refuses a denied or archived household.
+      target: { household: { orgMembership: null } },
+      signedAgreement: !!target.kvaSignedCurrent,
+    });
+    if (refusal) refused.set(flag, refusal);
+    held[flag] = on;
+  }
+  return refused;
+}
+
 /**
  * The role editor: one switch per ROLE_FLAGS entry, its confirm-delta modal and the
  * PATCH /api/roles call. Opened only from the holders-first `/membership-ops/roles` page.
  */
-export function RolesEditModal({ target, me, noBoard = false, onClose, onSaved }: RolesEditModalProps) {
+export function RolesEditModal({ target, me, boardCount, onClose, onSaved }: RolesEditModalProps) {
   const [rolesForm, setRolesForm] = useState<Record<RoleFlag, boolean>>(() => flagsFromTarget(null));
   // Tracked separately from rolesForm: canAccessStaging is not a ROLE_FLAGS entry
   // (see RolesEditTarget) — it has its own sysadmin-only rule, not the board-symmetric matrix.
@@ -78,36 +126,17 @@ export function RolesEditModal({ target, me, noBoard = false, onClose, onSaved }
     }
   }
 
-  // Client-side mirror of the server's authority matrix — UX only, so
-  // switches the actor can't legally flip are disabled with an explanation.
-  // The endpoint enforces the real rule regardless of what this renders.
-  const mayManageKeyVolunteers = !!me?.isBoardMember || (!!me?.isSysadmin && noBoard);
-  const roleSwitchState = (field: RoleFlag): { disabled: boolean; reason?: string } => {
-    const kva = keyVolunteerSwitchState(field);
-    if (kva) return kva;
-    if (me?.isBoardMember) return { disabled: false };
-    if (me?.isSysadmin) {
-      if (field === 'isBoardMember' && target?.isBoardMember) {
-        return { disabled: true, reason: 'Only board members can remove board membership' };
-      }
-      return { disabled: false };
-    }
-    return { disabled: true, reason: 'You do not have permission to edit roles' };
-  };
+  const mayManageKeyVolunteers = managesKeyVolunteers(me ?? {}, boardCount > 0);
+  const refusedNow = target ? refusedChanges(target, rolesForm, me, boardCount) : new Map<RoleFlag, RoleChangeRefusal>();
 
-  // The Key Volunteer rules, mirrored for the same UX reason.
-  const keyVolunteerSwitchState = (field: RoleFlag): { disabled: boolean; reason?: string } | null => {
-    if (field === 'isKeyVolunteer') {
-      if (!mayManageKeyVolunteers) return { disabled: true, reason: 'Only board members can grant or remove the Key Volunteer role' };
-      if (rolesForm.isKeyVolunteer && KEY_VOLUNTEER_GATED_FLAGS.some((f) => rolesForm[f])) {
-        return { disabled: true, reason: 'Remove Board, BG reviewer and Finance first' };
-      }
-      return null;
-    }
-    if (KEY_VOLUNTEER_GATED_FLAGS.includes(field) && !target?.[field] && !(target?.isKeyVolunteer && target.kvaSignedCurrent)) {
-      return { disabled: true, reason: 'Granted only to a Key Volunteer who has signed the current Key Volunteer Agreement' };
-    }
-    return null;
+  /** Why flipping this switch would make a save the server refuses, or null. A flipped switch can always flip back. */
+  const flipRefusal = (field: RoleFlag): string | null => {
+    if (!target || rolesForm[field] !== !!target[field]) return null;
+    const refusedAfter = refusedChanges(target, { ...rolesForm, [field]: !rolesForm[field] }, me, boardCount);
+    const own = refusedAfter.get(field);
+    if (own) return refusalWording(own);
+    // Only removing Key Volunteer can refuse another change: a gated role granted in the same save.
+    return [...refusedAfter.keys()].some((f) => !refusedNow.has(f)) ? REFUSAL_WORDING["removal-order"] : null;
   };
 
   const [recording, setRecording] = useState(false);
@@ -166,11 +195,7 @@ export function RolesEditModal({ target, me, noBoard = false, onClose, onSaved }
 
   const handleSaveRoles = () => {
     if (!target) return;
-    const current = flagsFromTarget(target);
-    const delta: Delta = {};
-    for (const field of ROLE_FLAGS) {
-      if (rolesForm[field] !== current[field]) delta[field] = rolesForm[field];
-    }
+    const delta: Delta = changedRoles(flagsFromTarget(target), rolesForm);
     // Sysadmin-only, and only rendered for a sysadmin actor (see the switch below) —
     // but re-derive from target rather than trust the rendered-or-not state, so a
     // stale `me` prop can never smuggle a delta the server would reject anyway.
@@ -203,13 +228,13 @@ export function RolesEditModal({ target, me, noBoard = false, onClose, onSaved }
     <Modal opened={target !== null} onClose={onClose} title={<Text span fw={700} fz="lg">Edit Roles — {target?.name || target?.email}</Text>}>
       <Stack>
         {ROLE_FLAGS.map((field) => {
-          const { disabled, reason } = roleSwitchState(field);
+          const reason = flipRefusal(field);
           const processId = target?.kvaOpenProcessId ?? null;
           const switchEl = (
             <Switch
               label={roleLabel(field)}
               checked={rolesForm[field]}
-              disabled={disabled}
+              disabled={reason !== null}
               onChange={(e) => {
                 const checked = e.currentTarget.checked;
                 setRolesForm((f) => ({ ...f, [field]: checked }));
@@ -218,7 +243,7 @@ export function RolesEditModal({ target, me, noBoard = false, onClose, onSaved }
           );
           return (
             <div key={field}>
-              {disabled && reason ? (
+              {reason ? (
                 <Tooltip label={reason}>
                   <Box>{switchEl}</Box>
                 </Tooltip>
@@ -261,10 +286,13 @@ export function RolesEditModal({ target, me, noBoard = false, onClose, onSaved }
             onChange={(e) => setStagingForm(e.currentTarget.checked)}
           />
         )}
+        {[...refusedNow].map(([field, refusal]) => (
+          <Text key={field} size="sm" c="red">{roleLabel(field)}: {refusalWording(refusal)}</Text>
+        ))}
       </Stack>
       <Group justify="flex-end" mt="lg">
         <Button variant="default" onClick={onClose} disabled={savingRoles}>Cancel</Button>
-        <Button onClick={handleSaveRoles} disabled={savingRoles} loading={savingRoles}>Save</Button>
+        <Button onClick={handleSaveRoles} disabled={savingRoles || refusedNow.size > 0} loading={savingRoles}>Save</Button>
       </Group>
     </Modal>
   );

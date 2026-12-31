@@ -54,6 +54,7 @@ export default function RolesPage() {
             .then((data) => data.people ?? [])}
           getOptionLabel={(p) => p.name || p.email || `Person #${p.id}`}
           getOptionDescription={(p) => p.email}
+          getOptionDisabledReason={() => (data === null ? "Roles haven't loaded yet" : null)}
           onSelect={(p) => setTarget(people.find((row) => row.id === p.id) ?? p)}
           onClear={() => {}}
           limit={PEOPLE_PICKER_LIMIT}
@@ -94,7 +95,7 @@ export default function RolesPage() {
       <RolesEditModal
         target={target}
         me={me}
-        noBoard={!people.some((p) => p.isBoardMember)}
+        boardCount={people.filter((p) => p.isBoardMember).length}
         onClose={() => setTarget(null)}
         onSaved={() => { void reload(); }}
       />
