@@ -18,6 +18,7 @@ import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
 
 class AgeLeadRequiredError extends Error {}
+class AgeRequiredError extends Error {}
 
 export const GET = handler('GET /api/profile', async ({ auth }) => {
     if (auth.type !== 'session') throw unauthorized();
@@ -96,6 +97,7 @@ export const PATCH = withAuth(
                         where: { id: userId },
                         select: { dateOfBirth: true, isDeclaredAdult: true, householdId: true },
                     });
+                    if (changesAge(age, current) && leavesAgeUnknown(age, current)) throw new AgeRequiredError();
                     if (current?.householdId && changesAge(age, current) && !(await setsHouseholdAges(tx, userId, current.householdId))) {
                         throw new AgeLeadRequiredError();
                     }
@@ -136,6 +138,7 @@ export const PATCH = withAuth(
         } catch (error) {
             if (error instanceof InvalidDobError) return apiError(error.message, 400);
             if (error instanceof AgeLeadRequiredError) return apiError(AGE_LEAD_ONLY_REFUSAL, 403);
+            if (error instanceof AgeRequiredError) return apiError(AGE_REQUIRED_REFUSAL, 400);
             logger.error("Profile PATCH Error:", error);
             await logBackendError(error, "PATCH /api/profile");
             return apiError("Internal Server Error", 500);

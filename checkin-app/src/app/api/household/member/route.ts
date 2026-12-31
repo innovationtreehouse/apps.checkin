@@ -33,6 +33,7 @@ import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 class BecameTrustedError extends Error {}
 class LeftHouseholdError extends Error {}
 class LeadRequiredError extends Error {}
+class AgeRequiredError extends Error {}
 
 const MEMBER_NOT_FOUND = "That household member was not found";
 const EDIT_LEAD_ONLY_REFUSAL = "Only household leads can edit household members";
@@ -139,6 +140,7 @@ export const PATCH = withAuth(
                 if (personId !== userId && !await tx.person.findFirst({ where: { id: userId, ...householdLeadsWhere(householdId) }, select: { id: true } })) {
                     throw new LeadRequiredError(EDIT_LEAD_ONLY_REFUSAL);
                 }
+                if (changesAge(age, storedAge) && leavesAgeUnknown(age, storedAge)) throw new AgeRequiredError();
                 if (changesAge(age, storedAge) && !(await setsHouseholdAges(tx, userId, householdId))) {
                     throw new LeadRequiredError(AGE_LEAD_ONLY_REFUSAL);
                 }
@@ -269,6 +271,7 @@ export const PATCH = withAuth(
             }
             if (error instanceof LeftHouseholdError) return apiError(MEMBER_NOT_FOUND, 404);
             if (error instanceof LeadRequiredError) return apiError(error.message, 403);
+            if (error instanceof AgeRequiredError) return apiError(AGE_REQUIRED_REFUSAL, 400);
             if (error instanceof BecameTrustedError) {
                 const { replyTo } = await getEmailSenderIdentity();
                 return apiError(lockedEmailHelp(replyTo?.[0]), 400);
