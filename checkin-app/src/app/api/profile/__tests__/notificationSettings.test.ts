@@ -19,7 +19,7 @@ jest.mock("@/lib/membership/boardAlerts", () => ({ notifyBoardOfYouthLeads: jest
 jest.mock("@/lib/emergencyContacts/service", () => ({ reconcileHouseholdConflicts: jest.fn() }));
 const tx = {
     $queryRaw: jest.fn(),
-    person: { update: jest.fn() },
+    person: { findUnique: jest.fn(), update: jest.fn() },
     auditLog: { create: jest.fn() },
 };
 jest.mock("@/lib/prisma", () => ({
@@ -42,6 +42,7 @@ beforeEach(() => {
     jest.clearAllMocks();
     mockSession.mockResolvedValue({ user: { id: 3 } });
     findMe.mockResolvedValue({ dateOfBirth: null, isDeclaredAdult: true, householdId: null });
+    tx.person.findUnique.mockImplementation((args) => findMe(args));
     update.mockResolvedValue({});
 });
 

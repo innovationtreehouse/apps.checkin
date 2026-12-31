@@ -215,6 +215,7 @@ describe('Full Program Signup Integration Flow', () => {
         // 4. Lead user (who already has a household from signup) adds a child member
         mockGetSession.mockResolvedValue({ user: { id: leadUserId } });
         (prisma.person.findUnique as jest.Mock).mockResolvedValueOnce({ id: leadUserId, householdId, isHouseholdLead: true });
+        (prisma.person.findFirst as jest.Mock).mockResolvedValueOnce({ id: leadUserId });
         (prisma.person.create as jest.Mock).mockResolvedValue({ id: childParticipantId, householdId });
         // Adding a member reconciles emergency contacts (direction B); no contacts/members to flag here.
         (prisma.person.findMany as jest.Mock).mockResolvedValue([]);

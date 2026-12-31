@@ -8,7 +8,7 @@ import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { isOrgAccount } from "@/lib/orgAccount";
 import { TREEHOUSE_SIGN_IN_REFUSAL, TreehouseHouseholdError, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { HOUSEHOLD_PEER_SELECT, HOUSEHOLD_PEER_WITH_EMAIL_LOCK_SELECT } from "@/lib/household/participantProjection";
-import { householdLeadship } from "@/lib/household/leads";
+import { householdLeadship, householdLeadsWhere } from "@/lib/household/leads";
 import { isEmailLocked } from "@/lib/person/emailLock";
 import { EMAIL_IN_USE_REFUSAL } from "@/lib/household/emailInUse";
 import { InvalidDobError, normalizeAdultDob } from "@/lib/person/adultDob";
@@ -94,6 +94,8 @@ function peerNameOnly(m: { id: number; householdId: number | null; name: string 
     return { id: m.id, householdId: m.householdId, name: m.name, nickname: m.nickname, isHouseholdLead: m.isHouseholdLead };
 }
 
+const ADD_LEAD_ONLY_REFUSAL = "Only household leads can add household members";
+
 /** The member a household lead adds, as the request sends it. */
 type AddMemberBody = { memberName?: string; memberEmail?: string; memberDob?: string; memberPhone?: string; memberOver25?: boolean; memberAllergies?: string };
 
@@ -113,7 +115,7 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
 
     if (!hh) throw badRequest("You must create a household first");
 
-    if (!hh.isLead) throw forbidden("Only household leads can add household members");
+    if (!hh.isLead) throw forbidden(ADD_LEAD_ONLY_REFUSAL);
 
     if (memberEmail && !isValidEmail(memberEmail)) throw badRequest("Invalid email format");
 
@@ -139,6 +141,10 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
     try {
         const { member, warning } = await prisma.$transaction(async (tx) => {
             await lockLiveHouseholds(tx, [householdId]);
+            // Removing or moving a lead takes this lock too, so the caller's lead status holds until the add commits.
+            if (!await tx.person.findFirst({ where: { id: userId, ...householdLeadsWhere(householdId) }, select: { id: true } })) {
+                throw forbidden(ADD_LEAD_ONLY_REFUSAL);
+            }
             if (await isTreehouseHousehold(tx, householdId)) throw new TreehouseHouseholdError();
             if (memberEmail) await removeAliasesForSignInEmail(tx, memberEmail, personActor(userId), "household_add_member");
             // Always create a fresh member — never reparent an existing account by

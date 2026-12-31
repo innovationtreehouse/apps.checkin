@@ -3,7 +3,8 @@
  *
  * On the profile, a non-lead in a household with a lead cannot change their own
  * date of birth or over-25 declaration. A lead, a household with no lead, and
- * someone with no household are unchanged.
+ * someone with no household are unchanged. The save checks again once it holds the
+ * household lock.
  */
 
 import type { NextRequest } from "next/server";
@@ -13,6 +14,7 @@ import { PATCH } from "@/app/api/profile/route";
 import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL } from "@/lib/person/adultDob";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { deliverOutbox } from "@/lib/emailOutbox";
+import { logBackendError } from "@/lib/logger";
 import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
@@ -23,7 +25,7 @@ jest.mock("@/lib/emailOutbox", () => ({ deliverOutbox: jest.fn() }));
 jest.mock("@/lib/emergencyContacts/service", () => ({ reconcileHouseholdConflicts: jest.fn() }));
 const tx = {
     $queryRaw: jest.fn(),
-    person: { update: jest.fn() },
+    person: { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn() },
     auditLog: { create: jest.fn() },
 };
 jest.mock("@/lib/prisma", () => ({
@@ -51,6 +53,9 @@ beforeEach(() => {
     mockSession.mockResolvedValue({ user: { id: ME } });
     findMe.mockResolvedValue({ dateOfBirth: null, isDeclaredAdult: false, householdId: 10 });
     findLeads.mockResolvedValue([{ id: LEAD }]);
+    // The reads under the lock see what the early reads saw, unless a test says otherwise.
+    tx.person.findUnique.mockImplementation((args) => findMe(args));
+    tx.person.findMany.mockImplementation((args) => findLeads(args));
     update.mockResolvedValue({});
 });
 
@@ -95,6 +100,45 @@ describe("PATCH /api/profile — own age", () => {
         findMe.mockResolvedValue({ dateOfBirth: null, isDeclaredAdult: false, householdId: null });
         expect((await patch({ dob: "1990-01-01", over25: false })).status).toBe(200);
         expect(findLeads).not.toHaveBeenCalled();
+    });
+});
+
+describe("PATCH /api/profile — something changes before the save takes the household lock", () => {
+    async function expectAgeRefused(res: Response) {
+        expect(res.status).toBe(403);
+        expect((await res.json()).error).toBe(AGE_LEAD_ONLY_REFUSAL);
+        expect(update).not.toHaveBeenCalled();
+        expect(tx.auditLog.create).not.toHaveBeenCalled();
+        expect(logBackendError).not.toHaveBeenCalled();
+    }
+
+    describe("the caller stops leading", () => {
+        beforeEach(() => {
+            findLeads.mockResolvedValue([{ id: ME }]);
+            tx.person.findMany.mockResolvedValue([{ id: LEAD }]);
+        });
+
+        it("refuses their own new age, writing nothing", async () => {
+            await expectAgeRefused(await patch({ name: "Me", dob: "1990-01-01", over25: false }));
+        });
+
+        it("still saves their own name", async () => {
+            expect((await patch({ name: "New Name" })).status).toBe(200);
+            expect(update.mock.calls[0][0].data.name).toBe("New Name");
+        });
+    });
+
+    it("refuses a non-lead's resent age once the stored age has changed, writing nothing", async () => {
+        findMe.mockResolvedValue({ dateOfBirth: null, isDeclaredAdult: true, householdId: 10 });
+        tx.person.findUnique.mockResolvedValue({ dateOfBirth: new Date("2005-01-01"), isDeclaredAdult: false, householdId: 10 });
+        await expectAgeRefused(await patch({ name: "Me", dob: null, over25: true }));
+    });
+
+    it("refuses an age from a caller who has moved to a household they do not lead, writing nothing", async () => {
+        findLeads.mockResolvedValue([{ id: ME }]);
+        tx.person.findUnique.mockResolvedValue({ dateOfBirth: null, isDeclaredAdult: false, householdId: 11 });
+        tx.person.findMany.mockImplementation(({ where }) => Promise.resolve(where.householdId === 11 ? [{ id: LEAD }] : []));
+        await expectAgeRefused(await patch({ dob: "1990-01-01", over25: false }));
     });
 });
 
