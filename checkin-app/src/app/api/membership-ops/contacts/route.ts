@@ -73,7 +73,7 @@ export const POST = withAuth({ roles: ['isBoardMember', 'isOperations'] }, async
                 tableName: "Person",
                 affectedEntityId: person.id,
                 secondaryAffectedEntity: person.householdId,
-                newData: { name: person.name, email: person.email },
+                newData: { name: person.name, email: person.email, ...(adultToCome && { ageToCome: adultToCome }) },
             });
             return person;
         });

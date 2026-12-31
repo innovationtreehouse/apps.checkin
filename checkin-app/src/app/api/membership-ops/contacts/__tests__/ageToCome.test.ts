@@ -21,11 +21,12 @@ jest.mock("@/lib/prisma", () => ({
     __esModule: true,
     default: {
         person: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
-        $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn({ auditLog: { create: jest.fn() } })),
+        $transaction: jest.fn(),
     },
 }));
 
 const create = createParticipantWithHousehold as jest.Mock;
+const tx = { auditLog: { create: jest.fn() } };
 const post = (body: Record<string, unknown>) =>
     POST(new Request("http://localhost/api/membership-ops/contacts", { method: "POST", body: JSON.stringify({ name: "Ada", email: "ada@example.com", ...body }) }) as unknown as NextRequest);
 
@@ -33,6 +34,7 @@ beforeEach(() => {
     jest.clearAllMocks();
     create.mockResolvedValue({ id: 5, householdId: 6, name: "Ada", email: "ada@example.com" });
     (prisma.person.findUnique as jest.Mock).mockResolvedValue(null);
+    (prisma.$transaction as jest.Mock).mockImplementation((fn: (t: typeof tx) => unknown) => fn(tx));
 });
 
 describe.each([
@@ -45,6 +47,26 @@ describe.each([
         expect((await post({ ageToCome: "ADULT" })).status).toBe(200);
         expect(create).toHaveBeenCalledWith({ name: "Ada", email: "ada@example.com", ageToCome: "ADULT" }, { actor: { actorId: 1, actorSystem: null }, cause: "contact_add" }, expect.anything());
         expect(prisma.person.findUnique).toHaveBeenLastCalledWith(expect.objectContaining({ omit: { dateOfBirth: true, ageToCome: true } }));
+    });
+
+    it.each([
+        ["names the age group picked", { ageToCome: "ADULT" }, { ageToCome: "ADULT" }],
+        ["leaves out the age group when a date of birth is given", { dob: "2002-01-01", ageToCome: "ADULT" }, {}],
+        ["leaves out the age group when over 25 is given", { over25: true, ageToCome: "ADULT" }, {}],
+    ])("writes one audit row that %s", async (_case, body, group) => {
+        expect((await post(body)).status).toBe(200);
+        expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(tx.auditLog.create).toHaveBeenCalledWith({
+            data: {
+                actorId: 1,
+                actorSystem: null,
+                action: "CREATE",
+                tableName: "Person",
+                affectedEntityId: 5,
+                secondaryAffectedEntity: 6,
+                newData: { name: "Ada", email: "ada@example.com", ...group },
+            },
+        });
     });
 
     it("adds a contact whose address is on the organization's own domain", async () => {
