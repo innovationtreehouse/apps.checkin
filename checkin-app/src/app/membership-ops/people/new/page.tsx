@@ -122,7 +122,7 @@ function NewParticipantForm() {
       setHouseholdId("");
       setHouseholdSearch("");
     } catch (err) {
-      if (err instanceof HttpError && err.fields.includes("email")) setFieldErrors({ email: "This email is already registered." });
+      if (err instanceof HttpError && err.fields.includes("email")) setFieldErrors({ email: errorMessage(err) });
       else if (err instanceof HttpError && err.fields.includes("parentEmail") && usesParent) setFieldErrors({ parentEmail: errorMessage(err) });
       else showError(errorMessage(err));
     } finally {
