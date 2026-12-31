@@ -1,6 +1,7 @@
 // QBO-06, 07, 08, 09 and 12: the reads the closed-books gate and the name lookups rely on. The sandbox
 // books are closed with "Required password" at whatever date they show; the open path creates dated today.
 import { describe, expect, it } from "vitest";
+import { asCents } from "@checkin/money";
 import { QboRequestError, appKeyOf, type TxnWrite } from "../src/client";
 import { CREATE } from "../src/internal";
 import type { QboPreferences } from "../src/types";
@@ -17,7 +18,7 @@ const accounts = () => (accountsRead ??= sandboxAccounts(client));
 
 async function deposit(txnDate: string): Promise<TxnWrite> {
   const { bank, income } = await accounts();
-  return { entity: "Deposit", fields: { txnDate, depositToAccountId: bank, lines: [{ amountCents: 1_00, accountId: income }], memo: "vendor check" } };
+  return { entity: "Deposit", fields: { txnDate, depositToAccountId: bank, lines: [{ amountCents: asCents(1_00), accountId: income }], memo: "vendor check" } };
 }
 
 describe("closed books", () => {
