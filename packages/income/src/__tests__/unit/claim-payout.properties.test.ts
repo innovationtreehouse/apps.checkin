@@ -2,7 +2,7 @@ import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { PayoutReconciliationStatus } from "../../generated/prisma/enums";
 import { claimPayout, type PayoutClaim } from "../../lib/rules/claimPayout";
-import { RECON_KIND } from "../../lib/rules/reconciliation";
+import { RECON_KIND, type ReconKind } from "../../lib/rules/reconciliation";
 
 // The fixed seed gives every run the same inputs.
 const RUNS = { seed: 20261231, numRuns: 5000 };
@@ -19,7 +19,7 @@ const DAYS = ["2098-12-31", "2099-01-01", "2099-01-02"];
 const input: fc.Arbitrary<Input> = fc.record({
   current: fc.record({
     status: fc.constantFrom(...Object.values(PayoutReconciliationStatus)),
-    kind: fc.constantFrom<string | null>(null, ...Object.values(RECON_KIND)),
+    kind: fc.constantFrom<ReconKind | null>(null, ...Object.values(RECON_KIND)),
     payoutDate: fc.constantFrom(...DAYS),
     qbCreateAttemptedAt: fc.constantFrom<Date | null>(null, ATTEMPTED),
     qbFirstFailedAt: fc.constantFrom<Date | null>(null, FAILED),

@@ -2,13 +2,13 @@ import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { PayoutReconciliationStatus } from "../../generated/prisma/enums";
 import { manualMatch, ownLookup } from "../../lib/rules/financeMatch";
-import { RECON_KIND, RECON_ORIGIN } from "../../lib/rules/reconciliation";
+import { RECON_KIND, RECON_ORIGIN, type ReconKind } from "../../lib/rules/reconciliation";
 
 // The fixed seed gives every run the same inputs.
 const RUNS = { seed: 20261231, numRuns: 5000 };
 
 const status = fc.constantFrom(...Object.values(PayoutReconciliationStatus));
-const kind = fc.constantFrom<string | null>(null, ...Object.values(RECON_KIND));
+const kind = fc.constantFrom<ReconKind | null>(null, ...Object.values(RECON_KIND));
 
 describe("ownLookup, for any payout", () => {
   const input = fc.record({
