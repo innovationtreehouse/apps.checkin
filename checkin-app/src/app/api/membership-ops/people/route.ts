@@ -10,7 +10,7 @@ import { type EmergencyContactWarning, reconcileAndWarn } from "@/lib/emergencyC
 import { acceptedAgeToCome, AGE_REQUIRED_REFUSAL, InvalidDobError, normalizeAdultDob } from "@/lib/person/adultDob";
 import { nameWrite } from "@/lib/person/name";
 import { createInOwnHousehold, type OwnHouseholdPerson } from "@/lib/person/ownHousehold";
-import { createPersonInHousehold } from "@/lib/person/householdCommands";
+import { addPersonToHousehold, createPersonInHousehold } from "@/lib/person/householdCommands";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { type DbClient, type TxClient, withTx } from "@/lib/db-client";
@@ -20,7 +20,7 @@ import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } f
 import { lockBoardRoles } from "@/lib/roles";
 import { lockAndFindDeniedHousehold, raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
-import { TREEHOUSE_HOUSEHOLD_REFUSAL, TREEHOUSE_SIGN_IN_REFUSAL, TreehouseHouseholdError, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
+import { TREEHOUSE_HOUSEHOLD_REFUSAL, TREEHOUSE_SIGN_IN_REFUSAL, TreehouseHouseholdError, TreehouseSignInError, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { isOrgAccount } from "@/lib/orgAccount";
 
 /** The household the person would join is DENIED. */
@@ -201,6 +201,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                     throw new DeniedHouseholdAddError(targetHouseholdId);
                 }
                 await lockLiveHouseholds(tx, [targetHouseholdId]);
+                // addPersonToHousehold refuses this too; here it answers ahead of the own-household and no-lead refusals.
                 if (await isTreehouseHousehold(tx, targetHouseholdId)) throw new TreehouseHouseholdError();
                 // Re-read under the Household lock, so an actor who joined the household since the check above is refused.
                 const lockedRefusal = await ownHouseholdRefusal(tx, targetHouseholdId);
@@ -209,11 +210,10 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                 if (await tx.person.count({ where: householdLeadsWhere(targetHouseholdId) }) === 0) {
                     throw new LeaderlessHouseholdAddError();
                 }
-                if (email) await removeAliasesForSignInEmail(tx, email, personActor(auth.user.id), "participant_add");
-                const person = await auditAdd(tx, auth.user.id, await createPersonInHousehold(tx, targetHouseholdId, {
-                    name: personName,
-                    ...(email && { email }),
-                    ...age,
+                const person = await auditAdd(tx, auth.user.id, await addPersonToHousehold(tx, targetHouseholdId, {
+                    email: email || null,
+                    details: () => ({ name: personName, ...age }),
+                    by: { actor: personActor(auth.user.id), cause: "participant_add" },
                 }));
                 // The new person may be one of the household's emergency contacts: flag that contact and warn.
                 return { person, warning: await reconcileAndWarn(tx, targetHouseholdId) };
@@ -263,7 +263,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
         if (error instanceof HouseholdLeadLimitError) {
             return apiError(error.message, 400);
         }
-        if (error instanceof ArchivedHouseholdError || error instanceof TreehouseHouseholdError) {
+        if (error instanceof ArchivedHouseholdError || error instanceof TreehouseHouseholdError || error instanceof TreehouseSignInError) {
             return apiError(error.message, error.status);
         }
         if (error instanceof DeniedHouseholdAddError) {

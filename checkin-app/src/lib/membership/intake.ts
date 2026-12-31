@@ -3,7 +3,6 @@ import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { orgToday } from "@/lib/appSettings";
 import { logger, logBackendError } from "@/lib/logger";
 import { personActor } from "@/lib/auditActor";
-import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { isPrismaError, uniqueViolationFields } from "@/lib/prismaUniqueViolation";
 import { EMAIL_IN_USE_REFUSAL } from "@/lib/household/emailInUse";
 import type { OrgMembershipProcess } from "@/generated/prisma/client";
@@ -27,14 +26,14 @@ import { normalizeAddressInput, pickAddress, type StructuredAddress } from "@/li
 import { intakeRowProblem } from "@/lib/intake/rowProblem";
 import { INTAKE_PROFILES, missingRequiredFields } from "@/lib/intake/profiles";
 import { AGE_REQUIRED_REFUSAL, changesAge, leavesAgeUnknown, normalizeAdultDob, over25Refusal } from "@/lib/person/adultDob";
-import { createPersonInHousehold } from "@/lib/person/householdCommands";
+import { addPersonToHousehold } from "@/lib/person/householdCommands";
 import { nameWrite } from "@/lib/person/name";
 import type { TxClient } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { isDesignatedEmail, designatedEmailRefusalForBoard } from "@/lib/membership/volunteerDesignation";
-import { STAFF_APPLICATION_REFUSAL, STAFF_IN_HOUSEHOLD_APPLICATION_REFUSAL, TREEHOUSE_HOUSEHOLD_REFUSAL, TREEHOUSE_SIGN_IN_REFUSAL, holdsTreehouseAccount, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
+import { STAFF_APPLICATION_REFUSAL, STAFF_IN_HOUSEHOLD_APPLICATION_REFUSAL, TreehouseHouseholdError, TreehouseSignInError, holdsTreehouseAccount, isTreehouseHousehold } from "@/lib/household/treehouseAccount";
 import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 
 /**
@@ -442,8 +441,22 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
             if ([input.secondaryParent, ...(input.children ?? [])].some((p) => p?.id && !onFile.has(p.id))) {
                 throw new IntakeError("household_changed", "Someone on this form is no longer in your household. Reload and try again.");
             }
-            const refuseTreehouseAdd = async () => {
-                if (await isTreehouseHousehold(tx, householdId)) throw new IntakeError("treehouse_account", TREEHOUSE_HOUSEHOLD_REFUSAL);
+            const addMember = async (field: "secondaryParent" | "children", name: string, person: ChildInput, over25?: boolean) => {
+                try {
+                    return await addPersonToHousehold(tx, householdId, {
+                        email: person.email ?? null,
+                        details: () => ({
+                            name,
+                            ...givesAge(normalizeAdultDob(person.dob, today, over25), field),
+                            allergies: person.allergies ?? null,
+                        }),
+                        by: { actor: personActor(userId), cause: "intake_add_member" },
+                    });
+                } catch (e) {
+                    if (e instanceof TreehouseHouseholdError) throw new IntakeError("treehouse_account", e.message);
+                    if (e instanceof TreehouseSignInError) throw new IntakeError("treehouse_account", e.message, [field]);
+                    throw e;
+                }
             };
 
             if (input.household) {
@@ -512,16 +525,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     // A second guardian is a household lead (parent).
                     await addLead(tx, sp.id);
                 } else if ((spName = nameWrite(sp.name)) !== undefined) {
-                    const newSpName: string = spName;
-                    await refuseTreehouseAdd();
-                    if (joinsWithTreehouseSignIn(sp.email)) throw new IntakeError("treehouse_account", TREEHOUSE_SIGN_IN_REFUSAL, ["secondaryParent"]);
-                    if (sp.email) await removeAliasesForSignInEmail(tx, sp.email, personActor(userId), "intake_add_member");
-                    const created = await createPersonInHousehold(tx, householdId, {
-                        name: newSpName,
-                        ...(sp.email && { email: sp.email.toLowerCase() }),
-                        ...givesAge(normalizeAdultDob(sp.dob, today, sp.over25), "secondaryParent"),
-                        allergies: sp.allergies ?? null,
-                    });
+                    const created = await addMember("secondaryParent", spName, sp, sp.over25);
                     await addLead(tx, created.id);
                 } else if (intakeRowProblem(sp)) {
                     rejections.push({
@@ -552,16 +556,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                         },
                     });
                 } else if ((childName = nameWrite(child.name)) !== undefined) {
-                    const newChildName: string = childName;
-                    await refuseTreehouseAdd();
-                    if (joinsWithTreehouseSignIn(child.email)) throw new IntakeError("treehouse_account", TREEHOUSE_SIGN_IN_REFUSAL, ["children"]);
-                    if (child.email) await removeAliasesForSignInEmail(tx, child.email, personActor(userId), "intake_add_member");
-                    await createPersonInHousehold(tx, householdId, {
-                        name: newChildName,
-                        ...(child.email && { email: child.email.toLowerCase() }),
-                        ...givesAge(normalizeAdultDob(child.dob, today), "children"),
-                        allergies: child.allergies ?? null,
-                    });
+                    await addMember("children", childName, child);
                 } else if (intakeRowProblem(child)) {
                     rejectChildName("Anyone listed without a name wasn't saved. Enter their name, then save again.");
                 }

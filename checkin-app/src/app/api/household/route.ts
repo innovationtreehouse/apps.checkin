@@ -6,17 +6,16 @@ import { reconcileAndWarn } from "@/lib/emergencyContacts/service";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { isOrgAccount } from "@/lib/orgAccount";
-import { TREEHOUSE_SIGN_IN_REFUSAL, TreehouseHouseholdError, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
+import { TREEHOUSE_SIGN_IN_REFUSAL, TreehouseHouseholdError, TreehouseSignInError, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { HOUSEHOLD_PEER_SELECT, HOUSEHOLD_PEER_WITH_EMAIL_LOCK_SELECT } from "@/lib/household/participantProjection";
 import { householdLeadship, householdLeadsWhere } from "@/lib/household/leads";
 import { isEmailLocked } from "@/lib/person/emailLock";
 import { EMAIL_IN_USE_REFUSAL } from "@/lib/household/emailInUse";
 import { InvalidDobError, normalizeAdultDob } from "@/lib/person/adultDob";
-import { createPersonInHouseholdSelecting } from "@/lib/person/householdCommands";
+import { addPersonToHousehold } from "@/lib/person/householdCommands";
 import { getEmailSenderIdentity } from "@/lib/emailIdentity";
 import { membershipValidThrough } from "@/lib/orgMembership";
 import { isDesignatedEmail, designatedEmailRefusalForBoard } from "@/lib/membership/volunteerDesignation";
-import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor } from "@/lib/auditActor";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { isKnownAdult } from "@/lib/programAge";
@@ -145,19 +144,21 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
             if (!await tx.person.findFirst({ where: { id: userId, ...householdLeadsWhere(householdId) }, select: { id: true } })) {
                 throw forbidden(ADD_LEAD_ONLY_REFUSAL);
             }
-            if (await isTreehouseHousehold(tx, householdId)) throw new TreehouseHouseholdError();
-            if (memberEmail) await removeAliasesForSignInEmail(tx, memberEmail, personActor(userId), "household_add_member");
             // Always create a fresh member — never reparent an existing account by
             // email. Real account linking happens at Google sign-in via
             // allowDangerousEmailAccountLinking (see lib/auth-options.ts). Attaching
             // here would let any lead absorb a known/guessed email into their household.
-            const member = await createPersonInHouseholdSelecting(tx, householdId, {
-                name: memberName,
-                ...(memberEmail && { email: memberEmail.toLowerCase() }),
-                ...normalizeAdultDob(memberDob, today, memberOver25),
-                ...(memberPhone && { phone: formatPhone(memberPhone) }),
-                allergies: memberAllergies || null,
-            }, { ...HOUSEHOLD_PEER_SELECT, householdId: true });
+            const member = await addPersonToHousehold(tx, householdId, {
+                email: memberEmail || null,
+                details: () => ({
+                    name: memberName,
+                    ...normalizeAdultDob(memberDob, today, memberOver25),
+                    ...(memberPhone && { phone: formatPhone(memberPhone) }),
+                    allergies: memberAllergies || null,
+                }),
+                by: { actor: personActor(userId), cause: "household_add_member" },
+                select: { ...HOUSEHOLD_PEER_SELECT, householdId: true },
+            });
 
             await tx.auditLog.create({
                 data: {
@@ -184,7 +185,9 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
         // account, and do NOT confirm it exists.
         if (isPrismaError(error, 'P2002')) throw badRequest(EMAIL_IN_USE_REFUSAL);
         if (error instanceof InvalidDobError) throw badRequest(error.message);
-        if (error instanceof ArchivedHouseholdError || error instanceof TreehouseHouseholdError) throw new ApiResponseError(error.status, error.message);
+        if (error instanceof ArchivedHouseholdError || error instanceof TreehouseHouseholdError || error instanceof TreehouseSignInError) {
+            throw new ApiResponseError(error.status, error.message);
+        }
         throw error;
     }
 });
