@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { expenseOutcomeOf } from "../../services/expenseOutcomes";
 
-const base = { state: "owner_approval", qbMatchState: "UNMATCHED", skippedAs: null, backfill: false, needsReimbursement: false, approvals: [], unconfirmedLines: 0 };
+const base: Parameters<typeof expenseOutcomeOf>[0] = { state: "owner_approval", qbMatchState: "UNMATCHED", skippedAs: null, backfill: false, needsReimbursement: false, approvals: [], unconfirmedLines: 0 };
 
 describe("an expense's outcome for its uploader", () => {
   it("a rejected expense is a rejected line, carrying each rejected line's note and no other", () => {
@@ -22,7 +22,7 @@ describe("an expense's outcome for its uploader", () => {
   });
 
   it("a skipped expense is complete only when finance booked it by hand", () => {
-    const skipped = { ...base, state: "qb_complete", qbMatchState: "SKIPPED" };
+    const skipped: typeof base = { ...base, state: "qb_complete", qbMatchState: "SKIPPED" };
     expect(expenseOutcomeOf({ ...skipped, skippedAs: "SKIPPED:booked_by_hand" })).toEqual({ status: "complete", notes: [] });
     for (const skippedAs of ["SKIPPED:not_to_book", "SKIPPED", null]) {
       expect(expenseOutcomeOf({ ...skipped, skippedAs })).toEqual({ status: "not_posted", notes: [] });

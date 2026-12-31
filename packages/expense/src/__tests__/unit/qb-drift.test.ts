@@ -88,7 +88,7 @@ describe("observedOf", () => {
 });
 
 describe("expectedEntryOf", () => {
-  const expense = { id: "e1", qbMatchState: "CREATED", qbTxnEntity: "Bill", qbVendorId: "77", receiptDate: "2026-09-10", qbMatchBaseline: null, tipCents: 0, feeCents: 0, qbTipAccountId: null, qbFeeAccountId: null };
+  const expense: Parameters<typeof expectedEntryOf>[0] = { id: "e1", qbMatchState: "CREATED", qbTxnEntity: "Bill", qbVendorId: "77", receiptDate: "2026-09-10", qbMatchBaseline: null, tipCents: 0, feeCents: 0, qbTipAccountId: null, qbFeeAccountId: null };
   const lineOf = (totalPriceCents: number, qbAccountId: string | null) =>
     ({ totalPriceCents, allocatedTaxCents: null, allocatedShippingCents: null, allocatedDiscountCents: null, qbAccountId });
 

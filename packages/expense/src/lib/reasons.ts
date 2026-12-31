@@ -1,6 +1,6 @@
 // Why an expense waits on finance or the Board, read from the expense's own state. Fixing the
 // condition is what clears a reason; only the three reviews are stored rows.
-import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
+import { LineItemOwnerApprovalStatus, type ExpenseQbMatchState } from "../generated/prisma/enums";
 import type { ExpenseState } from "../db/schema";
 import { taxNeedsFinance, type ReviewKind, type StoredReceiptReview } from "./flags";
 import { CLOSED_STATES, reimburseeUnknown } from "./signoff";
@@ -51,7 +51,7 @@ export interface ReasonFacts {
     reimburseePersonId: number | null;
     taxCents: number;
     receiptTotalCents: number;
-    qbMatchState: string;
+    qbMatchState: ExpenseQbMatchState;
   };
   receiptReview: StoredReceiptReview | null;
   /** Capital review is on with a threshold unset. */

@@ -39,7 +39,7 @@ describeDb("stuckItems", () => {
 
   it("lists a QuickBooks post only while it waits at NEEDS_FINANCE, and times a qb_error expense with no stamp from its submission", async () => {
     const at = new Date("2026-11-01T10:00:00Z");
-    for (const data of [{ qbMatchState: "UNMATCHED" }, { qbMatchState: "POST_FAILED" }, { state: stateNamed("rejected"), qbMatchState: "NEEDS_FINANCE" }]) {
+    for (const data of [{ qbMatchState: "UNMATCHED" }, { qbMatchState: "POST_FAILED" }, { state: stateNamed("rejected"), qbMatchState: "NEEDS_FINANCE" }] as const) {
       const id = await seedExpense();
       await unsealed().expense.update({ where: { id }, data: { ...data, qbFirstFailedAt: new Date() } });
     }

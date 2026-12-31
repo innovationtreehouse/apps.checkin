@@ -1,6 +1,6 @@
 // QB-2 write path: drains the ExpenseEvent outbox into QuickBooks, one entry per expense
 // (a Bill to the reimbursee's Vendor, else a Purchase from the payment account), match before create.
-import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
+import { LineItemOwnerApprovalStatus, type ExpenseQbMatchState, type ExpenseQbTxnEntity } from "../generated/prisma/enums";
 import { ServiceError } from "@checkin/component-kit";
 import { sumCents } from "@checkin/money";
 import {
@@ -12,14 +12,14 @@ import type { ExpensePosting, OutboundBag } from "../contract";
 import type { Expense } from "../db/schema";
 import { assertOrg, expenseRuntime, getExpenseRuntime, getOrgId } from "../runtime";
 import {
-  claimQbTxn, claimedQbTxnIds, excludedQbTxnIds, lookupOwnEntry, type OwnEntry, type QbMatchEntity,
+  claimQbTxn, claimedQbTxnIds, excludedQbTxnIds, lookupOwnEntry, type OwnEntry,
 } from "../services/qbMatchService";
 import { writeAudit, type ExpenseAuditAction } from "./audit";
 import type { Actor } from "./workflow-engine";
 import { matchedBaseline } from "./expense-qb-drift";
 import { composeWrite, type Built } from "../qb-write";
 import { logError, logWarn } from "./logger";
-import { qbStatesWhere, type QbMatchState } from "./qb-match-states";
+import { qbStatesWhere } from "./qb-match-states";
 import { outboxHolds } from "./signoff-facts";
 import { SYSTEM_ACTOR } from "./system-actor";
 import type { ExpenseSettings } from "../contract";
@@ -96,7 +96,7 @@ export async function qbCreatesToday(orgId: string, dayStart: Date, client: Db =
 }
 
 /** QuickBooks ids are unique per entity type only, so claims are read for the entity being posted. */
-async function claimedAndExcluded(orgId: string, entity: "Purchase" | "Bill") {
+async function claimedAndExcluded(orgId: string, entity: ExpenseQbTxnEntity) {
   const [claimed, excluded] = await Promise.all([claimedQbTxnIds(orgId, entity), excludedQbTxnIds(orgId, entity)]);
   return { claimedIds: new Set(claimed), excludedIds: new Set(excluded) };
 }
@@ -166,7 +166,7 @@ type Claim = { before: Expense; at: Date };
  * its claim after creating an entry raises QB_DUPLICATE_TO_VOID with the entry's id, unless the
  * expense now holds that entry.
  */
-function withClaim<T>(orgId: string, expenseId: string, claim: Claim, fn: (tx: Db) => Promise<T>, created?: { entity: string; id: string }) {
+function withClaim<T>(orgId: string, expenseId: string, claim: Claim, fn: (tx: Db) => Promise<T>, created?: { entity: ExpenseQbTxnEntity; id: string }) {
   return db.$transaction(async (tx) => {
     const current = await lockedExpense(tx, orgId, expenseId);
     if (current.qbMatchState !== POSTING || current.qbClaimedAt?.getTime() !== claim.at.getTime()) {
@@ -216,10 +216,10 @@ const SETTLED_ACTIONS = {
   MATCHED: "qb_matched",
   NOT_TEST_DATA: "qb_not_test_data",
   TEST_DATA_REFUSED: "qb_test_data_refused",
-} satisfies { [S in QbMatchState]?: `qb_${Lowercase<S>}` & ExpenseAuditAction };
+} satisfies { [S in ExpenseQbMatchState]?: `qb_${Lowercase<S>}` & ExpenseAuditAction };
 type SettledState = keyof typeof SETTLED_ACTIONS;
 
-type SettleData = { qbMatchState: SettledState; qbVendorId?: string; qbMatchBaseline?: string | null } & ({ qbTxnId?: undefined; qbTxnEntity?: undefined } | { qbTxnId: string; qbTxnEntity: string });
+type SettleData = { qbMatchState: SettledState; qbVendorId?: string; qbMatchBaseline?: string | null } & ({ qbTxnId?: undefined; qbTxnEntity?: undefined } | { qbTxnId: string; qbTxnEntity: ExpenseQbTxnEntity });
 
 /** Settles a post that did not fail. Any outcome but `waiting` leaves the posting step, so it clears a failure. */
 async function settle(tx: Db, before: Expense, outcome: PostOutcome, data: SettleData, notes?: string): Promise<PostOutcome> {
@@ -338,7 +338,7 @@ async function flagHeld(tx: Db, expenseId: string, detail: string): Promise<void
 async function claimForPost(orgId: string, expenseId: string, posting: ExpensePosting, inputs: ClaimInputs): Promise<PostOutcome | Claimed> {
   return withPostable(orgId, expenseId, async (tx, locked): Promise<PostOutcome | Claimed> => {
     // A stale claim is a post that died mid-call; it settles as a retry of a failed post.
-    const current = locked.qbMatchState === POSTING ? { ...locked, qbMatchState: "POST_FAILED" } : locked;
+    const current: Expense = locked.qbMatchState === POSTING ? { ...locked, qbMatchState: "POST_FAILED" } : locked;
     // State stays postable, so the next drain posts it; a stale claim is released.
     const release = async <O extends PostOutcome>(outcome: O, note: string): Promise<O> => {
       if (locked.qbMatchState === POSTING) await settle(tx, locked, "waiting", { qbMatchState: "POST_FAILED" }, note);
@@ -409,7 +409,7 @@ type PostResult = FindOrCreateResult | { kind: "lookup"; own: Exclude<OwnEntry, 
 async function callAndSettle(orgId: string, expenseId: string, posting: ExpensePosting, claimed: Claimed, close: CloseRead, windowDays: number, drain: boolean): Promise<PostOutcome> {
   const { claim, write, lineAccounts, tipAccountId, feeAccountId, gate, attemptedAt, afterSwitchOn } = claimed;
   const { before } = claim;
-  const entity: QbMatchEntity = write.entity === "Bill" ? "Bill" : "Purchase";
+  const entity: ExpenseQbTxnEntity = write.entity === "Bill" ? "Bill" : "Purchase";
   const date = write.fields.txnDate;
   const amountCents = sumCents(...write.fields.lines.map((l) => l.amountCents));
   const own: OwnEntry = attemptedAt ? await lookupOwnEntry(posting.client, orgId, expenseId, entity, attemptedAt, amountCents) : { kind: "none" };
@@ -518,7 +518,7 @@ export async function lastPostError(expenseId: string): Promise<string | null> {
 }
 
 /** The refusal for a "book it" that left the expense in `state`; `detail` is why a NEEDS_FINANCE expense waits. */
-export function bookRefusal(state: string, outcome: PostOutcome, detail: string | null): ServiceError {
+export function bookRefusal(state: ExpenseQbMatchState, outcome: PostOutcome, detail: string | null): ServiceError {
   if (outcome === "throttled") return new ServiceError(503, `Not booked: ${THROTTLED_MESSAGE}`);
   switch (state) {
     case "UNBOOKED":
@@ -557,7 +557,7 @@ export async function sweepExpenseQbStrays(orgId: string, posting: ExpensePostin
   });
   if (!oldest?.qbCreateAttemptedAt) return { entries: 0, flagged: 0, full: false };
   const since = oldest.qbCreateAttemptedAt;
-  const reads: { entity: QbMatchEntity; entries: QboPurchase[]; full: boolean }[] = [];
+  const reads: { entity: ExpenseQbTxnEntity; entries: QboPurchase[]; full: boolean }[] = [];
   try {
     for (const entity of ["Purchase", "Bill"] as const) reads.push({ entity, ...(await posting.client.createdSince(entity, since)) });
   } catch (err) {

@@ -1,6 +1,7 @@
 /** What clearing a sign-off step does to an expense's lines, and when it may go back — pure, no database. */
 import { describe, expect, it } from "vitest";
 import { clearedMatchState, clearPlan, goBackRefusal, type ClearedStep } from "../../lib/rules/clearSteps";
+import type { ExpenseQbMatchState } from "../../generated/prisma/enums";
 import type { FilledSeat, Seat, SignoffFacts } from "../../lib/signoff";
 
 // A reimbursement line that takes all three seats.
@@ -131,7 +132,7 @@ describe("clearPlan", () => {
 describe("goBackRefusal", () => {
   const IN_QB = "The expense is already in QuickBooks; correct it there";
   const CAPITAL = "The expense's capital review has opened; it cannot go back";
-  const open = { state: "qb_pending", qbMatchState: "UNMATCHED", qbTxnId: null, hasCapitalLine: false };
+  const open: Parameters<typeof goBackRefusal>[0] = { state: "qb_pending", qbMatchState: "UNMATCHED", qbTxnId: null, hasCapitalLine: false };
 
   it.each<[string, Partial<Parameters<typeof goBackRefusal>[0]>, string | null]>([
     ["an open expense", {}, null],
@@ -151,7 +152,7 @@ describe("goBackRefusal", () => {
 });
 
 describe("clearedMatchState", () => {
-  it.each([
+  it.each<[before: ExpenseQbMatchState, after: string]>([
     ["SKIPPED", "SKIPPED"],
     ["UNMATCHED", "UNMATCHED"],
     ["POST_FAILED", "UNMATCHED"],

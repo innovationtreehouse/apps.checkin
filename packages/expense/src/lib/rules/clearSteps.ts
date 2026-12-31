@@ -1,4 +1,4 @@
-import { LineItemOwnerApprovalStatus } from "../../generated/prisma/enums";
+import { LineItemOwnerApprovalStatus, type ExpenseQbMatchState } from "../../generated/prisma/enums";
 import { qbStatesWhere } from "../qb-match-states";
 import { missingSeats, type FilledSeat, type Seat, type SignoffFacts } from "../signoff";
 
@@ -67,7 +67,7 @@ export function clearPlan<S extends { lineItemId: number; seat: string }, A exte
 /** Why an expense past owner approval cannot go back to it, or null when it can. */
 export function goBackRefusal({ state, qbMatchState, qbTxnId, hasCapitalLine }: {
   state: string;
-  qbMatchState: string;
+  qbMatchState: ExpenseQbMatchState;
   qbTxnId: string | null;
   hasCapitalLine: boolean;
 }): string | null {
@@ -80,6 +80,6 @@ export function goBackRefusal({ state, qbMatchState, qbTxnId, hasCapitalLine }: 
  * The match state an expense takes when its unposted outbox row is cleared. Finance's skip is
  * final, so going back never makes the expense postable again.
  */
-export function clearedMatchState(qbMatchState: string): "SKIPPED" | "UNMATCHED" {
+export function clearedMatchState(qbMatchState: ExpenseQbMatchState): "SKIPPED" | "UNMATCHED" {
   return qbMatchState === "SKIPPED" ? "SKIPPED" : "UNMATCHED";
 }

@@ -1,3 +1,5 @@
+import { ExpenseQbMatchState } from "../generated/prisma/enums";
+
 /** What the app may do with an expense in one QuickBooks match state; other conditions still apply. */
 interface QbMatchRules {
   /** The drain tries to post it. A POSTING claim gone stale is the drain's own case. */
@@ -20,12 +22,8 @@ interface QbMatchRules {
   booked: boolean;
 }
 
-export type QbMatchState =
-  | "UNMATCHED" | "POSTING" | "POST_FAILED" | "NEEDS_FINANCE" | "UNBOOKED" | "AMBIGUOUS"
-  | "CREATED" | "MATCHED" | "SKIPPED" | "NOT_TEST_DATA" | "TEST_DATA_REFUSED";
-
 /** Every state answers every question, so adding a state or a question does not compile until each has an answer. */
-const QB_MATCH_RULES: Record<QbMatchState, QbMatchRules> = {
+const QB_MATCH_RULES: Record<ExpenseQbMatchState, QbMatchRules> = {
   UNMATCHED: {
     runPosts: true, waitingToPost: true, financeQueue: false, mayMatch: true, maySkip: false,
     mayRetry: false, accountFixable: false, inQuickBooks: false, booked: false,
@@ -72,7 +70,7 @@ const QB_MATCH_RULES: Record<QbMatchState, QbMatchRules> = {
   },
 };
 
-/** The states a rule holds for, as strings because the column is text. */
-export function qbStatesWhere(rule: keyof QbMatchRules): string[] {
-  return Object.entries(QB_MATCH_RULES).filter(([, rules]) => rules[rule]).map(([state]) => state);
+/** The states a rule holds for, in the enum's order. */
+export function qbStatesWhere(rule: keyof QbMatchRules): ExpenseQbMatchState[] {
+  return Object.values(ExpenseQbMatchState).filter((state) => QB_MATCH_RULES[state][rule]);
 }

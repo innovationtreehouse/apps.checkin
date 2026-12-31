@@ -2,6 +2,7 @@
 import { it, expect, vi } from "vitest";
 import { describeDb } from "../helpers/db";
 import { db } from "../../db";
+import type { ExpenseQbMatchState } from "../../generated/prisma/enums";
 import { bindPorts, directory, principal, seedExpense, ORG } from "../helpers/seed";
 import { linkReimburseeVendor, reimburseeVendorFor, reimburseeVendorId, vendorOptions } from "../../services/reimburseeVendorService";
 import { QB_OFF } from "../../lib/expense-constants";
@@ -35,7 +36,7 @@ describeDb("reimbursee QuickBooks Vendor", () => {
     });
     return qb;
   }
-  const reimbursement = (personId: number | undefined, extra: { qbMatchState?: string } = {}) =>
+  const reimbursement = (personId: number | undefined, extra: { qbMatchState?: ExpenseQbMatchState } = {}) =>
     seedExpense({ needsReimbursement: true, reimburseePersonId: personId }).then(async (id) => {
       if (extra.qbMatchState) await db.expense.update({ where: { id }, data: { qbMatchState: extra.qbMatchState } });
       return id;
