@@ -11,8 +11,10 @@ import { useFreshRead } from "@/hooks/useFreshRead";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { SETTINGS_ADMIN_ROLES, SETTINGS_ROLES } from "@/lib/nav/sections/settings";
 import { hasAnyRole } from "@/lib/nav/gates";
+import { LengthCount } from "@/components/ui/LengthCount";
 import { useUnsavedGuard, shallowEqual } from "@/components/UnsavedChangesProvider";
 import { REGISTRY } from "@/lib/email-templates/registry";
+import { EMAIL_TEXT_MAX_LEN } from "@/lib/email-templates/textLimit";
 import { renderTemplate, withDefaults } from "@/lib/email-templates/tokens";
 import { useOrgTime } from "@/components/TimezoneProvider";
 
@@ -205,19 +207,24 @@ function TemplateCard({
         <TextInput
           label="Subject"
           placeholder={spec.defaultSubject}
+          maxLength={EMAIL_TEXT_MAX_LEN}
           value={value.subject}
           disabled={!canEdit}
           onChange={(e) => onChange({ ...value, subject: e.currentTarget.value })}
         />
-        <Textarea
-          label="Body"
-          placeholder={spec.defaultBody}
-          minRows={6}
-          autosize
-          value={value.body}
-          disabled={!canEdit}
-          onChange={(e) => onChange({ ...value, body: e.currentTarget.value })}
-        />
+        <div>
+          <Textarea
+            label="Body"
+            placeholder={spec.defaultBody}
+            maxLength={EMAIL_TEXT_MAX_LEN}
+            minRows={6}
+            autosize
+            value={value.body}
+            disabled={!canEdit}
+            onChange={(e) => onChange({ ...value, body: e.currentTarget.value })}
+          />
+          <LengthCount value={value.body} max={EMAIL_TEXT_MAX_LEN} />
+        </div>
       </Stack>
 
       <Card mt="md" withBorder padding="sm" radius="sm">

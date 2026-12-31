@@ -121,6 +121,46 @@ describe("OutreachSettingsPage", () => {
     expect(screen.getByRole("button", { name: "Send Opening-of-renewals campaign" })).toBeEnabled();
   });
 
+  it("limits each subject and body to 5,000 characters", async () => {
+    router({
+      "/api/settings/outreach": { body: { settings: SETTINGS, nextDeadline: "2026-08-01" } },
+      "/api/outreach/status": { body: EMPTY_STATUS },
+    });
+    renderWithProviders(<OutreachSettingsPage />);
+    await screen.findByDisplayValue("Time to renew");
+
+    const boxes = [...screen.getAllByLabelText("Subject"), ...screen.getAllByLabelText("Body")];
+    expect(boxes).toHaveLength(4);
+    for (const box of boxes) expect(box).toHaveAttribute("maxlength", "5000");
+  });
+
+  it.each([{ campaign: "opening", index: 0 }, { campaign: "reminder", index: 1 }])("counts the $campaign body against the limit only once it is near it", async ({ index }) => {
+    router({
+      "/api/settings/outreach": { body: { settings: SETTINGS, nextDeadline: "2026-08-01" } },
+      "/api/outreach/status": { body: EMPTY_STATUS },
+    });
+    renderWithProviders(<OutreachSettingsPage />);
+    await screen.findByDisplayValue("Time to renew");
+
+    const type = (length: number) => fireEvent.change(screen.getAllByLabelText("Body")[index], { target: { value: "x".repeat(length) } });
+    type(4499);
+    expect(screen.queryByText(/of 5,000 characters/)).not.toBeInTheDocument();
+    type(5000);
+    expect(screen.getByText("5,000 of 5,000 characters")).toBeInTheDocument();
+  });
+
+  it("loads saved text over the limit whole", async () => {
+    const body = "x".repeat(6000);
+    router({
+      "/api/settings/outreach": { body: { settings: { ...SETTINGS, outreachOpeningBody: body }, nextDeadline: "2026-08-01" } },
+      "/api/outreach/status": { body: EMPTY_STATUS },
+    });
+    renderWithProviders(<OutreachSettingsPage />);
+    await screen.findByDisplayValue("Time to renew");
+
+    expect(screen.getAllByLabelText("Body")[0]).toHaveValue(body);
+  });
+
   it("sends a test email for a template", async () => {
     const fetchMock = router({
       "/api/settings/outreach": { body: { settings: SETTINGS, nextDeadline: "2026-08-01" } },
