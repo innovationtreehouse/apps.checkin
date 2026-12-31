@@ -25,6 +25,7 @@ const STATUS_FOR: Record<IntakeError["code"], number> = {
     no_adult_lead: 403,
     own_age_unknown: 400,
     no_boundary: 409,
+    household_changed: 409,
 };
 
 /**

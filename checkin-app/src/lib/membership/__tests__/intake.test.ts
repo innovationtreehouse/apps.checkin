@@ -633,7 +633,14 @@ describe('saveIntake', () => {
         prisma.person.findUnique.mockResolvedValue(baseUser);
         getExternalStatus.mockResolvedValue(null);
         prisma.volunteerDesignation.findMany.mockResolvedValue([{ email: 'volunteer@gmail.com' }]);
+        // The read of the members under the lock finds those the save loaded; other reads find nobody.
+        mockPerson.findMany.mockImplementation(async (args: { select?: { ageToCome?: boolean } }) => {
+            if (!args.select?.ageToCome) return [];
+            const loaded = await mockPerson.findUnique.mock.results.at(-1)?.value;
+            return loaded.household.householdMembers.map((m: { id: number }) => (m.id === loaded.id ? { ...m, ...loaded } : m));
+        });
     });
+    afterAll(() => mockPerson.findMany.mockResolvedValue([]));
 
     it('saves nothing for an archived household', async () => {
         (lockLiveHouseholds as jest.Mock).mockRejectedValueOnce(new ArchivedHouseholdError());
@@ -1003,7 +1010,7 @@ describe('saveIntake', () => {
         ['second parent', { secondaryParent: { name: 'New Parent', email: 'new@x.com' } }],
         ['child', { children: [{ name: 'New Kid', dob: '2015-01-01' }] }],
     ])("refuses adding a new %s to a Treehouse account's household, creating nobody", async (_who, input) => {
-        mockPerson.findMany.mockResolvedValueOnce([{ email: 'front-desk@innovationtreehouse.org' }]);
+        mockPerson.findMany.mockResolvedValue([{ email: 'front-desk@innovationtreehouse.org' }]);
         await expect(saveIntake(1, input)).rejects.toMatchObject({ code: 'treehouse_account' });
         expect(mockPerson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ householdId: 7 }) }));
         expect(prisma.person.create).not.toHaveBeenCalled();
