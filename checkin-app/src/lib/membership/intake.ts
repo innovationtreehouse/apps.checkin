@@ -56,7 +56,7 @@ export class IntakeError extends Error {
      *                "primaryName".
      */
     constructor(
-        public readonly code: "no_household" | "not_lead" | "already_member" | "denied" | "blocked" | "renewal_open" | "no_process" | "incomplete" | "lead_limit" | "name_required" | "email_designated" | "email_in_use" | "under_18_declared" | "age_required" | "treehouse_account" | "no_adult_lead" | "own_age_unknown" | "no_boundary",
+        public readonly code: "no_household" | "not_lead" | "already_member" | "denied" | "blocked" | "renewal_open" | "no_process" | "incomplete" | "lead_limit" | "name_required" | "email_designated" | "email_in_use" | "under_18_declared" | "age_required" | "treehouse_account" | "no_adult_lead" | "own_age_unknown" | "no_boundary" | "household_changed",
         message: string,
         public readonly fields?: string[],
     ) {
@@ -434,6 +434,15 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
             await lockLiveHouseholds(tx, [householdId]);
             // Removing or moving a lead takes this lock too, so the caller's lead status holds until the save commits.
             if (!await tx.person.findFirst({ where: { id: userId, ...householdLeadsWhere(householdId) }, select: { id: true } })) throw notLead();
+            // Someone the form names who has left since the first read is refused, not taken for a
+            // new person: that would create a second record for them.
+            const onFile = new Map((await tx.person.findMany({
+                where: { householdId },
+                select: { id: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true },
+            })).map((p) => [p.id, p]));
+            if ([input.secondaryParent, ...(input.children ?? [])].some((p) => p?.id && householdMemberIds.has(p.id) && !onFile.has(p.id))) {
+                throw new IntakeError("household_changed", "Someone in your household was moved while you were saving. Reload and try again.");
+            }
             const refuseTreehouseAdd = async () => {
                 if (await isTreehouseHousehold(tx, householdId)) throw new IntakeError("treehouse_account", TREEHOUSE_HOUSEHOLD_REFUSAL);
             };
@@ -488,7 +497,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     if (sp.name !== undefined && sp.name !== null && !nameWrite(sp.name)) {
                         throw new IntakeError("name_required", "A name is required for the second parent / guardian.", ["secondaryParent"]);
                     }
-                    const spOnFile = user.household?.householdMembers.find((p) => p.id === sp.id);
+                    const spOnFile = onFile.get(sp.id);
                     const spDobOnFile = spOnFile?.dateOfBirth;
                     const declarationRefusal = over25Refusal(sp.dob, sp.over25, spOnFile, today);
                     if (declarationRefusal) throw new IntakeError("under_18_declared", declarationRefusal, ["secondaryParent"]);
@@ -533,7 +542,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     if (child.name !== undefined && intakeRowProblem(child)) {
                         rejectChildName("A name can't be blank, so the name on file was left as it was. The other details were saved.");
                     }
-                    const childOnFile = user.household?.householdMembers.find((p) => p.id === child.id);
+                    const childOnFile = onFile.get(child.id);
                     await tx.person.update({
                         where: { id: child.id },
                         data: {
