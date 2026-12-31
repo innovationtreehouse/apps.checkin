@@ -15,7 +15,7 @@ import { personActor, recordAudit, type AuditActor } from "@/lib/auditActor";
 import { sharesHousehold } from "@/lib/conflictOfInterest";
 import { type DbClient, type TxClient } from "@/lib/db-client";
 import { awaitingBgReview, fromWhere, personBgOpen } from "@/lib/membership/lifecycle";
-import { blockedResetStatus, reopenRefusal, resetRequestRefusal, resetTarget, undoRefusal, type BlockedResetRow } from "@/lib/membership/rules/checkReviewReset";
+import { WRONG_PERSON_CLOSE, blockedResetStatus, deniedReviewRefusal, lastWrongPersonClose, reopenRefusal, resetRequestRefusal, resetTarget, undoRefusal, type BlockedResetRow } from "@/lib/membership/rules/checkReviewReset";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
 import { householdLeadsWhere } from "@/lib/household/leads";
@@ -811,13 +811,12 @@ async function deniedReviewHousehold(tx: TxClient, review: ReviewTarget, househo
     return lockAndFindDeniedHousehold(tx, judged);
 }
 
-async function throwIfDenied(tx: TxClient, review: ReviewTarget, households: number[], verb: string) {
+async function throwIfDenied(tx: TxClient, review: ReviewTarget, households: number[], verb: Parameters<typeof deniedReviewRefusal>[0]) {
     if (await deniedReviewHousehold(tx, review, households) !== null) {
-        throw new ReviewError("wrong_phase", `This household has been denied membership, so its background-check review cannot be ${verb}.`);
+        throw new ReviewError("wrong_phase", deniedReviewRefusal(verb));
     }
 }
 
-export const WRONG_PERSON_CLOSE = "closed: opened for the wrong person";
 const WRONG_PERSON_REOPEN = "reopened: closed as opened for the wrong person";
 
 /**
@@ -859,7 +858,7 @@ export async function wrongPersonClosedAt(db: DbClient, processId: number): Prom
         orderBy: { id: "desc" },
         select: { timestamp: true, newData: true },
     });
-    return close && jsonField(close.newData, "action") === WRONG_PERSON_CLOSE ? close.timestamp : null;
+    return lastWrongPersonClose(close ? [close] : [])?.timestamp ?? null;
 }
 
 /**

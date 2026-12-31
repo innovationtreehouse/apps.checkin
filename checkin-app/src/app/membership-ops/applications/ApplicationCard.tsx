@@ -3,8 +3,9 @@
 import { Alert, Anchor, Button, Card, Group, Text } from "@mantine/core";
 import { StatusFilterBadge } from "@/components/StatusFilter";
 import {
-  NOT_RENEWING, applicationsFor, approvals, awaitingBg, closable, householdCheckStarted, kindLabel, leadsOf, processLabel,
-  refundable, releasable, reviewsFor, signatureCancellable, statusColor, statusLabel, waitingOnCheckReview, type ProcessRow,
+  NOT_RENEWING, applicationsFor, approvals, awaitingBg, cancelRefusal, closable, dismissable, heldRejectionRefusal, householdCheckStarted,
+  kindLabel, leadsOf, processLabel, refundable, releasable, resetRefusal, reviewsFor, signatureCancellable, statusColor, statusLabel,
+  waitingOnCheckReview, type ProcessRow,
 } from "./applicationRows";
 import {
   confirmArchive, confirmCancelSignature, confirmCloseWrongPerson, confirmDismiss, confirmMarkLead, confirmRelease, confirmReopenWrongPerson,
@@ -75,7 +76,7 @@ function CountsToward({ r, rows, onJump }: { r: ProcessRow; rows: readonly Proce
   );
 }
 
-export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, active, toggle, showArchived, yearRefusal, highlighted, onJump, actions }: {
+export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, active, toggle, showArchived, reopenRefusal, highlighted, onJump, actions }: {
   r: ProcessRow;
   rows: readonly ProcessRow[];
   isBoardMember: boolean;
@@ -84,7 +85,7 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
   active: string | null;
   toggle: (value: string) => void;
   showArchived: boolean;
-  yearRefusal: string | null;
+  reopenRefusal: string | null;
   highlighted: boolean;
   onJump: (id: number) => void;
   actions: ApplicationActions;
@@ -94,11 +95,17 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
       Close: opened for the wrong person
     </Button>
   );
+  const cancelBar = cancelRefusal(r);
   const cancelSignature = isBoardMember && signatureCancellable(r) && (
-    <Button size="xs" fz={15} variant="default" color="red" disabled={busy || ownHousehold} onClick={() => confirmCancelSignature(r, (reason) => actions.cancelSignature(r.id, reason))}>
-      Cancel recorded signature
-    </Button>
+    <>
+      <Button size="xs" fz={15} variant="default" color="red" disabled={busy || ownHousehold || !!cancelBar} onClick={() => confirmCancelSignature(r, (reason) => actions.cancelSignature(r.id, reason))}>
+        Cancel recorded signature
+      </Button>
+      {cancelBar && <Text size="xs" c="dimmed">{cancelBar}</Text>}
+    </>
   );
+  const resetBar = resetRefusal(r);
+  const closeBar = heldRejectionRefusal(r);
   const resetReview = () => confirmResetReview(r, (reason, wrongPerson) => actions.resetReview(r.id, reason, wrongPerson));
   const isReview = r.kind === "PERSON_BG";
 
@@ -173,11 +180,14 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
           {/* The board's way back from a reviewer's misclick: the review is still
               open, so discarding the attestations undoes it with nothing to unwind. */}
           {isBoardMember && approvals(r) > 0 && (
-            <Button size="xs" fz={15} variant="default" disabled={busy || ownHousehold} onClick={resetReview}>
-              Discard approvals — start the review over
-            </Button>
+            <>
+              <Button size="xs" fz={15} variant="default" disabled={busy || ownHousehold || !!resetBar} onClick={resetReview}>
+                Discard approvals — start the review over
+              </Button>
+              {resetBar && <Text size="xs" c="dimmed">{resetBar}</Text>}
+            </>
           )}
-          {isBoardMember && r.attestations.length === 0 && (
+          {isBoardMember && dismissable(r) && (
             <Button size="xs" fz={15} variant="default" disabled={busy || ownHousehold} onClick={() => confirmDismiss(r, (reason) => actions.dismissReview(r.id, reason))}>
               Dismiss: opened by mistake
             </Button>
@@ -224,9 +234,10 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
                 An application blocked by a person&apos;s check review moves on when that review is reset.
               </Text>
               <Group gap="xs">
-                <Button size="xs" fz={15} variant="default" disabled={busy || ownHousehold} onClick={resetReview}>
+                <Button size="xs" fz={15} variant="default" disabled={busy || ownHousehold || !!resetBar} onClick={resetReview}>
                   Reset for re-review
                 </Button>
+                {resetBar && <Text size="xs" c="dimmed">{resetBar}</Text>}
                 {wrongPersonClose}
                 {cancelSignature}
                 {releasable(r, rows) && (
@@ -270,20 +281,25 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
       <Group justify="flex-end" mt="md">
         {showArchived ? (
           <Group gap="md" wrap="wrap" align="center">
-            {yearRefusal && <Text size="xs" c="dimmed">{yearRefusal}</Text>}
-            {isBoardMember && r.kind === "PERSON_BG" && (
-              <Button size="xs" fz={15} variant="default" disabled={busy || ownHousehold} onClick={() => confirmReopenWrongPerson(r, (reason) => actions.reopenWrongPerson(r.id, reason))}>
+            {reopenRefusal && <Text size="xs" c="dimmed">{reopenRefusal}</Text>}
+            {r.closedAsWrongPerson ? isBoardMember && (
+              <Button size="xs" fz={15} variant="default" disabled={busy || ownHousehold || !!reopenRefusal} onClick={() => confirmReopenWrongPerson(r, (reason) => actions.reopenWrongPerson(r.id, reason))}>
                 Reopen: closed as wrong person
               </Button>
+            ) : (
+              <Button size="xs" fz={15} disabled={busy || ownHousehold || !!reopenRefusal} onClick={() => actions.unarchive(r.id)}>
+                Reopen
+              </Button>
             )}
-            <Button size="xs" fz={15} disabled={busy || ownHousehold || !!yearRefusal} onClick={() => actions.unarchive(r.id)}>
-              Reopen
-            </Button>
           </Group>
         ) : closable(r) && (
-          <Button size="xs" fz={15} variant="subtle" color="red" disabled={busy || ownHousehold} onClick={() => confirmArchive(r, () => actions.archive(r.id))}>
-            {isReview ? "Close check review" : "Close application"}
-          </Button>
+          <Group gap="md" wrap="wrap" align="center">
+            {/* The server tells someone in the household only that they may not act, not about the rejection. */}
+            {closeBar && !ownHousehold && <Text size="xs" c="dimmed">{closeBar}</Text>}
+            <Button size="xs" fz={15} variant="subtle" color="red" disabled={busy || ownHousehold || !!closeBar} onClick={() => confirmArchive(r, () => actions.archive(r.id))}>
+              {isReview ? "Close check review" : "Close application"}
+            </Button>
+          </Group>
         )}
       </Group>
     </Card>

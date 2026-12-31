@@ -631,7 +631,7 @@ describe("AdminMembershipPage", () => {
         setSession({ id: 99, householdId: 99, isBoardMember: true });
         const fetchMock = mockFetchJson({
             "/api/membership-ops/applications/review-override": { outcome: { status: "BLOCKED" } },
-            "/api/membership-ops/applications?archived=1": { processes: [{ ...reviewRow, status: "ARCHIVED" }] },
+            "/api/membership-ops/applications?archived=1": { processes: [{ ...reviewRow, status: "ARCHIVED", closedAsWrongPerson: true }] },
             "/api/membership-ops/applications": { processes: rows },
         });
         renderPage();
@@ -868,6 +868,89 @@ describe("AdminMembershipPage", () => {
         fireEvent.click(screen.getByLabelText("Show closed applications"));
         expect(await screen.findByText(/This application is for 2019-2020\. The 2020-2021 renewal period has started/)).toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Reopen" })).toBeDisabled();
+    });
+
+    describe("buttons that follow the server's rules", () => {
+        const showClosed = async (closed: object, open: object[] = rows) => {
+            setSession({ id: 99, householdId: 99, isBoardMember: true });
+            mockFetchJson({
+                "/api/settings/membership": SETTINGS,
+                "/api/membership-ops/applications?archived=1": { processes: [closed] },
+                "/api/membership-ops/applications": { processes: open },
+            });
+            renderPage();
+            fireEvent.click(await screen.findByLabelText("Show closed applications"));
+        };
+        const showOpen = async (row: object) => {
+            setSession({ id: 99, householdId: 99, isBoardMember: true });
+            mockFetchJson({ "/api/membership-ops/applications": { processes: [row] } });
+            renderPage();
+        };
+        const denied = (row: (typeof rows)[number]) => ({ ...row, orgMembership: { ...row.orgMembership, status: "DENIED" } });
+
+        it("offers a closed review one Reopen: the wrong-person one only after a wrong-person close", async () => {
+            await showClosed({ ...reviewRow, status: "ARCHIVED", closedAsWrongPerson: true });
+            expect(await screen.findByRole("button", { name: "Reopen: closed as wrong person" })).toBeEnabled();
+            expect(screen.queryByRole("button", { name: "Reopen" })).not.toBeInTheDocument();
+        });
+
+        it("offers the plain Reopen on a review closed any other way", async () => {
+            await showClosed({ ...reviewRow, status: "ARCHIVED", closedAsWrongPerson: false });
+            expect(await screen.findByRole("button", { name: "Reopen" })).toBeEnabled();
+            expect(screen.queryByRole("button", { name: "Reopen: closed as wrong person" })).not.toBeInTheDocument();
+        });
+
+        it("keeps Reopen off, and says why, while the household has another open application", async () => {
+            const closed = { ...archivedRows[0], kind: "INITIAL" };
+            await showClosed(closed, [{ ...closed, id: 44, status: "PENDING_PAYMENT" }]);
+            expect(await screen.findByText(/Another application \(#44\) is already open for this household/)).toBeInTheDocument();
+            expect(screen.getByRole("button", { name: "Reopen" })).toBeDisabled();
+        });
+
+        it("keeps Reopen off for a denied household", async () => {
+            await showClosed({ ...denied(archivedRows[0]), kind: "INITIAL" });
+            expect(await screen.findByText(/Restore the household before reopening its application/)).toBeInTheDocument();
+            expect(screen.getByRole("button", { name: "Reopen" })).toBeDisabled();
+        });
+
+        it("keeps Reset off for an application a check review blocked, and says to reset the review", async () => {
+            await showOpen({ ...rows[2], blockedByCheckReview: true });
+            expect(await screen.findByText(/Reset the person's check review instead/)).toBeInTheDocument();
+            expect(screen.getByRole("button", { name: "Reset for re-review" })).toBeDisabled();
+        });
+
+        it("keeps Discard approvals off for a denied household", async () => {
+            await showOpen({ ...reviewRow, subjectPerson: { ...reviewRow.subjectPerson, household: { orgMembership: { status: "DENIED" } } } });
+            expect(await screen.findByText(/its background-check review cannot be reset/)).toBeInTheDocument();
+            expect(screen.getByRole("button", { name: "Discard approvals — start the review over" })).toBeDisabled();
+        });
+
+        it("offers no Dismiss, and keeps Close off, on a review that still carries a rejection", async () => {
+            await showOpen({ ...reviewRow, attestations: [], holdsRejection: true });
+            expect(await screen.findByText(/This check review still carries a rejection/)).toBeInTheDocument();
+            expect(screen.getByRole("button", { name: "Close check review" })).toBeDisabled();
+            expect(screen.queryByRole("button", { name: "Dismiss: opened by mistake" })).not.toBeInTheDocument();
+        });
+
+        it("doesn't give that reason to someone in the review's household", async () => {
+            setSession({ id: 99, householdId: 2, isBoardMember: true });
+            mockFetchJson({ "/api/membership-ops/applications": { processes: [{ ...reviewRow, attestations: [], holdsRejection: true }] } });
+            renderPage();
+            expect(await screen.findByRole("button", { name: "Close check review" })).toBeDisabled();
+            expect(screen.queryByText(/still carries a rejection/)).not.toBeInTheDocument();
+        });
+
+        it("offers Dismiss and Close on a review that carries none", async () => {
+            await showOpen({ ...reviewRow, attestations: [], holdsRejection: false });
+            expect(await screen.findByRole("button", { name: "Dismiss: opened by mistake" })).toBeEnabled();
+            expect(screen.getByRole("button", { name: "Close check review" })).toBeEnabled();
+        });
+
+        it("keeps Cancel recorded signature off for a denied household", async () => {
+            await showOpen(denied(rows[1]));
+            expect(await screen.findByText(/denied membership, so its signature can't be cancelled/)).toBeInTheDocument();
+            expect(screen.getByRole("button", { name: "Cancel recorded signature" })).toBeDisabled();
+        });
     });
 
     it("never shows the word archive for an application", async () => {
