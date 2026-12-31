@@ -108,4 +108,22 @@ describe('Localization settings API', () => {
         expect(normalizeAuditData(logs[0].newData)).toEqual({ timezone: 'America/New_York', locale: 'es-ES' });
         expect(logs[0].oldData).toBeNull();
     });
+
+    it.each([
+        ['a request with no body', undefined, 'Invalid JSON'],
+        ['a timezone that does not exist, beside a good locale', { timezone: 'Mars/Base', locale: 'en-GB' }, 'timezone must be a valid IANA timezone'],
+        ['a malformed locale, beside a good timezone', { timezone: 'America/Chicago', locale: 'en_US' }, 'locale must be a valid BCP-47 locale'],
+    ])('refuses %s and keeps the saved settings', async (_label, body, error) => {
+        asAdmin(adminId);
+        const saved = await prisma.appSettings.findUnique({ where: { id: 1 } });
+        const audits = () => prisma.auditLog.count({ where: { actorId: adminId, tableName: 'AppSettings' } });
+        const auditsBefore = await audits();
+
+        const res = await PUT(jsonReq(body));
+
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error });
+        expect(await prisma.appSettings.findUnique({ where: { id: 1 } })).toEqual(saved);
+        expect(await audits()).toBe(auditsBefore);
+    });
 });

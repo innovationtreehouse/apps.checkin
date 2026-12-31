@@ -57,6 +57,7 @@ let rows: OutboxRow[] = [];
 let nextId = 1;
 let boardAddress: string | null = "board@example.org";
 let boardBouncedAt: Date | null = null;
+let financeAddress: string | null = "finance@example.org";
 const people: Record<number, { name: string; email: string | null }> = {
     5: { name: "Pat Lee", email: "pat@example.org" },
     6: { name: "Sam Roe", email: null },
@@ -112,7 +113,7 @@ const outbox = {
 const mockPrisma = {
     emailOutbox: outbox,
     emailTemplate: { findUnique: jest.fn(async () => null) },
-    boardSettings: { findUnique: jest.fn(async () => ({ boardEmailAddress: boardAddress, boardEmailBouncedAt: boardBouncedAt, financeAlertEmailAddress: "finance@example.org" })) },
+    boardSettings: { findUnique: jest.fn(async () => ({ boardEmailAddress: boardAddress, boardEmailBouncedAt: boardBouncedAt, financeAlertEmailAddress: financeAddress })) },
     person: {
         findMany: jest.fn(async () => [{ email: "lead@example.org" }, { email: "LEAD@example.org" }, { email: "other@example.org" }]),
         findUnique: jest.fn(async ({ where }: { where: { id: number } }) => people[where.id] ?? null),
@@ -176,6 +177,7 @@ beforeEach(() => {
     nextId = 1;
     boardAddress = "board@example.org";
     boardBouncedAt = null;
+    financeAddress = "finance@example.org";
     people[5] = { name: "Pat Lee", email: "pat@example.org" };
     people[6] = { name: "Sam Roe", email: null };
     mockDeliver.mockReset();
@@ -541,6 +543,14 @@ describe("an unset list", () => {
         await retryOutboxEmail({ id: "1", step: FAILED_STEP });
         expect(mockDeliver).toHaveBeenCalledWith("board@example.org", expect.any(String), expect.any(String), expect.anything());
         expect(rows[0].status).toBe("SENT");
+    });
+
+    it("writes a finance alert failed, naming the finance alert address, and sends it to no other list", async () => {
+        financeAddress = null;
+        await postToList("finance", "finance.expensePaymentAccount", { accountId: "35", accountKind: "a Expense account", actionLink: "https://example.org/books-map" });
+        expect(mockDeliver).not.toHaveBeenCalled();
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ status: "FAILED", list: "finance", recipient: "", failureReason: "The finance alert address is not set (Settings → Email)" });
     });
 });
 

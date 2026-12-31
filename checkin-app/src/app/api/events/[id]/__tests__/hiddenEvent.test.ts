@@ -102,7 +102,8 @@ const staffed = {
         volunteers: [{ programId: 100, personId: CORE_VOL_ID, isCore: true, person: { id: CORE_VOL_ID, name: "Core", email: "core@example.com" } }],
     },
 };
-const user = (id: number, roles: { isSysadmin?: boolean; isBoardMember?: boolean } = {}) =>
+type Roles = Partial<Record<"isSysadmin" | "isBoardMember" | "isKeyholder" | "isOperations" | "isFinance", boolean>>;
+const user = (id: number, roles: Roles = {}) =>
     ({ user: { id, householdId: 9, isSysadmin: false, isBoardMember: false, isKeyholder: false, ...roles } });
 
 it.each([
@@ -116,4 +117,25 @@ it.each([
     expect((await get()).status).toBe(200);
     expect(db.event.findUnique).toHaveBeenCalledTimes(2);
     expect(db.event.findUnique.mock.calls[1][0].select.program.select).toHaveProperty("participants");
+});
+
+const HELPER_ID = 41;
+it.each([
+    ["volunteer who is not a core volunteer", user(HELPER_ID)],
+    ["keyholder", user(81, { isKeyholder: true })],
+    ["operations user", user(82, { isOperations: true })],
+    ["finance user", user(83, { isFinance: true })],
+])("GET answers 404 to a %s, and never reads the roster", async (_role, session) => {
+    mockSession.mockResolvedValue(session);
+    const volunteers = [{ personId: CORE_VOL_ID, isCore: true }, { personId: HELPER_ID, isCore: false }];
+    db.event.findUnique.mockImplementation(async ({ select }: { select: { program: { select: { volunteers: { where?: { isCore?: boolean } } } } } }) => {
+        const wanted = select.program.select.volunteers.where?.isCore;
+        return { ...event, program: { ...event.program, volunteers: volunteers.filter((v) => wanted === undefined || v.isCore === wanted) } };
+    });
+
+    const res = await get();
+
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "Event not found" });
+    expect(db.event.findUnique).toHaveBeenCalledTimes(1);
 });

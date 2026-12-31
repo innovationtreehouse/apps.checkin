@@ -6,10 +6,15 @@
 import prisma from '@/lib/prisma';
 import { appointAdministrator, removeAdministrator } from '@/lib/programs/administrators';
 import { isActiveOrgMember } from '@/lib/orgMembership';
+import { ARCHIVED_HOUSEHOLD_REFUSAL, ArchivedHouseholdError, lockLiveHouseholdsOf } from '@/lib/household/archiveGuard';
+import { openPersonAgreementOnEngage } from '@/lib/membership/personAgreementTriggers';
 import { SELF_GRANT_REFUSAL_MESSAGE, SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 
 jest.mock('@/lib/appSettings', () => ({ orgToday: jest.fn(async () => new Date('2099-09-10T00:00:00Z')) }));
-jest.mock('@/lib/household/archiveGuard', () => ({ lockLiveHouseholdsOf: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/household/archiveGuard', () => ({
+    ...jest.requireActual('@/lib/household/archiveGuard'),
+    lockLiveHouseholdsOf: jest.fn().mockResolvedValue(undefined),
+}));
 jest.mock('@/lib/orgMembership', () => ({ isActiveOrgMember: jest.fn() }));
 jest.mock('@/lib/membership/personAgreementTriggers', () => ({ openPersonAgreementOnEngage: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/membership/checkStanding', () => ({
@@ -77,6 +82,13 @@ describe('appointing', () => {
         db.program.findUnique.mockResolvedValue({ appliesToYear: 2099, phase: 'FINISHED' });
         await expect(appointAdministrator(PROGRAM, PERSON, ACTOR)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('has ended') });
         expect(tx.programAdministrator.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses someone in an archived household, saying so, and opens no agreement for them', async () => {
+        jest.mocked(lockLiveHouseholdsOf).mockRejectedValueOnce(new ArchivedHouseholdError());
+        await expect(appointAdministrator(PROGRAM, PERSON, ACTOR)).rejects.toMatchObject({ status: 409, message: ARCHIVED_HOUSEHOLD_REFUSAL });
+        expect(tx.programAdministrator.create).not.toHaveBeenCalled();
+        expect(openPersonAgreementOnEngage).not.toHaveBeenCalled();
     });
 
     it.each([

@@ -2,7 +2,7 @@
 jest.mock("next/navigation", () => require("@/test-helpers/rtl").navMock());
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- jest.mock factories run hoisted, before imports exist
 jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
-jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn() } }));
+jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn() } }));
 
 import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { ModalsProvider } from "@mantine/modals";
@@ -64,6 +64,26 @@ describe("attendance/my-visits page", () => {
     await waitFor(() =>
       expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Visit updated." })),
     );
+  });
+
+  it("shows why the server refused a save, and keeps the typed time", async () => {
+    setSession({ id: 1 });
+    const reads = mockRoutes();
+    const refusal = { error: "This visit overlaps another one." };
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === "PATCH"
+        ? { ok: false, status: 409, text: async () => JSON.stringify(refusal) } as Response
+        : reads(input, init)) as unknown as typeof fetch;
+    renderWithProviders(<MyVisits />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit visit" }));
+    fireEvent.change(screen.getByLabelText("Arrival time"), { target: { value: "2026-01-01T09:30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: refusal.error, color: "red" })),
+    );
+    expect(notifications.show).not.toHaveBeenCalledWith(expect.objectContaining({ message: "Visit updated." }));
+    expect(screen.getByLabelText("Arrival time")).toHaveValue("2026-01-01T09:30");
   });
 
   // A closed visit stays closed: the server ignores a cleared departure, so the

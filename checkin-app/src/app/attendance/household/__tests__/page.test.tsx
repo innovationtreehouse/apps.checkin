@@ -2,13 +2,15 @@
 import { screen } from "@testing-library/react";
 jest.mock("next/navigation", () => require("@/test-helpers/rtl").navMock());
 jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
+jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn() } }));
 import { pressFromKeyboard, renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
 import { ModalsProvider } from "@mantine/modals";
+import { notifications } from "@mantine/notifications";
 import { pinTimezone } from "@/test-helpers/tz";
 import HouseholdCheckins from "../page";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 
-beforeEach(() => resetRtl());
+beforeEach(() => { resetRtl(); jest.mocked(notifications.show).mockClear(); });
 
 describe("HouseholdCheckins", () => {
     pinTimezone();
@@ -101,6 +103,20 @@ describe("HouseholdCheckins", () => {
         expect(screen.queryByText("Still checked in")).not.toBeInTheDocument();
     });
 
+    it("tells a lead a member is still checked in, with no edit or delete on that visit", async () => {
+        setSession({ id: 1, householdLead: true });
+        mockFetchJson({
+            "/api/household/visits": {
+                visits: [{ id: 3, person: { name: "Kid One" }, event: null, arrivedAt: "2026-06-01T15:00:00.000Z", departedAt: null }],
+            },
+        });
+        renderWithProviders(<HouseholdCheckins />);
+
+        expect(await screen.findByText("Still checked in")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Edit visit" })).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Delete visit" })).not.toBeInTheDocument();
+    });
+
     describe("correcting a household member's visit", () => {
         const short = { id: 5, person: { name: "Kid One" }, event: null, arrivedAt: "2026-06-01T15:00:10.000Z", departedAt: "2026-06-01T15:00:50.000Z" };
         const edit = async () => {
@@ -129,6 +145,21 @@ describe("HouseholdCheckins", () => {
             await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/attendance/manual/5", expect.objectContaining({
                 method: "PATCH", body: JSON.stringify({ arrivedAt: "2026-06-01T14:30:00.000Z", departedAt: short.departedAt }),
             })));
+        });
+
+        it("shows why the server refused a save, and keeps the typed time", async () => {
+            const reads = await edit();
+            const refusal = { error: "This visit overlaps another one." };
+            global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+                init?.method === "PATCH"
+                    ? { ok: false, status: 409, text: async () => JSON.stringify(refusal) } as Response
+                    : reads(input, init)) as unknown as typeof fetch;
+            fireEvent.change(screen.getByLabelText("Arrival time"), { target: { value: "2026-06-01T09:30" } });
+            fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+            await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: refusal.error, color: "red" })));
+            expect(notifications.show).not.toHaveBeenCalledWith(expect.objectContaining({ message: "Visit updated." }));
+            expect(screen.getByLabelText("Arrival time")).toHaveValue("2026-06-01T09:30");
         });
     });
 

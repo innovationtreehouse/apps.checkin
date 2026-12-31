@@ -142,6 +142,12 @@ describe('enrollParticipant: who may enroll', () => {
         expect(await enroll(stranger)).toEqual({ refused: { status: 403, error: expect.stringMatching(/^Forbidden: Not authorized to enroll/) } });
     });
 
+    it('refuses a household lead enrolling a person who is not on file', async () => {
+        mockDb.person.findUnique.mockResolvedValue(null);
+        expect(await enroll(parent)).toEqual({ refused: { status: 403, error: expect.stringMatching(/^Forbidden: Not authorized to enroll/) } });
+        expect(enrollPlace).not.toHaveBeenCalled();
+    });
+
     it('refuses everyone in a household with no known-adult lead', async () => {
         jest.mocked(householdHasAdultLead).mockResolvedValueOnce(false);
         expect(await enroll(parent)).toEqual({ refused: { status: 403, error: NO_ADULT_LEAD_REFUSAL } });

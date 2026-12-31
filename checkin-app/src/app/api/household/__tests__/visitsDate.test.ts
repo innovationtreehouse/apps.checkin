@@ -1,7 +1,8 @@
 /**
  * @jest-environment node
  *
- * GET /api/household/visits refuses a `date` filter that does not parse.
+ * GET /api/household/visits refuses a `date` filter that does not parse, and
+ * lists nothing for a caller with no person record.
  */
 import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
@@ -41,4 +42,14 @@ describe("GET /api/household/visits date filter", () => {
         expect(res.status).toBe(200);
         expect(prisma.visit.findMany).toHaveBeenCalledTimes(1);
     });
+});
+
+it("GET /api/household/visits lists no visits, rather than every household's, for a caller whose person record is gone", async () => {
+    (prisma.person.findUnique as jest.Mock).mockResolvedValue(null);
+
+    const res = await get("");
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ visits: [] });
+    expect(prisma.visit.findMany).not.toHaveBeenCalled();
 });

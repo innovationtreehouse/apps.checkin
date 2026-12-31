@@ -171,4 +171,19 @@ describe("notifyScanOutcome", () => {
         await notifyScanOutcome({ ...checkin, departedAtClose: true }, at);
         expect(sendCheckinNotifications).not.toHaveBeenCalled();
     });
+
+    it.each([
+        ["check-in", checkin, "Checkin notification error:"],
+        ["check-out", { kind: "checkout", person, visit, closed: false } as const, "Checkout notification error:"],
+    ])("a %s email that fails to send is logged, and never fails the scan", async (_kind, outcome, logLine) => {
+        const logged = jest.spyOn(console, "error").mockImplementation(() => undefined);
+        const failure = new Error("mail provider down");
+        jest.mocked(sendCheckinNotifications).mockRejectedValueOnce(failure);
+
+        await expect(notifyScanOutcome(outcome, at)).resolves.toBeUndefined();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(logged).toHaveBeenCalledWith(logLine, failure);
+        logged.mockRestore();
+    });
 });
