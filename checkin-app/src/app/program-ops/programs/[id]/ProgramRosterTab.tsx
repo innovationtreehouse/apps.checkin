@@ -96,17 +96,11 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canMan
   const [orderId, setOrderId] = useState("");
   const [enrollNote, setEnrollNote] = useState("");
   const [limitQuestion, setLimitQuestion] = useState<LimitQuestion | null>(null);
-  // The place the remove dialog is open for.
-  const [pendingRemovePart, setPendingRemovePart] = useState<Participant | null>(null);
-  const [pendingRemoveNeedsReason, setPendingRemoveNeedsReason] = useState(false);
+  // Whose place the remove dialog is open for.
+  const [pendingRemovePersonId, setPendingRemovePersonId] = useState<number | null>(null);
   const [removeReason, setRemoveReason] = useState("");
   // Which of the dialog's two choices is being saved.
   const [removing, setRemoving] = useState<'remove' | 'withdraw' | null>(null);
-  // A place that became reserved offers no Remove, so it counts as gone.
-  const closeRemoveIfGone = useCloseIfGone(
-    (personId) => program.participants.some(p => p.personId === personId && p.status !== 'RESERVED'),
-    (personId) => setPendingRemovePart((open) => (open?.personId === personId ? null : open)),
-  );
 
   const lapsed = lapsedCheckIds(program);
   const sortedVolunteers = program.volunteers ? [...program.volunteers].sort((a, b) => (b.isCore ? 1 : 0) - (a.isCore ? 1 : 0)) : [];
@@ -120,15 +114,26 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canMan
   // Only a Board member outside the household removes a paid place; nobody else is offered it.
   const outsideOwnHousehold = (p: Participant) => viewerHouseholdId == null || p.person.householdId !== viewerHouseholdId;
   const mayRemoveActive = (p: Participant) => canManageRoster && (!isPriced || (isBoardMember && outsideOwnHousehold(p)));
+  // Finance enrolls here but does not remove places.
+  const mayRemovePending = canManageRoster && (isSysAdminOrBoard || !canEnrollByHand);
+  const mayRemove = (p: Participant) => (p.status === 'ACTIVE' ? mayRemoveActive(p) : p.status === 'PENDING' && mayRemovePending);
+  // The remove dialog follows the roster's current row, which a reread can change while it is open.
+  const pendingRemovePart = program.participants.find(p => p.personId === pendingRemovePersonId);
+  const removeNeedsReason = pendingRemovePart?.status === 'ACTIVE' && isBoardMember;
+  // A place that offers this viewer no Remove counts as gone.
+  const closeRemoveIfGone = useCloseIfGone(
+    (personId) => program.participants.some(p => p.personId === personId && mayRemove(p)),
+    (personId) => setPendingRemovePersonId((open) => (open === personId ? null : open)),
+  );
 
   // A rejected roster change must say so: otherwise the row just stays put, as if it worked.
-  // `onConflict` runs on a 409, where the roster shown is out of date.
-  const mutate = async (path: string, init: RequestInit, onConflict?: () => Promise<void>): Promise<{ data: ApiFeedback } | null> => {
+  // `onRefused` runs on a 400, 403 or 409, where the roster shown may be out of date.
+  const mutate = async (path: string, init: RequestInit, onRefused?: () => Promise<void>): Promise<{ data: ApiFeedback } | null> => {
     try {
       return { data: await api<ApiFeedback>(path, init) };
     } catch (e) {
       showError(errorMessage(e));
-      if (e instanceof HttpError && e.status === 409) await onConflict?.();
+      if (e instanceof HttpError && [400, 403, 409].includes(e.status)) await onRefused?.();
       return null;
     }
   };
@@ -259,18 +264,17 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canMan
     }
   };
 
-  const handleRemoveParticipant = (p: Participant, needsReason = false) => {
-    setPendingRemovePart(p);
-    setPendingRemoveNeedsReason(needsReason);
+  const handleRemoveParticipant = (p: Participant) => {
+    setPendingRemovePersonId(p.personId);
     setRemoveReason("");
   };
 
   // "remove" deletes a place nobody took up; "withdraw" keeps it as history.
   const confirmRemoveParticipant = async (mode: 'remove' | 'withdraw') => {
-    if (pendingRemovePart === null) return;
-    const personId = pendingRemovePart.personId;
+    if (pendingRemovePersonId === null) return;
+    const personId = pendingRemovePersonId;
     const reason = removeReason.trim();
-    const body = pendingRemoveNeedsReason ? { personId, mode, reason } : { personId, mode };
+    const body = removeNeedsReason ? { personId, mode, reason } : { personId, mode };
     setRemoving(mode);
     try {
       const result = await mutate(
@@ -282,14 +286,14 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canMan
         if (result.data?.notice) showWarning(result.data.notice);
         if (result.data?.warning) showWarning(result.data.warning);
         await fetchProgram();
-        setPendingRemovePart(null);
+        setPendingRemovePersonId(null);
       }
     } finally {
       setRemoving(null);
     }
   };
 
-  const cancelRemoveParticipant = () => { if (!removing) setPendingRemovePart(null); };
+  const cancelRemoveParticipant = () => { if (!removing) setPendingRemovePersonId(null); };
 
   return (
     <Stack gap="xl">
@@ -381,7 +385,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canMan
               <Card key={p.personId} withBorder radius="sm" padding="sm">
                 <Group justify="space-between">
                   <Text fw={700} c="blue">{p.person.name || 'Unnamed'}{p.age !== undefined && <Text component="span" c="dimmed" size="sm"> ({ageLabel(p.age)})</Text>}</Text>
-                  {mayRemoveActive(p) && <RowActions name={p.person.name || 'Unnamed'} onRemove={() => handleRemoveParticipant(p, isBoardMember)} />}
+                  {mayRemoveActive(p) && <RowActions name={p.person.name || 'Unnamed'} onRemove={() => handleRemoveParticipant(p)} />}
                 </Group>
                 <SimpleGrid cols={{ base: 1, sm: 2 }} mt="xs" spacing="xs">
                   {p.person.email && <Text size="sm" c="dimmed"><strong>Email:</strong> {p.person.email}</Text>}
@@ -420,8 +424,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canMan
                   <RowActions
                     name={p.person.name || 'Unnamed'}
                     onEnroll={canEnrollByHand && outsideOwnHousehold(p) ? () => openEnroll({ personId: p.personId, name: p.person.name || 'Unnamed' }) : undefined}
-                    // Finance enrolls here but does not remove places.
-                    onRemove={!canManageRoster || (canEnrollByHand && !isSysAdminOrBoard) ? undefined : () => handleRemoveParticipant(p)}
+                    onRemove={mayRemovePending ? () => handleRemoveParticipant(p) : undefined}
                   />
                 </Group>
                 <SimpleGrid cols={{ base: 1, sm: 2 }} mt="xs" spacing="xs">
@@ -506,9 +509,9 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canMan
         </Group>
       </Modal>
 
-      <Modal opened={pendingRemovePart !== null} onClose={cancelRemoveParticipant} title={<Text span fw={700} fz="lg">Remove Participant</Text>} centered>
+      <Modal opened={pendingRemovePersonId !== null} onClose={cancelRemoveParticipant} title={<Text span fw={700} fz="lg">Remove Participant</Text>} centered>
         <Text mb="lg">Did this participant take part? A withdrawal keeps their enrollment as history; removing deletes it as if they never enrolled.</Text>
-        {pendingRemoveNeedsReason && (
+        {removeNeedsReason && (
           <Textarea
             mb="lg"
             required
@@ -520,8 +523,8 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canMan
         )}
         <Group justify="flex-end">
           <Button variant="default" disabled={removing !== null} onClick={cancelRemoveParticipant}>Cancel</Button>
-          <Button color="red" variant={pendingRemovePart?.status === 'ACTIVE' ? 'light' : 'filled'} loading={removing === 'remove'} disabled={removing !== null || (pendingRemoveNeedsReason && !removeReason.trim())} onClick={() => confirmRemoveParticipant('remove')}>Never took part: remove</Button>
-          <Button color="red" variant={pendingRemovePart?.status === 'ACTIVE' ? 'filled' : 'light'} loading={removing === 'withdraw'} disabled={removing !== null || (pendingRemoveNeedsReason && !removeReason.trim())} onClick={() => confirmRemoveParticipant('withdraw')}>Withdrew: keep history</Button>
+          <Button color="red" variant={pendingRemovePart?.status === 'ACTIVE' ? 'light' : 'filled'} loading={removing === 'remove'} disabled={removing !== null || (removeNeedsReason && !removeReason.trim())} onClick={() => confirmRemoveParticipant('remove')}>Never took part: remove</Button>
+          <Button color="red" variant={pendingRemovePart?.status === 'ACTIVE' ? 'filled' : 'light'} loading={removing === 'withdraw'} disabled={removing !== null || (removeNeedsReason && !removeReason.trim())} onClick={() => confirmRemoveParticipant('withdraw')}>Withdrew: keep history</Button>
         </Group>
       </Modal>
     </Stack>
