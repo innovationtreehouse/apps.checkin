@@ -227,6 +227,12 @@ it('refuses a correction for someone in an archived household', async () => {
     expect(await correct()).toMatchObject({ ok: false, refusal: 'conflict', message: expect.stringContaining('archived') });
 });
 
+it('fails, rather than reporting the mark saved, when the write breaks', async () => {
+    enrollment = { status: 'ACTIVE', endedAt: null };
+    (prisma.$transaction as jest.Mock).mockRejectedValueOnce(new Error('connection lost'));
+    await expect(correct()).rejects.toThrow('connection lost');
+});
+
 it.each([
     ['no status', { personId: 2 }, 'Missing required fields'],
     ['a Present mark with no arrival time', { personId: 2, status: 'Present', departedAt: '2026-06-10T19:55:00Z' }, 'Arrival time is required for Present status'],

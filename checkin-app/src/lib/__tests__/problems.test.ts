@@ -1374,6 +1374,18 @@ describe("sendProblemsDigest", () => {
 
             expect(digestCtx().items).toBe("Emails failed to send: 1 in the last day");
         });
+
+        it("counts from the previous run when that night's first run can't be read", async () => {
+            jest.spyOn(console, "error").mockImplementation(() => undefined);
+            const previousStart = hoursAgo(25);
+            findPreviousRun.mockResolvedValueOnce({ startedAt: previousStart }).mockRejectedValueOnce(new Error("db down"));
+            windowFailures(1);
+
+            await sendProblemsDigest(NOW, [], runStartedAt);
+
+            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: EMAIL_SOURCES, timestamp: { gt: previousStart, lte: runStartedAt }, OR: NOT_WRITTEN_RESOLVED } });
+            expect(digestCtx().items).toBe("Emails failed to send: 1 since the last daily email");
+        });
     });
 
     it("logs a due Board copy that is skipped because no Board address is set", async () => {

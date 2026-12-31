@@ -10,6 +10,9 @@ import { notifications } from "@mantine/notifications";
 import AdminVisitsPage from "../page";
 import { personDayHref, visitHref } from "../visits";
 
+// jsdom lacks scrollIntoView, which Mantine's Select calls on open.
+beforeAll(() => { window.HTMLElement.prototype.scrollIntoView = jest.fn(); });
+
 beforeEach(() => { resetRtl(); (notifications.show as jest.Mock).mockClear(); });
 
 /** The page reads its total beside every list; `total` answers it. */
@@ -365,6 +368,30 @@ describe("facility-ops/visits page", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/facility/visits", expect.objectContaining({
       method: "PATCH", body: JSON.stringify({ visitId: 1, arrivedAt, departedAt: short.departedAt }),
     })));
+  });
+
+  it("adds a past visit for the chosen person at the typed times, says so, and closes", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const fetchMock = mockFetchJson({
+      "/api/facility/visits": { visits },
+      "/api/people/search": { people: [{ id: 7, name: "Pat Person", email: "pat@example.com" }, { id: 8, name: "Quinn Other", email: "quinn@example.com" }] },
+    });
+    renderWithProviders(<AdminVisitsPage />);
+    await screen.findByText("Val Volunteer");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add Visit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add Past Visit" });
+    fireEvent.click(within(dialog).getByRole("textbox", { name: "Person" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Pat Person" }));
+    fireEvent.change(within(dialog).getByLabelText("Arrived"), { target: { value: "2026-01-01T09:00" } });
+    fireEvent.change(within(dialog).getByLabelText("Departed"), { target: { value: "2026-01-01T11:00" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add Visit" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/facility/visits/insert", expect.objectContaining({
+      method: "POST", body: JSON.stringify({ personId: 7, arrivedAt: "2026-01-01T15:00:00.000Z", departedAt: "2026-01-01T17:00:00.000Z" }),
+    })));
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Visit added." })));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add Past Visit" })).not.toBeInTheDocument());
   });
 
   it("flags times in the future in Add Past Visit and does not post", async () => {

@@ -194,6 +194,18 @@ describe('payment-plan queue admission', () => {
         expect(await admits(endpoint, {})).toBe(false);
     });
 
+    describe.each([PROGRAM_ENDPOINT, 'GET /api/finance-ops/payment-plans/past'])('%s', (endpoint) => {
+        it.each<[string, Partial<AuthenticatedUser>]>([
+            ['sysadmin', { isSysadmin: true }],
+            ['keyholder', { isKeyholder: true }],
+            ['operations', { isOperations: true }],
+            ['background-check reviewer', { isBackgroundCheckReviewer: true }],
+            ['inventory manager', { isInventoryManager: true }],
+        ])('refuses a session whose only role is %s', async (_role, flags) => {
+            expect(await admits(endpoint, flags)).toBe(false);
+        });
+    });
+
     it.each([PROGRAM_ENDPOINT, MEMBERSHIP_ENDPOINT])('%s gives finance the same view as board', (endpoint) => {
         expect(tokensFor(endpoint, 'isFinance')).toEqual(tokensFor(endpoint, 'isBoardMember'));
     });

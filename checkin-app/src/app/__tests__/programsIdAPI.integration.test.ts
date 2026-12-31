@@ -763,6 +763,23 @@ describe('Individual Program API Integration Tests', () => {
              expect(res.status).toBe(403);
         });
 
+        it('refuses the leader of another program, changing nothing', async () => {
+             await prisma.program.update({ where: { id: orgMemberOnlyProgramId }, data: { leadMentorId: commonId } });
+             try {
+                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: commonId } });
+                 const before = await savedProgram(publicProgramId);
+                 const req = new Request(`http://localhost:4000/api/programs/${publicProgramId}`, {
+                     method: 'PATCH',
+                     body: JSON.stringify({ maxParticipants: 7 })
+                 });
+                 const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(publicProgramId) as unknown as never);
+                 expect(res.status).toBe(403);
+                 expect(await savedProgram(publicProgramId)).toEqual(before);
+             } finally {
+                 await prisma.program.update({ where: { id: orgMemberOnlyProgramId }, data: { leadMentorId: leadId } });
+             }
+        });
+
         it('should allow the assigned lead mentor to update a program', async () => {
              (getServerSession as jest.Mock).mockResolvedValue({ user: { id: leadId } });
 

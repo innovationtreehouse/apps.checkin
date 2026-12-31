@@ -63,6 +63,13 @@ describe("parseReservationPatch", () => {
         });
         expect(parseReservationPatch({ confirmationDeadline: "2099-09-12" }, current, false, today, now)).toMatchObject({ ok: false, refusal: "forbidden" });
     });
+
+    it("lets only the Board mark a run ongoing, and anyone resend the stored value", () => {
+        const notOngoing = { ...current, ongoing: false };
+        expect(parseReservationPatch({ ongoing: true }, notOngoing, true, today, now)).toEqual({ ok: true, deadlineMoved: false, data: { ongoing: true } });
+        expect(parseReservationPatch({ ongoing: true }, notOngoing, false, today, now)).toMatchObject({ ok: false, refusal: "forbidden" });
+        expect(parseReservationPatch({ ongoing: false }, notOngoing, false, today, now)).toEqual({ ok: true, deadlineMoved: false, data: {} });
+    });
 });
 
 it("judgeProgramYear derives the year, and takes one from the Board when the dates cross the boundary", () => {

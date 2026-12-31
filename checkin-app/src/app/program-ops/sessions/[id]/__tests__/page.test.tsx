@@ -99,6 +99,16 @@ describe("EventAdminPage", () => {
         expect(router.back).toHaveBeenCalled();
     });
 
+    it("shows a member the server refuses no roster and no attendance controls", async () => {
+        setSession({ id: 50 });
+        global.fetch = jest.fn(async () => jsonResponse({ error: "Event not found" }, 404)) as unknown as typeof fetch;
+        renderPage(params);
+
+        expect(await screen.findByText("Event not found")).toBeInTheDocument();
+        expect(screen.queryByRole("table")).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /Attendance|Manual Edit/ })).not.toBeInTheDocument();
+    });
+
     it("past event: renders roster/RSVPs, confirms attendance, and saves a manual edit", async () => {
         setSession({ id: 1, isSysadmin: true });
         mockFetchJson({ "/api/events/5": baseEvent() });
