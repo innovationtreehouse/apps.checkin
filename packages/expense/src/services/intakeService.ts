@@ -1,6 +1,6 @@
 // S2 callee: the orchestrator hands over a completed receipt's money side. Idempotent on
 // receiptId — the "already applied" check lives here, so the in-process caller gets it.
-import { ProvisionalItemMapStatus, ReceivedExpensePayloadStatus } from "../generated/prisma/enums";
+import { ExpenseProvisionalResolutionKind, ProvisionalItemMapStatus, ReceivedExpensePayloadStatus } from "../generated/prisma/enums";
 import { CompletedReceiptSchema, type CompletedReceipt } from "@checkin/receipt-types";
 import { db, isUniqueConstraintError } from "../db";
 import { assertOrg, expenseRuntime, getExpenseRuntime, getOrgId } from "../runtime";
@@ -270,17 +270,17 @@ async function trackProvisionals(receipt: CompletedReceipt): Promise<void> {
       const resolution = await provisionalResolutionRepo.findByGtin(receipt.orgId, li.gtin13);
       if (resolution) {
         switch (resolution.kind) {
-          case "approved":
+          case ExpenseProvisionalResolutionKind.approved:
             if (resolution.realGtin13) {
               await provisionalItemMapService.approveProvisional(receipt.orgId, li.gtin13, resolution.realGtin13);
             }
             break;
-          case "mapped_to_existing":
+          case ExpenseProvisionalResolutionKind.mapped_to_existing:
             if (resolution.realGtin13) {
               await provisionalItemMapService.mapProvisionalToExisting(receipt.orgId, li.gtin13, resolution.realGtin13);
             }
             break;
-          case "rejected":
+          case ExpenseProvisionalResolutionKind.rejected:
             await provisionalItemMapService.rejectProvisional(receipt.orgId, li.gtin13, resolution.rejectionReason ?? undefined);
             break;
         }

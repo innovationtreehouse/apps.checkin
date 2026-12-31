@@ -17,6 +17,7 @@ export {
   LineItemOwnerApprovalStatus,
   ExpenseHoldStatus,
   ProvisionalItemMapStatus,
+  ExpenseProvisionalResolutionKind,
   ReceivedExpensePayloadStatus,
   ExpenseReceivedOrgEventStatus,
   CapitalAssetStatus,
