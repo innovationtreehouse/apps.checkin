@@ -55,7 +55,7 @@ const child: Member = { id: CHILD, isHouseholdLead: false, dateOfBirth: childDob
 /** The household's members as the save first loads them, then as they are under the lock. */
 function members(before: Member[], underLock: Member[]) {
     mockPerson.findUnique.mockResolvedValue({
-        ...caller,
+        ...before.find((m) => m.id === CALLER),
         householdId: 7,
         household: { householdMembers: before, orgMembership: null, emergencyContacts: [] },
     });
@@ -67,23 +67,25 @@ beforeEach(() => {
     mockPerson.findFirst.mockResolvedValue({ id: CALLER });
 });
 
-describe('saveIntake when someone has left the household by the time it is locked', () => {
+describe('saveIntake when someone is not in the household once it is locked', () => {
     const rest: IntakeSaveInput = {
         household: { line1: '1 Main St', emergencyContactName: 'Aunt May' },
         primaryParent: { name: 'Caller' },
     };
 
-    it.each<[string, Member[], IntakeSaveInput]>([
-        ['a child', [caller, secondParent], { children: [{ id: CHILD, name: 'Kid', dob: '2015-01-01' }] }],
-        ['the second parent', [caller, child], { secondaryParent: { id: SECOND_PARENT, name: 'Parent', over25: true } }],
-    ])('refuses the whole save when the form names them as %s, updating and creating nobody', async (_who, underLock, named) => {
-        members([caller, secondParent, child], underLock);
+    it.each<[string, Member[], Member[], IntakeSaveInput]>([
+        ['a child who has just left', [caller, secondParent, child], [caller, secondParent], { children: [{ id: CHILD, name: 'Kid', dob: '2015-01-01' }] }],
+        ['a second parent who has just left', [caller, secondParent, child], [caller, child], { secondaryParent: { id: SECOND_PARENT, name: 'Parent', over25: true } }],
+        ['a child who left before the save began', [caller], [caller], { children: [{ id: CHILD, name: 'Kid', dob: '2015-01-01' }] }],
+        ['a second parent who left before the save began', [caller], [caller], { secondaryParent: { id: SECOND_PARENT, name: 'Parent', over25: true } }],
+    ])('refuses the whole save when the form names %s, updating and creating nobody', async (_who, before, underLock, named) => {
+        members(before, underLock);
 
         const error: unknown = await saveIntake(CALLER, { ...rest, ...named }).catch((e: unknown) => e);
 
         expect(error).toMatchObject({
             code: 'household_changed',
-            message: 'Someone in your household was moved while you were saving. Reload and try again.',
+            message: 'Someone on this form is no longer in your household. Reload and try again.',
         });
         expect(intakeErrorResponse(error, 'test').status).toBe(409);
         expect(mockHousehold.update).not.toHaveBeenCalled();
@@ -111,6 +113,15 @@ describe('saveIntake with an age added before the household is locked', () => {
         members([...others, { ...withAge, dateOfBirth: null, isDeclaredAdult: false }], [...others, withAge]);
 
         await expect(saveIntake(CALLER, input)).rejects.toMatchObject({ code: 'age_required', fields: [field] });
+
+        expect(mockPerson.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a blank age for the caller, keeping the one on file', async () => {
+        members([{ ...caller, isDeclaredAdult: false }], [caller]);
+
+        await expect(saveIntake(CALLER, { primaryParent: { dob: '', over25: false } }))
+            .rejects.toMatchObject({ code: 'age_required', fields: ['primaryParent'] });
 
         expect(mockPerson.update).not.toHaveBeenCalled();
     });

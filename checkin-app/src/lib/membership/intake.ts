@@ -340,10 +340,9 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
     if (!user) throw new IntakeError("no_household", "User not found.");
     assertLead(user);
     const householdId = user.householdId!;
-    const householdMemberIds = new Set((user.household?.householdMembers ?? []).map((p) => p.id));
 
     // Only a newly created person takes an email here.
-    const isNew = (p: { id?: number }) => !(p.id && householdMemberIds.has(p.id));
+    const isNew = (p: { id?: number }) => !p.id;
     const newPeople = [
         ...(input.secondaryParent && isNew(input.secondaryParent) ? [{ email: input.secondaryParent.email, field: "secondaryParent" }] : []),
         ...(input.children ?? []).filter(isNew).map((c) => ({ email: c.email, field: "children" })),
@@ -434,14 +433,14 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
             await lockLiveHouseholds(tx, [householdId]);
             // Removing or moving a lead takes this lock too, so the caller's lead status holds until the save commits.
             if (!await tx.person.findFirst({ where: { id: userId, ...householdLeadsWhere(householdId) }, select: { id: true } })) throw notLead();
-            // Someone the form names who has left since the first read is refused, not taken for a
-            // new person: that would create a second record for them.
+            // Someone the form names by id who isn't in the household is refused, not taken for a new
+            // person: a form loaded before they moved away would create a second record for them.
             const onFile = new Map((await tx.person.findMany({
                 where: { householdId },
                 select: { id: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true },
             })).map((p) => [p.id, p]));
-            if ([input.secondaryParent, ...(input.children ?? [])].some((p) => p?.id && householdMemberIds.has(p.id) && !onFile.has(p.id))) {
-                throw new IntakeError("household_changed", "Someone in your household was moved while you were saving. Reload and try again.");
+            if ([input.secondaryParent, ...(input.children ?? [])].some((p) => p?.id && !onFile.has(p.id))) {
+                throw new IntakeError("household_changed", "Someone on this form is no longer in your household. Reload and try again.");
             }
             const refuseTreehouseAdd = async () => {
                 if (await isTreehouseHousehold(tx, householdId)) throw new IntakeError("treehouse_account", TREEHOUSE_HOUSEHOLD_REFUSAL);
@@ -475,22 +474,23 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                 if (input.primaryParent.name !== undefined && !nameWrite(input.primaryParent.name)) {
                     throw new IntakeError("name_required", "Your name is required.", ["primaryName"]);
                 }
+                const callerOnFile = onFile.get(userId);
                 // The primary applicant is already a household lead (set at startIntake).
                 await tx.person.update({
                     where: { id: userId },
                     data: {
                         ...(input.primaryParent.name !== undefined && { name: nameWrite(input.primaryParent.name) }),
-                        ...keepsAgeOnFile(normalizeAdultDob(input.primaryParent.dob, today, input.primaryParent.over25, user.dateOfBirth), user, "primaryParent"),
+                        ...keepsAgeOnFile(normalizeAdultDob(input.primaryParent.dob, today, input.primaryParent.over25, callerOnFile?.dateOfBirth), callerOnFile, "primaryParent"),
                         ...(input.primaryParent.allergies !== undefined && { allergies: input.primaryParent.allergies }),
                     },
                 });
             }
 
-            // Secondary parent: update if it belongs to this household, else create.
+            // Secondary parent: update if the form names them by id, else create.
             if (input.secondaryParent && !isYouthSelfEdit(input.secondaryParent.id, input.secondaryParent)) {
                 const sp = input.secondaryParent;
                 let spName: string | undefined;
-                if (sp.id && householdMemberIds.has(sp.id)) {
+                if (sp.id) {
                     // A submitted (non-null) but blank name is rejected, not silently
                     // dropped — same rule as the primary parent/children
                     // updates. `null` stays a no-op.
@@ -532,12 +532,12 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                 }
             }
 
-            // Children are non-lead household members. Update existing (own household
-            // only), create the rest. Never delete; never add a HouseholdLead row.
+            // Children are non-lead household members. Update those named by id,
+            // create the rest. Never delete; never add a HouseholdLead row.
             for (const child of input.children ?? []) {
                 if (isYouthSelfEdit(child.id, child)) continue;
                 let childName: string | undefined;
-                if (child.id && householdMemberIds.has(child.id)) {
+                if (child.id) {
                     const submittedName = nameWrite(child.name);
                     if (child.name !== undefined && intakeRowProblem(child)) {
                         rejectChildName("A name can't be blank, so the name on file was left as it was. The other details were saved.");

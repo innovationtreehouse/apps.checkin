@@ -637,7 +637,7 @@ describe('saveIntake', () => {
         mockPerson.findMany.mockImplementation(async (args: { select?: { ageToCome?: boolean } }) => {
             if (!args.select?.ageToCome) return [];
             const loaded = await mockPerson.findUnique.mock.results.at(-1)?.value;
-            return loaded.household.householdMembers;
+            return loaded.household.householdMembers.map((m: { id: number }) => (m.id === loaded.id ? { ...m, ...loaded } : m));
         });
     });
     afterAll(() => mockPerson.findMany.mockResolvedValue([]));
