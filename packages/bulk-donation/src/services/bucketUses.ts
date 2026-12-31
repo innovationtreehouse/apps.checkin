@@ -1,4 +1,5 @@
 import { db } from "../db";
+import { InKindOutcome } from "../generated/prisma/enums";
 import { getIncomeDeposits, getOrgId } from "../runtime";
 import { depositSendable } from "../lib/deposit-handover";
 import { unbookedGiftsIn } from "./inKindAcceptService";
@@ -28,7 +29,7 @@ async function notHandedOver(orgId: string, ids: string[]): Promise<Set<string>>
  */
 export async function unfinishedBucketUses(id: number): Promise<BucketUse[]> {
   const orgId = await getOrgId();
-  const capitalLines = { capitalBucketId: id, isCapital: true, registeredAt: null, donation: { orgId, decisionOutcome: "ACCEPTED" } };
+  const capitalLines = { capitalBucketId: id, isCapital: true, registeredAt: null, donation: { orgId, decisionOutcome: InKindOutcome.ACCEPTED } };
   const [gifts, goods, receiptCapital, manualCapital] = await Promise.all([
     db.transaction.findMany({ where: { orgId, budgetOwnerId: id, feeReleasedAt: null }, select: { disbursementId: true } }),
     unbookedGiftsIn(id),

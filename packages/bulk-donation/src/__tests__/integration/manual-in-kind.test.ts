@@ -150,7 +150,7 @@ describeDb("recordInKindWithoutReceipt", () => {
     ]);
   });
 
-  it.each(["REFUSED", "RETURNED"])("does not load the goods of a %s gift", async (outcome) => {
+  it.each(["REFUSED", "RETURNED"] as const)("does not load the goods of a %s gift", async (outcome) => {
     applyFails = true;
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { id } = await recordInKindWithoutReceipt(input);

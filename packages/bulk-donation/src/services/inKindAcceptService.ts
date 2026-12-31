@@ -6,7 +6,7 @@ import { getInKindCapital, getInKindDirectory, getInventoryApply, getOrgId, getO
 import { recordEvent } from "../repositories/audit";
 import { inventorySourceKey } from "../contract";
 import type { AuditContext } from "../workflows/disbursement.actor";
-import { InKindMatchState, type InKindBookingSide, type InKindSource } from "../generated/prisma/enums";
+import { InKindMatchState, InKindOutcome, type InKindBookingSide, type InKindSource } from "../generated/prisma/enums";
 import { IN_KIND_MATCH_RULES } from "../lib/in-kind-match-states";
 import type { InKindDecisionInput } from "../lib/in-kind-schemas";
 import { ServiceError } from "@checkin/component-kit";
@@ -15,8 +15,7 @@ import { formatGtinDisplay } from "@checkin/gtin";
 import { freeLines, spreadToTotal } from "../lib/in-kind-value";
 import { letterState, oweDonorLetter, sendDonorLetters } from "../lib/donor-letters";
 
-export type { InKindSource } from "../generated/prisma/enums";
-export type InKindOutcome = "ACCEPTED" | "REFUSED" | "RETURNED";
+export type { InKindOutcome, InKindSource } from "../generated/prisma/enums";
 
 const NO_DONOR_EMAIL_YET = `Add the donor's email, or tick "${NO_DONOR_EMAIL_LABEL}", on the gift's page first`;
 
@@ -66,7 +65,7 @@ interface Gift {
   replayConflictAt: Date | null;
   uploadedByUserId: number | null;
   recordedByUserId: number | null;
-  decisionOutcome: string | null;
+  decisionOutcome: InKindOutcome | null;
   decidedByUserId: number | null;
   decidedAt: Date | null;
   budgetOwnerId: number | null;
@@ -333,7 +332,7 @@ const isBooked = (sides: Booking[], posting: Posting | undefined) =>
 /** How many gifts of goods in bucket `bucketId` are not yet booked, refused or returned. */
 export async function unbookedGiftsIn(bucketId: number): Promise<number> {
   const orgId = await getOrgId();
-  const where = { orgId, budgetOwnerId: bucketId, OR: [{ decisionOutcome: null }, { decisionOutcome: { notIn: ["REFUSED", "RETURNED"] } }] };
+  const where = { orgId, budgetOwnerId: bucketId, OR: [{ decisionOutcome: null }, { decisionOutcome: { notIn: [InKindOutcome.REFUSED, InKindOutcome.RETURNED] } }] };
   const select = { id: true } as const;
   const [receipts, manuals, bookings, postings] = await Promise.all([
     db.inKindDonation.findMany({ where, select }),
@@ -613,7 +612,7 @@ async function decide(source: InKindSource, id: number, input: InKindDecisionInp
 async function listByBucket(orgId: string, callerId: number, seeAll: boolean) {
   const buckets = seeAll ? null : await getInKindDirectory().bucketsApprovedBy(callerId);
   if (buckets?.length === 0) return [];
-  const where = { orgId, decisionOutcome: "ACCEPTED", ...(buckets ? { budgetOwnerId: { in: buckets } } : {}) };
+  const where = { orgId, decisionOutcome: InKindOutcome.ACCEPTED, ...(buckets ? { budgetOwnerId: { in: buckets } } : {}) };
   const [receipts, manuals] = await Promise.all([
     db.inKindDonation.findMany({ where, select: RECEIPT_SELECT, orderBy: { id: "asc" } }),
     db.manualInKindDonation.findMany({ where, select: MANUAL_SELECT, orderBy: { id: "asc" } }),
