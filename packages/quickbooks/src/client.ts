@@ -216,16 +216,21 @@ const LANE_PATTERN = /^[a-z][a-z0-9-]{0,14}$/;
 // 128 bits of sha256 where the lane leaves room, else what fits the cap: 112 bits for a 15-char lane.
 const hashHexChars = (lane: string) => Math.min(32, MAX_KEY_SENT - sentLength(`${lane}:h:`));
 
+declare const qbKeyBrand: unique symbol;
+
+/** An idempotency key the app built. Only qbKey returns one, so passing a plain string is a type error. */
+export type QbKey = string & { readonly [qbKeyBrand]: true };
+
 /**
  * The only way a lane builds its idempotency key: `<lane>:<sourceId>` when it is an app key,
  * else `<lane>:h:<sha256 hex>` of it. Deterministic, so a retry sends the same key.
  */
-export function qbKey(lane: string, sourceId: string): string {
+export function qbKey(lane: string, sourceId: string): QbKey {
   if (!LANE_PATTERN.test(lane)) throw new Error(`QBO key lane must match ${LANE_PATTERN}, got "${lane}"`);
   if (!sourceId) throw new Error("QBO key sourceId must not be empty");
   const plain = `${lane}:${sourceId}`;
-  if (isAppKey(plain)) return plain;
-  return `${lane}:h:${createHash("sha256").update(plain).digest("hex").slice(0, hashHexChars(lane))}`;
+  if (isAppKey(plain)) return plain as QbKey;
+  return `${lane}:h:${createHash("sha256").update(plain).digest("hex").slice(0, hashHexChars(lane))}` as QbKey;
 }
 
 /** The caller's idempotency key (from qbKey), sent as QBO `requestid` and written into a created transaction's PrivateNote. */
@@ -246,7 +251,7 @@ export function appKeyOf(entry: { PrivateNote?: string }): string | undefined {
 /** Every app key a QuickBooks entry's memo carries. */
 export const appKeysOf = (entry: { PrivateNote?: string }): string[] => appKeyOf(entry)?.split(" ") ?? [];
 
-function privateNote(memo: string | undefined, key: string, env: QboEnv): string {
+function privateNote(memo: string | undefined, key: QbKey, env: QboEnv): string {
   if (memo !== undefined && KEY_MARKER.test(memo)) throw new Error("QBO memo must not carry an app key marker");
   const tagged = env === "sandbox" ? `${TEST_NOTE_MARKER} [checkin:${key}]` : `[checkin:${key}]`;
   const note = memo ? `${memo}\n${tagged}` : tagged;
@@ -275,7 +280,7 @@ function lines(rows: WriteLine[], detailType: "AccountBasedExpenseLineDetail" | 
 }
 
 /** The request body: only the listed fields of each entity, so no Id, SyncToken or sparse update can be sent. */
-function writeBody(req: WriteRequest, key: string, env: QboEnv): Record<string, unknown> {
+function writeBody(req: WriteRequest, key: QbKey, env: QboEnv): Record<string, unknown> {
   switch (req.entity) {
     case "Purchase": {
       const f = req.fields;
@@ -323,7 +328,7 @@ function writeBody(req: WriteRequest, key: string, env: QboEnv): Record<string, 
 }
 
 /** A balanced JournalEntry body: debits equal credits, every amount a positive whole number of cents. */
-function journalBody(f: JournalEntryFields, key: string, env: QboEnv): Record<string, unknown> {
+function journalBody(f: JournalEntryFields, key: QbKey, env: QboEnv): Record<string, unknown> {
   parseDate(f.txnDate);
   const total = (side: JournalLine["postingType"]) => f.lines.filter((l) => l.postingType === side).reduce((sum, l) => sum + l.amountCents, 0);
   for (const l of f.lines) {
@@ -590,7 +595,7 @@ export class QuickBooksClient {
    * update, delete or void. `key` is sent as `requestid`, so QBO answers a quick retry with
    * the first result; the package's callers look the key up first for a retry days later.
    */
-  async [CREATE](request: WriteRequest, key: string): Promise<{ Id: string }> {
+  async [CREATE](request: WriteRequest, key: QbKey): Promise<{ Id: string }> {
     if (!(WRITABLE_ENTITIES as readonly string[]).includes(request.entity)) {
       throw new Error(`QBO entity "${String(request.entity)}" is not writable`);
     }
@@ -600,7 +605,7 @@ export class QuickBooksClient {
   }
 
   /** The one create request: the body is marked for the realm's environment and checked just before it is sent. */
-  private async post(entity: WritableEntity | "JournalEntry", body: Record<string, unknown>, key: string): Promise<{ Id: string }> {
+  private async post(entity: WritableEntity | "JournalEntry", body: Record<string, unknown>, key: QbKey): Promise<{ Id: string }> {
     assertPayloadMarked(this.realm.env, entity, body);
     return this.sendCreate(entity, body, `&requestid=${encodeURIComponent(key)}`);
   }
@@ -622,7 +627,7 @@ export class QuickBooksClient {
   }
 
   /** Creates one balanced JournalEntry; only findOrCreateInKindJournal calls it, after checking it credits in-kind income and debits no books-map role's account. */
-  async [CREATE_JOURNAL](fields: JournalEntryFields, key: string): Promise<{ Id: string }> {
+  async [CREATE_JOURNAL](fields: JournalEntryFields, key: QbKey): Promise<{ Id: string }> {
     assertAppKey(key);
     assertRealmAllowed(this.realm);
     return this.post("JournalEntry", journalBody(fields, key, this.realm.env), key);

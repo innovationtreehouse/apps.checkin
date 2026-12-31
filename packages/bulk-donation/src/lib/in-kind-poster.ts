@@ -25,6 +25,7 @@ import {
   type FindOrCreateResult,
   type InKindJournalLine,
   type PostingTurn,
+  type QbKey,
   type SwitchOn,
   type QboAccount,
   type QboDeposit,
@@ -62,7 +63,7 @@ export function inKindAccountsReady(accounts: Accounts): boolean {
 }
 
 /** The gift's idempotency key: gift ids are unique per source table, so source and id alone identify it. */
-export function inKindKey(source: InKindSource, giftId: number): string {
+export function inKindKey(source: InKindSource, giftId: number): QbKey {
   return qbKey(KEY_LANE, `${source}:${giftId}`);
 }
 
@@ -554,7 +555,7 @@ export async function sweepInKindQbStrays(
     }
   }
   const attempted = await db.inKindPosting.findMany({ where: { orgId, qbCreateAttemptedAt: { not: null } }, select: { source: true, giftId: true } });
-  const byKey = new Map(attempted.map((p) => [inKindKey(p.source, p.giftId), p]));
+  const byKey = new Map<string, (typeof attempted)[number]>(attempted.map((p) => [inKindKey(p.source, p.giftId), p]));
   let flagged = 0;
   for (const entry of read.entries) {
     // A voided entry keeps its memo at a zero total.

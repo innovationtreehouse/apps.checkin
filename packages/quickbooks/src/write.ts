@@ -1,6 +1,6 @@
 import { KindedError, kindOf, type FailureKind } from "@checkin/component-kit";
 import { sumCents } from "@checkin/money";
-import { QboRequestError, appKeyOf, isThrottled, assertAppKey, qboDate, type JournalEntryFields, type JournalLine, type QuickBooksClient, type TxnWrite } from "./client";
+import { QboRequestError, appKeyOf, isThrottled, assertAppKey, qboDate, type JournalEntryFields, type JournalLine, type QbKey, type QuickBooksClient, type TxnWrite } from "./client";
 import { billCandidate, depositCandidate, findMatch, journalCandidate, purchaseCandidate, type MatchCandidate, type MatchRequest } from "./match";
 import { CREATE, CREATE_JOURNAL } from "./internal";
 import { BOOKS_MAP_ROLES, type BooksMapRole } from "./booksMap";
@@ -12,7 +12,7 @@ export interface FindOrCreateRequest extends Pick<MatchRequest, "window" | "clai
   /** What to create if nothing matches. Its TxnDate is the record's date and must sit inside `window`. */
   write: TxnWrite;
   /** The lane's idempotency key for this record. */
-  key: string;
+  key: QbKey;
   /** The last closed date, YYYY-MM-DD: nothing dated on or before it is ever created. */
   closedThrough: string;
   /** True when the lane may create this record without asking finance. */
@@ -177,7 +177,7 @@ export interface InKindJournalRequest extends Pick<MatchRequest, "window" | "cla
   txnDate: string;
   lines: InKindJournalLine[];
   memo?: string;
-  key: string;
+  key: QbKey;
   closedThrough: string;
   mayCreate: boolean;
   /** The books map's role → account ids, as read for this run: credits go to in-kind income, and no debit to any role's account. */
@@ -229,7 +229,7 @@ function inKindLine(l: InKindJournalLine, accounts: InKindJournalRequest["accoun
 export async function createVendor(
   client: QuickBooksClient,
   name: string,
-  key: string,
+  key: QbKey,
 ): Promise<{ kind: "found"; via: "name"; id: string; displayName: string } | { kind: "created"; id: string; displayName: string }> {
   const bare = name.trim();
   const trimmed = client.env === "sandbox" && !bare.startsWith(TEST_PREFIX) ? `${TEST_PREFIX}${bare}` : bare;

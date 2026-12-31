@@ -1,4 +1,4 @@
-import { STALE_CLAIM_MS, findMatch, qbKey, type MatchCandidate } from "@checkin/quickbooks";
+import { STALE_CLAIM_MS, findMatch, qbKey, type MatchCandidate, type QbKey } from "@checkin/quickbooks";
 import { db } from "../db";
 import type { PayoutReconciliation } from "../generated/prisma/client";
 import { PayoutReconciliationStatus } from "../generated/prisma/enums";
@@ -66,7 +66,7 @@ export function windowDays(source: string = DEPOSIT_SOURCE.SHOPIFY, benevityDays
 }
 
 /** The idempotency key of the deposit income creates for a payout. */
-export function incomeKey(payoutGid: string): string {
+export function incomeKey(payoutGid: string): QbKey {
   return qbKey("income", payoutGid);
 }
 
