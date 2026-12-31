@@ -6,6 +6,7 @@ import prisma from "@/lib/prisma";
 import { apiError } from "@/lib/api-response";
 import { isComponentHttpError, parseId } from "@checkin/component-kit";
 import { ageBand, isKnownAdult } from "@/lib/programAge";
+import { payerRefusal } from "@/lib/programs/rules/payerRefusal";
 import { changeProgramStockWith, StockNotRecordedError } from "@/lib/shopify/stock";
 import { requestPaymentPlanWithHold, requestPaymentPlanWithoutHold, retryPaymentPlanWithoutHold } from "@/lib/programs/enrollmentCommands";
 import { ScholarshipRequestKind } from "@/generated/prisma/client";
@@ -119,7 +120,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         // and follows up with finance. The requestFlag CAS also refuses a denied row, so a
         // denial that lands after this read is kept.
         if (participant.feeHelpRequest === 'DENIED') {
-            return apiError(await deniedRequestMessage(), 409);
+            return apiError(await deniedRequestMessage(await mayPayForPlace(currentUserId, { personId, householdId }, today)), 409);
         }
 
         const isExternalAdmin = isSysAdminOrBoard && !isSelf && !(await hasHouseholdConflict(prisma, currentUserId, householdId));
@@ -202,7 +203,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
                 where: { programId_personId: { programId, personId } },
                 select: { feeHelpRequest: true },
             });
-            if (current?.feeHelpRequest === 'DENIED') return apiError(await deniedRequestMessage(), 409);
+            if (current?.feeHelpRequest === 'DENIED') return apiError(await deniedRequestMessage(await mayPayForPlace(currentUserId, { personId, householdId }, today)), 409);
         }
 
         // Written only by the flip that records the request: a fresh hold or a hold-failed request,
@@ -225,10 +226,22 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
     }
 });
 
-/** The refusal for a denied request: where the family follows up, never an invented address. */
-async function deniedRequestMessage(): Promise<string> {
+/** Whether to tell the caller they can pay for this place. A lead of its household always is; checkout asks for a missing age. */
+async function mayPayForPlace(callerId: number, place: { personId: number; householdId: number | undefined }, today: Date): Promise<boolean> {
+    const caller = await prisma.person.findFirst({
+        where: { id: callerId },
+        select: { householdId: true, isHouseholdLead: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true },
+    });
+    if (!caller) return false;
+    if (caller.isHouseholdLead && caller.householdId === place.householdId) return true;
+    return payerRefusal({ isLead: false, payer: caller, ownPlaceOnly: callerId === place.personId, today }) === null;
+}
+
+/** The refusal for a denied request: who can pay, and where the family follows up, never an invented address. */
+async function deniedRequestMessage(mayPay: boolean): Promise<string> {
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { financeContactEmail: true } });
     const financeEmail = settings?.financeContactEmail?.trim();
     const followUp = financeEmail ? `please email finance at ${financeEmail}` : "please contact the Board";
-    return `The scholarship or payment-plan request was not approved, so it can't be sent again. You can still pay for the place. To follow up, ${followUp}.`;
+    const whoPays = mayPay ? "You can still pay for the place." : "A household lead must pay for the place.";
+    return `The scholarship or payment-plan request was not approved, so it can't be sent again. ${whoPays} To follow up, ${followUp}.`;
 }

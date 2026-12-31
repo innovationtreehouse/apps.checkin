@@ -19,7 +19,7 @@ function bornFor(age: number): string {
 }
 
 /** Opens a priced program as a member who isn't a lead; `status` is their place, unset before they claim one. */
-function openAs(age: object, status?: string) {
+function openAs(age: object, status?: string, program: object = {}) {
     let own = status;
     const fetchMock = mockFetchJson({
         "/api/programs/10/participants": () => { own = "PENDING"; return { enrollment: { status: "PENDING" } }; },
@@ -35,6 +35,7 @@ function openAs(age: object, status?: string) {
             leadMentorId: 5, maxParticipants: null, minAge: null, maxAge: null, orgMemberOnly: false,
             orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 5000, shopifyVariantId: "gid://variant",
             participants: own ? [{ personId: ME, status: own, person: { name: "Sam Member", householdId: 7 } }] : [],
+            ...program,
         }),
     });
     renderWithProviders(<ProgramEnrollmentPage params={resolvedParams({ id: "10" })} />);
@@ -113,6 +114,20 @@ describe("a member who isn't a household lead, on a priced program", () => {
 
         expect(await screen.findByText("Redirecting to Shopify for secure payment...")).toBeInTheDocument();
         expect(JSON.parse(String(checkouts(fetchMock)[0][1]?.body))).toEqual({ personIds: [ME] });
+    });
+
+    const ENDED = { phase: "FINISHED", enrollmentStatus: "CLOSED", enrollmentClosedBy: "SALE_ENDED" };
+
+    it.each(TOO_YOUNG)("is told a lead must pay for an unpaid place once the program has ended: %s", async (_who, age) => {
+        openAs(age, "PENDING", ENDED);
+        expect(await screen.findByText(/This program has ended\. A household lead must pay for this place, and can ask the board how\./)).toBeInTheDocument();
+        expect(screen.queryByText(/ask the board about payment/)).not.toBeInTheDocument();
+    });
+
+    it.each(OLD_ENOUGH)("is sent to the board about their unpaid place once the program has ended: %s", async (_who, age) => {
+        openAs(age, "PENDING", ENDED);
+        expect(await screen.findByText(/This program has ended; ask the board about payment\./)).toBeInTheDocument();
+        expect(screen.queryByText(/household lead must pay/)).not.toBeInTheDocument();
     });
 
     it("is told before confirming a reservation that a lead pays, when under 25", async () => {
