@@ -24,12 +24,12 @@ LADDER = [
     # Medium effort keeps the free endpoint from idling out mid-reasoning.
     ("free", "nvidia/nemotron-3-ultra-550b-a55b:free,recursive/flint-v1.0:free", "50", "300",
      "A cent or two a review (two lanes plus a judge). Routine changes: docs, tests, small refactors, config, renames.", "medium"),
-    # deepseek-v4-pro is on trial as the mid rung; judge it by fixed bugs. On glm-5.3's token mix it lists
-    # at ~45% of glm's price, and glm-5.3 ended about half its lanes without a usable review.
-    ("mid", "deepseek/deepseek-v4-pro", "30", "300",
+    # deepseek-v4-pro-0813 is the mid rung; judge it by fixed bugs. It replaced glm-5.3, which ended
+    # about half its lanes without a usable review.
+    ("mid", "deepseek/deepseek-v4-pro-0813", "30", "300",
      "Dimes a review. Real logic changes, one risky area, or a large diff. The default for anything beyond routine.", ""),
     # ponytail: per-review spend caps via tool rounds and diff size on the two costliest rungs.
-    ("high", "google/gemini-4-argon", "12", "150",
+    ("high", "google/gemini-4-neon", "12", "150",
      "Around a dollar a review, several times the mid tier. Only when the mid reviewer is likely to miss something serious: security-boundary or migration changes, two or more risky areas, concurrency or authorization logic.", ""),
     ("top", "anthropic/claude-opus-5.5", "8", "120",
      "Dollars a review, roughly double the high tier, and reserved for the rare case. Only when a missed bug would mean lost money, leaked personal data or a broken production deploy, AND the logic is subtle enough that the high tier would likely miss it. Choose this almost never.", ""),
@@ -330,11 +330,11 @@ def rerun_gate(probs, higher, p):
 
 def route_selftest():
     ask = lambda *t: tier_request({"untrusted_human_text": list(t)})
-    assert ask("use Opus") and ask("the high lane please") and ask("rerun this on Argon") and ask("a", "Please run the Argon lane")
+    assert ask("use Opus") and ask("the high lane please") and ask("rerun this on Neon") and ask("a", "Please run the Neon lane")
     assert not ask("lane is its first real run") and not ask("I want to free up time") and not ask("run the high-priority tests")
     kept = human_texts([("T1", "old " + "x" * 2000), ("T2", "new")], 1000)
     assert kept == ["new"] and human_texts([("T2", "b"), ("T1", "a")], 100) == ["a", "b"]
-    assert not ask("Run the integration tier locally") and not ask("test tiers") and not ask("rename the argon variable", "LGTM") and not ask("")
+    assert not ask("Run the integration tier locally") and not ask("test tiers") and not ask("rename the neon variable", "LGTM") and not ask("")
     assert pick({"free": 0.02, "mid": 0.6, "high": 0.38}, ORDER) == "free"
     assert pick({"free": 0.0, "mid": 0.7, "high": 0.3}, ORDER) == "mid"
     assert pick({"free": 0.0, "mid": 0.05, "high": 0.9, "top": 0.05}, ORDER) == "high"
@@ -381,10 +381,10 @@ def route_selftest():
     assert len(json.dumps(st).encode()) <= 560 and st["untrusted_diff"] == "d" * 100
     assert st["untrusted_prior_review_rounds"][0]["body_status"] == "omitted_size" and rs[0]["review_body"]
     assert out_of_credit("- `anthropic/claude-opus-5.5`: failed-open — OpenRouter HTTP 402: {...}")
-    assert not out_of_credit("- `google/gemini-4-argon`: ok (2 finding(s))\n\nFinding: returns HTTP 402 when unpaid")
-    assert not out_of_credit("- `google/gemini-4-argon`: ok (1 finding(s))\n\nInline comments: quotes `- `anthropic/claude-opus-5.5`: failed-open — OpenRouter HTTP 402: {...}`")
-    assert out_of_credit("Lanes:\n- `google/gemini-4-argon`: failed-open (at least pennies spent, incomplete) — OpenRouter HTTP 402: {...}")
-    assert not out_of_credit("- `google/gemini-4-argon`: ok (1 finding(s))" + INLINE_HEADER + "a.py:3 quoting\n- `anthropic/claude-opus-5.5`: failed-open — OpenRouter HTTP 402: {...}")
+    assert not out_of_credit("- `google/gemini-4-neon`: ok (2 finding(s))\n\nFinding: returns HTTP 402 when unpaid")
+    assert not out_of_credit("- `google/gemini-4-neon`: ok (1 finding(s))\n\nInline comments: quotes `- `anthropic/claude-opus-5.5`: failed-open — OpenRouter HTTP 402: {...}`")
+    assert out_of_credit("Lanes:\n- `google/gemini-4-neon`: failed-open (at least pennies spent, incomplete) — OpenRouter HTTP 402: {...}")
+    assert not out_of_credit("- `google/gemini-4-neon`: ok (1 finding(s))" + INLINE_HEADER + "a.py:3 quoting\n- `anthropic/claude-opus-5.5`: failed-open — OpenRouter HTTP 402: {...}")
     assert not out_of_credit(None)
     assert outcome("Fixed in 4fb685939. The summary now says") == "fixed in 4fb685939"
     assert outcome("Same finding as the thread above; fixed in 4fb685939.") == "fixed in 4fb685939"
@@ -555,11 +555,11 @@ def decision_flow_selftest():
         assert out["rerun_tier"] == "none" and calls == []  # low credit: no judge call, no rerun
 
         credit[0] = False
-        review[0] = "- `deepseek/deepseek-v4-pro`: failed-open — OpenRouter HTTP 402: {...}"
+        review[0] = "- `deepseek/deepseek-v4-pro-0813`: failed-open — OpenRouter HTTP 402: {...}"
         out = run(adjudicate, TIER="mid", VERDICT="error", PROFILES="[]", REVIEW_URL="x#pullrequestreview-7")
         assert out["rerun_tier"] == "none" and calls == []  # a lane hit 402: a rerun would too
 
-        review[0] = "**Mode:** `initial`\n- `deepseek/deepseek-v4-pro`: ok (1 finding(s))"
+        review[0] = "**Mode:** `initial`\n- `deepseek/deepseek-v4-pro-0813`: ok (1 finding(s))"
         out = run(adjudicate, TIER="mid", VERDICT="issues", PROFILES="[]", REVIEW_URL="x#pullrequestreview-7")
         ((state, qs),) = calls
         assert {k: q["type"] for k, q in qs.items()} == {"complete": "noul", "rerun_on": "choice"}
@@ -797,7 +797,7 @@ def later_round(pr, repo, head_sha, profiles):
 
 # A request is a verb near a rung or model name, either order. Gate and log only; the model judges it.
 _V = r"(?:use|run|ask(?:ing)? for|want|please|request\w*|rerun|re-run)"
-_N = r"(?:mid|high|top|argon|opus|claude|deepseek|gemini)(?![\w-])"
+_N = r"(?:mid|high|top|neon|opus|claude|deepseek|gemini)(?![\w-])"
 # Bytes of PR text the decision model sees, well under the smallest DECISION_STATE_MAX.
 HUMAN_TEXT_MAX = 12_000
 REQUEST_RE = re.compile(rf"\b{_V}\b[^.\n]{{0,40}}\b{_N}|\b{_N}[^.\n]{{0,40}}\b{_V}\b", re.I)
@@ -1053,7 +1053,7 @@ def scrub_selftest():
         "**Cost:** $0.42": "**Cost:** quarters",
         "**Cost:** $0.12 + at least $0.31 (incomplete)": "**Cost:** dimes + at least quarters (incomplete)",
         "**Cost:** $1.30 (lanes $1.25 + judge $0.05)": "**Cost:** a dollar (lanes a dollar + judge pennies)",
-        "- `google/gemini-4-argon`: failed-open (at least $0.3100 spent, incomplete) — HTTP 400": "- `google/gemini-4-argon`: failed-open (at least quarters spent, incomplete) — HTTP 400",
+        "- `google/gemini-4-neon`: failed-open (at least $0.3100 spent, incomplete) — HTTP 400": "- `google/gemini-4-neon`: failed-open (at least quarters spent, incomplete) — HTTP 400",
         "- `x/y`: ok (3 finding(s), 9.1s, via Z, $0.0040)": "- `x/y`: ok (3 finding(s), 9.1s, via Z, less than a penny)",
         "Fix the $5 fee in `- a.ts`.": "Fix the $5 fee in `- a.ts`.",
     }
