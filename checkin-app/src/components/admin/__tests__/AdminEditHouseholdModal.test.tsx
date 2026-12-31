@@ -359,6 +359,48 @@ describe("AdminEditHouseholdModal", () => {
     await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Couldn't reach the server. Check your connection and try again.", autoClose: false })));
   });
 
+  it("shows why a new lead was refused, and still offers to make them one", async () => {
+    mockFetchJson({ "/api/membership-ops/households?id=55": { household: {
+      ...household,
+      householdLeads: [{ personId: 1 }],
+      householdMembers: [
+        { id: 1, name: "Lead Adult", email: "lead@example.com", dateOfBirth: "1985-01-01" },
+        { id: 2, name: "Other Adult", email: "adult@example.com", dateOfBirth: "1990-01-01" },
+      ],
+    } } });
+    renderWithProviders(<AdminEditHouseholdModal householdId={55} opened={true} onClose={jest.fn()} />);
+    await screen.findByDisplayValue("Smith Family");
+
+    global.fetch = jest.fn(async () => ({ ok: false, status: 409, text: async () => JSON.stringify({ error: "Cannot make them a lead." }) })) as unknown as typeof fetch;
+    fireEvent.click(screen.getByRole("button", { name: "Make lead" }));
+
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Cannot make them a lead.", autoClose: false })));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Make lead" })).toBeEnabled());
+  });
+
+  it("refuses a member-since date before the organization began, and saves once it is on or after that day", async () => {
+    const withMembership = { ...household, orgMembership: { memberSince: "2024-01-15T00:00:00.000Z", isVolunteerFamily: false } };
+    const fetchMock = mockFetchJson({
+      "/api/membership-ops/households?id=55": { household: withMembership },
+      "/api/membership-ops/households/55": { household: withMembership },
+    });
+    renderWithProviders(<AdminEditHouseholdModal householdId={55} opened={true} onClose={jest.fn()} />);
+    const memberSince = await screen.findByLabelText("Treehouse Member since");
+    const save = screen.getByRole("button", { name: "Save Changes — As Admin" });
+    const patches = () => fetchMock.mock.calls.filter(([, opts]) => opts?.method === "PATCH");
+
+    fireEvent.change(memberSince, { target: { value: "2023-10-31" } });
+    fireEvent.click(save);
+    expect(await screen.findByText("Treehouse Member since cannot be before Nov 1, 2023")).toBeInTheDocument();
+    expect(patches()).toHaveLength(0);
+
+    fireEvent.change(memberSince, { target: { value: "2023-11-01" } });
+    expect(screen.queryByText("Treehouse Member since cannot be before Nov 1, 2023")).not.toBeInTheDocument();
+    fireEvent.click(save);
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(JSON.parse(String(patches()[0][1]?.body))).toMatchObject({ memberSince: "2023-11-01" });
+  });
+
   it("toggles the volunteer-only flag and sends isVolunteerFamily in the PATCH body", async () => {
     const withMembership = { ...household, orgMembership: { memberSince: "2024-01-15T00:00:00.000Z", isVolunteerFamily: false } };
     const fetchMock = mockFetchJson({

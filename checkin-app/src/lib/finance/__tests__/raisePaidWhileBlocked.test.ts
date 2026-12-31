@@ -4,7 +4,7 @@
 /**
  * raiseMembershipPaymentOutcome for a payment on a BLOCKED application: the problem
  * is raised under the process lock, and not at all once the application has
- * activated on that order.
+ * activated on that order. Also a payment on an order that carries no membership.
  */
 const tx = {
     $queryRaw: jest.fn(),
@@ -21,8 +21,8 @@ jest.mock('@/lib/finance/reconcile/exceptions', () => ({
 jest.mock('@/lib/membership/boardAlerts', () => ({ enqueueBoardPaymentException: jest.fn() }));
 jest.mock('@/lib/emailOutbox', () => ({ deliverOutbox: jest.fn() }));
 
-import { raiseMembershipPaymentOutcome } from '@/lib/finance/reconcile/membership';
-import { recordPaymentException } from '@/lib/finance/reconcile/exceptions';
+import { NO_MEMBERSHIP_ITEM, raiseMembershipPaymentOutcome } from '@/lib/finance/reconcile/membership';
+import { raisePaymentException, recordPaymentException } from '@/lib/finance/reconcile/exceptions';
 import { enqueueBoardPaymentException } from '@/lib/membership/boardAlerts';
 import { deliverOutbox } from '@/lib/emailOutbox';
 
@@ -80,4 +80,10 @@ describe('raiseMembershipPaymentOutcome — paid_while_blocked', () => {
         await raiseMembershipPaymentOutcome('paid_while_blocked', ref);
         expect(record).toHaveBeenCalled();
     });
+});
+
+it('raises an order with no membership on it for the board, naming the application', async () => {
+    await raiseMembershipPaymentOutcome('no_item', ref);
+    expect(raisePaymentException).toHaveBeenCalledTimes(1);
+    expect(raisePaymentException).toHaveBeenCalledWith('NO_ITEM', { ...ref, reason: NO_MEMBERSHIP_ITEM });
 });

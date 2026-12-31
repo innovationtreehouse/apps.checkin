@@ -164,6 +164,22 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         expect(mine.acknowledgement).toMatchObject({ by: 'LCR Self', note: 'Known legacy row' });
     });
 
+    it('the Board reads each row with its dismissal and the household it is about', async () => {
+        const id = await offDiagramProcess();
+        await runLifecycleReconcile();
+        await dismissProblem({ library: DRIFT_LIBRARY, step: 'intake-is-unpaid', id: `process ${id}` }, { userId: selfId }, 'Known legacy row');
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: selfId, isSysadmin: false, isBoardMember: true } });
+
+        const res = await LIFECYCLE_GET(new Request('http://localhost/api/system-status/lifecycle') as never);
+
+        expect(res.status).toBe(200);
+        const { violations }: { violations: { key: string; invariant: string }[] } = await res.json();
+        expect(violations.find((v) => v.key === `process ${id}` && v.invariant === 'intake-is-unpaid')).toMatchObject({
+            acknowledgement: { by: 'LCR Self', note: 'Known legacy row' },
+            applications: [{ id, household: 'HH' }],
+        });
+    });
+
     it('a settled PERSON_AGREEMENT is not a violation — the signature alone completes it', async () => {
         // markContractSigned flips an individual agreement straight to ACTIVE with no
         // bgClearedAt: it has no membership, no payment and no background-check gate.

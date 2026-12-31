@@ -12,8 +12,11 @@ import { POST as OPEN_RENEWALS } from '@/app/api/settings/membership/bulk-open-r
 import { POST as CLOSE_APPLICATION } from '@/app/api/membership-ops/applications/archive/route';
 import { GET as APPLICATIONS } from '@/app/api/membership-ops/applications/route';
 import { ToolLevel } from '@/generated/prisma/client';
+import { orgToday } from '@/lib/appSettings';
+import { isMembershipLapsed } from '@/lib/membership/lapsed';
 import { openPersonBgForNewMember } from '@/lib/membership/personBgTriggers';
 import { membershipYearCycle } from '@/lib/membership/renewal';
+import { membershipValidThrough } from '@/lib/orgMembership';
 import { toolNameFields } from '@/lib/shop/toolName';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
@@ -215,6 +218,11 @@ describe('scheduled jobs leave standing records alone', () => {
         for (const id of [quietId, lapsedId, emptyId]) {
             expect((await prisma.household.findUniqueOrThrow({ where: { id }, select: { archivedAt: true } })).archivedAt).toBeNull();
         }
+    });
+
+    it('a lapsed household keeps its ACTIVE membership, for the Board to end', async () => {
+        expect(isMembershipLapsed(await membershipValidThrough(lapsedId), await orgToday())).toBe(true);
+        expect((await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: lapsedId } })).status).toBe('ACTIVE');
     });
 
     it("no person's background check opens for people who are due one, until a first membership activates", async () => {
