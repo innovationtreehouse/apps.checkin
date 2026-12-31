@@ -40,7 +40,7 @@ const ROOTS = ['app', 'lib', 'security'].map((d) => join(SRC, d));
  */
 const ALLOWLIST: Allowlist = {
     // ── money: an order or refund must still find the row it paid for ─────────
-    'lib/finance/reconcile/program.ts': [1, 'Payment reconciler: matches Shopify orders to enrollment rows by order id. A withdrawn row keeps its shopifyOrderId, and a late order or refund must still land on it rather than read as unmatched.'],
+    'lib/finance/reconcile/program.ts': [2, 'Payment reconciler: matches Shopify orders to enrollment rows by order id. A withdrawn row keeps its shopifyOrderId, and a late order or refund must still land on it rather than read as unmatched. The match audit counts it as claiming the order, so the choice of program for left-over seats does too.'],
     'lib/finance/reconcile/reversals.ts': [1, 'Refund/chargeback reconciler: matches by shopifyOrderId. A late refund on a withdrawn row must attach to it rather than delete it.'],
     'lib/finance/paymentPlanHistory.ts': [1, 'Payment-plan decision history: an approved or refused request stays decided after the place is withdrawn.'],
     'lib/finance/matchAudit.ts': [1, 'Order-match audit: a historical report over which orders claimed which enrollments. A withdrawn row still claimed its order.'],

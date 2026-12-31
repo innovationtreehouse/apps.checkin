@@ -43,7 +43,7 @@ const chess = { id: 8, name: 'Chess', shopifyVariantId: 'V2', claimantShopifyVar
 /** Someone took one Robotics seat on the order; `known` is the place the order is recorded on, if any. */
 function seatTaken(known: { programId: number } | null) {
     (prisma.programParticipant.findFirst as jest.Mock).mockResolvedValue(known);
-    (prisma.programParticipant.findMany as jest.Mock).mockResolvedValue([]);
+    (prisma.programParticipant.findMany as jest.Mock).mockResolvedValue(known ? [known] : []);
     (prisma.person.findMany as jest.Mock).mockResolvedValue([]);
     (prisma.paymentException.findMany as jest.Mock).mockResolvedValue([]);
     (prisma.program.findMany as jest.Mock).mockResolvedValue([robotics, chess]);
@@ -158,12 +158,12 @@ describe('an order for two Robotics seats, matched by hand to one person', () =>
         expect(raisePaymentException).toHaveBeenCalledWith('UNCLAIMED_SEATS', expect.objectContaining({ programId: 7 }));
     });
 
-    it('names every program with seats left in the one problem', async () => {
+    it('names every program with seats left in the one problem, raised for the one with no place on the order', async () => {
         mockLines.now = [...mockLines.now, { variantId: 'V2', quantity: 1, currentQuantity: 1 }];
         await reconcileForwardProgram(order);
         expect(raisePaymentException).toHaveBeenCalledTimes(1);
         expect(raisePaymentException).toHaveBeenCalledWith('UNCLAIMED_SEATS', expect.objectContaining({
-            programId: 7,
+            programId: 8,
             reason: expect.stringContaining('1 place in Robotics and 1 place in Chess'),
         }));
     });
