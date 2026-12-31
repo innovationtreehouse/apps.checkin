@@ -1,12 +1,13 @@
 jest.mock("next/navigation", () => jest.requireActual("@/test-helpers/rtl").navMock({ followUrl: true }));
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import OrgItemsPage from "@checkin/local-inventory/pages/orgItems";
-import { pressFromKeyboard, resetRtl } from "@/test-helpers/rtl";
+import { pressFromKeyboard, resetRtl, setSearchParams } from "@/test-helpers/rtl";
 
 beforeEach(() => resetRtl());
 
 const loaded: string[] = [];
+let total = 0;
 
 jest.mock("@checkin/local-inventory/components/api", () => ({
   ...jest.requireActual("@checkin/local-inventory/components/api"),
@@ -14,7 +15,7 @@ jest.mock("@checkin/local-inventory/components/api", () => ({
   useCatalogNames: () => ({ names: new Map(), missing: new Set(), failed: new Set() }),
   useLoad: (path: string | null) => {
     if (path) loaded.push(path);
-    return { data: path?.startsWith("/org-items/count") ? { total: 0 } : path?.startsWith("/org-items") ? { OrgItem: [], InventoryProvisionalItem: [] } : [], error: null, reload: jest.fn() };
+    return { data: path?.startsWith("/org-items/count") ? { total } : path?.startsWith("/org-items") ? { OrgItem: [], InventoryProvisionalItem: [] } : [], error: null, reload: jest.fn() };
   },
 }));
 
@@ -28,10 +29,15 @@ beforeAll(() => {
   } as unknown as typeof ResizeObserver;
 });
 
+/** The query of the last request to `path`. */
+function lastQuery(path: string) {
+  const request = loaded.filter((p) => p.startsWith(`${path}?`)).at(-1) ?? "";
+  return new URLSearchParams(request.split("?")[1]);
+}
+
 /** The sortBy/sortDir of the last org-items list request. */
 function lastOrder() {
-  const list = loaded.filter((p) => p.startsWith("/org-items?")).at(-1) ?? "";
-  const sp = new URLSearchParams(list.split("?")[1]);
+  const sp = lastQuery("/org-items");
   return [sp.get("sortBy"), sp.get("sortDir"), sp.get("page")];
 }
 
@@ -64,5 +70,25 @@ describe("Org inventory table sort", () => {
   it("leaves Name, Have and Desired unsortable", () => {
     render(<MantineProvider><OrgItemsPage /></MantineProvider>);
     for (const name of ["Name", "Have", "Desired"]) expect(header(name)).not.toHaveAttribute("aria-sort");
+  });
+});
+
+describe("Org inventory search", () => {
+  beforeEach(() => {
+    loaded.length = 0;
+    total = 120;
+  });
+  afterEach(() => { total = 0; });
+
+  it("searches the list and its count for the typed text, from the first page", async () => {
+    setSearchParams("page=3");
+    render(<MantineProvider><OrgItemsPage /></MantineProvider>);
+    expect(lastQuery("/org-items").get("page")).toBe("3");
+
+    fireEvent.change(screen.getByPlaceholderText("Search by name, Part ID or location…"), { target: { value: " drill " } });
+
+    await waitFor(() => expect(lastQuery("/org-items").get("q")).toBe("drill"));
+    expect(lastQuery("/org-items").get("page")).toBe("1");
+    expect(lastQuery("/org-items/count").get("q")).toBe("drill");
   });
 });
