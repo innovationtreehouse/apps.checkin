@@ -419,6 +419,23 @@ describe("membership-ops/people/new page", () => {
     expect(screen.queryByText("Refused parent email.")).not.toBeInTheDocument();
   });
 
+  it("clears a refusal of the parent's email when the participant's email changes", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    mockFetchJson({});
+    renderWithProviders(<NewParticipantPage />);
+    await enterChild();
+    fireEvent.change(screen.getByPlaceholderText("jane.doe@example.com"), { target: { value: "parent@example.com" } });
+    enterParent();
+
+    const body = { error: "They can't share an email.", fields: ["parentEmail"] };
+    global.fetch = jest.fn(async () => ({ ok: false, status: 400, json: async () => body, text: async () => JSON.stringify(body) })) as unknown as typeof fetch;
+    fireEvent.click(screen.getByRole("button", { name: "Create Participant" }));
+    expect(await screen.findByText("They can't share an email.")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText("jane.doe@example.com"), { target: { value: "" } });
+    expect(screen.queryByText("They can't share an email.")).not.toBeInTheDocument();
+  });
+
   it("shows a server error message, then a network-error message, on submit failure", async () => {
     setSession({ id: 1, isSysadmin: true });
     renderWithProviders(<NewParticipantPage />);

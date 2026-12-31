@@ -314,6 +314,33 @@ describe('Admin Participants API Integration Tests', () => {
             expect(parent?.householdId).toBe(data.participant.householdId);
         });
 
+        it('leaves no parent, household or audit row behind when the child cannot be saved', async () => {
+            (getServerSession as jest.Mock).mockResolvedValue({
+                user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
+            });
+            const auditRows = () => prisma.auditLog.count({ where: { actorId: testAdminId, tableName: 'Person' } });
+            const auditedBefore = await auditRows();
+
+            const req = new Request('http://localhost:4000/api/membership-ops/people', {
+                method: 'POST',
+                body: JSON.stringify({
+                    // Postgres text can't hold a NUL, so the child's insert fails after the parent's.
+                    name: 'Child\u0000 User',
+                    email: 'new-child-participants-test@example.com',
+                    parentEmail: 'new-parent-participants-test@example.com',
+                    parentName: 'Parent Rollbackparticipantstest',
+                    parentOver25: true,
+                    dob: '2015-01-01'
+                })
+            });
+
+            const res = await POST(req as unknown as Parameters<typeof POST>[0]);
+            expect(res.status).toBe(500);
+            expect(await prisma.person.count({ where: { OR: PER_TEST_EMAIL_FILTERS } })).toBe(0);
+            expect(await prisma.household.count({ where: { name: { contains: 'Rollbackparticipantstest' } } })).toBe(0);
+            expect(await auditRows()).toBe(auditedBefore);
+        });
+
         it('should reject creating a child with parentEmail but no parentName when parent does not exist', async () => {
             (getServerSession as jest.Mock).mockResolvedValue({
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
