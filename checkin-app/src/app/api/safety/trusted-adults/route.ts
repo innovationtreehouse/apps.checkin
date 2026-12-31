@@ -1,19 +1,22 @@
 import prisma from "@/lib/prisma";
 import { leadMembersWhere } from "@/lib/household/leads";
-import { BOARD_QUEUE_WHERE } from "@/lib/trusted-adult/boardQueue";
-import { handler } from "@/security/handler";
+import { boardListWhere, parseBoardList } from "@/lib/trusted-adult/boardQueue";
+import { badRequest, handler } from "@/security/handler";
 
 export const dynamic = "force-dynamic";
 
 /**
  * GET /api/safety/trusted-adults — the board's review queue: every link with a
  * review awaiting board action, awaiting the subject, or expired (needing
- * renewal). Exposes subject + counterparty PII, so only isSysadmin/board are
+ * renewal). With `?list=decided`, every link whose latest review is approved or
+ * denied instead. Exposes subject + counterparty PII, so only isSysadmin/board are
  * admitted and the field grant is explicit per role in the registry.
  */
-export const GET = handler("GET /api/safety/trusted-adults", async () => {
+export const GET = handler("GET /api/safety/trusted-adults", async ({ req }) => {
+    const list = parseBoardList(new URL(req.url).searchParams.get("list"));
+    if (!list) throw badRequest("Unknown list.");
     const links = await prisma.trustedAdult.findMany({
-        where: BOARD_QUEUE_WHERE,
+        where: await boardListWhere(list),
         orderBy: { createdAt: "desc" },
         select: {
             id: true,

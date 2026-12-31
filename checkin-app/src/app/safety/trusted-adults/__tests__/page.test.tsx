@@ -1,5 +1,5 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- jest.mock factories run hoisted, before imports exist
-jest.mock("next/navigation", () => require("@/test-helpers/rtl").navMock());
+jest.mock("next/navigation", () => require("@/test-helpers/rtl").navMock({ followUrl: true }));
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- jest.mock factories run hoisted, before imports exist
 jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
@@ -7,7 +7,7 @@ jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), u
 import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { notifications } from "@mantine/notifications";
 import { ModalsProvider } from "@mantine/modals";
-import { pressFromKeyboard, renderWithProviders, mockFetchJson, setSession, resetRtl, router } from "@/test-helpers/rtl";
+import { pressFromKeyboard, renderWithProviders, mockFetchJson, setSearchParams, setSession, resetRtl, router } from "@/test-helpers/rtl";
 import { TimezoneProvider } from "@/components/TimezoneProvider";
 import AdminTrustedAdultsPage from "../page";
 
@@ -550,5 +550,81 @@ describe("safety/trusted-adults page", () => {
         expect.objectContaining({ color: "red", title: "Guardian House", message: "Cannot revoke.", autoClose: false }),
       ),
     );
+  });
+
+  describe("the Decided list", () => {
+    const LIST = "/api/safety/trusted-adults";
+    const decided = [{
+      ...trustedAdults[0],
+      reviews: [{ ...trustedAdults[0].reviews[0], status: "APPROVED", reviewBy: new Date(Date.now() + 86400000).toISOString() }],
+    }];
+
+    it("loads only when opened, with its own conflict check", async () => {
+      setSession({ id: 1, isBoardMember: true, householdId: 1 });
+      const fetchMock = mockFetchJson({
+        [`${LIST}/conflicts?list=decided`]: { conflicts: [{ trustedAdultId: 1, conflict: false }] },
+        [`${LIST}?list=decided`]: { trustedAdults: decided },
+        [`${LIST}/conflicts`]: { conflicts: [] },
+        [LIST]: { trustedAdults: [] },
+      });
+      renderPage();
+      await screen.findByText("Nothing in the queue.");
+      expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("list="))).toHaveLength(0);
+
+      fireEvent.click(screen.getByRole("radio", { name: "Decided" }));
+      expect(await screen.findByText("Guardian House")).toBeInTheDocument();
+      expect(await enabledButton("Reset")).toBeInTheDocument();
+      expect(await enabledButton("Revoke")).toBeInTheDocument();
+    });
+
+    it.each([
+      ["the server finds a conflict", 1, true],
+      ["the household is the viewer's own", 5, false],
+    ])("keeps Reset and Revoke off when %s", async (_case, householdId, conflict) => {
+      setSession({ id: 1, isBoardMember: true, householdId });
+      setSearchParams("list=decided");
+      mockFetchJson({
+        [`${LIST}/conflicts?list=decided`]: { conflicts: [{ trustedAdultId: 1, conflict }, { trustedAdultId: 2, conflict: false }] },
+        [`${LIST}?list=decided`]: { trustedAdults: [...decided, { ...decided[0], id: 2, household: { id: 6, name: "Other House", householdMembers: [] }, reviews: [{ ...decided[0].reviews[0], id: 12 }] }] },
+      });
+      renderPage();
+      await screen.findByText("Guardian House");
+
+      // The other household's buttons turning on shows the conflict check has answered.
+      await waitFor(() => expect(screen.getAllByRole("button", { name: "Reset" })[1]).toBeEnabled());
+      expect(screen.getAllByRole("button", { name: "Reset" })[0]).toBeDisabled();
+      expect(screen.getAllByRole("button", { name: "Revoke" })[0]).toBeDisabled();
+    });
+
+    it("moves a card back to the queue on Reset, re-reading the list and its conflicts", async () => {
+      let reset = false;
+      setSession({ id: 1, isBoardMember: true, householdId: 1 });
+      setSearchParams("list=decided");
+      const conflicts = [{ trustedAdultId: 1, conflict: false }];
+      const fetchMock = mockFetchJson({
+        [`${LIST}/override`]: () => { reset = true; return { status: "PENDING_BOARD_REVIEW" }; },
+        [`${LIST}/conflicts?list=decided`]: () => ({ conflicts: reset ? [] : conflicts }),
+        [`${LIST}?list=decided`]: () => ({ trustedAdults: reset ? [] : decided }),
+        [`${LIST}/conflicts`]: () => ({ conflicts: reset ? conflicts : [] }),
+        [LIST]: () => ({ trustedAdults: reset ? trustedAdults : [] }),
+      });
+      renderPage();
+      await screen.findByText("Guardian House");
+      fireEvent.click(await enabledButton("Reset"));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "Approved too soon." } });
+      const before = fetchMock.mock.calls.length;
+      fireEvent.click(within(dialog).getByRole("button", { name: "Submit" }));
+
+      expect(await screen.findByText("Nothing decided.")).toBeInTheDocument();
+      await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Reset. It is back in the queue." })));
+      const reread = fetchMock.mock.calls.slice(before).map(([url]) => String(url));
+      expect(reread).toEqual(expect.arrayContaining([`${LIST}?list=decided`, `${LIST}/conflicts?list=decided`]));
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      fireEvent.click(screen.getByRole("radio", { name: "Queue" }));
+      expect(await screen.findByText("Guardian House")).toBeInTheDocument();
+      expect(screen.getByText("PENDING BOARD REVIEW")).toBeInTheDocument();
+    }, 10000); // heavy: full page + modal + two lists
   });
 });
