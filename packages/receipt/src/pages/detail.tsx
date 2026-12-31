@@ -16,7 +16,7 @@ import { draftBalance, draftCurrency, draftMath, draftProblem, EMPTY_DRAFT, hasT
 import { returnQueue, reviewDetailHref, reviewHref } from "../components/reviewQueue";
 import { useReceipts } from "../components/useReceipts";
 import { RECEIPT_CONFIRM_NAV } from "../nav";
-import type { ReceiptAuditAction } from "../lib/auditActions";
+import { isReadingAction, type ReceiptAuditAction } from "../lib/auditActions";
 import { day, REJECTED_AS_COPY } from "../lib/describeReceipt";
 import type { DuplicateGroup } from "../lib/duplicateGroup";
 import { missingDetails } from "../lib/missingDetails";
@@ -300,7 +300,7 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
   // A saved receipt whose lines already add up still needs a way out of Totals off.
   const savedAddsUp = totalsOff && draftMath(r, EMPTY_DRAFT)?.balanced === true;
   const unread = r.state === "ocr_failed";
-  const allowanceUsedUp = r.state === "ocr_queued" && audit.data?.filter((a) => a.action.startsWith("ocr_")).at(-1)?.action === OCR_DELAYED;
+  const allowanceUsedUp = r.state === "ocr_queued" && audit.data?.filter((a) => isReadingAction(a.action)).at(-1)?.action === OCR_DELAYED;
   // Details saved before a failed resubmit still need a way out of Couldn't read.
   const savedTyped = unread && missingDetails(r).length === 0;
   const failed = (message: string) => showError(message, { title: "Receipt not saved" });
