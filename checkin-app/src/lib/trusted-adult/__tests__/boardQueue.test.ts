@@ -56,7 +56,7 @@ it("flags a link whose adult shares an email or phone with someone in the viewer
         { trustedAdultId: 4, conflict: true },
         { trustedAdultId: 5, conflict: true },
     ]);
-    expect(prisma.trustedAdult.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: QUEUE }));
+    expect(prisma.trustedAdult.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: queueWithout([]) }));
 });
 
 it("flags nothing by contact for a viewer with no household", async () => {
