@@ -13,6 +13,7 @@ const mockPerson = { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest
 const mockHousehold = { update: jest.fn() };
 const mockTx = { person: mockPerson, household: mockHousehold, $queryRaw: jest.fn() };
 
+jest.mock('@/lib/auth-options', () => ({ authOptions: {} }));
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
