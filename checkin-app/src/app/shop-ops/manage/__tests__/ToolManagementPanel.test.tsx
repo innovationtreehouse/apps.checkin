@@ -36,6 +36,9 @@ const MEMBERS = [
   { id: 11, name: "Bob", email: "bob@example.com" },
 ];
 
+/** The session's levels for a certifier on Table Saw only. */
+const CERTIFIES_TABLE_SAW = [{ toolId: 1, level: "MAY_CERTIFY_OTHERS" }];
+
 /** Open a Select's dropdown and click the option with the given label. */
 function pickOption(input: HTMLElement, label: string) {
   fireEvent.click(input);
@@ -187,7 +190,7 @@ describe("ToolManagementPanel", () => {
   });
 
   it("hides Rename from a certifier who is not Board or sysadmin", async () => {
-    setSession({ id: 1, toolStatuses: [{ level: "MAY_CERTIFY_OTHERS" }] });
+    setSession({ id: 1, toolStatuses: CERTIFIES_TABLE_SAW });
     mockFetchJson({
       "/api/shop/tools": [TABLE_SAW],
       "/api/shop/org-members": { orgMembers: MEMBERS },
@@ -250,8 +253,8 @@ describe("ToolManagementPanel", () => {
   });
 
   it("non-admin certifier: hides Edit guide, excludes the Certifier level option, and grants a certification", async () => {
-    // Certifier via toolStatuses, not sysadmin/board — canGrantCertifier should be false.
-    setSession({ id: 1, isSysadmin: false, isBoardMember: false, toolStatuses: [{ level: "MAY_CERTIFY_OTHERS" }] });
+    // Certifier via toolStatuses, not sysadmin/board.
+    setSession({ id: 1, isSysadmin: false, isBoardMember: false, toolStatuses: CERTIFIES_TABLE_SAW });
     const fetchMock = mockFetchJson({
       "/api/shop/certifications?toolId=1": [],
       "/api/shop/certifications": { success: true },
@@ -285,7 +288,7 @@ describe("ToolManagementPanel", () => {
     const optionLabels = () => screen.queryAllByRole("option", { hidden: true }).map(o => o.textContent);
 
     async function openTableSaw(level: string, orgMembers: object | null = { orgMembers: MEMBERS }) {
-      setSession({ id: 1, isBoardMember: true });
+      setSession({ id: 1, isBoardMember: true, toolStatuses: CERTIFIES_TABLE_SAW });
       const fetchMock = mockFetchJson({
         "/api/shop/certifications?toolId=1": [
           { personId: 10, toolId: 1, level: "BASIC", person: { id: 10, name: "Alice" } },
@@ -363,7 +366,7 @@ describe("ToolManagementPanel", () => {
   });
 
   it("GrantForm: Cancel in the confirm modal closes it without submitting", async () => {
-    setSession({ id: 1, isSysadmin: true });
+    setSession({ id: 1, isSysadmin: true, toolStatuses: CERTIFIES_TABLE_SAW });
     const fetchMock = mockFetchJson({
       "/api/shop/certifications?toolId=1": [],
       "/api/shop/tools": [TABLE_SAW],
@@ -383,7 +386,7 @@ describe("ToolManagementPanel", () => {
   });
 
   it("GrantForm: submitting without a member selected does not open the confirm modal", async () => {
-    setSession({ id: 1, isSysadmin: true });
+    setSession({ id: 1, isSysadmin: true, toolStatuses: CERTIFIES_TABLE_SAW });
     mockFetchJson({
       "/api/shop/certifications?toolId=1": [],
       "/api/shop/tools": [TABLE_SAW],
@@ -399,7 +402,7 @@ describe("ToolManagementPanel", () => {
   });
 
   it("GrantForm: shows the server's error message on a failed grant", async () => {
-    setSession({ id: 1, isSysadmin: true });
+    setSession({ id: 1, isSysadmin: true, toolStatuses: CERTIFIES_TABLE_SAW });
     // mockFetchJson always answers a matched route with ok:true, so a real
     // ok:false response needs a method-aware stub (GET the roster, POST fails).
     const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -527,7 +530,7 @@ describe("ToolManagementPanel", () => {
   });
 
   it("PersonTab: grant flow uses the Tool select (prefillMemberId variant)", async () => {
-    setSession({ id: 1, isSysadmin: true });
+    setSession({ id: 1, isSysadmin: true, toolStatuses: CERTIFIES_TABLE_SAW });
     const fetchMock = mockFetchJson({
       "/api/shop/certifications?personId=10": [],
       "/api/shop/certifications": { success: true },
@@ -578,6 +581,105 @@ describe("ToolManagementPanel", () => {
   });
 });
 
+describe("ToolManagementPanel grant form offers only what the route accepts", () => {
+  const LEVELS = ["Basic", "Certified", "DoF", "Instructor", "Certifier"];
+  const BOARD_ONLY = "Only the Board can change the level of a certifier.";
+  const levelField = () => screen.getByLabelText("Level", { selector: "input" });
+  const options = () => screen.queryAllByRole("option", { hidden: true }).map(o => o.textContent ?? "");
+  const levelsOffered = () => options().filter(o => LEVELS.includes(o));
+
+  type Holder = { id: number; name: string; level: string };
+
+  function renderPanel(user: Record<string, unknown>, holders: Holder[] = []) {
+    setSession({ id: 1, ...user });
+    const onTableSaw = holders.map(h => ({ personId: h.id, toolId: 1, level: h.level, person: { id: h.id, name: h.name }, tool: { id: 1, name: "Table Saw" } }));
+    mockFetchJson({
+      "/api/shop/certifications?toolId=1": onTableSaw,
+      "/api/shop/certifications?toolId=2": [],
+      "/api/shop/certifications?personId=10": onTableSaw.filter(c => c.personId === 10),
+      "/api/shop/tools": [TABLE_SAW, LASER],
+      "/api/shop/org-members": { orgMembers: MEMBERS },
+    });
+    renderWithProviders(<ToolManagementPanel />);
+  }
+
+  async function pickPersonOnTableSaw(label: string) {
+    fireEvent.click(await screen.findByText("Table Saw"));
+    pickOption(await screen.findByPlaceholderText("-- Person --"), label);
+    if (!(levelField() as HTMLInputElement).disabled) fireEvent.click(levelField());
+  }
+
+  async function openAliceByPerson() {
+    fireEvent.click(await screen.findByRole("tab", { name: "By Person" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Alice" }));
+    return screen.findByPlaceholderText("-- Tool --");
+  }
+
+  it("gives a certifier of one tool the form on that tool, and no form on the other", async () => {
+    renderPanel({ toolStatuses: CERTIFIES_TABLE_SAW });
+    fireEvent.click(await screen.findByText("Laser Cutter"));
+    expect(await screen.findByText("No certifications yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Grant" })).not.toBeInTheDocument();
+
+    await pickPersonOnTableSaw("Alice");
+    expect(levelsOffered()).toEqual(["Basic", "Certified", "DoF", "Instructor"]);
+  });
+
+  it("lists only the certifier's own tools for a person", async () => {
+    renderPanel({ toolStatuses: [...CERTIFIES_TABLE_SAW, { toolId: 2, level: "INSTRUCTOR" }] });
+    fireEvent.click(await openAliceByPerson());
+    expect(options()).toEqual(["Table Saw"]);
+    expect(levelField()).toBeDisabled();
+  });
+
+  it.each(["isBoardMember", "isSysadmin"])("lists every tool to %s, with only Certifier on a tool they don't certify", async (role) => {
+    renderPanel({ [role]: true });
+    const toolInput = await openAliceByPerson();
+    fireEvent.click(toolInput);
+    expect(options()).toEqual(["Table Saw", "Laser Cutter"]);
+
+    fireEvent.click(screen.getByText("Laser Cutter", { selector: '[role="option"] span' }));
+    expect(screen.getByRole("button", { name: "Grant" })).toBeDisabled();
+    fireEvent.click(levelField());
+    expect(levelsOffered()).toEqual(["Certifier"]);
+  });
+
+  it("offers a Board member every level for someone who is a certifier", async () => {
+    renderPanel({ isBoardMember: true }, [{ id: 10, name: "Alice", level: "MAY_CERTIFY_OTHERS" }]);
+    await pickPersonOnTableSaw("Alice");
+    expect(levelsOffered()).toEqual(LEVELS);
+  });
+
+  it.each([
+    ["a sysadmin", { isSysadmin: true }],
+    ["a certifier on the tool", { toolStatuses: CERTIFIES_TABLE_SAW }],
+  ])("tells %s that a certifier's level is the Board's to change, under the tool and under the person", async (_who, user) => {
+    renderPanel(user, [{ id: 10, name: "Alice", level: "MAY_CERTIFY_OTHERS" }]);
+    await pickPersonOnTableSaw("Alice");
+    expect(screen.getByText(BOARD_ONLY)).toBeInTheDocument();
+    expect(levelField()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Grant" })).toBeDisabled();
+
+    const toolInput = await openAliceByPerson();
+    expect(screen.queryByText(BOARD_ONLY)).not.toBeInTheDocument();
+    pickOption(toolInput, "Table Saw");
+    expect(screen.getByText(BOARD_ONLY)).toBeInTheDocument();
+  });
+
+  it("offers a certifier only lower levels for someone outside an active member household", async () => {
+    renderPanel({ toolStatuses: CERTIFIES_TABLE_SAW }, [{ id: 20, name: "Carol", level: "DOF" }]);
+    await pickPersonOnTableSaw("Carol (household not active)");
+    expect(levelsOffered()).toEqual(["Basic", "Certified"]);
+  });
+
+  it("tells a Board member who doesn't certify the tool that a certifier must lower such a person", async () => {
+    renderPanel({ isBoardMember: true }, [{ id: 20, name: "Carol", level: "DOF" }]);
+    await pickPersonOnTableSaw("Carol (household not active)");
+    expect(screen.getByText("Only a certifier on this tool can lower this person's level.")).toBeInTheDocument();
+    expect(levelField()).toBeDisabled();
+  });
+});
+
 describe("ToolManagementPanel warnings", () => {
   const WARNINGS = [
     ["the background check", "Certifier", "MAY_CERTIFY_OTHERS", CHECK_ACKNOWLEDGEMENT_CODE, "acknowledgeCheck", "Alice isn't current on their background check", "Got it"],
@@ -586,7 +688,7 @@ describe("ToolManagementPanel warnings", () => {
 
   /** Grants Alice `label` on Table Saw; the route warns with `code` until the body carries `field`. */
   async function grantUntilWarned(label: string, code: string, field: string) {
-    setSession({ id: 1, isBoardMember: true });
+    setSession({ id: 1, isBoardMember: true, toolStatuses: CERTIFIES_TABLE_SAW });
     const posted: Record<string, unknown>[] = [];
     global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);

@@ -14,6 +14,7 @@ import { personQueryMatcher } from "@/lib/searchId";
 import { isSafetyGuideUrl } from "@/lib/safetyGuide";
 import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
 import { LAST_CERTIFIER_CODE } from "@/lib/shop/lastCertifierCode";
+import { CERTIFIER_LEVEL, grantableToolLevels, type ToolLevelActor, type ToolLevelTarget } from "@/lib/shop/rules/toolLevel";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 type Tool = {
@@ -35,13 +36,10 @@ type Certification = {
 // only admins/board receive it. Treat as optional everywhere it's read.
 type Member = { id: number; name: string | null; email?: string };
 
-// Someone who holds a level on the tool while their household isn't an active member.
-type InactiveHolder = { id: number; name: string | null; level: Certification["level"] };
-
 type Tab = 'tools' | 'person' | 'all';
 
 // Lowest level first, the same rank order the certifications route enforces.
-const LEVEL_OPTIONS = [
+const LEVEL_OPTIONS: { value: Certification["level"]; label: string }[] = [
   { value: 'BASIC', label: 'Basic' },
   { value: 'CERTIFIED', label: 'Certified' },
   { value: 'DOF', label: 'DoF' },
@@ -60,38 +58,52 @@ function grantWarning(code: string | null, grant: Grant) {
   return null;
 }
 
+/** Why the actor may set no level for this person, when it takes more than the field's placeholder to say. */
+function noLevelReason(actor: ToolLevelActor, target: ToolLevelTarget): string | null {
+  if (target.current === CERTIFIER_LEVEL) return "Only the Board can change the level of a certifier.";
+  if (grantableToolLevels({ ...actor, callerIsCertifier: true }, target).length) return "Only a certifier on this tool can lower this person's level.";
+  return null;
+}
+
+/** Offers only the tools and levels the certifications route accepts from the actor; renders nothing when there is no such tool. */
 function GrantForm({
-  tools, members, inactiveHolders = [], prefillToolId, prefillMemberId, saving, setSaving, canGrantCertifier,
+  tools, members, inactiveHolders = [], certs, actorOn, prefillToolId, prefillMemberId, saving, setSaving,
 }: {
   tools: Tool[];
   members: Member[];
-  inactiveHolders?: InactiveHolder[];
+  // People who hold a level on the tool while their household isn't an active member.
+  inactiveHolders?: Member[];
+  // Every level held on the prefilled tool, or by the prefilled person.
+  certs: Certification[];
+  actorOn: (toolId: number) => ToolLevelActor;
   prefillToolId?: number;
   prefillMemberId?: number;
   saving: boolean;
   setSaving: (v: boolean) => void;
-  // Only admins/board may grant the Certifier (MAY_CERTIFY_OTHERS) level.
-  canGrantCertifier: boolean;
 }) {
-  // Tool certifiers can grant up to (but not including) Certifier; the backend
-  // enforces this too — this just keeps the option out of their dropdown.
-  const grantableLevels = canGrantCertifier
-    ? LEVEL_OPTIONS
-    : LEVEL_OPTIONS.filter(o => o.value !== 'MAY_CERTIFY_OTHERS');
   const [toolId, setToolId] = useState(prefillToolId?.toString() ?? "");
   const [memberId, setMemberId] = useState(prefillMemberId?.toString() ?? "");
   const [level, setLevel] = useState("CERTIFIED");
   const [confirm, setConfirm] = useState<Grant | null>(null);
 
-  const selectedTool = tools.find(t => t.id === parseInt(toolId));
+  const grantableTools = tools.filter(t =>
+    (prefillToolId === undefined || t.id === prefillToolId)
+    && grantableToolLevels(actorOn(t.id), { current: undefined, targetIsActiveMember: true }).length > 0);
+  if (grantableTools.length === 0) return null;
+
+  const selectedTool = grantableTools.find(t => t.id === parseInt(toolId));
   const inactiveHolder = inactiveHolders.find(h => h.id === parseInt(memberId));
   const selectedMember = inactiveHolder ?? members.find(m => m.id === parseInt(memberId));
 
-  // Outside an active member household a level can only go down.
-  const levelOptions = inactiveHolder
-    ? grantableLevels.slice(0, LEVEL_OPTIONS.findIndex(o => o.value === inactiveHolder.level))
-    : grantableLevels;
+  const actor = selectedTool && actorOn(selectedTool.id);
+  const target: ToolLevelTarget = {
+    current: certs.find(c => c.toolId === selectedTool?.id && c.personId === selectedMember?.id)?.level,
+    targetIsActiveMember: !inactiveHolder,
+  };
+  const grantable = actor ? grantableToolLevels(actor, target) : [];
+  const levelOptions = LEVEL_OPTIONS.filter(o => grantable.includes(o.value));
   const selectedLevel = levelOptions.find(o => o.value === level);
+  const reason = actor && !grantable.length ? noLevelReason(actor, target) : null;
 
   const initiate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -139,7 +151,7 @@ function GrantForm({
               label="Tool" required style={{ flex: '1 1 180px' }}
               placeholder="-- Tool --"
               value={toolId} onChange={(v) => setToolId(v ?? "")}
-              data={tools.map(t => ({ value: String(t.id), label: t.name }))}
+              data={grantableTools.map(t => ({ value: String(t.id), label: t.name }))}
             />
           )}
           {!prefillMemberId && (
@@ -155,12 +167,14 @@ function GrantForm({
           )}
           <Select
             label="Level" w={150} allowDeselect={false}
-            placeholder={levelOptions.length ? "-- Level --" : "No lower level"}
+            placeholder={actor && !grantable.length && !reason ? "No lower level" : "-- Level --"}
+            disabled={levelOptions.length === 0}
             value={selectedLevel?.value ?? null} onChange={(v) => setLevel(v ?? "CERTIFIED")}
             data={levelOptions}
           />
           <Button type="submit" disabled={saving || !selectedLevel}>Grant</Button>
         </Group>
+        {reason && <Text size="sm" c="dimmed" mt="xs">{reason}</Text>}
       </form>
 
       <Modal opened={!!confirm} onClose={() => setConfirm(null)} title="Confirm Certification" centered>
@@ -178,12 +192,12 @@ function GrantForm({
 
 // ---- Tools tab ----
 
-function ToolsTab({ tools, members, isSysAdminOrBoard, mayCertify }: {
+function ToolsTab({ tools, members, isSysAdminOrBoard, actorOn }: {
   tools: Tool[];
   // Null until the active-member list loads.
   members: Member[] | null;
   isSysAdminOrBoard: boolean;
-  mayCertify: boolean;
+  actorOn: (toolId: number) => ToolLevelActor;
 }) {
   const [expanded, setExpanded] = useState<number | null>(null);
   const { data: certsAnswer, error: certsError, reload: reloadCerts } = useLoad<Certification[]>(expanded === null ? null : `/api/shop/certifications?toolId=${expanded}`);
@@ -191,7 +205,7 @@ function ToolsTab({ tools, members, isSysAdminOrBoard, mayCertify }: {
   // Without the active-member list, nobody can be told apart as inactive.
   const activeIds = members && new Set(members.map(m => m.id));
   const inactiveHolders = activeIds
-    ? certs.filter(c => !activeIds.has(c.personId)).map(c => ({ id: c.personId, name: c.person?.name ?? null, level: c.level }))
+    ? certs.filter(c => !activeIds.has(c.personId)).map(c => ({ id: c.personId, name: c.person?.name ?? null }))
     : [];
   const [editingGuide, setEditingGuide] = useState<{ id: number; value: string } | null>(null);
   const [savingGuide, setSavingGuide] = useState(false);
@@ -292,13 +306,9 @@ function ToolsTab({ tools, members, isSysAdminOrBoard, mayCertify }: {
                           ))}
                         </Stack>
                       )}
-                      {mayCertify && (
-                        <>
-                          <GrantForm tools={tools} members={members ?? []} inactiveHolders={inactiveHolders} prefillToolId={tool.id}
-                            canGrantCertifier={isSysAdminOrBoard}
-                            saving={grantSaving} setSaving={setGrantSaving} />
-                        </>
-                      )}
+                      <GrantForm tools={tools} members={members ?? []} inactiveHolders={inactiveHolders} prefillToolId={tool.id}
+                        certs={certs} actorOn={actorOn}
+                        saving={grantSaving} setSaving={setGrantSaving} />
                     </>
                   )}
                 </Card.Section>
@@ -329,7 +339,7 @@ function ToolsTab({ tools, members, isSysAdminOrBoard, mayCertify }: {
 
 // ---- By Person tab ----
 
-function PersonTab({ members, tools, mayCertify, isSysAdminOrBoard }: { members: Member[]; tools: Tool[]; mayCertify: boolean; isSysAdminOrBoard: boolean }) {
+function PersonTab({ members, tools, actorOn }: { members: Member[]; tools: Tool[]; actorOn: (toolId: number) => ToolLevelActor }) {
   const [expanded, setExpanded] = useState<number | null>(null);
   const { data: certsAnswer, error: certsError, reload: reloadCerts } = useLoad<Certification[]>(expanded === null ? null : `/api/shop/certifications?personId=${expanded}`);
   const certs = certsAnswer ?? [];
@@ -378,13 +388,9 @@ function PersonTab({ members, tools, mayCertify, isSysAdminOrBoard }: { members:
                           ))}
                         </Stack>
                       )}
-                      {mayCertify && (
-                        <>
-                          <GrantForm tools={tools} members={members} prefillMemberId={member.id}
-                            canGrantCertifier={isSysAdminOrBoard}
-                            saving={grantSaving} setSaving={setGrantSaving} />
-                        </>
-                      )}
+                      <GrantForm tools={tools} members={members} prefillMemberId={member.id}
+                        certs={certs} actorOn={actorOn}
+                        saving={grantSaving} setSaving={setGrantSaving} />
                     </>
                   )}
                 </Card.Section>
@@ -550,6 +556,11 @@ export function ToolManagementPanel() {
   const hasCertifierAuth = (user?.toolStatuses ?? []).some((ts: { level?: string }) => ts.level === 'MAY_CERTIFY_OTHERS');
   const mayCertify = isSysAdminOrBoard || hasCertifierAuth;
   const canSeeAll = mayCertify || isKeyholder;
+  const actorOn = (toolId: number): ToolLevelActor => ({
+    callerIsCertifier: (user?.toolStatuses ?? []).some(ts => ts.toolId === toolId && ts.level === CERTIFIER_LEVEL),
+    isSysadminOrBoard: isSysAdminOrBoard,
+    isBoardMember: !!user?.isBoardMember,
+  });
 
   if (!mayCertify && !isSysAdminOrBoard) {
     return (
@@ -569,10 +580,10 @@ export function ToolManagementPanel() {
       </ScrollableTabsList>
 
       <Tabs.Panel value="tools">
-        {toolsAnswer !== null && <ToolsTab tools={tools} members={membersAnswer && members} isSysAdminOrBoard={isSysAdminOrBoard} mayCertify={mayCertify} />}
+        {toolsAnswer !== null && <ToolsTab tools={tools} members={membersAnswer && members} isSysAdminOrBoard={isSysAdminOrBoard} actorOn={actorOn} />}
       </Tabs.Panel>
       <Tabs.Panel value="person">
-        {membersAnswer !== null && <PersonTab members={members} tools={tools} mayCertify={mayCertify} isSysAdminOrBoard={isSysAdminOrBoard} />}
+        {membersAnswer !== null && <PersonTab members={members} tools={tools} actorOn={actorOn} />}
       </Tabs.Panel>
       {canSeeAll && (
         <Tabs.Panel value="all">
