@@ -41,4 +41,23 @@ describe("mail aliases page", () => {
     expect(router.push).toHaveBeenCalledWith("/");
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("shows an address the server would refuse on its box, and adds it once it is fixed", async () => {
+    setSession({ id: 1, isFinance: true });
+    const fetchMock = mockFetchJson({ [ROUTE]: { PersonMailAlias: [] } });
+    renderWithProviders(<MailAliasesPage />);
+    const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+
+    fireEvent.change(await screen.findByLabelText(/Person's sign-in email/), { target: { value: "pat@example.com" } });
+    fireEvent.change(screen.getByLabelText(/Address to add/), { target: { value: "pat@localhost" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByText("Invalid email format")).toBeInTheDocument();
+    expect(posts()).toHaveLength(0);
+
+    fireEvent.change(screen.getByLabelText(/Address to add/), { target: { value: "pat.home@example.com" } });
+    expect(screen.queryByText("Invalid email format")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(JSON.parse(String(posts()[0][1]?.body))).toEqual({ personEmail: "pat@example.com", address: "pat.home@example.com" });
+  });
 });

@@ -454,4 +454,29 @@ describe("membership-ops/people/new page", () => {
     expect(await screen.findByText("This email is already registered.")).toBeInTheDocument();
     expect(notifications.show).not.toHaveBeenCalledWith(expect.objectContaining({ color: "red" }));
   });
+
+  it("shows both emails the server would refuse on their boxes, and saves once they are fixed", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const fetchMock = mockFetchJson({ "/api/membership-ops/people": { participant: { email: null } } });
+    renderWithProviders(<NewParticipantPage />);
+    await screen.findByText("Register New User");
+    const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+    fireEvent.change(screen.getByPlaceholderText("e.g. Jane Doe"), { target: { value: "Kid Name" } });
+    fireEvent.change(screen.getByLabelText("Date of Birth"), { target: { value: "2015-01-01" } });
+    fireEvent.change(screen.getByPlaceholderText("jane.doe@example.com"), { target: { value: "kid@localhost" } });
+    fireEvent.change(screen.getByPlaceholderText("parent@example.com"), { target: { value: "parent@localhost" } });
+    fireEvent.change(screen.getByPlaceholderText("e.g. John Doe"), { target: { value: "Parent Name" } });
+    fireEvent.click(screen.getByLabelText("Parent / guardian is over 25"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Create Participant" }));
+    expect(await screen.findByText("Invalid email format")).toBeInTheDocument();
+    expect(screen.getByText("Invalid parent email format")).toBeInTheDocument();
+    expect(posts()).toHaveLength(0);
+
+    fireEvent.change(screen.getByPlaceholderText("jane.doe@example.com"), { target: { value: "" } });
+    fireEvent.change(screen.getByPlaceholderText("parent@example.com"), { target: { value: "parent@example.com " } });
+    fireEvent.click(screen.getByRole("button", { name: "Create Participant" }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(JSON.parse(String(posts()[0][1]?.body))).toMatchObject({ email: null, parentEmail: "parent@example.com" });
+  });
 });

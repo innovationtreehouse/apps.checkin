@@ -9,7 +9,7 @@ const OVER_25_DESCRIPTION = "Set this when there's no date of birth on file so t
 const OVER_25 = "OVER_25";
 
 export function EditPersonModal({
-  opened, onClose, person, form, setForm, isBoard, isSysAdminOrBoard, saving, onSubmit,
+  opened, onClose, person, form, setForm, phoneError, isBoard, isSysAdminOrBoard, saving, onSubmit,
   openingAgreement, onOpenAgreement, onEditHousehold, onMoveHousehold,
 }: {
   opened: boolean;
@@ -17,6 +17,7 @@ export function EditPersonModal({
   person: PersonRow | null;
   form: EditForm;
   setForm: Dispatch<SetStateAction<EditForm>>;
+  phoneError?: string;
   /** Only the Board changes an email or records an age group. */
   isBoard: boolean;
   isSysAdminOrBoard: boolean;
@@ -52,7 +53,7 @@ export function EditPersonModal({
               onChange={(e) => { const value = e.currentTarget.value; setForm(f => ({ ...f, emailChangeReason: value })); }}
             />
           )}
-          <TextInput type="tel" label="Phone Number" value={form.phone} onChange={(e) => { const value = e.currentTarget.value; setForm(f => ({ ...f, phone: value })); }} placeholder="(555) 123-4567" />
+          <TextInput type="tel" label="Phone Number" value={form.phone} error={phoneError} onChange={(e) => { const value = e.currentTarget.value; setForm(f => ({ ...f, phone: value })); }} placeholder="(555) 123-4567" />
           {person?.dateOfBirth ? (
             <Text size="sm" c="dimmed">Age is derived from date of birth on file; the adult declaration doesn&apos;t apply.</Text>
           ) : isBoard && person?.isDeclaredAdult ? (

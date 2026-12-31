@@ -5,6 +5,7 @@ jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 import { notifications } from "@mantine/notifications";
 import { renderWithProviders, mockFetchJson, resetRtl, setSession } from "@/test-helpers/rtl";
+import { PHONE_ERROR } from "@/lib/phone";
 import AdminParticipantsIndex from "../page";
 
 beforeEach(() => {
@@ -16,7 +17,7 @@ beforeEach(() => {
     (notifications.show as jest.Mock).mockClear();
 });
 
-const alice = { id: 1, name: "Alice A", email: "alice@example.com", phone: "555-1111", household: null };
+const alice = { id: 1, name: "Alice A", email: "alice@example.com", phone: "555-555-1111", household: null };
 const bob = {
     id: 2,
     name: "Bob B",
@@ -37,7 +38,7 @@ describe("AdminParticipantsIndex", () => {
     it("searches, sorts, and edits a participant's details", async () => {
         mockFetchJson({
             "/api/people/search": { people: [alice, bob] },
-            "/api/membership-ops/people/1": { participant: { id: 1, name: "Alice A", email: "alice@new.com", phone: "555-2222" } },
+            "/api/membership-ops/people/1": { participant: { id: 1, name: "Alice A", email: "alice@new.com", phone: "555-555-2222" } },
         });
         renderWithProviders(<AdminParticipantsIndex />);
 
@@ -83,6 +84,41 @@ describe("AdminParticipantsIndex", () => {
 
         expect(await screen.findByLabelText("Email Address")).toBeDisabled();
         expect(screen.getByText("Only a board member can change a person's email.")).toBeInTheDocument();
+    });
+
+    it("shows a bad phone on its box and saves only once it is fixed or cleared", async () => {
+        const fetchMock = mockFetchJson({
+            "/api/people/search": { people: [{ ...alice, phone: "555-1111" }] },
+            "/api/membership-ops/people/1": { participant: alice },
+        });
+        renderWithProviders(<AdminParticipantsIndex />);
+        const puts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT");
+
+        fireEvent.click(await screen.findByRole("button", { name: "Details" }));
+        const phone = await screen.findByLabelText("Phone Number");
+        expect(screen.queryByText(PHONE_ERROR)).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Save Details" }));
+        expect(await screen.findByText(PHONE_ERROR)).toBeInTheDocument();
+        expect(puts()).toHaveLength(0);
+
+        fireEvent.change(phone, { target: { value: "" } });
+        expect(screen.queryByText(PHONE_ERROR)).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Save Details" }));
+        await waitFor(() => expect(puts()).toHaveLength(1));
+        expect(JSON.parse(String(puts()[0][1]?.body))).toMatchObject({ phone: "" });
+    });
+
+    it("doesn't let a blank phone or a badly formed email on file block another edit", async () => {
+        const fetchMock = mockFetchJson({
+            "/api/people/search": { people: [{ ...carol, email: "carol@localhost" }] },
+            "/api/membership-ops/people/3": { participant: carol },
+        });
+        renderWithProviders(<AdminParticipantsIndex />);
+
+        fireEvent.click(await screen.findByRole("button", { name: "Details" }));
+        fireEvent.change(await screen.findByLabelText(/^Name/), { target: { value: "Carol D" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save Details" }));
+        await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(1));
     });
 
     it("offers no background-check date field and never sends a date", async () => {
@@ -449,6 +485,29 @@ describe("AdminParticipantsIndex", () => {
             fireEvent.click(screen.getByRole("button", { name: "Add a new person anyway" }));
             await waitFor(() => expect(screen.queryByText("Add Contact")).not.toBeInTheDocument());
             expect(posts[1]).toMatchObject({ name: "Ada", acknowledgeSameName: true });
+        }, 15000);
+
+        it("shows an email the server would refuse on its box, and adds the contact once it is fixed", async () => {
+            const fetchMock = mockFetchJson({
+                "/api/people/search": { people: [] },
+                "/api/membership-ops/contacts": { participant: carol },
+            });
+            renderWithProviders(<AdminParticipantsIndex />);
+            const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+
+            fireEvent.click(await screen.findByRole("button", { name: "+ Add contact" }));
+            fireEvent.change(await screen.findByLabelText(/^Name/), { target: { value: "Ada" } });
+            fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: "ada@localhost" } });
+            fireEvent.click(screen.getByLabelText("Over 25"));
+            fireEvent.click(screen.getByRole("button", { name: "Add" }));
+            expect(await screen.findByText("A valid email is required")).toBeInTheDocument();
+            expect(posts()).toHaveLength(0);
+
+            fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: "ada@example.com " } });
+            expect(screen.queryByText("A valid email is required")).not.toBeInTheDocument();
+            fireEvent.click(screen.getByRole("button", { name: "Add" }));
+            await waitFor(() => expect(posts()).toHaveLength(1));
+            expect(JSON.parse(String(posts()[0][1]?.body))).toMatchObject({ email: "ada@example.com" });
         }, 15000);
 
         it("shows the endpoint's owner-named message inline on the email field for a 409 duplicate", async () => {
