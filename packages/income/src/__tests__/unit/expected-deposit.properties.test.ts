@@ -24,7 +24,7 @@ const line: fc.Arbitrary<RawLine> = fc
       [{ accountId: "60", role: "BENEVITY_FEES" }, { accountId: "Donations" }, { role: "SHOPIFY_BANK" }, {}],
     ),
     budgetOwnerId: mostly<number | null>([null, 7], [0, 1.5]),
-    amountCents: mostly<number>([1000, 900, 250, -100], [900.5]),
+    amountCents: mostly<number>([1000, 900, 250, 100, -100], [900.5]),
     description: fc.constantFrom<string | undefined>(undefined, "", "Gifts"),
   })
   .map(({ bookedTo, ...rest }) => ({ ...bookedTo, ...rest }));
