@@ -14,6 +14,9 @@ beforeEach(async () => {
   configure({ receiptSink: recordingPorts().receiptSink });
 });
 
+/** The write that sets one of a receipt's numbers. */
+const numbered = (field: string, value: string): Partial<Record<"orderNumber" | "receiptNumber", string>> => ({ [field]: value });
+
 /** The earliest live member a receipt is held against, from its group. */
 async function heldAgainst(id: string): Promise<string | null> {
   const row = await receiptRepo.find(id, await getOrgId());
@@ -46,7 +49,7 @@ describeDb("duplicate detection", () => {
   it.each(["orderNumber", "receiptNumber"])("matches %s under a retailer differing in case and spacing", async (field) => {
     const first = await uploadRead(textFile(), "text/plain", { details: manualDetails({ retailer: "Acme  Hardware", receiptDate: "2999-01-01" }) });
     const second = await uploadRead(textFile(), "text/plain", { details: manualDetails({ retailer: "acme hardware ", receiptDate: "2999-01-02" }) });
-    await db.receiptDetail.updateMany({ where: { id: { in: [first.id, second.id] } }, data: { [field]: "N-1" } });
+    await db.receiptDetail.updateMany({ where: { id: { in: [first.id, second.id] } }, data: numbered(field, "N-1") });
     const row = await receiptRepo.find(second.id, await getOrgId());
     expect(row && (await checkDuplicate(row))).toBe(first.id);
   });
@@ -54,7 +57,7 @@ describeDb("duplicate detection", () => {
   it.each(["orderNumber", "receiptNumber"])("does not match an empty %s", async (field) => {
     const first = await uploadRead(textFile(), "text/plain", { details: manualDetails({ receiptDate: "2999-01-01" }) });
     const second = await uploadRead(textFile(), "text/plain", { details: manualDetails({ receiptDate: "2999-01-02" }) });
-    await db.receiptDetail.updateMany({ where: { id: { in: [first.id, second.id] } }, data: { [field]: "" } });
+    await db.receiptDetail.updateMany({ where: { id: { in: [first.id, second.id] } }, data: numbered(field, "") });
     const row = await receiptRepo.find(second.id, await getOrgId());
     expect(row && (await checkDuplicate(row))).toBeNull();
   });
@@ -63,8 +66,8 @@ describeDb("duplicate detection", () => {
   async function numberMatch(field: string, a: string, b: string) {
     const first = await uploadRead(textFile(), "text/plain", { details: manualDetails({ receiptDate: "2999-01-01" }) });
     const second = await uploadRead(textFile(), "text/plain", { details: manualDetails({ receiptDate: "2999-01-02" }) });
-    await db.receiptDetail.update({ where: { id: first.id }, data: { [field]: a } });
-    await db.receiptDetail.update({ where: { id: second.id }, data: { [field]: b } });
+    await db.receiptDetail.update({ where: { id: first.id }, data: numbered(field, a) });
+    await db.receiptDetail.update({ where: { id: second.id }, data: numbered(field, b) });
     const row = await receiptRepo.find(second.id, await getOrgId());
     return { first: first.id, matched: row && (await checkDuplicate(row)) };
   }

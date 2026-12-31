@@ -1,6 +1,7 @@
 import { ServiceError } from "@checkin/component-kit";
 import { isUniqueConstraintError } from "@checkin/pg-kit";
 import { db } from "./db";
+import type { Prisma } from "./generated/prisma/client";
 import { getOrgId, ports } from "./runtime";
 
 /** The Problems list's step for each mail intake alert, by the `kind` its row is stored under. */
@@ -78,10 +79,12 @@ export const isMailIntakeAlertStep = (step: string): boolean => kindOf(step) !==
  * loses a race to add it refreshes the winner's row instead.
  */
 export async function raiseMailIntakeAlert<K extends MailIntakeAlertKind>(orgId: string, kind: K, detail: MailIntakeAlertDetail[K], now = new Date()): Promise<void> {
-  const refresh = () => db.receiptMailIntakeAlert.updateMany({ where: { orgId, kind, dismissedAt: null }, data: { lastSeenAt: now, detail } });
+  const listed: Prisma.ReceiptMailIntakeAlertWhereInput = { orgId, kind, dismissedAt: null };
+  const row: Prisma.ReceiptMailIntakeAlertUncheckedCreateInput = { orgId, kind, raisedAt: now, lastSeenAt: now, detail };
+  const refresh = () => db.receiptMailIntakeAlert.updateMany({ where: listed, data: { lastSeenAt: now, detail: row.detail } });
   if ((await refresh()).count > 0) return;
   try {
-    await db.receiptMailIntakeAlert.create({ data: { orgId, kind, raisedAt: now, lastSeenAt: now, detail } });
+    await db.receiptMailIntakeAlert.create({ data: row });
   } catch (err) {
     if (!isUniqueConstraintError(err)) throw err;
     await refresh();

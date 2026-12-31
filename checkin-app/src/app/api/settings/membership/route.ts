@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { orgToday } from "@/lib/appSettings";
 import { BOARD_SETTINGS_DEFAULTS } from "@/lib/boardSettings";
 import { apiError } from "@/lib/api-response";
@@ -94,7 +95,7 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
     // A page without this marker cannot read the GET response, so its form holds defaults, not the stored settings.
     if (body.perYearVariantClient !== true) return apiError("This page is out of date. Reload the page and try again.", 400);
 
-    const data: Record<string, unknown> = {};
+    const data: Prisma.BoardSettingsUncheckedCreateInput = {};
     const invalidFee = (v: number) => !Number.isFinite(v) || v < 0;
     if (body.standardMembershipFeeCents !== undefined) {
         if (invalidFee(body.standardMembershipFeeCents)) return apiError("standardMembershipFeeCents must be a number >= 0", 400);

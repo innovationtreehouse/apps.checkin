@@ -2,6 +2,7 @@
 // review steps bound to the gift's lines and history, and the drain's registration of each capital line.
 import { ServiceError, kindOf, toHttpError, type FailureKind } from "@checkin/component-kit";
 import { db, type DbOrTx } from "../db";
+import type { Prisma } from "../generated/prisma/client";
 import { bulkDonationRuntime, getInKindCapital, getOrgId } from "../runtime";
 import { recordEvent } from "../repositories/audit";
 import type { AuditContext } from "../workflows/disbursement.actor";
@@ -34,7 +35,13 @@ const LINE_REPLY_SELECT = {
   registeredAt: true,
 } as const;
 
-async function writeLine(tx: DbOrTx, source: InKindSource, giftId: number, lineId: number, data: Record<string, unknown>) {
+/** The capital columns, which a receipt gift's lines and a manual gift's lines both have. */
+type LineCapital = Pick<
+  Prisma.InKindDonationLineUncheckedUpdateManyInput & Prisma.ManualInKindDonationLineUncheckedUpdateManyInput,
+  "isCapital" | "capitalBucketId" | "depreciationYears" | "capitalDecidedByUserId" | "capitalDecidedAt" | "registeredAt"
+>;
+
+async function writeLine(tx: DbOrTx, source: InKindSource, giftId: number, lineId: number, data: LineCapital) {
   const where = { id: lineId, donationId: giftId };
   if (source === "receipt") await tx.inKindDonationLine.updateMany({ where, data });
   else await tx.manualInKindDonationLine.updateMany({ where, data });

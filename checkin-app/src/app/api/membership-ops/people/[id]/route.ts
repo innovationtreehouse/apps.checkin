@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { orgToday } from "@/lib/appSettings";
 import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
-import type { AgeToCome } from "@/generated/prisma/client";
+import type { AgeToCome, Person } from "@/generated/prisma/client";
 import { withAuth } from "@/lib/auth";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { nameWrite, nicknameWrite, isNicknameWrite } from "@/lib/person/name";
@@ -41,7 +41,8 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
         if (!body || typeof body !== "object") return apiError("Invalid JSON", 400);
         requestedEmail = body.email;
 
-        const updateData: Record<string, NonNullable<unknown> | null | string | number | boolean | Date> = {};
+        const updateData: Partial<Pick<Person, "name" | "nickname" | "email" | "phone" | "isDeclaredAdult" | "ageToCome" | "householdJoinPending">>
+            & { emailVerified?: null; googleId?: null; emailUndeliverableAt?: null } = {};
         if (body.name !== undefined) {
             const writtenName = nameWrite(body.name);
             if (!writtenName) {

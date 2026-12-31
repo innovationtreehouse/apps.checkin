@@ -1761,12 +1761,13 @@ describe("Merge Participants API", () => {
         const OLD = new Date("2024-01-01");
         const PLANNED = new Date("2025-06-01");
         const CLEARED = new Date("2026-11-01");
+        const stamp = (field: "lastBackgroundCheck" | "lastWaiverSign", at: Date): Partial<Record<typeof field, Date>> => ({ [field]: at });
 
         it.each(["lastBackgroundCheck", "lastWaiverSign"] as const)("does not move the keeper's %s backwards", async (field) => {
-            await prisma.person.update({ where: { id: pKeepId }, data: { [field]: OLD } });
-            await prisma.person.update({ where: { id: pMergeId }, data: { [field]: PLANNED } });
+            await fixtureClient.person.update({ where: { id: pKeepId }, data: stamp(field, OLD) });
+            await fixtureClient.person.update({ where: { id: pMergeId }, data: stamp(field, PLANNED) });
 
-            const res = await mergeAround(() => prisma.person.update({ where: { id: pKeepId }, data: { [field]: CLEARED } }));
+            const res = await mergeAround(() => fixtureClient.person.update({ where: { id: pKeepId }, data: stamp(field, CLEARED) }));
 
             expect(res.status).toBe(200);
             const kept = await prisma.person.findUniqueOrThrow({ where: { id: pKeepId } });
@@ -1774,10 +1775,10 @@ describe("Merge Participants API", () => {
         });
 
         it.each(["lastBackgroundCheck", "lastWaiverSign"] as const)("carries a newer %s that landed on the merged-away record", async (field) => {
-            await prisma.person.update({ where: { id: pKeepId }, data: { [field]: PLANNED } });
-            await prisma.person.update({ where: { id: pMergeId }, data: { [field]: OLD } });
+            await fixtureClient.person.update({ where: { id: pKeepId }, data: stamp(field, PLANNED) });
+            await fixtureClient.person.update({ where: { id: pMergeId }, data: stamp(field, OLD) });
 
-            const res = await mergeAround(() => prisma.person.update({ where: { id: pMergeId }, data: { [field]: CLEARED } }));
+            const res = await mergeAround(() => fixtureClient.person.update({ where: { id: pMergeId }, data: stamp(field, CLEARED) }));
 
             expect(res.status).toBe(200);
             const kept = await prisma.person.findUniqueOrThrow({ where: { id: pKeepId } });
