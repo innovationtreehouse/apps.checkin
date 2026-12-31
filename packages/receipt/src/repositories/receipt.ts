@@ -157,8 +157,8 @@ export const receiptRepo = {
     await (tx ? write(tx) : db.$transaction(write));
   },
 
-  listLineItems: (receiptId: string) =>
-    db.receiptLineItem.findMany({ where: { receiptId }, orderBy: { lineNumber: "asc" } }),
+  listLineItems: (receiptId: string, tx?: Tx) =>
+    (tx ?? db).receiptLineItem.findMany({ where: { receiptId }, orderBy: { lineNumber: "asc" } }),
 
   /** `userId` answers as the live person, so an uploader's old edits still read as theirs. */
   async listAuditLogs(receiptId: string) {

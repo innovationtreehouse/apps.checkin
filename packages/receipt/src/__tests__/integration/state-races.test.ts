@@ -131,6 +131,66 @@ describeDb("two transitions from one state", () => {
   });
 });
 
+describeDb("a finance approval queued behind another write decides from the receipt under the lock", () => {
+  const inEuros = { currency: "EUR" };
+  const change = (id: string, set: Prisma.Sql) => Prisma.sql`UPDATE receipt_details SET ${set} WHERE id = ${id}`;
+  const detailOf = (id: string) => db.receiptDetail.findUniqueOrThrow({ where: { id } });
+  const reviewOf = (id: string) => db.receiptFinanceReview.findUnique({ where: { receiptId: id } });
+
+  it("a receipt back in finance review with a new confirmation and no dollar total is sent to be confirmed in the dollars typed", async () => {
+    const id = await receiptIn("financial_review", { ...inEuros, usdTotalCents: 100, reviewedAt: new Date("2026-01-01"), reviewedByUserId: ALICE.id });
+    await db.receipt.update({ where: { id }, data: { needsReimbursement: true, reimbursementFor: "Alice Adams", reimburseePersonId: ALICE.id } });
+    actAs(FINANCE);
+    const result = await racing([change(id, Prisma.sql`usd_total_cents = NULL, reviewed_at = now()`)], () => receiptService.approveFinancial(id, { usdTotal: 1 }));
+    expect(result.status).toBe("fulfilled");
+    expect(await detailOf(id)).toMatchObject({ stage: "submitter_review", usdTotalCents: 100, reviewedAt: null });
+    expect(await actions(id)).toContain("submitter_confirmation_voided");
+    expect(await db.receiptAuditLog.findMany({ where: { receiptId: id, action: "usd_total_entered" } })).toEqual([
+      expect.objectContaining({ valueBefore: null, valueAfter: "100" }),
+    ]);
+    expect(ports.calls.pushes).toHaveLength(0);
+  });
+
+  it("records the tax and the review reasons of the figures it approves", async () => {
+    const id = await receiptIn("financial_review", inEuros);
+    actAs(FINANCE);
+    await racing([change(id, Prisma.sql`tax_cents = 500, receipt_date = '2999-01-01'`)], () => receiptService.approveFinancial(id, { usdTotal: 25 }));
+    expect(await reviewOf(id)).toMatchObject({ outcome: "approved", taxCents: 500, reasons: ["future_date", "foreign_currency"] });
+  });
+
+  it("a dollar total for a receipt now in US dollars is refused and nothing is written", async () => {
+    const id = await receiptIn("financial_review", inEuros);
+    actAs(FINANCE);
+    const result = await racing([change(id, Prisma.sql`currency = 'USD'`)], () => receiptService.approveFinancial(id, { usdTotal: 25 }));
+    expect(result).toMatchObject({ status: "rejected", reason: { status: 400, message: "This receipt is already in US dollars" } });
+    expect(await detailOf(id)).toMatchObject({ stage: "financial_review", usdTotalCents: null, approvedAt: null });
+    expect(await reviewOf(id)).toBeNull();
+  });
+
+  it("an approver who became the person reimbursed is refused, and the refusal stays on the record", async () => {
+    const id = await receiptIn("financial_review");
+    actAs(FINANCE);
+    const result = await racing(
+      [change(id, Prisma.sql`stage = stage`), Prisma.sql`UPDATE receipts SET needs_reimbursement = true, reimbursee_person_id = ${FINANCE.id} WHERE id = ${id}`],
+      () => receiptService.approveFinancial(id),
+    );
+    expect(result).toMatchObject({ status: "rejected", reason: { status: 403 } });
+    expect(await stateOf(id)).toBe("financial_review");
+    expect(await db.receiptAuditLog.findMany({ where: { receiptId: id, action: "decision_refused" } })).toEqual([
+      expect.objectContaining({ userId: FINANCE.id, valueAfter: "approve" }),
+    ]);
+  });
+
+  it("a receipt that left finance review while the approval waited answers 409 and keeps its state", async () => {
+    const id = await receiptIn("financial_review");
+    actAs(FINANCE);
+    const result = await racing([setState(id, "rejected")], () => receiptService.approveFinancial(id));
+    expect(result).toMatchObject({ status: "rejected", reason: { status: 409 } });
+    expect(await stateOf(id)).toBe("rejected");
+    expect(await reviewOf(id)).toBeNull();
+  });
+});
+
 describeDb("two edits of one line", () => {
   it("the second reads the line after the first commits, so neither change is lost", async () => {
     const id = await receiptIn("validation_failed");

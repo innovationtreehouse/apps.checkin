@@ -168,6 +168,12 @@ async function loadForChange(id: string, access: Access, actor: ReceiptPrincipal
 
 const EDIT_STATE_MESSAGE = "Receipt can only be edited in ocr_queued, ocr_failed, validation_failed or submitter_review state";
 
+/** Locks the receipt against edits and moves until `tx` ends, and returns it as of the lock. */
+async function lockReceipt(tx: Tx, { id, orgId }: Pick<ReceiptRow, "id" | "orgId">): Promise<ReceiptRow | undefined> {
+  await tx.$queryRaw`SELECT id FROM receipt_details WHERE id = ${id} FOR UPDATE`;
+  return receiptRepo.find(id, orgId, tx);
+}
+
 /**
  * Re-check the state under a row lock inside an edit's transaction, so the edit commits before any
  * step that freezes the receipt, or not at all. Delivery happens only from a frozen state.
@@ -176,12 +182,11 @@ const EDIT_STATE_MESSAGE = "Receipt can only be edited in ocr_queued, ocr_failed
  */
 async function lockForEdit(
   tx: Tx,
-  { id, orgId }: Pick<ReceiptRow, "id" | "orgId">,
+  row: Pick<ReceiptRow, "id" | "orgId">,
   states: ReadonlySet<string>,
   message: string,
 ): Promise<ReceiptRow> {
-  await tx.$queryRaw`SELECT id FROM receipt_details WHERE id = ${id} FOR UPDATE`;
-  const locked = await receiptRepo.find(id, orgId, tx);
+  const locked = await lockReceipt(tx, row);
   if (!locked || !states.has(locked.state)) throw new ServiceError(400, message);
   return locked;
 }
@@ -261,11 +266,16 @@ function recordFinanceReview(
   return { financeReview: { upsert: { create: review, update: review } } };
 }
 
-async function refuseSelfDecision(row: ReceiptRow, actor: ReceiptPrincipal, attempted: string): Promise<void> {
+/** Why `actor` may not decide on the receipt, or null when they may. */
+async function selfDecisionRefusal(row: Parties, actor: ReceiptPrincipal): Promise<string | null> {
   const parties = await conflictedParties(row);
-  if (parties === null) return refuse(row, actor, attempted, "This receipt names someone who is no longer on file, so nobody can be cleared to decide it");
-  if (!parties.includes(actor.id)) return;
-  await refuse(row, actor, attempted, "You cannot decide on a receipt that you or your household uploaded or is reimbursed for");
+  if (parties === null) return "This receipt names someone who is no longer on file, so nobody can be cleared to decide it";
+  return parties.includes(actor.id) ? "You cannot decide on a receipt that you or your household uploaded or is reimbursed for" : null;
+}
+
+async function refuseSelfDecision(row: ReceiptRow, actor: ReceiptPrincipal, attempted: string): Promise<void> {
+  const refusal = await selfDecisionRefusal(row, actor);
+  if (refusal) await refuse(row, actor, attempted, refusal);
 }
 
 /**
@@ -301,7 +311,7 @@ async function clearDollarTotal(tx: Tx, row: ReceiptRow, actor: ReceiptPrincipal
  * The dollar total finance approves a receipt with, in cents: what the card or bank charged on a
  * receipt in another currency, and null on one in US dollars. A receipt that totals 0 needs none typed.
  */
-async function approvedDollarTotal(row: ReceiptRow, usdTotal: number | undefined): Promise<number | null> {
+async function approvedDollarTotal(tx: Tx, row: ReceiptRow, usdTotal: number | undefined): Promise<number | null> {
   if (!isForeign(row)) {
     if (usdTotal !== undefined) throw new ServiceError(400, "This receipt is already in US dollars");
     return null;
@@ -312,7 +322,7 @@ async function approvedDollarTotal(row: ReceiptRow, usdTotal: number | undefined
     return 0;
   }
   if (cents === 0) throw new ServiceError(400, "Enter the total in US dollars, from the card or bank statement");
-  const { charges, lines } = inUsDollars(row, await receiptRepo.listLineItems(row.id), cents);
+  const { charges, lines } = inUsDollars(row, await receiptRepo.listLineItems(row.id, tx), cents);
   const amounts = [...Object.values(charges), ...lines.flatMap((l) => [l.unitPriceCents, l.totalPriceCents])];
   if (amounts.some((c) => c > MAX_CENTS)) throw new ServiceError(400, "That US dollar total is too large for this receipt");
   return cents;
@@ -1349,28 +1359,37 @@ export const receiptService = {
   /**
    * Finance sign-off; no conflicted party can decide. On a receipt in another currency it takes the
    * dollar total, and a new or changed one sends a reimbursement back to be confirmed again.
+   * Everything is decided from the receipt as it stands under its lock.
    */
   async approveFinancial(id: string, rawInput: unknown = {}) {
     const actor = await requireActor();
     const { usdTotal } = parse(ApproveInputSchema, rawInput);
     const row = await loadForChange(id, "finance", actor);
-    await refuseSelfDecision(row, actor, "approve");
-    assertMove(row, "approveFinancial");
-    const usdTotalCents = await approvedDollarTotal(row, usdTotal);
-    const reasons = await financialReviewReasons(row, await getOrgSettings(row.orgId));
-    const now = new Date();
-    const set = { core: recordFinanceReview("approved", row, reasons, actor, null, now), detail: { approvedAt: now, usdTotalCents } };
-    await db.$transaction(async (tx) => {
-      await step(row, "approveFinancial", set, actor, "financial_approved", null, tx);
-      if (usdTotalCents === row.usdTotalCents) return;
+    const refusal = await db.$transaction(async (tx) => {
+      const locked = await lockReceipt(tx, row);
+      if (!locked) throw new ServiceError(404, "Receipt not found");
+      const selfDecision = await selfDecisionRefusal(locked, actor);
+      if (selfDecision) return selfDecision;
+      // Moved out of finance review since the read: a 409, where a receipt never in it is a 400.
+      if (row.state === "financial_review" && locked.state !== row.state) transitionError(new ReceiptStateConflictError(row.state, locked.state));
+      assertMove(locked, "approveFinancial");
+      const usdTotalCents = await approvedDollarTotal(tx, locked, usdTotal);
+      const reasons = await financialReviewReasons(locked, await getOrgSettings(locked.orgId, tx), tx);
+      const now = new Date();
+      const set = { core: recordFinanceReview("approved", locked, reasons, actor, null, now), detail: { approvedAt: now, usdTotalCents } };
+      await step(locked, "approveFinancial", set, actor, "financial_approved", null, tx);
+      if (usdTotalCents === locked.usdTotalCents) return null;
       await audit(tx, id, actor, {
         action: "usd_total_entered",
         fieldChanged: "usdTotalCents",
-        valueBefore: row.usdTotalCents === null ? null : String(row.usdTotalCents),
+        valueBefore: locked.usdTotalCents === null ? null : String(locked.usdTotalCents),
         valueAfter: String(usdTotalCents),
       });
-      if (row.needsReimbursement) await voidConfirmation(tx, row, actor, ["usdTotalCents"]);
+      if (locked.needsReimbursement) await voidConfirmation(tx, locked, actor, ["usdTotalCents"]);
+      return null;
     });
+    // Audited once the transaction is over, so the refusal's record is kept.
+    if (refusal) await refuse(row, actor, "approve", refusal);
     await runFlowLogged(id, actor);
     return load(id, "finance", actor);
   },

@@ -46,8 +46,8 @@ export const SUBMITTER_CORRECTION_FIELDS: readonly string[] = ["taxCents", "rece
  * read from the audited field edits, so a correction never drops a reason the original raised.
  * A reading never overwrites an edited field, so every edit still describes the receipt.
  */
-async function reviewFlags(row: ReceiptRow, settings: ReceiptOrgSettings) {
-  const edits = await db.receiptAuditLog.findMany({
+async function reviewFlags(row: ReceiptRow, settings: ReceiptOrgSettings, client: Db | Tx = db) {
+  const edits = await client.receiptAuditLog.findMany({
     where: {
       receiptId: row.id,
       action: "field_edit" satisfies ReceiptAuditAction,
@@ -72,8 +72,8 @@ async function reviewFlags(row: ReceiptRow, settings: ReceiptOrgSettings) {
   };
 }
 
-export async function financialReviewReasons(row: ReceiptRow, settings: ReceiptOrgSettings): Promise<FinancialReviewReason[]> {
-  const { taxReview, ageReview, futureReview, corrected } = await reviewFlags(row, settings);
+export async function financialReviewReasons(row: ReceiptRow, settings: ReceiptOrgSettings, client?: Tx): Promise<FinancialReviewReason[]> {
+  const { taxReview, ageReview, futureReview, corrected } = await reviewFlags(row, settings, client);
   const reasons: FinancialReviewReason[] = [];
   if (taxReview) reasons.push("tax");
   if (ageReview && !row.qbTxnId) reasons.push("old_date");
