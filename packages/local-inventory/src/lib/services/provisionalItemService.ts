@@ -10,7 +10,7 @@ import { logRemovedOrgItem } from "./inventoryService";
 import { canMove, SYSTEM } from "../../workflows/engine";
 import { mergeConflictMachine } from "../../workflows/merge-conflict.machine";
 import { provisionalItemMachine, type ProvisionalItemMove } from "../../workflows/provisional-item.machine";
-import { InventoryProvisionalItemStatus, InventoryMergeConflictStatus } from "../db/schema";
+import { InventoryProvisionalItemStatus, InventoryProvisionalResolutionKind, InventoryMergeConflictStatus } from "../db/schema";
 
 /** Each move as a refusal's message names it. */
 const MOVE_NAME: Record<ProvisionalItemMove, string> = { approve: "APPROVE", reject: "REJECT", mapToExisting: "MAP_TO_EXISTING" };
@@ -220,11 +220,11 @@ export function createProvisionalItemService({
       // The event's own factor, so a later merge compares real units rather than a default.
       const realConversionFactor = resolution.conversionFactor ?? undefined;
 
-      if (resolution.kind === "approved" && resolution.realGtin13) {
+      if (resolution.kind === InventoryProvisionalResolutionKind.approved && resolution.realGtin13) {
         await service.approveProvisional(orgId, provisionalGtin13, resolution.realGtin13, sourceEventId, realConversionFactor);
-      } else if (resolution.kind === "mapped_to_existing" && resolution.realGtin13) {
+      } else if (resolution.kind === InventoryProvisionalResolutionKind.mapped_to_existing && resolution.realGtin13) {
         await service.mapProvisionalToExisting(orgId, provisionalGtin13, resolution.realGtin13, sourceEventId, realConversionFactor);
-      } else if (resolution.kind === "rejected") {
+      } else if (resolution.kind === InventoryProvisionalResolutionKind.rejected) {
         await service.rejectProvisional(orgId, provisionalGtin13, resolution.rejectionReason ?? undefined);
       }
     },
@@ -242,7 +242,7 @@ export function createProvisionalItemService({
       // 1) Durably record the resolution FIRST, so a row that arrives later can be
       // reconciled (reconcileProvisionalOnCreate). Idempotent; tolerates P2002.
       await resolutionRepo.upsert(orgId, provisionalGtin13, {
-        kind: "approved",
+        kind: InventoryProvisionalResolutionKind.approved,
         realGtin13,
         sourceEventId,
         conversionFactor: realConversionFactor ?? null,
@@ -266,7 +266,7 @@ export function createProvisionalItemService({
     ): Promise<void> {
       // Durably record the resolution FIRST (see approveProvisional).
       await resolutionRepo.upsert(orgId, provisionalGtin13, {
-        kind: "rejected",
+        kind: InventoryProvisionalResolutionKind.rejected,
         rejectionReason: rejectionReason ?? null,
       });
 
@@ -298,7 +298,7 @@ export function createProvisionalItemService({
     ): Promise<void> {
       // Durably record the resolution FIRST (see approveProvisional).
       await resolutionRepo.upsert(orgId, provisionalGtin13, {
-        kind: "mapped_to_existing",
+        kind: InventoryProvisionalResolutionKind.mapped_to_existing,
         realGtin13,
         sourceEventId,
         conversionFactor: realConversionFactor ?? null,
