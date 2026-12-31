@@ -556,7 +556,7 @@ export async function sweepExpenseQbStrays(orgId: string, posting: ExpensePostin
     }
   }
   const attempted = await db.expense.findMany({ where: { orgId, qbCreateAttemptedAt: { not: null } }, select: { id: true } });
-  const byKey = new Map(attempted.map((e) => [qbKey("expense", e.id), e.id]));
+  const byKey = new Map<string, string>(attempted.map((e) => [qbKey("expense", e.id), e.id]));
   let entries = 0;
   let flagged = 0;
   for (const { entity, entries: read, full } of reads) {

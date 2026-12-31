@@ -801,7 +801,7 @@ export async function runIncomeOrphanSweep(orgId: string, now: Date = new Date()
   if (full) await alerts.sweepIncomplete({ orgId, since: oldest.qbCreateAttemptedAt });
 
   const rows = await db.payoutReconciliation.findMany({ where: { orgId }, select: { id: true, orgId: true, source: true, payoutGid: true } });
-  const byKey = new Map(rows.map((r) => [rowKey(r), r.id] as const));
+  const byKey = new Map<string, number>(rows.map((r) => [rowKey(r), r.id] as const));
   let flagged = 0;
   const stray = (e: { Id: string }) => `app entry ${e.Id} is not linked`;
   const noteOn = (row: { resolution: string | null }, e: { Id: string }) =>

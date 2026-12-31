@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { MAX_KEY_SENT, QboRequestError, appKeyOf, sentLength, type TxnWrite } from "../src/client";
 import { TEST_NOTE_MARKER } from "../src/guard";
-import { CREATE, CREATE_JOURNAL } from "../src/internal";
+import { CREATE, CREATE_JOURNAL, uncheckedKey } from "../src/internal";
 import { createVendor } from "../src/write";
 import { VENDORCHECK_CUSTOMER as CUSTOMER, sandboxAccounts, type SandboxAccounts } from "../src/sandboxSetup";
 import { skipAfterReset } from "./reset";
@@ -39,7 +39,7 @@ describe("idempotency key", () => {
     for (const prefix of [`vendorcheck-${RUN}-c0-`, `vendorcheck:${RUN}-c1-`, `vendorcheck:h:${RUN}-c2-`]) {
       let longest: string | undefined;
       for (let sent = MAX_KEY_SENT; sent > sentLength(prefix) && longest === undefined; sent--) {
-        const key = prefix.padEnd(prefix.length + sent - sentLength(prefix), "x");
+        const key = uncheckedKey(prefix.padEnd(prefix.length + sent - sentLength(prefix), "x"));
         try {
           const { Id } = await client[CREATE](await deposit(), key);
           created.push({ entity: "Deposit", id: Id, key });

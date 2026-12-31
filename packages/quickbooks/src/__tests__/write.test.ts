@@ -4,9 +4,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_KEY_SENT, QboRequestError, QboThrottledError, QuickBooksClient, WRITABLE_ENTITIES, appKeyOf, assertAppKey, isThrottled, qbKey, sentLength, type TxnWrite, type WriteRequest } from "../client";
 import { FaultText } from "../faultText";
+import type { MatchRequest, ownEntryOf } from "../match";
 import { TRANSIENT_RETRIES, createVendor, faultTextColumn, findOrCreate, findOrCreateInKindJournal, postFailure, postFailureError, retryNextRun, type FindOrCreateRequest, type InKindJournalRequest } from "../write";
 import type { AccessTokenSource, QboDeposit } from "../types";
-import { CREATE, CREATE_JOURNAL } from "../internal";
+import { CREATE, CREATE_JOURNAL, uncheckedKey } from "../internal";
 import * as pkg from "../index";
 import * as accountTypes from "../accountTypes";
 
@@ -123,8 +124,8 @@ describe("closed-enum writer", () => {
 
   it("builds a Purchase against the paying account and a Bill to the vendor", async () => {
     fetchMock.mockResolvedValueOnce(json({ Purchase: { Id: "1" } })).mockResolvedValueOnce(json({ Bill: { Id: "2" } }));
-    await client()[CREATE](purchase, "k-1");
-    await client()[CREATE](bill, "k-2");
+    await client()[CREATE](purchase, qbKey("k", "1"));
+    await client()[CREATE](bill, qbKey("k", "2"));
     const [p, b] = posts();
     expect(p.body).toEqual({
       TxnDate: "2025-03-05",
@@ -132,26 +133,26 @@ describe("closed-enum writer", () => {
       AccountRef: { value: "41" },
       EntityRef: { value: "5", type: "Vendor" },
       Line: [{ Amount: 19.99, DetailType: "AccountBasedExpenseLineDetail", AccountBasedExpenseLineDetail: { AccountRef: { value: "60" }, ClassRef: { value: "7" } } }],
-      PrivateNote: "[checkin-test] [checkin:k-1]",
+      PrivateNote: "[checkin-test] [checkin:k:1]",
     });
     expect(b.body).toEqual({
       TxnDate: "2025-03-05",
       VendorRef: { value: "5" },
       DueDate: "2025-04-04",
       Line: [{ Amount: 42.1, DetailType: "AccountBasedExpenseLineDetail", AccountBasedExpenseLineDetail: { AccountRef: { value: "60" } } }],
-      PrivateNote: "[checkin-test] [checkin:k-2]",
+      PrivateNote: "[checkin-test] [checkin:k:2]",
     });
   });
 
   it("sends the caller's key as requestid on every write", async () => {
     const writes: WriteRequest[] = [deposit, purchase, bill, { entity: "Vendor", fields: { displayName: "TEST-Ann" } }];
     for (const w of writes) fetchMock.mockResolvedValueOnce(json({ [w.entity]: { Id: "9" } }));
-    for (const [i, w] of writes.entries()) await client()[CREATE](w, `key-${i}`);
+    for (const [i, w] of writes.entries()) await client()[CREATE](w, qbKey("key", `${i}`));
     expect(posts().map((c) => [c.url.pathname.split("/").pop(), c.url.searchParams.get("requestid")])).toEqual([
-      ["deposit", "key-0"],
-      ["purchase", "key-1"],
-      ["bill", "key-2"],
-      ["vendor", "key-3"],
+      ["deposit", "key:0"],
+      ["purchase", "key:1"],
+      ["bill", "key:2"],
+      ["vendor", "key:3"],
     ]);
   });
 
@@ -161,7 +162,7 @@ describe("closed-enum writer", () => {
     ["empty", ""],
     ["51 chars", "k".repeat(51)],
   ])("rejects a key with %s", async (_, key) => {
-    await expect(client()[CREATE](deposit, key)).rejects.toThrow(/app key/);
+    await expect(client()[CREATE](deposit, uncheckedKey(key))).rejects.toThrow(/app key/);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -278,6 +279,14 @@ describe("prod-realm guard on writes", () => {
 });
 
 describe("qbKey", () => {
+  it("builds the only key a caller may hand over: a plain string is refused at compile time", () => {
+    type CallerKey = MatchRequest["key"] | FindOrCreateRequest["key"] | InKindJournalRequest["key"] | Parameters<typeof ownEntryOf>[1] | Parameters<typeof createVendor>[2];
+    type Refused<T> = [T] extends [CallerKey] ? false : true;
+    const refused: Refused<string> = true;
+    const taken: Refused<ReturnType<typeof qbKey>> = false;
+    expect(refused && !taken).toBe(true);
+  });
+
   it("keeps a short source id readable", () => {
     expect(qbKey("income", "gid://shopify/9001")).toBe("income:gid://shopify/9001");
   });
@@ -579,7 +588,7 @@ describe("createVendor", () => {
       .mockResolvedValueOnce(rows("Customer", [{ Id: "3", DisplayName: "TEST-Pat O'Neil" }]))
       .mockResolvedValueOnce(rows("Vendor", []))
       .mockResolvedValueOnce(json({ Vendor: { Id: "40" } }));
-    await expect(createVendor(client(), "Pat O'Neil", "vendor-person-12")).resolves.toEqual({
+    await expect(createVendor(client(), "Pat O'Neil", qbKey("vendor", "person-12"))).resolves.toEqual({
       kind: "created",
       id: "40",
       displayName: "TEST-Pat O'Neil (Vendor)",
@@ -590,28 +599,28 @@ describe("createVendor", () => {
     ]);
     const [c] = posts();
     expect(c.body).toEqual({ DisplayName: "TEST-Pat O'Neil (Vendor)" });
-    expect(c.url.searchParams.get("requestid")).toBe("vendor-person-12");
+    expect(c.url.searchParams.get("requestid")).toBe("vendor:person-12");
   });
 
   it("keeps the name when no Customer holds it", async () => {
     fetchMock.mockResolvedValueOnce(rows("Customer", [])).mockResolvedValueOnce(rows("Vendor", [])).mockResolvedValueOnce(json({ Vendor: { Id: "41" } }));
-    await expect(createVendor(client(), "Ann Lee", "v-1")).resolves.toEqual({ kind: "created", id: "41", displayName: "TEST-Ann Lee" });
+    await expect(createVendor(client(), "Ann Lee", qbKey("v", "1"))).resolves.toEqual({ kind: "created", id: "41", displayName: "TEST-Ann Lee" });
   });
 
   it("returns an existing Vendor of that name as found, so a retry never creates twice", async () => {
     fetchMock.mockResolvedValueOnce(rows("Customer", [])).mockResolvedValueOnce(rows("Vendor", [{ Id: "41", DisplayName: "TEST-Ann Lee" }]));
-    await expect(createVendor(client(), "Ann Lee", "v-1")).resolves.toEqual({ kind: "found", via: "name", id: "41", displayName: "TEST-Ann Lee" });
+    await expect(createVendor(client(), "Ann Lee", qbKey("v", "1"))).resolves.toEqual({ kind: "found", via: "name", id: "41", displayName: "TEST-Ann Lee" });
     expect(posts()).toEqual([]);
   });
 
   it("adds the sandbox prefix only when the name lacks it", async () => {
     fetchMock.mockResolvedValueOnce(rows("Customer", [])).mockResolvedValueOnce(rows("Vendor", [])).mockResolvedValueOnce(json({ Vendor: { Id: "42" } }));
-    await expect(createVendor(client(), "TEST-Lumber Co", "v-2")).resolves.toEqual({ kind: "created", id: "42", displayName: "TEST-Lumber Co" });
+    await expect(createVendor(client(), "TEST-Lumber Co", qbKey("v", "2"))).resolves.toEqual({ kind: "created", id: "42", displayName: "TEST-Lumber Co" });
     expect(posts()[0].body).toEqual({ DisplayName: "TEST-Lumber Co" });
   });
 
   it("rejects a control character in the name before any request", async () => {
-    await expect(createVendor(client(), "Ann\nLee", "v-1")).rejects.toThrow(/control character/);
+    await expect(createVendor(client(), "Ann\nLee", qbKey("v", "1"))).rejects.toThrow(/control character/);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

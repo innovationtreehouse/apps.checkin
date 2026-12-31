@@ -1,5 +1,5 @@
 import { dollarsToCents } from "@checkin/money";
-import { appKeysOf, qboDate } from "./client";
+import { appKeysOf, qboDate, type QbKey } from "./client";
 import type { QboBill, QboDeposit, QboJournalEntry, QboPurchase } from "./types";
 
 /** A YYYY-MM-DD day moved by whole days, in UTC so it never crosses a zone. */
@@ -27,7 +27,7 @@ export interface MatchRequest {
   /** When set, a hand entry must be booked to this account or vendor. */
   ref?: string;
   /** The caller's idempotency key for this record. */
-  key: string;
+  key: QbKey;
   /** Inclusive YYYY-MM-DD range every hit's date must fall in; callers pad it with a grace on both sides. */
   window: { from: string; to: string };
   /** Entries other records of the lane already hold. */
@@ -112,7 +112,7 @@ export type OwnEntryMatch<E> =
  */
 export function ownEntryOf<E extends { TotalAmt: number; PrivateNote?: string }>(
   read: { entries: E[]; full: boolean },
-  key: string,
+  key: QbKey,
   zeroMayBeOwn: boolean,
 ): OwnEntryMatch<E> {
   if (read.full) return { kind: "unsure", reason: "fullPage" };
