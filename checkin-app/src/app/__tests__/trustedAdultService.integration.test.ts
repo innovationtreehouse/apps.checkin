@@ -512,8 +512,16 @@ describe('Trusted Adults service', () => {
             await adultWith(householdId, 'EXPIRED', lapsed),
             await adultWith(householdId, 'EXPIRED', 'DENIED'),
             await adultWith(householdId, 'EXPIRED', inForce, 'PENDING_BOARD_REVIEW'),
+            await adultWith(householdId, 'REVOKED', 'EXPIRED'),
+            await adultWith(householdId, 'EXPIRED', 'REVOKED', 'PENDING_BOARD_REVIEW'),
         ];
-        const revoked = [await adultWith(householdId, 'REVOKED'), await adultWith(householdId, 'DENIED', 'REVOKED'), await adultWith(householdId, lapsed, 'REVOKED')];
+        const revoked = [
+            await adultWith(householdId, 'REVOKED'),
+            await adultWith(householdId, 'DENIED', 'REVOKED'),
+            await adultWith(householdId, lapsed, 'REVOKED'),
+            await adultWith(householdId, 'EXPIRED', 'REVOKED'),
+            await adultWith(householdId, 'DENIED', 'EXPIRED', 'REVOKED'),
+        ];
         const all = [archived, ...decided, ...queued, ...revoked];
         const mine = (ids: number[]) => ids.filter((id) => all.includes(id)).sort((a, b) => a - b);
         try {

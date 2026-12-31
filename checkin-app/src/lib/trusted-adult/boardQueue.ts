@@ -6,14 +6,23 @@ import { authorizedReview, isAuthorizedApproval } from "@/lib/trusted-adult/filt
 
 /**
  * The links in the board's review queue: a review awaiting the board or the subject, or an
- * expired one with no approval in force on the adult. `inForce` is authorizedReview.
+ * expired one with no approval in force on the adult, unless the latest review is revoked.
+ * `inForce` is authorizedReview.
  */
-function queueWhere(inForce: Prisma.TrustedAdultReviewWhereInput) {
+async function queueWhere(inForce: Prisma.TrustedAdultReviewWhereInput) {
+    const household = { archivedAt: null };
+    const expired = { some: { status: "EXPIRED" }, none: inForce } satisfies Prisma.TrustedAdultReviewListRelationFilter;
+    // Prisma can't filter on the latest review, and a revoke leaves an older expired one as it is.
+    const links = await prisma.trustedAdult.findMany({
+        where: { household, reviews: expired },
+        select: { id: true, reviews: { orderBy: { id: "desc" }, take: 1, select: { status: true } } },
+    });
+    const revoked = links.filter(({ reviews }) => reviews[0]?.status === "REVOKED").map((ta) => ta.id);
     return {
-        household: { archivedAt: null },
+        household,
         OR: [
             { reviews: { some: { status: { in: ["PENDING_BOARD_REVIEW", "PENDING_SUBJECT_ACTION"] } } } },
-            { reviews: { some: { status: "EXPIRED" }, none: inForce } },
+            { id: { notIn: revoked }, reviews: expired },
         ],
     } satisfies Prisma.TrustedAdultWhereInput;
 }
@@ -35,7 +44,7 @@ async function decidedWhere(now: Date, timeZone: string) {
     const settled = {
         household: { archivedAt: null },
         reviews: { some: { status: { in: ["APPROVED", "DENIED"] } } },
-        NOT: queueWhere(authorizedReview(now, timeZone)),
+        NOT: await queueWhere(authorizedReview(now, timeZone)),
     } satisfies Prisma.TrustedAdultWhereInput;
     // Prisma can't filter on the latest review, and an older denial can sit under a withdrawn one.
     const links = await prisma.trustedAdult.findMany({

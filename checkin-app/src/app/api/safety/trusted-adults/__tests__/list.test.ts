@@ -33,18 +33,18 @@ describe.each([
 
     it('reads the queue with no list named', async () => {
         expect((await get('')).status).toBe(200);
-        expect(findMany).toHaveBeenCalledTimes(1);
+        expect(findMany).toHaveBeenCalledTimes(2);
         expect(lastWhere()).toEqual({
             household: { archivedAt: null },
             OR: [
                 { reviews: { some: { status: { in: ['PENDING_BOARD_REVIEW', 'PENDING_SUBJECT_ACTION'] } } } },
-                { reviews: { some: { status: 'EXPIRED' }, none: { status: 'APPROVED', reviewBy: { gte: expect.any(Date) } } } },
+                { id: { notIn: [] }, reviews: { some: { status: 'EXPIRED' }, none: { status: 'APPROVED', reviewBy: { gte: expect.any(Date) } } } },
             ],
         });
     });
 
     it('reads the decided links for list=decided', async () => {
-        findMany.mockResolvedValueOnce([{ id: 7, reviews: [{ status: 'DENIED' }] }, { id: 8, reviews: [{ status: 'REVOKED' }] }]);
+        findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 7, reviews: [{ status: 'DENIED' }] }, { id: 8, reviews: [{ status: 'REVOKED' }] }]);
         expect((await get('?list=decided')).status).toBe(200);
         expect(lastWhere()).toMatchObject({ id: { in: [7] } });
     });
