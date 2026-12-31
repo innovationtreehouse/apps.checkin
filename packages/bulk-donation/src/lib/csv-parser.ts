@@ -38,10 +38,14 @@ export interface BenevityRow {
 }
 
 /** Every issue, one per line, so the upload's error chip shows them all. */
+export function csvIssuesMessage(issues: string[]): string {
+  const count = issues.length === 1 ? "1 problem" : `${issues.length} problems`;
+  return `Could not import the CSV (${count}):\n${issues.join("\n")}`;
+}
+
 export class CsvValidationError extends Error {
   constructor(public readonly issues: string[]) {
-    const count = issues.length === 1 ? "1 problem" : `${issues.length} problems`;
-    super(`Could not import the CSV (${count}):\n${issues.join("\n")}`);
+    super(csvIssuesMessage(issues));
     this.name = "CsvValidationError";
   }
 }
@@ -182,10 +186,14 @@ const SOURCES: Record<keyof BenevityRow, { columns: string[]; preamble?: string 
 
 const FIELDS = Object.keys(SOURCES) as (keyof BenevityRow)[];
 
-interface Located {
+/** One record's cells and its line in the file. */
+export interface Located {
   record: string[];
   info: { lines: number };
 }
+
+/** The file's gifts, or every reason it is refused. */
+export type BenevityCsvResult = { ok: true; rows: BenevityRow[] } | { ok: false; issues: string[] };
 
 /** csv-parse's own messages can quote a cell, which may be a donor's name, so only its position is kept. */
 const QUOTING: Record<string, string> = {
@@ -205,9 +213,10 @@ function csvErrorIssue(err: CsvError): string {
 /** Every .xlsx starts with the zip signature. */
 const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
 
-function readRecords(buffer: Buffer): Located[] {
+/** The file's records, or why it can't be read as CSV. Throws only on an error that isn't about the file. */
+function readRecords(buffer: Buffer): { ok: true; records: Located[] } | { ok: false; issues: string[] } {
   if (buffer.subarray(0, 4).equals(ZIP_MAGIC)) {
-    throw new CsvValidationError(["this is an Excel workbook, not a CSV; export it from Benevity as CSV"]);
+    return { ok: false, issues: ["this is an Excel workbook, not a CSV; export it from Benevity as CSV"] };
   }
   let records: Located[];
   try {
@@ -219,11 +228,11 @@ function readRecords(buffer: Buffer): Located[] {
       info: true,
     }) as Located[];
   } catch (err) {
-    if (err instanceof CsvError) throw new CsvValidationError([csvErrorIssue(err)]);
+    if (err instanceof CsvError) return { ok: false, issues: [csvErrorIssue(err)] };
     throw err;
   }
-  if (records.length === 0) throw new CsvValidationError(["the file is empty"]);
-  return records;
+  if (records.length === 0) return { ok: false, issues: ["the file is empty"] };
+  return { ok: true, records };
 }
 
 /** The Donations Report's footer labels, which sit under the gift table with fewer cells than the header. */
@@ -262,15 +271,14 @@ function bind(field: keyof BenevityRow, header: string[], preamble: Map<string, 
 }
 
 /**
- * Parses either Benevity layout: the flat disbursement export (header on the first
+ * Checks the records of either Benevity layout: the flat disbursement export (header on the first
  * line, disbursement fields on every row) or the Donations Report (a key/value
  * preamble carrying the disbursement fields, the gift table, then a totals footer).
  */
-export function parseBenevityCsv(buffer: Buffer): BenevityRow[] {
-  const records = readRecords(buffer);
+export function checkRecords(records: Located[]): BenevityCsvResult {
   const headerAt = records.findIndex(({ record }) => record.includes("Transaction ID"));
   if (headerAt < 0) {
-    throw new CsvValidationError(['no header row with a "Transaction ID" column; upload a Benevity donations export']);
+    return { ok: false, issues: ['no header row with a "Transaction ID" column; upload a Benevity donations export'] };
   }
   const header = records[headerAt].record;
   const preamble = new Map<string, string>();
@@ -283,7 +291,7 @@ export function parseBenevityCsv(buffer: Buffer): BenevityRow[] {
   const missing = required.filter((f) => bindings.get(f) === null).map((f) => `"${SOURCES[f].columns[0]}"`);
   if (missing.length > 0) {
     const named = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(", ")} or ${missing[missing.length - 1]}`;
-    throw new CsvValidationError([`no ${named} column; the header has: ${header.join(", ")}`]);
+    return { ok: false, issues: [`no ${named} column; the header has: ${header.join(", ")}`] };
   }
   const labelOf = (field: PropertyKey) => bindings.get(field as keyof BenevityRow)?.label ?? SOURCES[field as keyof BenevityRow]?.columns[0] ?? String(field);
 
@@ -341,8 +349,20 @@ export function parseBenevityCsv(buffer: Buffer): BenevityRow[] {
     for (const footer of totals) issues.push(...checkTotals(footer, rows, bindings));
     for (const footer of nets) issues.push(...checkNet(footer, rows));
   }
-  if (issues.length > 0) throw new CsvValidationError(issues);
-  return rows;
+  return issues.length > 0 ? { ok: false, issues } : { ok: true, rows };
+}
+
+/** Reads a Benevity file and checks its rows. */
+export function readBenevityCsv(buffer: Buffer): BenevityCsvResult {
+  const read = readRecords(buffer);
+  return read.ok ? checkRecords(read.records) : read;
+}
+
+/** `readBenevityCsv` for a caller that stops on a refused file: throws `CsvValidationError`. */
+export function parseBenevityCsv(buffer: Buffer): BenevityRow[] {
+  const result = readBenevityCsv(buffer);
+  if (!result.ok) throw new CsvValidationError(result.issues);
+  return result.rows;
 }
 
 /** Compares the Net Total Payment footer, what Benevity paid, with the net the gifts deposit: gross less every fee. */
