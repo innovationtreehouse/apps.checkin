@@ -48,3 +48,18 @@ export function judgeLevelChange({ current, level, targetIsActiveMember, isBoard
     if (current === CERTIFIER_LEVEL) return isBoardMember ? "write" : "targetIsCertifier";
     return level === CERTIFIER_LEVEL ? "write" : "needsToolCertifier";
 }
+
+/** The caller, on one tool. */
+export type ToolLevelActor = { callerIsCertifier: boolean; isSysadminOrBoard: boolean; isBoardMember: boolean };
+
+/** The person whose level on that tool is set; `current` is undefined when they hold none. */
+export type ToolLevelTarget = { current: ToolLevel | undefined; targetIsActiveMember: boolean };
+
+/** The levels the actor may set on the tool for the target, lowest first. */
+export function grantableToolLevels(actor: ToolLevelActor, target: ToolLevelTarget): ToolLevel[] {
+    return LEVEL_RANK.filter((level) => {
+        if (judgeCertificationRequest({ ...actor, level }) !== null) return false;
+        const change = judgeLevelChange({ ...target, level, isBoardMember: actor.isBoardMember });
+        return change === "write" || (change === "needsToolCertifier" && actor.callerIsCertifier);
+    });
+}
