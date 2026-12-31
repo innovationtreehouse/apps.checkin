@@ -14,6 +14,7 @@ import { DELETE, POST } from "@/app/api/household/lead/route";
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn() }, logBackendError: jest.fn() }));
+jest.mock("@/lib/appSettings", () => ({ ...jest.requireActual("@/lib/appSettings"), orgToday: jest.fn().mockResolvedValue(new Date("2026-12-12")) }));
 jest.mock("@/lib/membership/settleHouseholdBg", () => ({ settleAfterEvent: jest.fn().mockResolvedValue([]) }));
 jest.mock("@/lib/membership/householdStatus", () => ({
     ...jest.requireActual("@/lib/membership/householdStatus"),
@@ -26,6 +27,7 @@ jest.mock("@/lib/household/archiveGuard", () => ({
 
 const tx = {
     person: { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn(), count: jest.fn(), update: jest.fn() },
+    orgMembershipProcess: { findMany: jest.fn().mockResolvedValue([]) },
     auditLog: { create: jest.fn() },
 };
 jest.mock("@/lib/prisma", () => ({
@@ -49,14 +51,20 @@ const OWN_HOUSEHOLD_REMOVAL_REFUSAL = "Only a lead of your own household can rem
 type Caller = { isSysadmin: boolean; isBoardMember: boolean; isHouseholdLead: boolean; householdId: number };
 const LEAD: Caller = { isSysadmin: false, isBoardMember: false, isHouseholdLead: true, householdId: HOUSEHOLD };
 const BOARD_ELSEWHERE: Caller = { isSysadmin: false, isBoardMember: true, isHouseholdLead: false, householdId: ELSEWHERE };
+const NO_ROLE_ELSEWHERE: Caller = { ...BOARD_ELSEWHERE, isBoardMember: false };
+const SYSADMIN_ELSEWHERE: Caller = { ...NO_ROLE_ELSEWHERE, isSysadmin: true };
+const BOTH_ROLES_ELSEWHERE: Caller = { ...BOARD_ELSEWHERE, isSysadmin: true };
+
+const LEADING = { id: OTHER, householdId: HOUSEHOLD, isHouseholdLead: true };
+const ADULT_NOT_LEADING = { ...LEADING, isHouseholdLead: false, isDeclaredAdult: true };
 
 /** The caller as stored when the request arrives, and once the household lock is held. */
-function callerIs(onArrival: Caller, underLock: Caller) {
+function callerIs(onArrival: Caller, underLock: Caller, target: typeof LEADING = LEADING) {
     let stored = onArrival;
     jest.mocked(lockLiveHouseholds).mockImplementation(async () => { stored = underLock; });
     const findUnique = async ({ where }: { where: { id: number } }) => where.id === ME
         ? { id: ME, ...stored }
-        : { id: OTHER, householdId: HOUSEHOLD, isHouseholdLead: true };
+        : target;
     (prisma.person.findUnique as jest.Mock).mockImplementation(findUnique);
     tx.person.findUnique.mockImplementation(findUnique);
     tx.person.findFirst.mockImplementation(async ({ where }: { where: { id: number; householdId: number; isHouseholdLead: boolean } }) =>
@@ -102,6 +110,29 @@ describe.each([
     it("goes ahead while the caller still leads", async () => {
         callerIs(LEAD, LEAD);
         expect((await call(handler)).status).toBe(200);
+    });
+});
+
+describe("POST /api/household/lead — a Board member or sysadmin from another household", () => {
+    beforeEach(() => { tx.person.count.mockResolvedValue(1); });
+
+    it.each([
+        ["a Board member", BOARD_ELSEWHERE],
+        ["a sysadmin", SYSADMIN_ELSEWHERE],
+        ["a sysadmin on the Board", BOTH_ROLES_ELSEWHERE],
+    ])("refuses %s who holds neither role once the lock is held", async (_who, onArrival) => {
+        callerIs(onArrival, NO_ROLE_ELSEWHERE, ADULT_NOT_LEADING);
+        await expectRefused(await call(POST), PROMOTION_REFUSAL);
+    });
+
+    it.each([
+        ["only the Board role", BOARD_ELSEWHERE],
+        ["only the sysadmin role", SYSADMIN_ELSEWHERE],
+    ])("promotes when the caller still holds %s", async (_role, underLock) => {
+        callerIs(BOTH_ROLES_ELSEWHERE, underLock, ADULT_NOT_LEADING);
+        expect((await call(POST)).status).toBe(200);
+        expect(tx.person.update).toHaveBeenCalledWith({ where: { id: OTHER }, data: { isHouseholdLead: true } });
+        expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
     });
 });
 
