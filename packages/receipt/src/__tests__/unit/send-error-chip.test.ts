@@ -84,4 +84,26 @@ describe("send()", () => {
     expect(show).toHaveBeenCalledTimes(1);
     expect(show).toHaveBeenCalledWith(expect.objectContaining({ message: "Sent", color: "green" }));
   });
+
+  it("clears the red chip of a send that failed outright once the receipt is delivered", async () => {
+    respond(502, "");
+    expect(await send("/r1/push-to-inventory", "POST", {}, "Sent", "Couldn't send this receipt downstream")).toBe(false);
+    const { id } = show.mock.calls[0][0];
+    expect(id).toBeTruthy();
+    show.mockClear();
+    respond(200, JSON.stringify({ pushed: true }));
+    expect(await send("/r1/push-to-inventory", "POST", {}, "Sent", "Couldn't send this receipt downstream")).toBe(true);
+    expect(hide).toHaveBeenCalledWith(id);
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(show).toHaveBeenCalledWith(expect.objectContaining({ message: "Sent", color: "green" }));
+  });
+
+  it("keeps separate red chips for two actions that share a path", async () => {
+    respond(502, "");
+    await send("/mail-items/m1/assign", "POST", {}, "Receipt created", "Couldn't assign this mail");
+    await send("/mail-items/m1/assign", "POST", { remember: true }, "Receipt created", "Couldn't assign this mail and remember the address");
+    expect(show).toHaveBeenCalledTimes(2);
+    expect(show.mock.calls[0][0].id).not.toBe(show.mock.calls[1][0].id);
+    expect(hide).not.toHaveBeenCalled();
+  });
 });
