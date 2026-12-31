@@ -68,18 +68,16 @@ export async function getIncomeSettings(orgId: string): Promise<IncomeSettings> 
 
 export async function updateIncomeSettings(orgId: string, patch: unknown, actor: SettingsActor): Promise<IncomeSettings> {
   return db.$transaction(async (tx) => {
+    // The row is created first so an org's first save has one to lock.
+    await tx.incomeOrgSettings.createMany({ data: [{ orgId }], skipDuplicates: true });
+    await tx.$queryRaw`SELECT org_id FROM org_settings WHERE org_id = ${orgId} FOR UPDATE`;
     const current = await readIncomeSettings(tx, orgId);
     const result = settingsChanges(current, patch, actor);
     if (!result.ok) throw new ServiceError(result.status, result.message);
     const { changes } = result;
     const keys = Object.keys(changes) as (keyof IncomeSettings)[];
     if (keys.length === 0) return current;
-    const next = await tx.incomeOrgSettings.upsert({
-      where: { orgId },
-      create: { orgId, ...changes },
-      update: changes,
-      select: SELECT,
-    });
+    const next = await tx.incomeOrgSettings.update({ where: { orgId }, data: changes, select: SELECT });
     await recordAudit(tx, {
       orgId,
       actorUserId: actor.userId,
