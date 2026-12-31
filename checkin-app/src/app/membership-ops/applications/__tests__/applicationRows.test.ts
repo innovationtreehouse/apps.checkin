@@ -1,6 +1,6 @@
 import {
   applicationsFor, blockedCount, cancelRefusal, closable, dismissable, heldRejectionRefusal, householdCheckStarted, processLabel, reopenRefusal,
-  resetRefusal, reviewCountsToward, reviewsFor, signatureCancellable, statusColor, statusLabel, type ProcessRow,
+  resetRefusal, reviewCountsToward, reviewsFor, signatureCancellable, statusColor, statusLabel, wrongPersonCloseRefusal, type ProcessRow,
 } from "../applicationRows";
 
 const base: ProcessRow = {
@@ -111,6 +111,17 @@ describe("resetRefusal", () => {
     const asker = (status: Status) => ({ requestedForHouseholdId: 2, requestedForHousehold: { name: null, householdMembers: [], orgMembership: { status } } });
     expect(resetRefusal(named(5, 11, { subjectPerson: inHousehold(1, "DENIED"), ...asker("NONE") }))).toBe(DENIED);
     expect(resetRefusal(named(5, 11, { subjectPerson: inHousehold(1, "NONE"), ...asker("DENIED") }))).toBeNull();
+  });
+});
+
+describe("wrongPersonCloseRefusal", () => {
+  const DENIED = "This household has been denied membership, so its background-check review cannot be closed.";
+  const asker = (status: Status) => ({ requestedForHouseholdId: 2, requestedForHousehold: { name: null, householdMembers: [], orgMembership: { status } } });
+
+  it("judges a named review by its person's household, and an unnamed one by the household that asked", () => {
+    expect(wrongPersonCloseRefusal(named(5, 11, { subjectPerson: inHousehold(1, "DENIED"), ...asker("NONE") }))).toBe(DENIED);
+    expect(wrongPersonCloseRefusal(named(5, 11, { subjectPerson: inHousehold(1, "NONE"), ...asker("DENIED") }))).toBeNull();
+    expect(wrongPersonCloseRefusal(unnamed(5, 2, asker("DENIED")))).toBe(DENIED);
   });
 });
 

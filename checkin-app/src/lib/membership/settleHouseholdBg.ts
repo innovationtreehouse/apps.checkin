@@ -26,7 +26,7 @@ import {
     type ClearanceOutcome,
     type PaymentOpenNotice,
 } from "@/lib/membership/review";
-import { departedBlock, releaseHouseholds, releaseSubjects } from "@/lib/membership/rules/departedRelease";
+import { DENIED_RELEASE_REFUSAL, departedBlock, releaseHouseholds, releaseSubjects } from "@/lib/membership/rules/departedRelease";
 import { findSelfGrantRefusal, refuseSelfGrant } from "@/lib/membership/selfGrantGuard";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
 import { BLOCK_REASON, recordedBlock, refreshCheckGates } from "@/lib/membership/checkGate";
@@ -353,7 +353,7 @@ export async function releaseDepartedRejection(processId: number, actorId: numbe
         await lockHouseholdRows(tx, lockedHouseholds);
         await lockProcessRows(tx, [processId]);
         if (denied) {
-            throw new ReviewError("wrong_phase", "This household has been denied membership, so its application cannot be released.");
+            throw new ReviewError("wrong_phase", DENIED_RELEASE_REFUSAL);
         }
         const fresh = await tx.orgMembershipProcess.findUnique({ where: { id: processId }, select: { kind: true, status: true, paidAt: true, contractSignedAt: true } });
         const now = fresh?.status === "BLOCKED" ? await departedRejections(tx, processId, householdId) : null;
