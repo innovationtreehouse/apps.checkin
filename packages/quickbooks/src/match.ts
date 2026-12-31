@@ -122,3 +122,22 @@ export function ownEntryOf<E extends { TotalAmt: number; PrivateNote?: string }>
   if (keyed.length > 1) return { kind: "unsure", reason: "severalKeyed", entries: keyed };
   return keyed.length ? { kind: "one", entry: keyed[0] } : { kind: "none" };
 }
+
+/**
+ * Each key of `lane` the entries carry, in reading order, with the id of the record that has the
+ * key; `id` is undefined when none does. A voided entry keeps its memo at a zero total, so a $0
+ * entry is skipped.
+ */
+export function strayEntries<E extends { TotalAmt: number; PrivateNote?: string }, Id>(
+  entries: readonly E[],
+  idByKey: ReadonlyMap<string, Id>,
+  lane: string,
+): { entry: E; id: Id | undefined }[] {
+  return entries
+    .filter((entry) => entry.TotalAmt !== 0)
+    .flatMap((entry) =>
+      appKeysOf(entry)
+        .filter((key) => key.startsWith(`${lane}:`))
+        .map((key) => ({ entry, id: idByKey.get(key) })),
+    );
+}

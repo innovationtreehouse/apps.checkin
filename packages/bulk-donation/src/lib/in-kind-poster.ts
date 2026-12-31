@@ -7,7 +7,6 @@ import {
   STALE_CLAIM_MS,
   SWEEP_DAYS,
   appKeyOf,
-  appKeysOf,
   ownEntryOf,
   findOrCreateInKindJournal,
   isThrottled,
@@ -19,6 +18,7 @@ import {
   retryNextRun,
   runDrain,
   shiftDate,
+  strayEntries,
   type BooksMapRole,
   type CloseRead,
   type FaultText,
@@ -557,29 +557,23 @@ export async function sweepInKindQbStrays(
   const attempted = await db.inKindPosting.findMany({ where: { orgId, qbCreateAttemptedAt: { not: null } }, select: { source: true, giftId: true } });
   const byKey = new Map<string, (typeof attempted)[number]>(attempted.map((p) => [inKindKey(p.source, p.giftId), p]));
   let flagged = 0;
-  for (const entry of read.entries) {
-    // A voided entry keeps its memo at a zero total.
-    if (entry.TotalAmt === 0) continue;
-    for (const key of appKeysOf(entry)) {
-      if (!key.startsWith(`${KEY_LANE}:`)) continue;
-      const gift = byKey.get(key);
-      if (!gift) {
-        console.warn(`[bulk-donation] QuickBooks JournalEntry ${entry.Id} carries an in-kind key no attempted gift has`);
-        continue;
-      }
-      if (await answeredStray(orgId, entry.Id)) continue;
-      const noted = await db.$transaction(async (tx) => {
-        const posting = await lockPosting(tx, orgId, gift.source, gift.giftId);
-        if (!posting || posting.matchState === InKindMatchState.POSTING) return false;
-        const held = await tx.inKindBooking.findFirst({ where: { orgId, source: gift.source, giftId: gift.giftId, qbEntity: "JournalEntry", qbTxnId: entry.Id } });
-        if (held) return false;
-        const qbNote = withNoteLine(posting.qbNote, `QuickBooks JournalEntry ${entry.Id} carries this gift's key but is not linked to it; void it or link it`);
-        if (posting.qbNote === qbNote) return false;
-        await tx.inKindPosting.update({ where: { id: posting.id }, data: { qbNote } });
-        return true;
-      });
-      if (noted) flagged++;
+  for (const { entry, id: gift } of strayEntries(read.entries, byKey, KEY_LANE)) {
+    if (!gift) {
+      console.warn(`[bulk-donation] QuickBooks JournalEntry ${entry.Id} carries an in-kind key no attempted gift has`);
+      continue;
     }
+    if (await answeredStray(orgId, entry.Id)) continue;
+    const noted = await db.$transaction(async (tx) => {
+      const posting = await lockPosting(tx, orgId, gift.source, gift.giftId);
+      if (!posting || posting.matchState === InKindMatchState.POSTING) return false;
+      const held = await tx.inKindBooking.findFirst({ where: { orgId, source: gift.source, giftId: gift.giftId, qbEntity: "JournalEntry", qbTxnId: entry.Id } });
+      if (held) return false;
+      const qbNote = withNoteLine(posting.qbNote, `QuickBooks JournalEntry ${entry.Id} carries this gift's key but is not linked to it; void it or link it`);
+      if (posting.qbNote === qbNote) return false;
+      await tx.inKindPosting.update({ where: { id: posting.id }, data: { qbNote } });
+      return true;
+    });
+    if (noted) flagged++;
   }
   return { entries: read.entries.length, flagged, full: read.full };
 }
