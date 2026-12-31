@@ -3,7 +3,7 @@
  * as the dollar strings a person typed; the routes take dollars as numbers.
  */
 import type { z } from "zod";
-import { centsToDecimalString, dollarsToCents } from "@checkin/money";
+import { asCurrencyCode, centsToDecimalString, type CurrencyCode, dollarsToCents } from "@checkin/money";
 import { disagreementText, lineTotalAfterEdit, receiptMath, type ReceiptMath, type StoredLine } from "../lib/lineMath";
 import { CURRENCY_CODE, DEFAULT_CURRENCY, MAX_LINE_QUANTITY } from "@checkin/receipt-types";
 import {
@@ -32,7 +32,8 @@ export interface ServerLine {
 export interface ServerReceipt {
   retailer: string | null;
   receiptDate: string | null;
-  currency?: string;
+  /** Checked when a receipt is saved; nothing checks the stored code again before it gets here. */
+  currency?: CurrencyCode;
   receiptTotalCents: number | null;
   taxCents: number | null;
   shippingCents: number | null;
@@ -132,9 +133,9 @@ export function headerFromServer(r: ServerReceipt): Header {
 }
 
 /** The draft's currency for showing amounts; a code still being typed shows them in the saved one. */
-export function draftCurrency(r: ServerReceipt, draft: Draft): string {
+export function draftCurrency(r: ServerReceipt, draft: Draft): CurrencyCode {
   const typed = draftHeader(r, draft).currency;
-  return CURRENCY_CODE.test(typed) ? typed : (r.currency ?? DEFAULT_CURRENCY);
+  return CURRENCY_CODE.test(typed) ? asCurrencyCode(typed) : (r.currency ?? DEFAULT_CURRENCY);
 }
 
 /** The receipt's lines as the draft shows them: kept server lines with edits applied, then added lines. */

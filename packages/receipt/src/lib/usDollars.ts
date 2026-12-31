@@ -2,10 +2,10 @@
  * A receipt in another currency keeps its printed figures. Finance enters the dollar total the card
  * or bank charged, and everything after this library is sent that total split over its parts.
  */
-import { allocateCents, formatCents, type ReceiptCharges, type StoredLine } from "@checkin/money";
+import { allocateCents, type CurrencyCode, formatCents, type ReceiptCharges, type StoredLine } from "@checkin/money";
 import { DEFAULT_CURRENCY } from "@checkin/receipt-types";
 
-type Priced = { currency?: string; receiptTotalCents: number | null; usdTotalCents?: number | null };
+type Priced = { currency?: CurrencyCode; receiptTotalCents: number | null; usdTotalCents?: number | null };
 
 /** A receipt's total in its own currency, with the dollars finance entered: "€100.00 ($108.40)". */
 export function totalText(r: Priced): string {

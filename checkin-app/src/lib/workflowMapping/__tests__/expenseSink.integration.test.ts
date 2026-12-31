@@ -17,7 +17,7 @@ import {
 } from '@checkin/workflow-mapping';
 import { configureExpense, expenseIntake, getPrisma as getExpensePrisma } from '@checkin/expense';
 import { configureReceipt, createMemoryFileStore, getPrisma as getReceiptPrisma, receiptService as receiptLibrary } from '@checkin/receipt';
-import type { CompletedReceipt } from '@checkin/receipt-types';
+import { type CompletedReceipt, DEFAULT_CURRENCY } from '@checkin/receipt-types';
 import { expenseSink } from '../configure';
 
 // The integration global setup's database helpers (CommonJS, untyped).
@@ -106,7 +106,7 @@ function receiptFor(receiptId: string): CompletedReceipt {
         vendorName: 'Hardware Co',
         receiptNumber: null,
         orderNumber: null,
-        currency: 'USD',
+        currency: DEFAULT_CURRENCY,
         taxCents: 0,
         shippingCents: 0,
         tipCents: 0, feeCents: 0,

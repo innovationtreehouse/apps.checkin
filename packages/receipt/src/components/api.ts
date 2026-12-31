@@ -1,5 +1,6 @@
 "use client";
 import { clearError, createClient, errorMessage, request, showError, showSuccess, useViewer } from "@checkin/component-ui";
+import type { CurrencyCode } from "@checkin/money";
 import type { PurchaseOutcomeView } from "../lib/purchaseOutcome";
 
 /**
@@ -65,7 +66,8 @@ export interface ReceiptListRow {
   uploadedByUserId: number;
   retailer: string | null;
   receiptDate: string | null;
-  currency?: string;
+  /** Checked when a receipt is saved; nothing checks the stored code again before it gets here. */
+  currency?: CurrencyCode;
   receiptTotalCents: number | null;
   /** The dollar total finance entered on a receipt in another currency. */
   usdTotalCents?: number | null;
@@ -97,7 +99,8 @@ export interface ReceiptConfirmation {
   state: string;
   retailer: string | null;
   receiptDate: string | null;
-  currency: string;
+  /** Checked when a receipt is saved; nothing checks the stored code again before it gets here. */
+  currency: CurrencyCode;
   shippingCents: number;
   taxCents: number;
   tipCents: number;

@@ -4,7 +4,7 @@ import {
   Alert, Anchor, Badge, Button, Checkbox, Group, Mark, Menu, Modal, NumberInput, Paper, Radio, Select, Stack, Switch, Table, Text, TextInput, Textarea, Title,
 } from "@mantine/core";
 import { formatGtinDisplay } from "@checkin/gtin";
-import { centsToDecimalString, formatCents } from "@checkin/money";
+import { centsToDecimalString, type CurrencyCode, formatCents } from "@checkin/money";
 import { QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
 import { NOT_SENT, QB_OFF, STATE_COLORS, STATE_LABELS } from "../lib/expense-constants";
 import type { ExpenseWaitingOn } from "../lib/waiting-on";
@@ -67,7 +67,8 @@ interface Expense {
   tipCents: number;
   feeCents: number;
   discountCents: number;
-  currency: string;
+  /** Checked at intake; nothing checks the stored code again before it gets here. */
+  currency: CurrencyCode;
   /** The currency and total printed on a receipt that is not in US dollars. */
   originalCurrency?: string | null;
   originalTotalCents?: number | null;
@@ -296,7 +297,7 @@ function Marked({ on, children }: { on: boolean; children: ReactNode }) {
 }
 
 /** "Waiting on finance:" and "Waiting on the Board:", one line per open reason and where it is answered. */
-function ReasonsAlert({ reasons, currency }: { reasons: QueueReason[]; currency: string }) {
+function ReasonsAlert({ reasons, currency }: { reasons: QueueReason[]; currency: CurrencyCode }) {
   const groups = [
     { title: "Waiting on finance:", rows: reasons.filter((r) => r.tab !== "board") },
     { title: "Waiting on the Board:", rows: reasons.filter((r) => r.tab === "board") },
@@ -456,7 +457,7 @@ function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: (
  * QuickBooks entries the expense may match: pick one, or exclude one that belongs to nothing, with a reason.
  * A refused pick may have linked the expense to the app's own entry, so the page rereads.
  */
-function MatchPicker({ base, currency, entity, onDecided, onRefused }: { base: string; currency: string; entity: "Bill" | "Purchase"; onDecided: () => void; onRefused: () => void }) {
+function MatchPicker({ base, currency, entity, onDecided, onRefused }: { base: string; currency: CurrencyCode; entity: "Bill" | "Purchase"; onDecided: () => void; onRefused: () => void }) {
   const candidates = useLoad<Candidate[]>(`${base}/qb-candidates`);
   const [excluding, setExcluding] = useState<string | null>(null);
   const [why, setWhy] = useState("");

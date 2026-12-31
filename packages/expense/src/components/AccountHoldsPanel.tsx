@@ -2,7 +2,7 @@
 import { ExpenseHoldStatus } from "../generated/prisma/enums";
 import { useState } from "react";
 import { Badge, Button, Group, Paper, Select, Table, Text } from "@mantine/core";
-import { formatCents } from "@checkin/money";
+import { type CurrencyCode, formatCents } from "@checkin/money";
 import { formatGtinDisplay } from "@checkin/gtin";
 import { LINE_ACCOUNT_TYPES } from "@checkin/quickbooks/accountTypes";
 import { InactivePickWarning, QuickBooksListsRefresh } from "@checkin/component-ui";
@@ -93,7 +93,7 @@ export default function AccountHoldsPanel({ expenseId, holds, lines, currency, i
   expenseId: string;
   holds: Hold[];
   lines: HeldLine[];
-  currency: string;
+  currency: CurrencyCode;
   isFinance: boolean;
   onChanged: () => void;
   onRefused: () => void;

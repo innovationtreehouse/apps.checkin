@@ -2,7 +2,7 @@
 // the queue is read, so doing the thing a reason asks for is what takes it out of the queue. The
 // reasons are the expense page's (reasonService), so the queue and the page always agree.
 import { ExpenseHoldStatus, LineItemOwnerApprovalStatus, ReceivedExpensePayloadStatus } from "../generated/prisma/enums";
-import { CURRENCY_CODE, DEFAULT_CURRENCY } from "@checkin/receipt-types";
+import { type CurrencyCode, currencyCode, DEFAULT_CURRENCY } from "@checkin/money";
 import { db } from "../db";
 import type { ExpensePrincipal } from "../contract";
 import type { Expense } from "../generated/prisma/client";
@@ -33,7 +33,7 @@ interface Item {
   tab: FinanceQueueTabKey;
   expense: RowExpense | null;
   /** A failed intake has no expense: its row carries the payload's facts instead. */
-  intake?: { receiptId: string; vendorName: string | null; date: string | null; amountCents: number; currency: string; failureReason: string | null };
+  intake?: { receiptId: string; vendorName: string | null; date: string | null; amountCents: number; currency: CurrencyCode; failureReason: string | null };
   reason: FinanceQueueReason;
   waitingSince: Date;
   actionable: boolean;
@@ -64,12 +64,11 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 function payloadFacts(payloadJson: string) {
   try {
     const p = JSON.parse(payloadJson) as Record<string, unknown>;
-    const code = typeof p.currency === "string" ? p.currency.trim().toUpperCase() : "";
     return {
       vendorName: typeof p.vendorName === "string" ? p.vendorName : null,
       date: typeof p.receiptDate === "string" ? p.receiptDate : null,
       amountCents: typeof p.receiptTotalCents === "number" ? p.receiptTotalCents : 0,
-      currency: CURRENCY_CODE.test(code) ? code : DEFAULT_CURRENCY,
+      currency: currencyCode(typeof p.currency === "string" ? p.currency : null) ?? DEFAULT_CURRENCY,
     };
   } catch {
     return { vendorName: null, date: null, amountCents: 0, currency: DEFAULT_CURRENCY };

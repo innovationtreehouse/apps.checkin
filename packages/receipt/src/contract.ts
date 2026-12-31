@@ -6,6 +6,7 @@
  */
 import { z } from "zod";
 import { KindedError, type FailureKind, type OrgIdentity } from "@checkin/component-kit";
+import { asCurrencyCode } from "@checkin/money";
 import { CURRENCY_CODE, MAX_LINE_QUANTITY, type CompletedReceipt, type InKindDonor } from "@checkin/receipt-types";
 import type { ReceiptLimits } from "./lib/limits";
 import { DollarsSchema, LINE_COST_RANGE, lineCostFits } from "./lib/schemas";
@@ -164,7 +165,7 @@ export const OcrDataSchema = z.object({
   receiptNumber: z.string().max(200).optional(),
   orderNumber: z.string().max(200).optional(),
   receiptDate: z.string().max(50),
-  currency: z.string().regex(CURRENCY_CODE),
+  currency: z.string().regex(CURRENCY_CODE).transform(asCurrencyCode),
   shipping: DollarsSchema,
   tax: DollarsSchema,
   // A stored reading without a tip has none.

@@ -3,12 +3,12 @@
  * is @checkin/money's receiptMath. The receipt's printed figures are the record: a printed line
  * total may be its quantity × unit price rounded, and is never changed.
  */
-import { formatCents, lineRoundingAgrees, type MathLine, type StoredLine } from "@checkin/money";
+import { type CurrencyCode, formatCents, lineRoundingAgrees, type MathLine, type StoredLine } from "@checkin/money";
 
 export { receiptMath, type MathLine, type ReceiptCharges, type ReceiptMath, type StoredLine } from "@checkin/money";
 
 /** Why a line's total does not add up, e.g. "Line 2: total $10.00 is not 3 × $3.30 ($9.90)". */
-export function disagreementText(line: StoredLine, position: number, currency?: string): string {
+export function disagreementText(line: StoredLine, position: number, currency?: CurrencyCode): string {
   const cost = formatCents(Math.round(line.quantity * line.unitPriceCents), currency);
   return `Line ${position + 1}: total ${formatCents(line.totalPriceCents, currency)} is not ${line.quantity} × ${formatCents(line.unitPriceCents, currency)} (${cost})`;
 }

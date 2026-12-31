@@ -11,7 +11,7 @@ import {
 } from "@checkin/component-ui";
 import { USAGE_BEHAVIORS, convertedQuantity } from "@checkin/receipt-types";
 import { LINE_STATUS_COLOR, LINE_STATUS_LABEL, api, stateColor, stateLabel, errorMessage, useCanCloseOut, useCanManage, useLoad } from "../components/api";
-import { formatCents } from "@checkin/money";
+import { type CurrencyCode, formatCents } from "@checkin/money";
 import { type LineFormFields, type LineFormKind, MAX_STOCK_COUNT, lineFormBody, lineFormErrors, lineFormStart, lineFormUnchanged, suggestedStockCount } from "../lib/line-form";
 import { fieldErrors } from "../lib/field-errors";
 import { needsStockCount } from "../lib/stock-count";
@@ -54,7 +54,8 @@ interface ParsedReceipt {
   receiptId?: string;
   openBackorders: number;
   vendorName?: string | null;
-  currency: string;
+  /** The server reads the stored receipt through CompletedReceiptSchema, which checks it. */
+  currency: CurrencyCode;
   receiptTotalCents?: number;
   taxCents?: number;
   shippingCents?: number;
@@ -528,7 +529,7 @@ function Field({ label, value, money, mono }: { label: string; value: string; mo
 }
 
 /** The open line as the receipt states it, shown beside its mapping form. */
-function LineDetails({ item, currency }: { item: LineItem | undefined; currency: string }) {
+function LineDetails({ item, currency }: { item: LineItem | undefined; currency: CurrencyCode }) {
   if (!item) return <Text c="dimmed">This line is missing from the stored receipt.</Text>;
   return (
     <Stack gap="xs">

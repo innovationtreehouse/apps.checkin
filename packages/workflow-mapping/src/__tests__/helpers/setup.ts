@@ -1,4 +1,4 @@
-import type { CompletedReceipt, ResolvedInventoryDelta } from "@checkin/receipt-types";
+import { type CompletedReceipt, DEFAULT_CURRENCY, type ResolvedInventoryDelta } from "@checkin/receipt-types";
 import { db } from "../../db";
 import type { ReceivedReceiptState, RecognitionStatus } from "../../db/schema";
 import type { WorkflowPrincipal, WorkflowRuntimeConfig } from "../../contract";
@@ -94,7 +94,7 @@ export function buildReceiptPayload(
     vendorName: opts.vendorName === undefined ? "Acme Hardware" : opts.vendorName,
     receiptNumber: "R-1",
     orderNumber: null,
-    currency: "USD",
+    currency: DEFAULT_CURRENCY,
     taxCents: 0,
     shippingCents: 0,
     tipCents: 0, feeCents: 0,

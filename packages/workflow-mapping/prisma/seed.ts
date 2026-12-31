@@ -6,7 +6,7 @@
  * re-run is safe.
  */
 import * as dotenv from "dotenv";
-import type { CompletedReceipt } from "@checkin/receipt-types";
+import { type CompletedReceipt, DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import { getPrisma } from "../src/db";
 
 dotenv.config();
@@ -23,7 +23,7 @@ function receipt(receiptId: string, vendorName: string, lines: Array<[string, nu
     vendorName,
     receiptNumber: null,
     orderNumber: null,
-    currency: "USD",
+    currency: DEFAULT_CURRENCY,
     taxCents: 0,
     shippingCents: 0,
     tipCents: 0, feeCents: 0,

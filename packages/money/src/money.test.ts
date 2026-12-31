@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { asCents, type Cents, centsToDecimalString, centsToDollars, dollarsToCents, dollarsToCentsOrNull, type NotCents, sumCents, formatCents } from "./index";
+import { asCents, asCurrencyCode, type Cents, centsToDecimalString, centsToDollars, type CurrencyCode, currencyCode, DEFAULT_CURRENCY, dollarsToCents, dollarsToCentsOrNull, type NotCents, sumCents, formatCents } from "./index";
 
 describe("asCents", () => {
   it.each([0, -250, 12345])("takes %s unchanged", (n) => expect(asCents(n)).toBe(n));
@@ -124,10 +124,39 @@ describe("formatCents", () => {
   it("pads cents below 10 to two digits", () => expect(formatCents(509)).toBe("$5.09"));
   it("groups thousands", () => expect(formatCents(1234567)).toBe("$12,345.67"));
   it("groups large amounts", () => expect(formatCents(99999999)).toBe("$999,999.99"));
-  it("formats a non-USD currency", () => expect(formatCents(1234567, "EUR")).toBe("€12,345.67"));
-  it("defaults to USD for empty currency", () => expect(formatCents(990, "")).toBe("$9.90"));
+  it("formats a non-USD currency", () => expect(formatCents(1234567, asCurrencyCode("EUR"))).toBe("€12,345.67"));
+  it("defaults to USD for empty currency", () => expect(formatCents(990, asCurrencyCode(""))).toBe("$9.90"));
   it("returns em-dash for null", () => expect(formatCents(null)).toBe("—"));
   it("returns em-dash for undefined", () => expect(formatCents(undefined)).toBe("—"));
+});
+
+describe("currencyCode and asCurrencyCode", () => {
+  it.each([
+    ["EUR", "EUR"],
+    ["usd", "USD"],
+    [" cad ", "CAD"],
+    ["", "USD"],
+    ["   ", "USD"],
+    [null, "USD"],
+    [undefined, "USD"],
+  ])("read %j as %s", (value, code) => {
+    expect(currencyCode(value)).toBe(code);
+    expect(asCurrencyCode(value)).toBe(code);
+  });
+
+  it.each(["US", "USDD", "U$D", "U D", "123"])("refuse %j", (value) => {
+    expect(currencyCode(value)).toBeNull();
+    expect(() => asCurrencyCode(value)).toThrow(new RangeError(`Invalid currency code : ${value}`));
+  });
+});
+
+describe("CurrencyCode at compile time", () => {
+  it("is what formatCents takes, so a plain string is refused", () => {
+    type Takes<T> = T extends Parameters<typeof formatCents>[1] ? true : false;
+    const takes: [Takes<CurrencyCode>, Takes<undefined>, Takes<string>, Takes<"USD">] = [true, true, false, false];
+    expect(takes).toEqual([true, true, false, false]);
+    expect(formatCents(100, DEFAULT_CURRENCY)).toBe("$1.00");
+  });
 });
 
 describe("centsToDecimalString", () => {

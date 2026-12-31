@@ -7,7 +7,7 @@ import { z } from "zod";
 import { ServiceError } from "@checkin/component-kit";
 import { formatGtinDisplay } from "@checkin/gtin";
 import { Pacer, QuickBooksClient, type QboAccount, type QboJournalEntry } from "@checkin/quickbooks";
-import type { CompletedReceipt } from "@checkin/receipt-types";
+import { type CompletedReceipt, DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import { describeDb } from "../helpers/db";
 import { db } from "../../db";
 import { configureBulkDonation } from "../../runtime";
@@ -308,7 +308,7 @@ describeDb("a receipt gift stored before its lines were", () => {
     const receiptId = "44444444-4444-4444-8444-444444444444";
     const line = { lineNumber: 1, partNumber: null, manufacturer: null, quantity: 1, isDelayed: false };
     const receipt: CompletedReceipt = {
-      receiptId, orgId, submitterId: 7, vendorName: "Hardware Co", receiptNumber: null, orderNumber: null, currency: "USD",
+      receiptId, orgId, submitterId: 7, vendorName: "Hardware Co", receiptNumber: null, orderNumber: null, currency: DEFAULT_CURRENCY,
       taxCents: 0, shippingCents: 0, tipCents: 0, feeCents: 0, discountCents: 0, receiptTotalCents: 2500, receiptDate: "2026-10-20",
       needsReimbursement: false, reimbursementFor: null, submittedAt: "2026-10-20T12:00:00.000Z", backfill: false, isInKind: true,
       lineItems: [{ ...line, receiptLineItemId: 1, description: "Drill", unitPriceCents: 2500, totalPriceCents: 2500 }],

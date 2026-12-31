@@ -1,6 +1,6 @@
 // Inputs the services accept. Money in the upload and edit shapes is in dollars, as typed.
 import { z } from "zod";
-import { type Cents, dollarsToCents, dollarsToCentsOrNull, type NotCents } from "@checkin/money";
+import { asCurrencyCode, type Cents, dollarsToCents, dollarsToCentsOrNull, type NotCents } from "@checkin/money";
 import { CURRENCY_CODE, DEFAULT_CURRENCY, DonorEmailSchema, donorEmailRule, InKindDonorFieldsSchema, MAX_LINE_QUANTITY } from "@checkin/receipt-types";
 import { isIsoDate } from "./missingDetails";
 
@@ -22,7 +22,7 @@ const quantity = z.number().finite().positive().max(MAX_LINE_QUANTITY);
 /** A dollar amount whose cents fit a money column. */
 export const DollarsSchema = z.number().finite().min(0, DOLLAR_RANGE).refine((v) => dollarsToCents(v) <= MAX_CENTS, DOLLAR_RANGE);
 const cents = z.number().int(CENTS_RANGE).min(0, CENTS_RANGE).max(MAX_CENTS, CENTS_RANGE);
-const currencyCode = z.string().regex(CURRENCY_CODE, { message: "Currency must be a 3-letter code, like USD" });
+const currencyCode = z.string().regex(CURRENCY_CODE, { message: "Currency must be a 3-letter code, like USD" }).transform(asCurrencyCode);
 const dollarString = z.string().refine((v) => {
   const cents = dollarsToCentsOrNull(v);
   // Sign checked on the typed value: "-0.001" rounds to 0 cents.

@@ -1,4 +1,5 @@
 import { KindedError, kindOf } from "@checkin/component-kit";
+import { asCurrencyCode } from "@checkin/money";
 import { CompletedReceiptSchema, DEFAULT_CURRENCY, type FinancialReviewReason } from "@checkin/receipt-types";
 import { db, type Db, type Tx } from "../db";
 import type { ReceiptOrgSettings } from "../generated/prisma/client";
@@ -331,7 +332,7 @@ export async function runFullFlow(receiptId: string, actor: Actor | null): Promi
     const noLines = lineItems.length === 0;
     const math = receiptMath(lineItems, row, total);
     const valid = !noLines && math.balanced;
-    const disagreeing = math.disagreeing.map((i) => disagreementText(lineItems[i], i, row.currency));
+    const disagreeing = math.disagreeing.map((i) => disagreementText(lineItems[i], i, asCurrencyCode(row.currency)));
     const { taxReview, ageReview, futureReview, corrected, corrections, ageLimitDays, diffDays } = await reviewFlags(row, settings);
 
     // QB-linked backfill is already reconciled in QuickBooks: the submitter step is implied and the

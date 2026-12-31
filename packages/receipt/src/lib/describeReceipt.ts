@@ -1,4 +1,4 @@
-import { formatCents } from "@checkin/money";
+import { asCurrencyCode, formatCents } from "@checkin/money";
 
 /** How a member rejected as a copy reads, before the kept receipt's description. */
 export const REJECTED_AS_COPY = "Rejected as a copy of ";
@@ -18,7 +18,7 @@ export function describeShort(r: Pick<Described, "retailer" | "receiptDate">): s
 
 /** A receipt in a line of text: its vendor, receipt date and total, as "Home Depot, 3 Oct, $84.12". */
 export function describeReceipt(r: Described): string {
-  const total = r.receiptTotalCents == null ? null : formatCents(r.receiptTotalCents, r.currency);
+  const total = r.receiptTotalCents == null ? null : formatCents(r.receiptTotalCents, asCurrencyCode(r.currency));
   return [describeShort(r), total].filter(Boolean).join(", ");
 }
 
