@@ -8,6 +8,7 @@
  */
 
 import { GET as REVIEW_QUEUE, POST as ATTEST } from '@/app/api/membership/reviews/route';
+import { POST as MARK_STARTED } from '@/app/api/membership/check-started/route';
 import { normalizeAuditData } from '@/lib/auditPayload';
 import { POST as OVERRIDE } from '@/app/api/membership-ops/applications/review-override/route';
 import prisma from '@/lib/prisma';
@@ -386,6 +387,59 @@ describe('Membership BG review API', () => {
         await ATTEST(req({ processId: proc.processId, result: 'APPROVE' }) as never);
         expect((await reviewQueueCounts(rev1)).approvedAwaitingSecond).toBe(before.approvedAwaitingSecond);
         expect(await reviewQueueCounts(nonReviewer)).toEqual({ canActOn: 0, approvedAwaitingSecond: 0 });
+    });
+
+    it('?unmarked=1 offers a reviewer every adult whose check nobody has marked, name and email only, and marking one moves them to the queue', async () => {
+        const household = async (label: string, membership: 'NONE' | 'DENIED') => {
+            const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
+            const person = (who: string, data: { isHouseholdLead?: boolean; isDeclaredAdult?: boolean }) =>
+                fixtureClient.person.create({ data: { name: `${label} ${who}`, email: `${label}-${who}-${TAG}@example.com`, householdId: hh.id, ...data } });
+            const lead = await person('lead', { isHouseholdLead: true, isDeclaredAdult: true });
+            const adult = await person('adult', { isDeclaredAdult: true });
+            const child = await person('child', {});
+            const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date('2026-01-01'), householdId: hh.id, status: membership } });
+            await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_EXTERNAL_ACTION') } });
+            return { lead, adult, child };
+        };
+        const waiting = await household('unmarked', 'NONE');
+        const denied = await household('unmarkeddenied', 'DENIED');
+        // A position holder in a household with no application.
+        const holder = await fixtureClient.person.create({
+            data: { name: 'unmarked holder', email: `holder-${TAG}@example.com`, isHouseholdLead: true, isDeclaredAdult: true, household: { create: { name: `holder HH ${TAG}` } }, isKeyholder: true, roles: roleRows({ isKeyholder: true }) },
+        });
+        const getList = () => REVIEW_QUEUE(new Request('http://localhost:4000/api/membership/reviews?unmarked=1') as never);
+        const list = async (): Promise<{ id: number }[]> => (await (await getList()).json()).queue;
+        const mark = (personId: number) => MARK_STARTED(req({ personId }) as never);
+
+        as(nonReviewer);
+        expect((await getList()).status).toBe(403);
+        expect((await mark(holder.id)).status).toBe(403);
+
+        as(rev1, { isBackgroundCheckReviewer: true });
+        const before = await list();
+        for (const p of [waiting.lead, waiting.adult, holder]) {
+            expect(before.find((q) => q.id === p.id)).toEqual({ id: p.id, name: p.name, email: p.email });
+        }
+        const ids = before.map((q) => q.id);
+        for (const p of [waiting.child, denied.lead, denied.adult]) expect(ids).not.toContain(p.id);
+
+        for (const p of [waiting.lead, waiting.adult, holder]) {
+            expect((await mark(p.id)).status).toBe(200);
+            expect((await list()).map((q) => q.id)).not.toContain(p.id);
+            const review = await prisma.orgMembershipProcess.findFirstOrThrow({ where: { kind: 'PERSON_BG', subjectPersonId: p.id } });
+            expect(review).toMatchObject({ status: 'PENDING_BG_REVIEW', bgClearedAt: null });
+            const audit = await prisma.auditLog.findFirstOrThrow({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: review.id, action: 'CREATE' } });
+            expect(audit.actorId).toBe(rev1);
+
+            // Two reviewers who aren't on the Board decide each kind of item the queue lists.
+            const queue: { id: number }[] = (await (await REVIEW_QUEUE(req({}) as never)).json()).queue;
+            expect(queue.map((q) => q.id)).toContain(review.id);
+            expect((await ATTEST(req({ processId: review.id, result: 'APPROVE' }) as never)).status).toBe(200);
+            as(rev2, { isBackgroundCheckReviewer: true });
+            expect((await ATTEST(req({ processId: review.id, result: 'APPROVE' }) as never)).status).toBe(200);
+            expect((await prisma.person.findUniqueOrThrow({ where: { id: p.id } })).lastBackgroundCheck).not.toBeNull();
+            as(rev1, { isBackgroundCheckReviewer: true });
+        }
     });
 
     it('queue returns only parents (leads) and never exposes children', async () => {

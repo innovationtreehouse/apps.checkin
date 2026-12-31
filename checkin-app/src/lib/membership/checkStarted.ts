@@ -7,11 +7,10 @@ import { checkValidForApplication, checkValidForLiveYear } from "@/lib/membershi
 import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { advanceExternalIfComplete, ExternalError } from "@/lib/membership/external";
 import { fromWhere, openProcess, personBgOpen } from "@/lib/membership/lifecycle";
-import { notifyReviewers } from "@/lib/membership/review";
+import { canReviewBackgroundChecks, notifyReviewers } from "@/lib/membership/review";
 import { checkStartedPlan, isKnownMinor, markRefusal } from "@/lib/membership/rules/checkStarted";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
-import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/roleChecks";
 import { rolesToFlags } from "@/lib/roles";
 
 /**
@@ -32,9 +31,9 @@ export interface CheckStartedRow {
 
 /**
  * Marks `subjectPersonId`'s check started. The subject themself, a household lead
- * of the subject's household, a sysadmin or a Board member may mark it; no
- * own-household bar applies, since marking decides nothing. A known minor, and a
- * person in a DENIED household, are refused.
+ * of the subject's household, a sysadmin or any background-check reviewer (Board
+ * members included) may mark it; no own-household bar applies, since marking
+ * decides nothing. A known minor, and a person in a DENIED household, are refused.
  *
  * Under the Person row lock: a BLOCKED review is left as it is and nothing else
  * runs; an open PENDING_BG_REVIEW review is reused, its requested household filled
@@ -48,7 +47,8 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
         prisma.person.findUnique({ where: { id: actorId }, select: { id: true, householdId: true, isHouseholdLead: true, roles: { select: { role: true } } } }),
         prisma.person.findUnique({ where: { id: subjectPersonId }, select: { id: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } }),
     ]);
-    const actor = actorRow && { ...actorRow, isSysAdminOrBoard: hasAnyRole(rolesToFlags(actorRow.roles), SYSADMIN_OR_BOARD) };
+    const roles = rolesToFlags(actorRow?.roles ?? []);
+    const actor = actorRow && { ...actorRow, marksAnyone: roles.isSysadmin || canReviewBackgroundChecks(roles) };
     const now = new Date();
     const refusal = markRefusal(actor, subject, await orgToday(now));
     if (refusal) throw new ExternalError(refusal.code, refusal.message);

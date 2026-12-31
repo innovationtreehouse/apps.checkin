@@ -32,7 +32,10 @@ jest.mock('@/lib/membership/external', () => {
     const actual = jest.requireActual('@/lib/membership/external');
     return { ExternalError: actual.ExternalError, advanceExternalIfComplete: jest.fn() };
 });
-jest.mock('@/lib/membership/review', () => ({ notifyReviewers: jest.fn() }));
+jest.mock('@/lib/membership/review', () => ({
+    notifyReviewers: jest.fn(),
+    canReviewBackgroundChecks: (u: { isBackgroundCheckReviewer?: boolean; isBoardMember?: boolean }) => !!(u.isBackgroundCheckReviewer || u.isBoardMember),
+}));
 jest.mock('@/lib/emailOutbox', () => ({ deliverOutbox: jest.fn() }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn() }));
 jest.mock('@/lib/logger', () => ({ ...jest.requireActual('@/lib/logger'), logBackendError: jest.fn() }));
@@ -45,10 +48,10 @@ const process_ = prisma.orgMembershipProcess;
 const auditCreate = prisma.auditLog.create;
 
 const adult = { dateOfBirth: new Date('1980-01-01'), isDeclaredAdult: false };
-/** An actor row; `isSysadmin` / `isBoardMember` become the PersonRole rows markCheckStarted reads. */
-const actor = ({ isSysadmin = false, isBoardMember = false, ...over }: Record<string, unknown> = {}) => ({
+/** An actor row; the role flags become the PersonRole rows markCheckStarted reads. */
+const actor = ({ isSysadmin = false, isBoardMember = false, isBackgroundCheckReviewer = false, ...over }: Record<string, unknown> = {}) => ({
     id: 1, householdId: 10, isHouseholdLead: false,
-    roles: [...(isSysadmin ? [{ role: 'SYSADMIN' }] : []), ...(isBoardMember ? [{ role: 'BOARD' }] : [])],
+    roles: [...(isSysadmin ? [{ role: 'SYSADMIN' }] : []), ...(isBoardMember ? [{ role: 'BOARD' }] : []), ...(isBackgroundCheckReviewer ? [{ role: 'BG_REVIEWER' }] : [])],
     ...over,
 });
 const subject = (over: Record<string, unknown> = {}) => ({ id: 2, householdId: 10, ...adult, ...over });
@@ -92,9 +95,28 @@ describe('markCheckStarted — who may mark whom', () => {
         await expect(markCheckStarted(2, 1)).rejects.toMatchObject({ code: 'not_lead' });
     });
 
-    it.each([['isBoardMember'], ['isSysadmin']])('%s marks anyone, with no own-household guard', async (role) => {
+    it.each([['isBoardMember'], ['isSysadmin'], ['isBackgroundCheckReviewer']])('%s marks anyone, in their own household or another', async (role) => {
         given(actor({ [role]: true }), subject());
         await expect(markCheckStarted(2, 1)).resolves.toEqual({ processId: 70 });
+        given(actor({ [role]: true, householdId: 11 }), subject());
+        await expect(markCheckStarted(2, 1)).resolves.toEqual({ processId: 70 });
+        expect(auditCreate).toHaveBeenLastCalledWith({ data: expect.objectContaining({ actorId: 1 }) });
+    });
+
+    it('someone from another household with no role is refused, writing nothing', async () => {
+        given(actor({ householdId: 11 }), subject());
+        await expect(markCheckStarted(2, 1)).rejects.toMatchObject({ code: 'not_lead' });
+        expect(process_.create).not.toHaveBeenCalled();
+    });
+
+    it('a reviewer is refused a known minor and a person in a denied household', async () => {
+        const reviewer = actor({ isBackgroundCheckReviewer: true, householdId: 11 });
+        given(reviewer, subject({ dateOfBirth: new Date(Date.now() - 10 * 365 * 86400_000) }));
+        await expect(markCheckStarted(2, 1)).rejects.toMatchObject({ code: 'wrong_phase' });
+        given(reviewer, subject());
+        prisma.$queryRaw.mockResolvedValue([{ status: 'DENIED' }]);
+        await expect(markCheckStarted(2, 1)).rejects.toMatchObject({ code: 'wrong_phase' });
+        expect(process_.create).not.toHaveBeenCalled();
     });
 
     it('a known minor is refused', async () => {

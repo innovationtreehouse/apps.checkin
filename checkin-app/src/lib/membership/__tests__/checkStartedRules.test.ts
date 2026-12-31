@@ -2,9 +2,9 @@ import { checkStartedPlan, markRefusal } from "@/lib/membership/rules/checkStart
 
 const today = new Date("2099-03-01T00:00:00Z");
 
-const family = { id: 1, householdId: 10, isHouseholdLead: false, isSysAdminOrBoard: false };
+const family = { id: 1, householdId: 10, isHouseholdLead: false, marksAnyone: false };
 const lead = { ...family, isHouseholdLead: true };
-const board = { ...family, householdId: 11, isSysAdminOrBoard: true };
+const reviewer = { ...family, householdId: 11, marksAnyone: true };
 
 const adult = { id: 2, householdId: 10, dateOfBirth: new Date("2060-01-01"), isDeclaredAdult: false, ageToCome: null };
 const minor = { ...adult, dateOfBirth: new Date("2090-01-01") };
@@ -19,7 +19,7 @@ describe("markRefusal", () => {
         ["an unknown actor", null, adult, notFound],
         ["an unknown actor, before an unknown subject", null, null, notFound],
         ["an unknown actor, before a known minor", null, minor, notFound],
-        ["an unknown subject, to the Board", board, null, notFound],
+        ["an unknown subject, to a reviewer", reviewer, null, notFound],
         ["an unknown subject, to a family caller", family, null, notLead],
         ["an unknown subject, to a household lead", lead, null, notLead],
         ["another member of the household who doesn't lead it", family, adult, notLead],
@@ -28,7 +28,7 @@ describe("markRefusal", () => {
         ["someone who may not mark, before a known minor", family, minor, notLead],
         ["a known minor marking themself", { ...family, id: 2 }, minor, underage],
         ["a lead marking a known minor", lead, minor, underage],
-        ["the Board marking a known minor", board, minor, underage],
+        ["a reviewer marking a known minor", reviewer, minor, underage],
         ["a child whose birth date is to come", lead, { ...unknownAge, ageToCome: "CHILD" }, underage],
     ])("refuses %s", (_label, actor, subject, refusal) => {
         expect(markRefusal(actor, subject, today)).toEqual(refusal);
@@ -38,8 +38,8 @@ describe("markRefusal", () => {
         ["an adult marking themself", { ...family, id: 2 }, adult],
         ["an adult with no household marking themself", { ...family, id: 2, householdId: null }, { ...adult, householdId: null }],
         ["a lead marking an adult in their household", lead, adult],
-        ["the Board marking an adult in another household", board, adult],
-        ["the Board marking an adult with no household", board, { ...adult, householdId: null }],
+        ["a reviewer marking an adult in another household", reviewer, adult],
+        ["a reviewer marking an adult with no household", reviewer, { ...adult, householdId: null }],
         ["a person of unknown age", lead, unknownAge],
         ["a declared adult", lead, { ...unknownAge, isDeclaredAdult: true }],
         ["a declared adult with a birth date under 18", lead, { ...minor, isDeclaredAdult: true }],

@@ -26,10 +26,11 @@ jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>
 // Bare stubs, deliberately NOT a requireActual spread: review.ts sits on an
 // import cycle (review → payment → personBgTriggers → renewal → review), so an
 // eager requireActual inside this factory re-enters review.ts mid-init and
-// throws a TDZ ReferenceError. external.ts and checkStarted.ts only need these two symbols here;
+// throws a TDZ ReferenceError. external.ts and checkStarted.ts only need these symbols here;
 // the real applyVolunteerFamilyStatus behavior is covered by membershipBgNonBlocking.
 jest.mock('@/lib/membership/review', () => ({
     notifyReviewers: jest.fn().mockResolvedValue([]),
+    canReviewBackgroundChecks: jest.fn().mockReturnValue(false),
     applyVolunteerFamilyStatus: jest.fn().mockResolvedValue(undefined),
 }));
 

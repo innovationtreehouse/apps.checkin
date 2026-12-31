@@ -13,6 +13,7 @@ import { ApprovedList } from "./ApprovedList";
 import { QueueCard } from "./QueueCard";
 import { openReasonModal } from "./reasonModal";
 import { RejectedList } from "./RejectedList";
+import { UnmarkedList } from "./UnmarkedList";
 import { applicantLabel, approvalsSoFar, personName, type QueueItem } from "./reviewQueue";
 
 /** The route's words for a failure, else this action's own text. */
@@ -326,6 +327,8 @@ export default function MembershipReviewPage() {
           onCloseWrongPerson={confirmCloseWrongPerson}
         />
       )}
+
+      <UnmarkedList onMarked={reload} />
 
       {loadError && <Stack mt="md"><LoadError what="the review queue" message={loadError} onRetry={reload} /></Stack>}
 

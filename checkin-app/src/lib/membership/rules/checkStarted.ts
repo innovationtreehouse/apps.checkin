@@ -6,7 +6,8 @@ export function isKnownMinor(person: AgeFacts, today: Date): boolean {
     return !person.isDeclaredAdult && isYouthPerson(person, today);
 }
 
-type Marker = { id: number; householdId: number | null; isHouseholdLead: boolean; isSysAdminOrBoard: boolean };
+/** `marksAnyone`: a sysadmin or any background-check reviewer, Board members included. */
+type Marker = { id: number; householdId: number | null; isHouseholdLead: boolean; marksAnyone: boolean };
 type MarkedPerson = AgeFacts & { id: number; householdId: number | null };
 export type MarkRefusal = { code: "not_found" | "not_lead" | "wrong_phase"; message: string };
 
@@ -16,10 +17,10 @@ const NOT_LEAD: MarkRefusal = { code: "not_lead", message: "Only a household lea
 /** Why `actor` can't mark `subject`'s check started, or null when they can. Either is null when no such person exists. */
 export function markRefusal(actor: Marker | null, subject: MarkedPerson | null, today: Date): MarkRefusal | null {
     if (!actor) return NOT_FOUND;
-    // Only the Board and sysadmins learn whether an id exists; anyone else is told only that they may not mark it.
-    if (!subject) return actor.isSysAdminOrBoard ? NOT_FOUND : NOT_LEAD;
+    // Only reviewers and sysadmins learn whether an id exists; anyone else is told only that they may not mark it.
+    if (!subject) return actor.marksAnyone ? NOT_FOUND : NOT_LEAD;
     const leadsSubjectHousehold = actor.isHouseholdLead && actor.householdId !== null && actor.householdId === subject.householdId;
-    if (actor.id !== subject.id && !leadsSubjectHousehold && !actor.isSysAdminOrBoard) return NOT_LEAD;
+    if (actor.id !== subject.id && !leadsSubjectHousehold && !actor.marksAnyone) return NOT_LEAD;
     if (isKnownMinor(subject, today)) return { code: "wrong_phase", message: "A person under 18 is never background-checked." };
     return null;
 }
