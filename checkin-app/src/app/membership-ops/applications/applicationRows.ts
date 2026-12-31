@@ -2,6 +2,7 @@ import type { HouseholdStatus } from "@/lib/membership/householdStatus";
 import { awaitingBgReview, closeRefusal, refundableApplication, type ProcessKind, type ProcessStatus } from "@/lib/membership/lifecycle";
 import { cancelSignatureRefusal } from "@/lib/membership/rules/cancelSignature";
 import { HELD_REJECTION_CLOSE_REFUSAL, deniedReviewRefusal, resetRequestRefusal, resetTarget } from "@/lib/membership/rules/checkReviewReset";
+import { DENIED_RELEASE_REFUSAL } from "@/lib/membership/rules/departedRelease";
 import { reopenBar } from "@/lib/membership/rules/reopenApplication";
 
 export interface Person {
@@ -150,6 +151,13 @@ export const resetRefusal = (r: ProcessRow): string | null => {
   const target = resetTarget(review, false, false);
   return target.ok ? null : target.message;
 };
+
+// Why the Board can't close a review as opened for the wrong person, or null when it can.
+export const wrongPersonCloseRefusal = (r: ProcessRow): string | null =>
+  householdStatus(r) === "DENIED" ? deniedReviewRefusal("closed") : null;
+
+// Why the household's standing stops the Board releasing its application, or null.
+export const releaseRefusal = (r: ProcessRow): string | null => (householdStatus(r) === "DENIED" ? DENIED_RELEASE_REFUSAL : null);
 
 export const dismissable = (r: ProcessRow) => awaitingBg(r) && r.attestations.length === 0 && !r.holdsRejection;
 

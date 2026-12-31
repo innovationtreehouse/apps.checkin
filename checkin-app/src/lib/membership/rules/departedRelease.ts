@@ -31,3 +31,6 @@ export const releaseSubjects = (householdId: number, people: DepartedPerson[]): 
 /** The households a release's subjects are in. */
 export const releaseHouseholds = (householdId: number, people: DepartedPerson[]): number[] =>
     [householdId, ...people.map((p) => p.householdId)];
+
+/** Why the Board can't release an application whose household is denied. */
+export const DENIED_RELEASE_REFUSAL = "This household has been denied membership, so its application cannot be released.";

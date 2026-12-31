@@ -4,8 +4,8 @@ import { Alert, Anchor, Button, Card, Group, Text } from "@mantine/core";
 import { StatusFilterBadge } from "@/components/StatusFilter";
 import {
   NOT_RENEWING, applicationsFor, approvals, awaitingBg, cancelRefusal, closable, dismissable, heldRejectionRefusal, householdCheckStarted,
-  kindLabel, leadsOf, processLabel, refundable, releasable, resetRefusal, reviewsFor, signatureCancellable, statusColor, statusLabel,
-  waitingOnCheckReview, type ProcessRow,
+  kindLabel, leadsOf, processLabel, refundable, releasable, releaseRefusal, resetRefusal, reviewsFor, signatureCancellable, statusColor, statusLabel,
+  waitingOnCheckReview, wrongPersonCloseRefusal, type ProcessRow,
 } from "./applicationRows";
 import {
   confirmArchive, confirmCancelSignature, confirmCloseWrongPerson, confirmDismiss, confirmMarkLead, confirmRelease, confirmReopenWrongPerson,
@@ -90,10 +90,14 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
   onJump: (id: number) => void;
   actions: ApplicationActions;
 }) {
+  const wrongPersonBar = wrongPersonCloseRefusal(r);
   const wrongPersonClose = isBoardMember && r.kind === "PERSON_BG" && (
-    <Button size="xs" fz={15} variant="default" color="red" disabled={busy || ownHousehold} onClick={() => confirmCloseWrongPerson(r, (reason) => actions.closeWrongPerson(r.id, reason))}>
-      Close: opened for the wrong person
-    </Button>
+    <>
+      <Button size="xs" fz={15} variant="default" color="red" disabled={busy || ownHousehold || !!wrongPersonBar} onClick={() => confirmCloseWrongPerson(r, (reason) => actions.closeWrongPerson(r.id, reason))}>
+        Close: opened for the wrong person
+      </Button>
+      {wrongPersonBar && <Text size="xs" c="dimmed">{wrongPersonBar}</Text>}
+    </>
   );
   const cancelBar = cancelRefusal(r);
   const cancelSignature = isBoardMember && signatureCancellable(r) && (
@@ -105,6 +109,7 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
     </>
   );
   const resetBar = resetRefusal(r);
+  const releaseBar = releaseRefusal(r);
   const closeBar = heldRejectionRefusal(r);
   const resetReview = () => confirmResetReview(r, (reason, wrongPerson) => actions.resetReview(r.id, reason, wrongPerson));
   const isReview = r.kind === "PERSON_BG";
@@ -241,12 +246,15 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
                 {wrongPersonClose}
                 {cancelSignature}
                 {releasable(r, rows) && (
-                  <Button size="xs" fz={15} variant="default" disabled={busy || ownHousehold} onClick={() => confirmRelease(r, (reason) => actions.releaseApplication(r.id, reason))}>
-                    Release
-                  </Button>
+                  <>
+                    <Button size="xs" fz={15} variant="default" disabled={busy || ownHousehold || !!releaseBar} onClick={() => confirmRelease(r, (reason) => actions.releaseApplication(r.id, reason))}>
+                      Release
+                    </Button>
+                    {releaseBar && <Text size="xs" c="dimmed">{releaseBar}</Text>}
+                  </>
                 )}
               </Group>
-              {releasable(r, rows) && (
+              {releasable(r, rows) && !releaseBar && (
                 <Text size="xs" c="dimmed" mt="sm">Nobody in this household is under a rejected check review now, so the Board can release it.</Text>
               )}
               {ownHousehold && (

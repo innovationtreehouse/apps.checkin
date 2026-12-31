@@ -925,6 +925,32 @@ describe("AdminMembershipPage", () => {
             expect(screen.getByRole("button", { name: "Discard approvals — start the review over" })).toBeDisabled();
         });
 
+        it.each(["PENDING_BG_REVIEW", "BLOCKED"])("keeps the wrong-person close off for a denied household, on a %s review", async (status) => {
+            await showOpen({ ...reviewRow, status, subjectPerson: { ...reviewRow.subjectPerson, household: { orgMembership: { status: "DENIED" } } } });
+            expect(await screen.findByText(/its background-check review cannot be closed/)).toBeInTheDocument();
+            expect(screen.getByRole("button", { name: "Close: opened for the wrong person" })).toBeDisabled();
+        });
+
+        it.each(["PENDING_BG_REVIEW", "BLOCKED"])("offers the wrong-person close for a household that isn't denied, on a %s review", async (status) => {
+            await showOpen({ ...reviewRow, status, subjectPerson: { ...reviewRow.subjectPerson, household: { orgMembership: { status: "NONE" } } } });
+            expect(await screen.findByRole("button", { name: "Close: opened for the wrong person" })).toBeEnabled();
+            expect(screen.queryByText(/cannot be closed/)).not.toBeInTheDocument();
+        });
+
+        it("keeps Release off for a denied household", async () => {
+            await showOpen(denied(rows[2]));
+            expect(await screen.findByText(/its application cannot be released/)).toBeInTheDocument();
+            expect(screen.getByRole("button", { name: "Release" })).toBeDisabled();
+            expect(screen.queryByText(/so the Board can release it/)).not.toBeInTheDocument();
+        });
+
+        it("offers Release for a household that isn't denied", async () => {
+            await showOpen(rows[2]);
+            expect(await screen.findByRole("button", { name: "Release" })).toBeEnabled();
+            expect(screen.getByText(/so the Board can release it/)).toBeInTheDocument();
+            expect(screen.queryByText(/cannot be released/)).not.toBeInTheDocument();
+        });
+
         it("offers no Dismiss, and keeps Close off, on a review that still carries a rejection", async () => {
             await showOpen({ ...reviewRow, attestations: [], holdsRejection: true });
             expect(await screen.findByText(/This check review still carries a rejection/)).toBeInTheDocument();
