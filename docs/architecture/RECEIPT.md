@@ -400,6 +400,13 @@ shows a DMARC pass for that domain and a DKIM pass signed by exactly that domain
 | Anyone else | `held`, with a reason, until finance assigns or discards it |
 | Anyone else, file refused | `held` with no file, naming the file and why, until finance discards it |
 
+Nobody in finance discards mail whose sender address is theirs or their household's: a
+sign-in email, or an added address, approved or waiting. The address need not have
+passed the sender check, so forged mail is refused too, and stays for another finance
+holder; held mail still meets the 90-day auto-discard. "Discard and ignore this file"
+is refused whole while any stored copy of the file is from the actor's household. Each
+refusal is audited as `mail_discard_refused`.
+
 **Replies.** No email about a mailed message goes out until the message is settled:
 none of its files is held or deferred, and its stored copy is processed. Then a sender
 whose DMARC passed, on mail a person wrote, gets one email naming the receipts and, for

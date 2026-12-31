@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "../../db";
 import { ServiceError } from "@checkin/component-kit";
 import type { ReceiptPeople } from "../../contract";
-import { CANNOT_ASSIGN, CANNOT_CONFIRM, CANNOT_REMEMBER, mailQueueService, NO_CLAIM } from "../../services/mailQueueService";
+import { CANNOT_ASSIGN, CANNOT_CONFIRM, CANNOT_DISCARD_OWN, CANNOT_IGNORE_OWN, CANNOT_REMEMBER, mailQueueService, NO_CLAIM } from "../../services/mailQueueService";
 import { REFUSAL_NOTE_KEY } from "../../services/mailIntake";
 import { intakeMailedReceipt, receiptService } from "../../services/receiptService";
 import type { ReceiptLimits } from "../../lib/limits";
@@ -35,7 +35,10 @@ function configureQueue(limits: Partial<ReceiptLimits> = {}): void {
   configure({
     ocr: okOcr(),
     limits,
-    people: { submitterByEmail: async (address) => PEOPLE[address] ?? null },
+    people: {
+      submitterByEmail: async (address) => PEOPLE[address] ?? null,
+      personIdsAt: async (addresses) => addresses.flatMap((a) => (PEOPLE[a] ? [PEOPLE[a].id] : [])),
+    },
     // Bob shares Finn's household.
     households: { householdOf: async (ids) => (ids.includes(FINANCE.id) ? [FINANCE.id, BOB.id] : []) },
   });
@@ -94,6 +97,26 @@ describeDb("finance mail queue", () => {
     expect(await db.receipt.count()).toBe(0);
     expect(await db.receiptMailItem.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "held" });
     expect(await db.receiptAuditLog.count({ where: { action: "mail_assign_refused", valueBefore: String(id) } })).toBe(1);
+  });
+
+  it.each([
+    ["their own", "finn@example.org"],
+    ["a household member's", "bob@example.org"],
+  ])("refuses a finance holder discarding %s mail, changes nothing and audits the attempt", async (_whose, sender) => {
+    const id = await holdItem("held", sender);
+    const before = await db.receiptMailItem.findUniqueOrThrow({ where: { id } });
+    await expect(mailQueueService.discard(id, { reason: "junk" })).rejects.toMatchObject({ status: 403, message: CANNOT_DISCARD_OWN });
+    expect(await db.receiptMailItem.findUniqueOrThrow({ where: { id } })).toEqual(before);
+    expect(await mailQueueService.getFile(id)).toMatchObject({ id });
+    expect(await db.receiptAuditLog.findMany({ where: { action: { in: ["mail_discarded", "mail_discard_refused"] } } })).toEqual([
+      expect.objectContaining({ action: "mail_discard_refused", receiptId: null, userId: FINANCE.id, valueBefore: String(id), valueAfter: null }),
+    ]);
+  });
+
+  it("still discards mail from a known sender outside the finance holder's household", async () => {
+    const id = await holdItem("held", "alice@example.org");
+    expect(await mailQueueService.discard(id, { reason: "junk" })).toMatchObject({ id, status: "discarded" });
+    expect(await db.receiptAuditLog.count({ where: { action: "mail_discard_refused" } })).toBe(0);
   });
 
   it("answers one status and message for every email it cannot assign to", async () => {
@@ -235,6 +258,16 @@ describeDb("finance mail queue", () => {
       expect(calls).toEqual([{ actorId: FINANCE.id, address: CLAIMED, mailItemId: id }]);
     });
 
+    it("refuses not theirs on the finance holder's own household's mail before the host drops the claim", async () => {
+      const id = await holdItem("held", CLAIMED, undefined, "fail");
+      let dropped = false;
+      bind({ personIdsAt: async () => [BOB.id], dropMailClaim: async (_input, discard) => { dropped = true; return discard(); } });
+      await expect(mailQueueService.discard(id, { reason: "Not the claimant's", notTheirs: true })).rejects.toMatchObject({ status: 403, message: CANNOT_DISCARD_OWN });
+      expect(dropped).toBe(false);
+      expect(await db.receiptMailItem.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "held" });
+      expect(await db.receiptAuditLog.count({ where: { action: "mail_discard_refused", valueBefore: String(id) } })).toBe(1);
+    });
+
     it("keeps the mail when the host refuses the drop", async () => {
       const id = await holdItem("held", CLAIMED, undefined, "pass");
       bind({ dropMailClaim: async () => { throw new ServiceError(403, "refused"); } });
@@ -334,6 +367,26 @@ describeDb("mailbox ignore list", () => {
     expect(await ignoreRows()).toEqual([
       expect.objectContaining({ receiptId: null, userId: FINANCE.id, fieldChanged: "mail_item", valueBefore: String(id), valueAfter: "newsletter logo" }),
     ]);
+  });
+
+  it.each([
+    ["the item itself", "bob@example.org", "news@elsewhere.test", CANNOT_DISCARD_OWN],
+    ["another stored copy", "news@elsewhere.test", "bob@example.org", CANNOT_IGNORE_OWN],
+  ])("refuses ignoreFile when %s is from the finance holder's household, and discards and lists nothing", async (_which, sender, copySender, message) => {
+    const id = await holdItem("held", sender, "logo");
+    const copy = await holdItem("held", copySender, "logo");
+    await expect(mailQueueService.discard(id, { reason: "logo", ignoreFile: true })).rejects.toMatchObject({ status: 403, message });
+    expect(await db.receiptMailItem.count({ where: { id: { in: [id, copy] }, status: "held" } })).toBe(2);
+    expect(await mailQueueService.listIgnored()).toEqual([]);
+    const audit = await db.receiptAuditLog.findMany({ where: { action: { in: ["mail_discarded", "mail_discard_refused"] } } });
+    expect(audit).toEqual([expect.objectContaining({ action: "mail_discard_refused", userId: FINANCE.id, valueBefore: String(id) })]);
+  });
+
+  it("discards an outside sender's item alone while a household copy of its file stays held", async () => {
+    const id = await holdItem("held", "news@elsewhere.test", "logo");
+    const copy = await holdItem("held", "bob@example.org", "logo");
+    expect(await mailQueueService.discard(id, { reason: "logo" })).toMatchObject({ id, status: "discarded" });
+    expect(await db.receiptMailItem.findUniqueOrThrow({ where: { id: copy } })).toMatchObject({ status: "held" });
   });
 
   it("rejects an unknown discard field", async () => {

@@ -213,6 +213,11 @@ export interface ReceiptPeople {
    * cannot say held mail is not its claimant's.
    */
   dropMailClaim?<T>(input: { actorId: number; address: string; mailItemId: number }, discard: () => Promise<T>): Promise<T>;
+  /**
+   * Everyone any of these addresses may belong to: by sign-in email, verified or not, or by an added
+   * address, approved or waiting. For refusing only, never for crediting mail. Unbound, nobody.
+   */
+  personIdsAt?(addresses: string[]): Promise<number[]>;
 }
 
 /** The host's names for its people, for finance reading who uploaded a receipt. */

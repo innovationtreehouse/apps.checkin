@@ -36,6 +36,8 @@ export const CANNOT_ASSIGN = "This receipt can't be assigned to that email";
 export const CANNOT_REMEMBER = "Only mail whose sender check passed can be remembered as the assignee's address";
 export const CANNOT_CONFIRM = "Only mail whose sender check passed can confirm the address as its claimant's";
 export const NO_CLAIM = "Nobody is waiting for this address to be confirmed as theirs";
+export const CANNOT_DISCARD_OWN = "You cannot discard mail from yourself or your household";
+export const CANNOT_IGNORE_OWN = "You cannot ignore this file: a copy of it came from you or your household";
 
 type Client = Tx | Db;
 
@@ -61,6 +63,14 @@ function parse<T extends z.ZodType>(schema: T, input: unknown): z.output<T> {
   const result = schema.safeParse(input);
   if (!result.success) throw new ServiceError(400, result.error.issues.map((i) => i.message).join("; "));
   return result.data;
+}
+
+/** Whether any of these sender addresses may be the actor's or their household's. */
+async function fromOwnHousehold(actor: ReceiptPrincipal, addresses: string[]): Promise<boolean> {
+  const senders = (await ports().people.personIdsAt?.(addresses)) ?? [];
+  if (senders.length === 0) return false;
+  const conflicted = new Set([actor.id, ...(await ports().households.householdOf([actor.id]))]);
+  return senders.some((id) => conflicted.has(id));
 }
 
 async function storedItem(id: number) {
@@ -210,6 +220,8 @@ export const mailQueueService = {
    * A discarded row keeps its fileKey, naming the deleted object for an admin restore. A refusal note keeps no file, so
    * it cannot be ignored: its ledger key is shared by every note. With `notTheirs`, the host drops
    * the waiting claim on the sender address around that transaction: both happen or neither does.
+   * Nobody discards mail from themself or their own household, nor ignores a file while a stored
+   * copy of it is from them.
    */
   async discard(id: number, rawInput: unknown) {
     const actor = await requireActor();
@@ -217,10 +229,18 @@ export const mailQueueService = {
     const orgId = await getOrgId();
     const dropClaim = ports().people.dropMailClaim;
     if (notTheirs && !dropClaim) throw new ServiceError(409, "Saying mail is not its claimant's is not available");
-    const sender = notTheirs
-      ? (await db.receiptMailItem.findFirst({ where: { id, orgId, status: { in: STORED_STATUSES } }, select: { senderAddress: true } }))?.senderAddress
-      : undefined;
-    if (notTheirs && !sender) throw new ServiceError(404, "Mail item not found");
+    const stored = await db.receiptMailItem.findFirst({ where: { id, orgId, status: { in: STORED_STATUSES } }, select: { senderAddress: true, attachmentHash: true } });
+    if (!stored || (notTheirs && !stored.senderAddress)) throw new ServiceError(404, "Mail item not found");
+    if (ignoreFile && isRefusalNote(stored)) throw new ServiceError(409, "This item keeps no file to ignore");
+    const refuse = async (message: string) => {
+      await auditItem(db, actor, id, "mail_discard_refused");
+      throw new ServiceError(403, message);
+    };
+    if (await fromOwnHousehold(actor, [stored.senderAddress])) await refuse(CANNOT_DISCARD_OWN);
+    const otherCopies = ignoreFile
+      ? await db.receiptMailItem.findMany({ where: { orgId, attachmentHash: stored.attachmentHash, status: { in: STORED_STATUSES }, id: { not: id } }, select: { id: true, senderAddress: true } })
+      : [];
+    if (otherCopies.length > 0 && (await fromOwnHousehold(actor, [...new Set(otherCopies.map((c) => c.senderAddress))]))) await refuse(CANNOT_IGNORE_OWN);
     const run = () => db.$transaction(async (tx) => {
       const done = await tx.receiptMailItem.updateMany({ where: { id, orgId, status: { in: STORED_STATUSES } }, data: { status: ReceiptMailItemStatus.discarded } });
       if (done.count !== 1) throw new ServiceError(404, "Mail item not found");
@@ -229,13 +249,13 @@ export const mailQueueService = {
         where: { id },
         select: { ...ITEM_FIELDS, attachmentHash: true, fileKey: true, gmailMessageId: true },
       });
-      if (ignoreFile && isRefusalNote({ attachmentHash })) throw new ServiceError(409, "This item keeps no file to ignore");
       const fileKeys = [fileKey];
       const messages = [gmailMessageId];
       if (ignoreFile) {
         await addIgnored(tx, actor, attachmentHash, reason, "mail_item", String(id));
+        // Only the copies whose senders were checked: one held since then stays held.
         const copies = await tx.receiptMailItem.updateManyAndReturn({
-          where: { orgId, attachmentHash, status: { in: STORED_STATUSES } },
+          where: { id: { in: otherCopies.map((c) => c.id) }, orgId, status: { in: STORED_STATUSES } },
           data: { status: ReceiptMailItemStatus.discarded },
           select: { id: true, fileKey: true, gmailMessageId: true },
         });
@@ -245,7 +265,7 @@ export const mailQueueService = {
       }
       return { item, fileKeys, messages };
     });
-    const { item, fileKeys, messages } = dropClaim && sender ? await dropClaim({ actorId: actor.id, address: sender, mailItemId: id }, run) : await run();
+    const { item, fileKeys, messages } = dropClaim && notTheirs ? await dropClaim({ actorId: actor.id, address: stored.senderAddress, mailItemId: id }, run) : await run();
     await deleteStoredFiles(fileKeys);
     for (const message of new Set(messages)) await settleLogged(orgId, message);
     return item;

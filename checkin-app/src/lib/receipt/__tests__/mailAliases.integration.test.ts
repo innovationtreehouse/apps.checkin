@@ -258,6 +258,32 @@ describe("mail aliases", () => {
         });
     });
 
+    describe("whose mail an address may be", () => {
+        const at = async (...addresses: string[]) => {
+            configureRuntime();
+            const config = jest.mocked(configureReceipt).mock.calls.at(-1)?.[0] as ReceiptConfig;
+            return (await config.people?.personIdsAt?.(addresses))?.sort((a, b) => a - b);
+        };
+
+        it("finds a person by sign-in email in any case, though they never signed in and can't submit receipts", async () => {
+            const child = await createInOwnHousehold(prisma, { name: `${TAG} child`, email: `${TAG}.child@example.com`, isDeclaredAdult: false });
+            expect(await resolver()(child.email ?? "")).toBeNull();
+            expect(await at(` ${TAG}.Child@Example.com `)).toEqual([child.id]);
+        });
+
+        it("finds a person by an approved alias and by one still waiting", async () => {
+            await addOwnMailAlias(pat.id, { address: "pat.waiting@example.com" });
+            expect(await at("Pat.Waiting@example.com")).toEqual([pat.id]);
+            await rememberMailAlias({ actorId: actor.id, personId: pat.id, address: "pat.approved@example.com", mailItemId: 9 }, async () => "r-1");
+            expect(await at("pat.approved@example.com")).toEqual([pat.id]);
+        });
+
+        it("finds everyone behind several addresses, and nobody at an unknown or blank one", async () => {
+            expect(await at(pat.email ?? "", "stranger@example.com", other.email ?? "")).toEqual([pat.id, other.id].sort((a, b) => a - b));
+            expect(await at("stranger@example.com", "")).toEqual([]);
+        });
+    });
+
     describe("confirming a claim", () => {
         it("approves the claim around the assign, names the mail item, and emails the person", async () => {
             const own = await addOwnMailAlias(pat.id, { address: "pat.home@example.com" });
