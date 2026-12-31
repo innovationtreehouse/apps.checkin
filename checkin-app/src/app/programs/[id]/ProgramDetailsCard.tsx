@@ -58,7 +58,9 @@ export default function ProgramDetailsCard({ program, ageRange, enrolledCount, i
               <Text key={m.personId} component="div" size="sm" c={m.unpaid || m.reserved ? 'yellow' : 'green'} ml="sm">
                 {m.name} — {m.reserved ? 'Reserved, not yet confirmed' : m.unpaid ? 'Enrolled, not paid yet' : 'Enrolled'}
                 {m.unpaid && (hasEnded
-                  ? <>. This program has ended; ask the board about payment.</>
+                  ? m.leadMustPay ? <>. This program has ended. A household lead must pay for this place, and can ask the board how.</>
+                    : m.leadMustPay === false ? <>. This program has ended; ask the board about payment.</>
+                    : <>. This program has ended.</>
                   : m.leadMustPay ? <>. A household lead must pay for this place.</>
                   : m.leadMustPay === false && <>{' '}<Anchor component="button" size="sm" onClick={onPayNow}>Pay now</Anchor></>
                 )}

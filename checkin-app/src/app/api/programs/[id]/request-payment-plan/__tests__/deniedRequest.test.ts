@@ -62,7 +62,7 @@ it("refuses someone under 18 asking for their own place, writing nothing", async
 describe("request-payment-plan on a denied place", () => {
     beforeEach(() => {
         jest.mocked(prisma.programParticipant.findUnique).mockResolvedValue(deniedRow as never);
-        jest.mocked(prisma.person.findFirst).mockResolvedValue({ id: 2, dateOfBirth: null, isDeclaredAdult: true } as never); // the household lead, a declared adult
+        jest.mocked(prisma.person.findFirst).mockResolvedValue({ id: 2, householdId: 5, isHouseholdLead: true, dateOfBirth: null, isDeclaredAdult: true } as never); // the household lead, a declared adult
     });
 
     it.each([
@@ -80,6 +80,26 @@ describe("request-payment-plan on a denied place", () => {
         if (!settings?.financeContactEmail?.trim()) expect(error).not.toMatch(/@/);
         expect(changeProgramStockWith).not.toHaveBeenCalled();
         expect(prisma.programParticipant.updateMany).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["a household lead", 40, true, "You can still pay for the place."],
+        ["a member of 25", 25, false, "You can still pay for the place."],
+        ["a member of 24", 24, false, "A household lead must pay for the place."],
+        ["a member of 18", 18, false, "A household lead must pay for the place."],
+    ])("tells %s asking about their own place who can pay", async (_who, age, isHouseholdLead, whoPays) => {
+        const dateOfBirth = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+        dateOfBirth.setUTCFullYear(dateOfBirth.getUTCFullYear() - age);
+        const self = { id: 2, name: "Robin", householdId: 5, isHouseholdLead, dateOfBirth, isDeclaredAdult: false, ageToCome: null };
+        jest.mocked(prisma.programParticipant.findUnique).mockResolvedValue({ ...deniedRow, personId: 2, person: self } as never);
+        jest.mocked(prisma.person.findFirst).mockResolvedValue(self as never);
+        jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue(null as never);
+
+        const res = await post(2);
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toBe(
+            `The scholarship or payment-plan request was not approved, so it can't be sent again. ${whoPays} To follow up, please contact the Board.`,
+        );
     });
 
     it("refuses with 409 a place refused without a hold, writing nothing", async () => {
