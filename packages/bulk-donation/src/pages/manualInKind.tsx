@@ -210,7 +210,7 @@ export default function ManualInKindPage() {
                         <TextInput
                           aria-label={`Description of ${l.name}`}
                           description="Describe the goods, not the donor"
-                          maxLength={500}
+                          maxLength={MAX_IN_KIND_DESCRIPTION}
                           value={l.description}
                           onChange={(e) => setLine(i, { description: e.currentTarget.value })}
                           error={errors[`lines.${i}.description`]}
