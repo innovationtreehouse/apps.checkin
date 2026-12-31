@@ -35,11 +35,13 @@ export interface CheckStartedRow {
  * members included) may mark it; no own-household bar applies, since marking
  * decides nothing. A known minor, and a person in a DENIED household, are refused.
  *
- * Under the Person row lock: a BLOCKED review is left as it is and nothing else
+ * Under the Person row lock: a subject whose household changed since it was read is
+ * refused, writing nothing; a BLOCKED review is left as it is and nothing else
  * runs; an open PENDING_BG_REVIEW review is reused, its requested household filled
  * in when empty; otherwise a review naming the subject is created. The flag is
  * stamped once, with one audit row naming the actor, and the reviewers are told on
- * that first stamp. The subject's household is then settled and its open
+ * that first stamp. Filling in the household of a review already stamped writes its
+ * own audit row. The subject's household is then settled and its open
  * application offered the advance to payment.
  */
 export async function markCheckStarted(subjectPersonId: number, actorId: number): Promise<{ processId: number | null }> {
@@ -62,6 +64,9 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
             if (membership?.status === "DENIED") throw new ExternalError("wrong_phase", "This household has been denied membership. Restore the household before marking a check started.");
         }
         await tx.$queryRaw`SELECT id FROM "Person" WHERE id = ${subjectPersonId} FOR UPDATE`;
+        // Refused rather than followed: the new household's membership row would have to be locked before the person.
+        const locked = await tx.person.findUnique({ where: { id: subjectPersonId }, select: { householdId: true } });
+        if (locked?.householdId !== householdId) throw new ExternalError("wrong_phase", "This person changed household while you were marking their check started. Reload and try again.");
         const open = await tx.orgMembershipProcess.findMany({
             where: { kind: "PERSON_BG", subjectPersonId, ...personBgOpen.where },
             orderBy: { id: "desc" },
@@ -106,7 +111,18 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
             });
             emails.push(...await notifyReviewers(tx));
         } else if (fillsHousehold) {
-            await tx.orgMembershipProcess.updateMany({ where: { id: reviewId, requestedForHouseholdId: null }, data: { requestedForHouseholdId: householdId } });
+            const filled = await tx.orgMembershipProcess.updateMany({ where: { id: reviewId, requestedForHouseholdId: null }, data: { requestedForHouseholdId: householdId } });
+            if (filled.count === 1) {
+                await tx.auditLog.create({
+                    data: {
+                        ...personActor(actorId),
+                        action: "EDIT",
+                        tableName: "OrgMembershipProcess",
+                        affectedEntityId: reviewId,
+                        newData: { requestedForHouseholdId: householdId },
+                    },
+                });
+            }
         }
         await refreshCheckGates(tx, [householdId]);
         return { processId: reviewId, stamped: count === 1, settles: true };
