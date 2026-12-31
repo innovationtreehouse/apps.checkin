@@ -103,6 +103,37 @@ describe('Key Volunteer Agreement service', () => {
         });
     });
 
+    it('refuses a board member acting on the agreement of someone in their own household, with no mutation', async () => {
+        const { householdId } = await prisma.person.findUniqueOrThrow({ where: { id: signedId }, select: { householdId: true } });
+        const insider = await fixtureClient.person.create({
+            data: { email: `insider-${TAG}@example.com`, name: 'insider', isBoardMember: true, householdId, roles: { create: { role: 'BOARD' } } },
+        });
+        const { id: processId } = await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: signedId, ...applicationTracks('KEY_VOLUNTEER_AGREEMENT', 'PENDING_EXTERNAL_ACTION'), agreementVersion: versionBefore, zohoEnvelopeId: `household-${TAG}` },
+        });
+        const before = await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId } });
+        // Ordered so each action is still allowed after the ones before it.
+        const actions: [string, Record<string, string>][] = [
+            ['set-envelope', { envelopeId: `replaced-${TAG}` }],
+            ['reset-signing', { reason: 'signer asked for a fresh link' }],
+            ['mark-contract', {}],
+        ];
+
+        asSession({ id: insider.id, isBoardMember: true });
+        for (const [action, extra] of actions) {
+            const res = await externalAction(processId, action, extra);
+            expect({ action, status: res.status, body: await res.json() }).toEqual({
+                action, status: 403, body: { error: expect.stringContaining('your own household') },
+            });
+            expect(await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId } })).toEqual(before);
+        }
+
+        asSession({ id: boardId, isBoardMember: true });
+        for (const [action, extra] of actions) {
+            expect({ action, status: (await externalAction(processId, action, extra)).status }).toEqual({ action, status: 200 });
+        }
+    });
+
     it('counts a signature at or above the adopted minimum, and opens agreements at the current version', async () => {
         const adopt = (version: number, minimumVersion: number) => prisma.agreementDocumentVersion.create({
             data: {
