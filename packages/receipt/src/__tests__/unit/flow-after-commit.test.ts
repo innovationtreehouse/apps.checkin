@@ -3,7 +3,7 @@ import { db } from "../../db";
 import { ReceiptStateConflictError, receiptRepo, recordFailure } from "../../repositories/receipt";
 import { receiptService } from "../../services/receiptService";
 
-const tx = {};
+const tx = { $queryRaw: vi.fn() };
 vi.mock("../../db", () => ({ db: { $transaction: vi.fn(), receiptMailItem: { findFirst: vi.fn().mockResolvedValue(null) } } }));
 vi.mock("../../runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../runtime")>()),
@@ -25,6 +25,7 @@ const base = {
   retailer: "Hardware",
   receiptDate: "2026-11-01",
   receiptTotalCents: 500,
+  shippingCents: 0,
   needsReimbursement: false,
   reimbursementFor: null,
   reimburseePersonId: null,
@@ -67,17 +68,20 @@ describe("a step that has committed answers as done when the flow after it fails
   it("submitter confirmation returns the receipt with the failure recorded", async () => {
     vi.mocked(receiptRepo.find)
       .mockResolvedValueOnce(inState("submitter_review"))
+      .mockResolvedValueOnce(inState("submitter_review"))
       .mockResolvedValueOnce(inState("uploaded"))
       .mockResolvedValueOnce(inState("flow_error"));
 
-    await expect(receiptService.submitterConfirm("r-1")).resolves.toMatchObject({ id: "r-1", state: "flow_error" });
+    vi.mocked(receiptRepo.listLineItems).mockResolvedValueOnce([]);
+
+    await expect(receiptService.submitterConfirm("r-1", { ...base, lineItems: [] })).resolves.toMatchObject({ id: "r-1", state: "flow_error" });
 
     expect(receiptRepo.move).toHaveBeenCalledWith(
       expect.objectContaining({ state: "submitter_review" }),
       "confirmBySubmitter",
       expect.objectContaining({ audit: expect.objectContaining({ action: "submitter_review_confirmed" }) }),
       { id: 7 },
-      undefined,
+      tx,
     );
     expect(recordFailure).toHaveBeenCalledWith(db, "r-1", outage);
   });

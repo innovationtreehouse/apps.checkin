@@ -4,6 +4,8 @@ import { db } from "../../db";
 import type { FailureKind } from "@checkin/component-kit";
 import type { InKindDonor, OcrProvider, ReceiptConfig, ReceiptPrincipal } from "../../contract";
 import { createMemoryFileStore, newMailItemFileKey, receiptFileKey, sha256Hex } from "../../lib/fileStorage";
+import { shownFigures } from "../../lib/shownFigures";
+import { receiptRepo } from "../../repositories/receipt";
 import { configureReceipt, fileStore } from "../../runtime";
 import { readsInFlight, receiptService } from "../../services/receiptService";
 
@@ -174,6 +176,18 @@ export async function uploadRead(...args: Parameters<typeof receiptService.uploa
   const { lineItems: _lines, financialReviewReasons: _reasons, purchaseOutcome: _outcome, duplicateNotice: _notice, ...view } = await receiptService.get(r.id, "submitter");
   return view;
 }
+
+/** The receipt's current figures, as a page loaded now would show them. */
+export async function shownNow(id: string) {
+  const [detail, lineItems] = await Promise.all([db.receiptDetail.findUniqueOrThrow({ where: { id } }), receiptRepo.listLineItems(id)]);
+  return shownFigures({ ...detail, lineItems });
+}
+
+/** The uploader confirms from a page loaded now. */
+export const submitterConfirm = async (id: string) => receiptService.submitterConfirm(id, await shownNow(id));
+
+/** The person reimbursed, or a Board member giving `reason`, confirms from a page loaded now. */
+export const confirmAsReimbursee = async (id: string, reason?: string | null) => receiptService.confirmAsReimbursee(id, await shownNow(id), reason);
 
 /** "Read it again", waits for that reading to land, and answers the receipt as it then stands. */
 export async function retryRead(...args: Parameters<typeof receiptService.retryOcr>) {

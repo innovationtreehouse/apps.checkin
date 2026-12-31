@@ -6,7 +6,7 @@ import { orgSettingsService } from "../../services/orgSettingsService";
 import { receiptService } from "../../services/receiptService";
 import { describeDb, placeIn } from "../helpers/db";
 import type { ReceiptPrincipal } from "../../contract";
-import { ALICE, FINANCE, TEST_ORG_ID, actAs, actions, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
+import { ALICE, FINANCE, TEST_ORG_ID, actAs, actions, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead, submitterConfirm } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
 
@@ -127,7 +127,7 @@ describeDb("OCR output is a proposal", () => {
     const r = await uploadRead(textFile(), "text/plain", {});
     expect(r.state).toBe("submitter_review");
     expect(ports.calls.pushes).toHaveLength(0);
-    await receiptService.submitterConfirm(r.id);
+    await submitterConfirm(r.id);
     expect(await stateOf(r.id)).toBe("receipt_finalized");
     expect(ports.calls.pushes).toHaveLength(1);
   });
@@ -205,7 +205,7 @@ describeDb("the tax and date fields", () => {
     actAs(FINANCE);
     const r = await uploadRead(textFile(), "text/plain", {});
     await receiptService.edit(r.id, "finance", { receiptDate: "2020-01-01", retailer: "Typo fixed" });
-    await receiptService.submitterConfirm(r.id);
+    await submitterConfirm(r.id);
     expect(await stateOf(r.id)).toBe("financial_review");
     await expect(receiptService.approveFinancial(r.id)).rejects.toMatchObject({ status: 403 });
   });

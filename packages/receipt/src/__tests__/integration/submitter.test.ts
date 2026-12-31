@@ -3,7 +3,7 @@ import { db } from "../../db";
 import type { ReimbursementAsk, ReimbursementStatus } from "../../contract";
 import { receiptService } from "../../services/receiptService";
 import { describeDb } from "../helpers/db";
-import { ALICE, BOB, FINANCE, actAs, clearAll, configure, manualDetails, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
+import { ALICE, BOB, FINANCE, actAs, clearAll, configure, manualDetails, recordingPorts, stateOf, textFile, uploadRead, submitterConfirm } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
 
@@ -101,7 +101,7 @@ describeDb("submitter review", () => {
   it("confirming an owed receipt finalizes it", async () => {
     const r = await uploadRead(textFile(), "text/plain", { details: manualDetails(), needsReimbursement: true });
     expect(r.state).toBe("submitter_review");
-    await receiptService.submitterConfirm(r.id);
+    await submitterConfirm(r.id);
     expect(await stateOf(r.id)).toBe("receipt_finalized");
     expect(ports.calls.pushes[0]).toMatchObject({ needsReimbursement: true, reimburseePersonId: ALICE.id });
   });
@@ -129,7 +129,7 @@ describeDb("submitter review", () => {
 describeDb("My receipts", () => {
   it("an owed receipt reads 'not yet paid' and stays visible under Hide completed until X12 says paid", async () => {
     const owed = await uploadRead(textFile(), "text/plain", { details: manualDetails({ receiptTotal: "20" }), needsReimbursement: true });
-    await receiptService.submitterConfirm(owed.id);
+    await submitterConfirm(owed.id);
     const plain = await uploadRead(textFile(), "text/plain", { details: manualDetails({ receiptTotal: "20", retailer: "Other" }) });
     expect(plain.state).toBe("receipt_finalized");
 
@@ -147,7 +147,7 @@ describeDb("My receipts", () => {
 
   it("a failing X12 reads 'status unavailable', never 'not yet paid' or an error, and keeps the owed receipt listed", async () => {
     const owed = await uploadRead(textFile(), "text/plain", { details: manualDetails(), needsReimbursement: true });
-    await receiptService.submitterConfirm(owed.id);
+    await submitterConfirm(owed.id);
     configure({
       receiptSink: ports.receiptSink,
       reimbursementStatus: {
@@ -165,7 +165,7 @@ describeDb("My receipts", () => {
 
   it("a receipt X12 has no status for reads 'status unavailable' and stays listed", async () => {
     const owed = await uploadRead(textFile(), "text/plain", { details: manualDetails(), needsReimbursement: true });
-    await receiptService.submitterConfirm(owed.id);
+    await submitterConfirm(owed.id);
     configure({
       receiptSink: ports.receiptSink,
       reimbursementStatus: { forReceipts: async () => new Map([[owed.id, { paidOn: null, statusUnavailable: true }]]) },

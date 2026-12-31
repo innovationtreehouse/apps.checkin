@@ -2,7 +2,7 @@ import { beforeEach, expect, it } from "vitest";
 import { db } from "../../db";
 import { receiptService } from "../../services/receiptService";
 import { describeDb, placeIn } from "../helpers/db";
-import { ALICE, FINANCE, actAs, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
+import { ALICE, FINANCE, actAs, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead, submitterConfirm } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
 
@@ -34,14 +34,14 @@ describeDb("a receipt missing its retailer, date or total", () => {
   it("cannot be confirmed until the submitter fills the details in, then moves on", async () => {
     configure({ receiptSink: ports.receiptSink, ocr: okOcr({ retailer: "", receiptTotal: null }) });
     const r = await uploadRead(textFile(), "text/plain", {});
-    await expect(receiptService.submitterConfirm(r.id)).rejects.toMatchObject({
+    await expect(submitterConfirm(r.id)).rejects.toMatchObject({
       status: 400,
       message: "Fill in the retailer and total before confirming this receipt",
     });
     expect(await stateOf(r.id)).toBe("submitter_review");
 
     await receiptService.edit(r.id, "submitter", { retailer: "OCR Hardware", receiptTotal: 5 });
-    const after = await receiptService.submitterConfirm(r.id);
+    const after = await submitterConfirm(r.id);
     expect(after.state).toBe("receipt_finalized");
     expect(after.validationNotes).toBeNull();
   });
@@ -51,7 +51,7 @@ describeDb("a receipt missing its retailer, date or total", () => {
     configure({ receiptSink: ports.receiptSink, ocr: okOcr({ receiptDate: "" }) });
     const r = await uploadRead(textFile(), "text/plain", {});
     await receiptService.edit(r.id, "submitter", { receiptDate: today });
-    expect((await receiptService.submitterConfirm(r.id)).state).toBe("financial_review");
+    expect((await submitterConfirm(r.id)).state).toBe("financial_review");
     const row = await db.receiptAuditLog.findFirst({ where: { receiptId: r.id, action: "pipeline_transition", valueAfter: { startsWith: "financial_review" } } });
     expect(row?.valueAfter).toBe(`financial_review (the submitter entered the date (${today}))`);
   });
@@ -60,7 +60,7 @@ describeDb("a receipt missing its retailer, date or total", () => {
     configure({ receiptSink: ports.receiptSink, ocr: okOcr() });
     const r = await uploadRead(textFile(), "text/plain", {});
     await receiptService.edit(r.id, "submitter", { tax: 1, receiptTotal: 6 });
-    expect((await receiptService.submitterConfirm(r.id)).state).toBe("financial_review");
+    expect((await submitterConfirm(r.id)).state).toBe("financial_review");
     const row = await db.receiptAuditLog.findFirst({ where: { receiptId: r.id, action: "pipeline_transition", valueAfter: { startsWith: "financial_review" } } });
     expect(row?.valueAfter).toContain("the submitter changed the tax from $0.00 to $1.00");
   });
@@ -69,7 +69,7 @@ describeDb("a receipt missing its retailer, date or total", () => {
     configure({ receiptSink: ports.receiptSink, ocr: okOcr({ tax: 1, receiptTotal: 6 }) });
     const r = await uploadRead(textFile(), "text/plain", {});
     await receiptService.edit(r.id, "submitter", { tax: 2, receiptTotal: 7 });
-    expect((await receiptService.submitterConfirm(r.id)).state).toBe("financial_review");
+    expect((await submitterConfirm(r.id)).state).toBe("financial_review");
     const row = await db.receiptAuditLog.findFirst({ where: { receiptId: r.id, action: "pipeline_transition", valueAfter: { startsWith: "financial_review" } } });
     expect(row?.valueAfter).toContain("the submitter changed the tax from $1.00 to $2.00");
   });
@@ -90,7 +90,7 @@ describeDb("a receipt missing its retailer, date or total", () => {
     configure({ receiptSink: ports.receiptSink, donorSink: ports.donorSink, ocr: okOcr({ receiptDate: "" }) });
     const r = await uploadRead(textFile(), "text/plain", { isInKind: true, donor: { self: true } });
     expect(r.state).toBe("submitter_review");
-    await expect(receiptService.submitterConfirm(r.id)).rejects.toMatchObject({ status: 400 });
+    await expect(submitterConfirm(r.id)).rejects.toMatchObject({ status: 400 });
     expect(ports.calls.pushes).toEqual([]);
   });
 

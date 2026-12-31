@@ -7,7 +7,7 @@ import { receiptRepo } from "../../repositories/receipt";
 import { getOrgId } from "../../runtime";
 import { receiptService } from "../../services/receiptService";
 import { describeDb } from "../helpers/db";
-import { ALICE, BOB, FINANCE, actAs, actions, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
+import { ALICE, BOB, FINANCE, actAs, actions, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead, submitterConfirm } from "../helpers/setup";
 
 beforeEach(async () => {
   await clearAll();
@@ -428,7 +428,7 @@ describeDb("the time a receipt was flagged as a duplicate", () => {
 
     const later = await uploadRead(file, "text/plain", {});
     expect(later.state).toBe("duplicate_flagged");
-    await receiptService.submitterConfirm(copy.id);
+    await submitterConfirm(copy.id);
     expect(await stateOf(copy.id)).toBe("duplicate_flagged");
     expect(await flaggedAt(copy.id)).toBeInstanceOf(Date);
 

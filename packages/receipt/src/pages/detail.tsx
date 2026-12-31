@@ -12,7 +12,7 @@ import ReceiptEditor from "../components/ReceiptEditor";
 import { CONFIRM_AS_READ, confirmedByReimbursee, DollarTotal } from "../components/ConfirmationList";
 import { api, BASE, errorMessage, outcomeSteps, receiptStateLabel, send, showFlowFailed, useLoad, useRoles, type ReceiptListRow } from "../components/api";
 import { formatCents } from "@checkin/money";
-import { draftBalance, draftCurrency, draftMath, draftProblem, EMPTY_DRAFT, hasTypedDetails, isDirty, parseCents, planSave, toDollars, type Draft, type ServerLine } from "../components/receiptDraft";
+import { draftBalance, draftCurrency, draftMath, draftProblem, draftedReceipt, EMPTY_DRAFT, hasTypedDetails, isDirty, parseCents, planSave, toDollars, type Draft, type ServerLine } from "../components/receiptDraft";
 import { returnQueue, reviewDetailHref, reviewHref } from "../components/reviewQueue";
 import { useReceipts } from "../components/useReceipts";
 import { RECEIPT_CONFIRM_NAV } from "../nav";
@@ -21,6 +21,7 @@ import { day, REJECTED_AS_COPY } from "../lib/describeReceipt";
 import type { DuplicateGroup } from "../lib/duplicateGroup";
 import { missingDetails } from "../lib/missingDetails";
 import { MAX_REASON, MAX_REJECT_REASON, reasonError } from "../lib/reasonLimits";
+import { shownFigures } from "../lib/shownFigures";
 import { OCR_OFF_NOTE } from "../lib/ocrOff";
 import { OCR_DELAYED } from "../lib/ocrAllowance";
 import AllowanceReset from "../components/AllowanceReset";
@@ -270,9 +271,10 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
       setNote("");
       setRejectReason("");
       setDraft(EMPTY_DRAFT);
-      receipt.reload();
       audit.reload();
     }
+    // A refusal reloads too: the receipt may have changed since it was shown.
+    receipt.reload();
   };
   const rejectMatch = async (otherId: string, reason: string) => {
     if (await send(`/${otherId}/reject`, "POST", { reason }, "That copy is rejected", "Couldn't reject that copy")) {
@@ -515,7 +517,7 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
                 {reimburseeConfirms ? (
                   <Text size="sm" c="dimmed">The person reimbursed confirms the lines and amounts.</Text>
                 ) : (
-                  <Button size="xs" disabled={saving} onClick={() => void afterSave(() => act("/submitter-confirm", "POST", {}, "Confirmed", "Couldn't confirm this receipt", false, true))}>
+                  <Button size="xs" disabled={saving} onClick={() => void afterSave(() => act("/submitter-confirm", "POST", { shown: shownFigures(draftedReceipt(r, draft)) }, "Confirmed", "Couldn't confirm this receipt", false, true))}>
                     {r.needsReimbursement ? CONFIRM_AS_READ : "Confirm"}
                   </Button>
                 )}

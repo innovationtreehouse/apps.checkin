@@ -5,7 +5,7 @@
  * line and the receipt in its review lists. Only routes with no external integration: the local OCR
  * mock reads the upload. Real HTTP against the running dev server.
  */
-import { api, BASE, differentPurchases, loginAs, newClassId, untilRead, type Session } from "./helpers";
+import { api, BASE, differentPurchases, loginAs, newClassId, readReceipt, untilRead, type Session } from "./helpers";
 
 const SUBMITTER = "inventory.manager@example.com";
 const FINANCE = "finance@example.com";
@@ -91,7 +91,7 @@ describe("receipt to expense journey", () => {
     const cleared = await differentPurchases<Receipt>(finance, copy.json.id);
     expect(cleared.status).toBe(200);
     expect(cleared.json.state).toBe("submitter_review");
-    const confirmed = await post<Receipt>(submitter, `/api/receipts/${copy.json.id}/submitter-confirm`);
+    const confirmed = await post<Receipt>(submitter, `/api/receipts/${copy.json.id}/submitter-confirm`, { shown: (await readReceipt(submitter, copy.json.id)).json });
     expect(confirmed.status).toBe(200);
     expect(confirmed.json.state).toBe("receipt_finalized");
 
