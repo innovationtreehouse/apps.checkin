@@ -1033,8 +1033,12 @@ describe("Merge Participants API", () => {
                 return person.id;
             }
 
-            it.each(["the other members are assigned to the merged-away record's household", "another lead takes over"])("goes through swapped once %s", async (way) => {
-                const { keepHh, memberHh } = await twoLeads("NONE");
+            it.each<[string, OrgMembershipStatus]>([
+                ["the other members are assigned to the merged-away record's household", "NONE"],
+                ["another lead takes over", "NONE"],
+                ["another lead takes over", "ACTIVE"],
+            ])("goes through swapped once %s, from a kept household that is %s", async (way, keepStatus) => {
+                const { keepHh, memberHh } = await twoLeads(keepStatus);
                 const byLead = way === "another lead takes over";
                 const otherId = await addToHousehold(keepHh, byLead);
 
@@ -1058,7 +1062,7 @@ describe("Merge Participants API", () => {
 
                 const res = await POST(mergeReq(pKeepId, pMergeId));
                 expect(res.status).toBe(400);
-                expect((await res.json()).error).toContain("The Board must settle the two memberships first");
+                expect((await res.json()).error).toContain(withOthers ? "the Board must revoke the merged-away record's household's membership" : "The Board must settle the two memberships first");
                 expect((await POST(mergeReq(pMergeId, pKeepId))).status).toBe(400);
 
                 const revoked = await householdStatusPOST(request("/api/membership-ops/households", "POST", { householdId: memberHh, active: false, reason: "duplicate membership" }));
@@ -1180,6 +1184,68 @@ describe("Merge Participants API", () => {
             const data = await res.json();
             expect(data.error).toContain("REVOKED");
             expect(data.error).toContain("which restriction applies");
+        });
+
+        describe("following the advice about a restricted household until the merge goes through", () => {
+            type Req = import("next/server").NextRequest;
+            type Step = "deny kept" | "deny merged-away" | "restore kept" | "restore merged-away" | "revoke merged-away" | "hand over lead" | "swap" | "assign";
+            const request = (path: string, method: string, body: object) =>
+                new Request(`http://localhost${path}`, { method, body: JSON.stringify(body) }) as unknown as Req;
+
+            it.each<{ keep: OrgMembershipStatus; merge: OrgMembershipStatus; keepLeadsOthers?: boolean; advice: string; steps: Step[] }>([
+                { keep: "NONE", merge: "DENIED", advice: "deny the kept record's household too", steps: ["deny kept"] },
+                { keep: "NONE", merge: "DENIED", advice: "restore the merged-away record's household, then merge", steps: ["restore merged-away"] },
+                { keep: "ACTIVE", merge: "DENIED", advice: "restore the merged-away record's household, then merge", steps: ["restore merged-away"] },
+                { keep: "DENIED", merge: "NONE", advice: "restore the kept record's household, then merge", steps: ["restore kept"] },
+                { keep: "DENIED", merge: "ACTIVE", advice: "deny the merged-away record's household too", steps: ["deny merged-away"] },
+                { keep: "DENIED", merge: "ACTIVE", advice: "restore the kept record's household, swap which record is kept", steps: ["restore kept", "swap"] },
+                { keep: "DENIED", merge: "ACTIVE", keepLeadsOthers: true, advice: "restore the kept record's household, make someone else the lead", steps: ["restore kept", "hand over lead", "swap"] },
+                { keep: "REVOKED", merge: "DENIED", advice: "restore the merged-away record's household, assign", steps: ["restore merged-away", "assign"] },
+                { keep: "DENIED", merge: "REVOKED", advice: "restore the kept record's household, assign", steps: ["restore kept", "assign"] },
+                { keep: "NONE", merge: "REVOKED", advice: "belongs in the kept record's household (NONE), assign", steps: ["assign"] },
+                { keep: "ACTIVE", merge: "REVOKED", advice: "belongs in the kept record's household (ACTIVE), assign", steps: ["assign"] },
+                { keep: "REVOKED", merge: "NONE", advice: "belongs in the kept record's household (REVOKED), assign", steps: ["assign"] },
+                { keep: "REVOKED", merge: "ACTIVE", advice: "To keep REVOKED, revoke the merged-away record's household", steps: ["revoke merged-away"] },
+                { keep: "REVOKED", merge: "ACTIVE", advice: "To keep ACTIVE, swap which record is kept, assign", steps: ["swap", "assign"] },
+                { keep: "REVOKED", merge: "ACTIVE", keepLeadsOthers: true, advice: "To keep ACTIVE, make someone else the lead", steps: ["hand over lead", "swap", "assign"] },
+            ])("$keep kept, $merge merged away: $steps", async ({ keep, merge, keepLeadsOthers, advice, steps }) => {
+                const keepHh = await makeHousehold("Kept Side Household", keep);
+                const mergeHh = await makeHousehold("Merged-Away Side Household", merge);
+                await fixtureClient.person.update({ where: { id: pKeepId }, data: { householdId: keepHh, isHouseholdLead: true } });
+                await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: mergeHh, isHouseholdLead: true } });
+                if (keepLeadsOthers) {
+                    const coLead = await fixtureClient.person.create({ data: { name: "Co-Lead", email: "co-lead@example.com", isHouseholdLead: true, householdId: keepHh } });
+                    extraPersonIds.push(coLead.id);
+                }
+
+                const refused = await POST(mergeReq(pKeepId, pMergeId));
+                expect(refused.status).toBe(400);
+                expect((await refused.json()).error).toContain(advice);
+
+                const setStatus = (id: number, change: object) =>
+                    householdStatusPOST(request("/api/membership-ops/households", "POST", { householdId: id, reason: "settling a duplicate record", ...change }));
+                let kept = { id: pKeepId, householdId: keepHh };
+                let mergedAway = { id: pMergeId, householdId: mergeHh };
+                const take: Record<Exclude<Step, "swap">, () => Promise<Response>> = {
+                    "deny kept": () => setStatus(keepHh, { deny: true }),
+                    "deny merged-away": () => setStatus(mergeHh, { deny: true }),
+                    "restore kept": () => setStatus(keepHh, { deny: false }),
+                    "restore merged-away": () => setStatus(mergeHh, { deny: false }),
+                    "revoke merged-away": () => setStatus(mergeHh, { active: false }),
+                    "hand over lead": () => removeLeadDELETE(request("/api/household/lead", "DELETE", { personId: pKeepId })),
+                    "assign": () => moveParticipant(
+                        request(`/api/membership-ops/people/${mergedAway.id}/household`, "POST", { householdId: kept.householdId }),
+                        { params: Promise.resolve({ id: String(mergedAway.id) }) },
+                    ),
+                };
+                for (const step of steps) {
+                    if (step === "swap") [kept, mergedAway] = [mergedAway, kept];
+                    else expect({ step, status: (await take[step]()).status }).toEqual({ step, status: 200 });
+                }
+
+                expect((await POST(mergeReq(kept.id, mergedAway.id))).status).toBe(200);
+                await expectMergedAway(mergedAway.id, kept.id);
+            });
         });
 
         it("allows two restricted households at the same status to merge", async () => {
