@@ -7,6 +7,9 @@ const DRIFT_WORDS: Record<string, string> = { missing: "removed", amount: "amoun
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+/** How long the reason for skipping an expense in QuickBooks may be once trimmed. */
+export const MAX_SKIP_REASON = 500;
+
 /** The reason in plain words; no kind code, state name or id. `currency` is a stored code, checked only by a reason that shows an amount. */
 export function reasonText(r: QueueReason, currency: string): string {
   const money = (cents: number | null) => formatCents(cents ?? 0, asCurrencyCode(currency));

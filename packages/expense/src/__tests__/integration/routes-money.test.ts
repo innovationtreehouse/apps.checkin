@@ -90,15 +90,17 @@ describeDb("QuickBooks matching routes", () => {
       { action: "skip", basis: "other", reason: "ok" },
       { action: "book", basis: "not_to_book", reason: "please" },
       { action: "skip", basis: "not_to_book", reason: "ok", force: true },
+      { action: "skip", basis: "not_to_book", reason: "a".repeat(501) },
     ]) {
       await expect(call(finance.qbResolve, FINANCE, { id }, body)).rejects.toMatchObject(refused(400));
     }
     await expect(call(finance.qbResolve, BOARD, { id }, { action: "skip", basis: "not_to_book", reason: "paid in cash" })).rejects.toMatchObject(refused(403));
     expect((await expenseRow(id)).qbMatchState).toBe("UNBOOKED");
 
-    await call(finance.qbResolve, FINANCE, { id }, { action: "skip", basis: "not_to_book", reason: " paid in cash " });
+    const reason = "paid in cash".padEnd(500, ".");
+    await call(finance.qbResolve, FINANCE, { id }, { action: "skip", basis: "not_to_book", reason: ` ${reason} ` });
     expect(await expenseRow(id)).toMatchObject({ qbMatchState: "SKIPPED", qbTxnId: null });
-    expect(await db.expenseAuditLog.findFirst({ where: { expenseId: id, action: "qb_skipped" } })).toMatchObject({ userId: 3, valueBefore: "UNBOOKED", valueAfter: "SKIPPED:not_to_book", notes: "paid in cash" });
+    expect(await db.expenseAuditLog.findFirst({ where: { expenseId: id, action: "qb_skipped" } })).toMatchObject({ userId: 3, valueBefore: "UNBOOKED", valueAfter: "SKIPPED:not_to_book", notes: reason });
   });
 });
 

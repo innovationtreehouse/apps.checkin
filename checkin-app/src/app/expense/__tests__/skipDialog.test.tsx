@@ -27,7 +27,7 @@ beforeEach(() => {
 });
 afterEach(() => jest.useRealTimers());
 
-const openAndSkip = async () => {
+const openDialog = async () => {
   const none = () => [];
   const save = mockHeldSave({
     [DETAIL]: () => detail(), [`${DETAIL}/line-item-approvals`]: none, [`${DETAIL}/signoffs`]: none, [`${DETAIL}/qb-candidates`]: none,
@@ -37,10 +37,16 @@ const openAndSkip = async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Skip" }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.click(within(dialog).getByLabelText("Shouldn't be booked"));
-  fireEvent.change(within(dialog).getByLabelText(/^Reason/), { target: { value: "Refunded" } });
+  const type = (value: string) => fireEvent.change(within(dialog).getByLabelText(/^Reason/), { target: { value } });
   const skip = within(dialog).getByRole("button", { name: "Skip this expense" });
-  fireEvent.click(skip);
-  return { ...save, skip };
+  return { ...save, dialog, type, skip };
+};
+
+const openAndSkip = async () => {
+  const opened = await openDialog();
+  opened.type("Refunded");
+  fireEvent.click(opened.skip);
+  return opened;
 };
 
 const detailReads = () => (global.fetch as jest.Mock).mock.calls.filter(([url, init]) => String(url) === DETAIL && !init?.method).length;
@@ -53,6 +59,18 @@ const expectOpenWithText = () => {
 };
 
 describe("the Skip dialog", () => {
+  it("sends a reason of 500 characters after trimming, and not one of 501", async () => {
+    const { dialog, type, skip } = await openDialog();
+
+    type(` ${"a".repeat(500)} `);
+    expect(within(dialog).queryByText("Enter at most 500 characters")).not.toBeInTheDocument();
+    expect(skip).toBeEnabled();
+
+    type("a".repeat(501));
+    expect(within(dialog).getByText("Enter at most 500 characters")).toBeInTheDocument();
+    expect(skip).toBeDisabled();
+  });
+
   it("sends a double press once and can't be dismissed while it saves, then closes on success", async () => {
     const { writes, answer, skip } = await openAndSkip();
     fireEvent.click(skip);

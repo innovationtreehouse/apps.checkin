@@ -21,6 +21,7 @@ import { requireFinance } from "../services/approvalService";
 import { checkOffFlag, listOpenFlags } from "../services/flagService";
 import { financeQueueCounts as queueCounts, financeQueueRows } from "../services/financeQueueService";
 import { financeQueueTab } from "../financeQueue";
+import { MAX_SKIP_REASON } from "../lib/reasonWords";
 import { resubmitHeldExpense, setHeldLineAccount } from "../services/holdService";
 import { SKIP_BASES, excludeQbTxn, matchExpenseToQb, qbCandidates, skipExpenseQb } from "../services/qbMatchService";
 import { getExpenseSettings, updateExpenseSettings } from "../services/settingsService";
@@ -376,7 +377,7 @@ export const match: ExpenseRouteHandler = async ({ req, params, principal }) => 
 const QbResolveSchema = z.object({
   action: z.literal("skip"),
   basis: z.enum(SKIP_BASES),
-  reason: z.string().trim().min(1, "A reason is required to skip").max(500),
+  reason: z.string().trim().min(1, "A reason is required to skip").max(MAX_SKIP_REASON),
   checkedQuickBooks: z.boolean().optional(),
 }).strict();
 
