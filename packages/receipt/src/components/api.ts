@@ -32,18 +32,20 @@ export const NOT_DELIVERED_MESSAGE = "This receipt is still waiting to be sent, 
  * A failure stays on screen until dismissed, titled `failed` with the server's reason below it.
  * With `runsFlow`, a saved write that answers with the receipt in `flow_error` raises the red
  * flow-failed chip in place of the green one. An answer of `pushed: false` raises the `failed` chip
- * and still returns true, so the page reloads what the attempt recorded; a later delivery clears that chip.
+ * and still returns true, so the page reloads what the attempt recorded. A later delivery clears either red
+ * chip. Chips are keyed by path and `failed`, since different actions share a path.
  */
 export async function send(path: string, method: string, body: unknown, success: string, failed: string, { runsFlow = false } = {}): Promise<boolean> {
+  const key = `${path} ${failed}`;
   try {
     const answer = await api<{ state?: string; pushed?: boolean } | null>(path, { method, body: JSON.stringify(body) });
-    if (answer?.pushed) clearError(path);
-    if (answer?.pushed === false) showError(NOT_DELIVERED_MESSAGE, { key: path, title: failed });
+    if (answer?.pushed) clearError(key);
+    if (answer?.pushed === false) showError(NOT_DELIVERED_MESSAGE, { key, title: failed });
     else if (runsFlow && answer?.state === "flow_error") showFlowFailed(success);
     else showSuccess(success);
     return true;
   } catch (err) {
-    showError(errorMessage(err), { title: failed });
+    showError(errorMessage(err), { key, title: failed });
     return false;
   }
 }
