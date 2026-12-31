@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { dollarsToCents } from "@checkin/money";
+import { centsToDecimalString, dollarsToCents } from "@checkin/money";
 import type { OcrData } from "../src/contract";
 import { checkImportBatch } from "../src/lib/importBatch";
 import { isIsoDate } from "../src/lib/missingDetails";
@@ -295,7 +295,7 @@ export function matchedCsv(result: MatchResult, reportRows: readonly ReportRow[]
   const lines = result.batches.flat().map((row) => {
     const r = byId.get(row.qbTxnId);
     if (!r) throw new Error(`${row.importSourceId} matched ${row.qbTxnId}, which is not a row of the report`);
-    return [row.importSourceId, row.retailer, row.receiptDate, (row.receiptTotalCents / 100).toFixed(2), r.reportRow, r.date, r.type, r.num, r.name, r.memo, r.account, r.amount.toFixed(2)].map(csvCell).join(",");
+    return [row.importSourceId, row.retailer, row.receiptDate, centsToDecimalString(row.receiptTotalCents), r.reportRow, r.date, r.type, r.num, r.name, r.memo, r.account, r.amount.toFixed(2)].map(csvCell).join(",");
   });
   return [head.join(","), ...lines].join("\n") + "\n";
 }

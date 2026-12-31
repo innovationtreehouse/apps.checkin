@@ -223,6 +223,24 @@ by exact date missed a row stored at a different time of day.
 
 ---
 
+## Money is converted in one place
+
+- **An amount is whole cents until it is shown or sent, and `@checkin/money`
+  converts it.** `dollarsToCents` reads a dollar amount, `formatCents` shows one,
+  and `centsToDollars` or `centsToDecimalString` gives an outside service the
+  number or the text it takes.
+
+- **The lint rule `money/no-hand-conversion` holds this outside
+  `packages/money`.** It refuses every multiplication or division by 100, since a
+  name can't show what is money, except a quotient times 100, an operand whose
+  name ends in `pct` or `percent`, rounding to a hundred, and 100 times a literal
+  or a constant in capitals. Hits that stay are counted per file in
+  `scripts/money-baseline.json`: a fix lowers a file's entry, and no entry grows.
+  To list them, run `MONEY_BASELINE=off npm run lint` and
+  `MONEY_BASELINE=off npm run lint:packages`.
+
+---
+
 ## A library's pages share one client kit
 
 - **Package UIs take their fetch helpers, `LoadError`, `Pager` and paging from

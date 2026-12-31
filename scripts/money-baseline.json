@@ -1,0 +1,9 @@
+{
+  "no-hand-conversion": {
+    "checkin-app/e2e/support/receipts.ts": 2,
+    "checkin-app/src/lib/dev/seedPipeline.ts": 2,
+    "packages/income/src/pages/settings.tsx": 1,
+    "packages/receipt/src/components/receiptDraft.ts": 1,
+    "packages/receipt/src/pages/detail.tsx": 1
+  }
+}

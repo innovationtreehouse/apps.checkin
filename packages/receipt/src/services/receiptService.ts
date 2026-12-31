@@ -1,5 +1,6 @@
 import { isServiceError, ServiceError } from "@checkin/component-kit";
 import { SAME_NAME_CODE, sameNameMessage } from "@checkin/component-kit/sameName";
+import { centsToDollars } from "@checkin/money";
 import { DEFAULT_CURRENCY, DONOR_NAME_MAX, DonorEmailSchema, InKindDonorFieldsSchema, NO_DONOR_EMAIL_LABEL, type ReceiptState } from "@checkin/receipt-types";
 import { z } from "zod";
 import { db, type ReceiptUpdate, type Tx } from "../db";
@@ -1258,7 +1259,7 @@ export const receiptService = {
         { field: "partNumber", before: li.partNumber, after: edit.partNumber },
         { field: "manufacturer", before: li.manufacturer, after: edit.manufacturer },
         { field: "quantity", before: li.quantity, after: edit.quantity },
-        { field: "unitPrice", before: li.unitPriceCents / 100, after: edit.unitPrice },
+        { field: "unitPrice", before: centsToDollars(li.unitPriceCents), after: edit.unitPrice },
         { field: "isDelayed", before: li.isDelayed, after: edit.isDelayed },
       ];
 
@@ -1266,7 +1267,7 @@ export const receiptService = {
       const totalPriceCents = edit.totalPrice === undefined ? lineTotalAfterEdit(li, { quantity, unitPriceCents }) : toCents(edit.totalPrice);
       if (totalPriceCents > MAX_CENTS) throw new ServiceError(400, LINE_COST_MESSAGE);
       if (totalPriceCents !== li.totalPriceCents) {
-        edited.push({ field: "totalPrice", before: li.totalPriceCents / 100, after: totalPriceCents / 100 });
+        edited.push({ field: "totalPrice", before: centsToDollars(li.totalPriceCents), after: centsToDollars(totalPriceCents) });
       }
       const updated = await tx.receiptLineItem.update({
         where: { id: lineItemId },

@@ -13,6 +13,8 @@ const program = {
   leadMentorId: 5,
   phase: "RUNNING",
   enrollmentStatus: "OPEN",
+  orgMemberPriceCents: null,
+  nonOrgMemberPriceCents: null,
   previousRun: null,
   nextRun: null,
   confirmationReminderDays: [],

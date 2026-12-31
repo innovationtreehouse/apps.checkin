@@ -3,7 +3,7 @@
  * as the dollar strings a person typed; the routes take dollars as numbers.
  */
 import type { z } from "zod";
-import { asCurrencyCode, centsToDecimalString, type CurrencyCode, dollarsToCents } from "@checkin/money";
+import { asCurrencyCode, centsToDecimalString, centsToDollars, type CurrencyCode, dollarsToCents } from "@checkin/money";
 import { disagreementText, lineTotalAfterEdit, receiptMath, type ReceiptMath, type StoredLine } from "../lib/lineMath";
 import { CURRENCY_CODE, DEFAULT_CURRENCY, MAX_LINE_QUANTITY } from "@checkin/receipt-types";
 import {
@@ -216,7 +216,7 @@ export function canAddLine(r: ServerReceipt, draft: Draft): boolean {
 
 const HEADER_AMOUNTS: Record<string, string> = { shipping: "Shipping", tax: "Tax", tip: "Tip", fee: "Fee", discount: "Discount", receiptTotal: "Receipt total" };
 const LINE_AMOUNTS: Record<string, string> = { unitPrice: "unit price", totalPrice: "total" };
-const MAX_AMOUNT = (MAX_CENTS / 100).toLocaleString("en-US", { minimumFractionDigits: 2 });
+const MAX_AMOUNT = centsToDollars(MAX_CENTS).toLocaleString("en-US", { minimumFractionDigits: 2 });
 
 /** A schema's refusal of a receipt field, naming the field as the editor labels it. */
 function headerRefusal(issue: z.core.$ZodIssue): string {
