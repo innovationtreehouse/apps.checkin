@@ -38,6 +38,7 @@ import {
   windowDays,
   type ReconcileResult,
 } from "./reconcile";
+import { claimPayout } from "./rules/claimPayout";
 import { settlePayout, type PayoutAnswer } from "./rules/settlePayout";
 
 /** What one payout's turn through the outbox did; `throttled`: QuickBooks throttled it and the payout is as it was. */
@@ -65,9 +66,6 @@ export const isPostable = (r: Pick<PayoutReconciliation, "status" | "kind">) =>
 
 const isHeld = (r: Pick<PayoutReconciliation, "status" | "kind">) =>
   r.status === PayoutReconciliationStatus.OPEN && r.kind === RECON_KIND.NEEDS_MAPPING;
-
-const isStuck = (r: Pick<PayoutReconciliation, "status" | "kind">) =>
-  r.status === PayoutReconciliationStatus.OPEN && (r.kind === RECON_KIND.POST_FAILED || r.kind === RECON_KIND.OVER_CAP);
 
 /** The fields a post or hold writes; the expected deposit is the handing lane's, written only by intake. */
 type RowData = Partial<Omit<PayoutReconciliation, "expected">>;
@@ -425,24 +423,24 @@ export async function postPayout(
   const claim = await db.$transaction(async (tx) => {
     if (!(await lockReconciliation(tx, orgId, wait))) return null;
     const current = await tx.payoutReconciliation.findUniqueOrThrow({ where: { id } });
-    if (!postable(current) || isClaimed(current, claimedAt.getTime())) return { row: current, attempted: undefined };
-    // The write was built from `row`; a deposit handed over again since then waits for the next turn to rebuild it.
-    if (!sameDeposit(current, row)) return { row: current, attempted: undefined };
-    // Only a post that may create marks the attempt: one that can only match leaves nothing to find later.
-    const mayLand = gate.mayCreate && current.payoutDate > gate.closedThrough;
-    const claimed = await tx.payoutReconciliation.update({
-      where: { id },
-      data: {
-        postClaimedAt: claimedAt,
-        qbCreateAttemptedAt: current.qbCreateAttemptedAt ?? (mayLand ? claimedAt : null),
-        // This write moves updatedAt, so a stuck payout with no first-failure time takes the one it was listed with.
-        qbFirstFailedAt: isStuck(current) ? (current.qbFirstFailedAt ?? current.updatedAt) : null,
-      },
+    const canPost = postable(current);
+    const held = isClaimed(current, claimedAt.getTime());
+    const decision = claimPayout({
+      current,
+      postable: canPost,
+      claimed: held,
+      // The write was built from `row`; a deposit handed over again since then waits for the next turn to rebuild it.
+      // Comparing throws on a damaged stored deposit, so only a payout free to post is compared.
+      sameDeposit: canPost && !held && sameDeposit(current, row),
+      gate,
+      now: claimedAt,
     });
-    return { row: claimed, attempted: current.qbCreateAttemptedAt };
+    if (decision.kind === "refused") return { kind: decision.kind, row: current };
+    const claimed = await tx.payoutReconciliation.update({ where: { id }, data: decision.data });
+    return { kind: decision.kind, row: claimed, attemptedBefore: decision.attemptedBefore };
   });
   if (!claim) return null;
-  if (claim.attempted === undefined) return { outcome: "waiting", row: claim.row };
+  if (claim.kind === "refused") return { outcome: "waiting", row: claim.row };
   const claimed = claim.row;
 
   let result: PostResult;
@@ -451,9 +449,9 @@ export async function postPayout(
   } else {
     let own: OwnEntry | "throttled" = { kind: "none" };
     let lookupFailed: PostFailure | null = null;
-    if (claim.attempted) {
+    if (claim.attemptedBefore) {
       try {
-        own = await ownEntry(posting.client, orgId, claimed, claim.attempted);
+        own = await ownEntry(posting.client, orgId, claimed, claim.attemptedBefore);
       } catch (e) {
         const f = postFailure(e);
         // A transient failure with a retry left waits for the next run, which looks again.
