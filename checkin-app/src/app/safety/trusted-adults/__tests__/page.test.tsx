@@ -542,6 +542,27 @@ describe("safety/trusted-adults page", () => {
     expect(screen.getByText("Name: Gary G. Guardian")).toBeInTheDocument();
   });
 
+  it.each([
+    ["waiting on the board", "PENDING_BOARD_REVIEW", "Proposed changes — not in effect until you approve", true],
+    ["waiting on the family", "PENDING_SUBJECT_ACTION", "Proposed changes — not in effect until you approve", true],
+    ["denied", "DENIED", "Proposed changes: denied, not in effect", false],
+    ["approved", "APPROVED", null, false],
+    ["approved and since expired", "EXPIRED", null, false],
+  ])("words the proposed-changes box for a change that is %s", async (_label, status, heading, replacesOnApproval) => {
+    const changed = [{
+      ...trustedAdults[0],
+      reviews: [{ ...trustedAdults[0].reviews[0], kind: "MODIFIED", status, proposedName: "Gary G. Guardian" }],
+    }];
+    setSession({ id: 1, isBoardMember: true, householdId: 1 });
+    mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: changed } });
+    renderPage();
+    await screen.findByText("Guardian House");
+
+    expect(screen.queryByText(/^Proposed changes/)?.textContent ?? null).toBe(heading);
+    expect(screen.queryAllByText("Name: Gary G. Guardian")).toHaveLength(heading ? 1 : 0);
+    expect(screen.queryAllByText(/these replace them on approval/)).toHaveLength(replacesOnApproval ? 1 : 0);
+  });
+
   it("offers Reset on a denied review", async () => {
     const denied = [{ ...trustedAdults[0], reviews: [{ ...trustedAdults[0].reviews[0], status: "DENIED" }] }];
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
