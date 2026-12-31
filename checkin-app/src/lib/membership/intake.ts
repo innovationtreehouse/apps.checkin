@@ -19,7 +19,7 @@ import { ensureHouseholdMembership, lockAndFindDeniedHousehold, raiseDeniedHouse
 import { fromWhere, openProcess } from "@/lib/membership/lifecycle";
 import { findOpenPersonAgreement } from "@/lib/membership/personAgreementTriggers";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
-import { addHouseholdLead, householdHasAdultLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError, MAX_HOUSEHOLD_LEADS } from "@/lib/household/leads";
+import { addHouseholdLead, householdHasAdultLead, householdLeadsWhere, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError, MAX_HOUSEHOLD_LEADS } from "@/lib/household/leads";
 import { ADD_OWN_AGE_TO_APPLY, hasAdultLead, NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
 import { ageBand, hasKnownAge, isYouthPerson } from "@/lib/programAge";
 import { upsertPrimaryContact, reconcileAndWarn, type EmergencyContactWarning } from "@/lib/emergencyContacts/service";
@@ -117,8 +117,10 @@ async function loadUserWithHousehold(userId: number) {
     });
 }
 
+const notLead = () => new IntakeError("not_lead", "Only a household lead can manage the membership application.");
+
 function assertLead(user: NonNullable<Awaited<ReturnType<typeof loadUserWithHousehold>>>) {
-    if (!user.isHouseholdLead) throw new IntakeError("not_lead", "Only a household lead can manage the membership application.");
+    if (!user.isHouseholdLead) throw notLead();
 }
 
 /** Read the caller's current membership/application state, prefilled for the form. */
@@ -430,6 +432,8 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
             // writer takes them in; the household update below would invert it.
             await lockAndFindDeniedHousehold(tx, [householdId]);
             await lockLiveHouseholds(tx, [householdId]);
+            // Removing or moving a lead takes this lock too, so the caller's lead status holds until the save commits.
+            if (!await tx.person.findFirst({ where: { id: userId, ...householdLeadsWhere(householdId) }, select: { id: true } })) throw notLead();
             const refuseTreehouseAdd = async () => {
                 if (await isTreehouseHousehold(tx, householdId)) throw new IntakeError("treehouse_account", TREEHOUSE_HOUSEHOLD_REFUSAL);
             };

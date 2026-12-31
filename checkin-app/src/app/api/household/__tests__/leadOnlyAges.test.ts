@@ -3,8 +3,8 @@
  *
  * Once a household has a lead, only a lead sets or changes a member's date of
  * birth or over-25 declaration, their own included. A household with no lead is
- * unchanged. A member edit checks the caller's lead status again once it holds the
- * household lock.
+ * unchanged. Adding or editing a member checks the caller's lead status again once it
+ * holds the household lock.
  */
 
 import type { NextRequest } from "next/server";
@@ -233,6 +233,19 @@ describe("PATCH /api/household — adding a member", () => {
         expect(res.status).toBe(403);
         expect((await res.json()).error).toBe("Only household leads can add household members");
         expect(tx.person.create).not.toHaveBeenCalled();
+    });
+});
+
+describe("PATCH /api/household — the caller stops leading before the add takes the household lock", () => {
+    it("refuses the add, writing nothing", async () => {
+        signInAs(LEAD, true);
+        tx.person.findFirst.mockResolvedValue(null);
+        const res = await addMember({ memberName: "New Kid", memberDob: "2016-01-01" });
+        expect(res.status).toBe(403);
+        expect((await res.json()).error).toBe("Only household leads can add household members");
+        expect(tx.person.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: LEAD, householdId: 10, isHouseholdLead: true } }));
+        expect(tx.person.create).not.toHaveBeenCalled();
+        expect(tx.auditLog.create).not.toHaveBeenCalled();
     });
 });
 

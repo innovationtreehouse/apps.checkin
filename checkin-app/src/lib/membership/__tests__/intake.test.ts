@@ -24,7 +24,8 @@ const txQueryRaw = jest.fn();
 // saveIntake's two person.creates run on a tx client (they pair the create
 // with mintPersonId(tx)). Same delegate object as the root mock below,
 // so the assertions in this file stay pointed at one place.
-const mockPerson = { findUnique: jest.fn(), update: jest.fn(), create: jest.fn(), findMany: jest.fn().mockResolvedValue([]) };
+// findFirst answers saveIntake's check, under the lock, that the caller still leads.
+const mockPerson = { findUnique: jest.fn(), findFirst: jest.fn().mockResolvedValue({ id: 1 }), update: jest.fn(), create: jest.fn(), findMany: jest.fn().mockResolvedValue([]) };
 const mockHousehold = { update: jest.fn() };
 const txEmergencyContact = { findMany: jest.fn().mockResolvedValue([]), update: jest.fn(), count: jest.fn().mockResolvedValue(0) };
 const tx = { $queryRaw: txQueryRaw, person: mockPerson, household: mockHousehold, orgMembershipProcess: txMembershipProcess, auditLog: txAuditLog, emergencyContact: txEmergencyContact };
@@ -844,6 +845,20 @@ describe('saveIntake', () => {
     it('not_lead when the caller is not a household lead', async () => {
         prisma.person.findUnique.mockResolvedValue({ ...baseUser, isHouseholdLead: false });
         await expect(saveIntake(1, {})).rejects.toMatchObject({ code: 'not_lead' });
+    });
+
+    it('not_lead when the caller stops leading before the save takes the household lock, writing nothing', async () => {
+        mockPerson.findFirst.mockResolvedValueOnce(null);
+        await expect(saveIntake(1, {
+            household: { line1: '1 Main St', emergencyContactName: 'Aunt May' },
+            primaryParent: { name: 'Me' },
+            children: [{ name: 'New Kid', dob: '2015-01-01' }],
+        })).rejects.toMatchObject({ code: 'not_lead', message: 'Only a household lead can manage the membership application.' });
+        expect(mockPerson.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 1, householdId: 7, isHouseholdLead: true } }));
+        expect(prisma.household.update).not.toHaveBeenCalled();
+        expect(upsertPrimaryContact).not.toHaveBeenCalled();
+        expect(mockPerson.update).not.toHaveBeenCalled();
+        expect(mockPerson.create).not.toHaveBeenCalled();
     });
 
     it('normalized address data updates the household; emergency-contact fields upsert the primary contact', async () => {

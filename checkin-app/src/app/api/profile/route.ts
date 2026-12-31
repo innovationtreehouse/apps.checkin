@@ -17,6 +17,8 @@ import { personActor, recordAudit } from "@/lib/auditActor";
 import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
 
+class AgeLeadRequiredError extends Error {}
+
 export const GET = handler('GET /api/profile', async ({ auth }) => {
     if (auth.type !== 'session') throw unauthorized();
     const profile = await prisma.person.findUnique({
@@ -87,7 +89,17 @@ export const PATCH = withAuth(
 
             const emails: number[] = [];
             const updatedProfile = await prisma.$transaction(async (tx) => {
-                if (me) await lockHouseholdRows(tx, [me.householdId]);
+                if (me) {
+                    await lockHouseholdRows(tx, [me.householdId]);
+                    // Another save may have changed the caller's age, household or lead status before this one got the lock.
+                    const current = await tx.person.findUnique({
+                        where: { id: userId },
+                        select: { dateOfBirth: true, isDeclaredAdult: true, householdId: true },
+                    });
+                    if (current?.householdId && changesAge(age, current) && !(await setsHouseholdAges(tx, userId, current.householdId))) {
+                        throw new AgeLeadRequiredError();
+                    }
+                }
                 const updatedProfile = await tx.person.update({
                     where: { id: userId },
                     data: {
@@ -123,6 +135,7 @@ export const PATCH = withAuth(
 
         } catch (error) {
             if (error instanceof InvalidDobError) return apiError(error.message, 400);
+            if (error instanceof AgeLeadRequiredError) return apiError(AGE_LEAD_ONLY_REFUSAL, 403);
             logger.error("Profile PATCH Error:", error);
             await logBackendError(error, "PATCH /api/profile");
             return apiError("Internal Server Error", 500);
