@@ -7,15 +7,13 @@ import { ports } from "../../runtime";
 import { mailQueueService } from "../../services/mailQueueService";
 import { receiptService } from "../../services/receiptService";
 
-vi.mock("../../db", () => ({ db: { $transaction: vi.fn(), receipt: { findFirst: vi.fn() } } }));
+vi.mock("../../db", () => ({ db: { receipt: { findFirst: vi.fn() }, receiptMailItem: { findFirst: vi.fn() } } }));
 vi.mock("../../runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../runtime")>()),
   requireActor: vi.fn().mockResolvedValue({ id: 7 }),
   getOrgId: vi.fn().mockResolvedValue("org-1"),
   ports: vi.fn(),
 }));
-
-const noItem = { receiptMailItem: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) } };
 
 const ctx = (reason: string): ReceiptRouteCtx => ({
   req: new Request("http://test/", { method: "POST", body: JSON.stringify({ reason }) }),
@@ -27,7 +25,7 @@ const ctx = (reason: string): ReceiptRouteCtx => ({
 
 beforeEach(() => {
   vi.mocked(db.receipt.findFirst).mockResolvedValue(null);
-  vi.mocked(db.$transaction).mockImplementation(((work: (tx: typeof noItem) => unknown) => work(noItem)) as never);
+  vi.mocked(db.receiptMailItem.findFirst).mockResolvedValue(null);
   vi.mocked(ports).mockReturnValue({ people: {}, reimbursees: { byId: async () => null } } as never);
 });
 
