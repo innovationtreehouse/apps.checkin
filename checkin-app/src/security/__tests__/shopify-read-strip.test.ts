@@ -229,6 +229,15 @@ describe('mirror registry — stripping', () => {
         }
     });
 
+    it.each([true, false, null])('the payment queue ships ownHousehold %s to finance and the board', async (ownHousehold) => {
+        const row = { id: 3, ownHousehold };
+        for (const flag of ['isBoardMember', 'isFinance'] as const) {
+            signIn([flag]);
+            const res = await handler('GET /api/finance-ops/payments', async () => ({ PaymentQueueRow: [row] }))(new NextRequest('http://localhost/api/finance-ops/payments'));
+            expect([flag, res.status, await res.json()]).toEqual([flag, 200, [row]]);
+        }
+    });
+
     it.each(FINANCE_ENDPOINTS)('%s ships finance what it ships the board', async (endpoint) => {
         signIn(['isBoardMember']);
         const board = (await call(endpoint)).body;
