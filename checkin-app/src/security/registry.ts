@@ -2051,9 +2051,9 @@ defineOutbound({
 defineOutbound({
     surface: 'google.directory.group-members',
     // packages/google-workspace/src/client.ts → admin.googleapis.com Directory API,
-    // groups/{groupKey}/members list, insert and delete. The group address and each
-    // member's email address ('pii'); no names, ages or other model data.
-    tiers: ['public', 'pii'],
+    // groups/{groupKey}/members list, insert and delete. The group address ('internal')
+    // and each member's email address ('pii'); no names, ages or other model data.
+    tiers: ['internal', 'pii'],
 });
 
 defineOutbound({
