@@ -52,6 +52,13 @@ const KIND_HELP: Record<string, string> = {
 const LINKED_OWN_DEPOSIT = "The app had already booked this payout; it is linked to the app's own deposit and your action was not applied";
 const NOT_READY = "it is being posted, its payout changed, or a books-map role it needs has no account";
 
+/** What finance is told when a retry or a booking comes back with the payout settled, by its status. */
+const SETTLED_MESSAGE: Partial<Record<string, string>> = {
+  POSTED: "Booked",
+  MATCHED: "Matched to a deposit already in QuickBooks",
+  RESOLVED: "The payout was already settled",
+};
+
 /** Whether a note holds only stray-entry warnings, each of which may end in "; void …" advice. Such a note never says why a payout is open. */
 const onlyStrayWarnings = (note: string) => note.split("; ").every((part) => strayEntryOf(part) || part.startsWith("void "));
 
@@ -106,11 +113,10 @@ function RowActions({ row, onDone }: { row: ReconRow; onDone: () => void }) {
   /** Retry or book. The server answers 200 with the saved row even when nothing was booked. */
   const book = (action: "retry" | "book") =>
     act(() => post<ReconRow>(`/reconciliation/${row.id}/resolve`, { action }), (saved) => {
-      if (saved.status === "POSTED" && saved.qbNote) showWarning(withNote("Booked", saved.qbNote));
-      else if (saved.status === "POSTED") showSuccess("Booked");
-      else if (saved.status === "MATCHED") showSuccess("Matched to a deposit already in QuickBooks");
-      else if (saved.status === "RESOLVED") showSuccess("The payout was already settled");
-      else showError(`The payout was not booked: ${notBookedReason(saved)}`);
+      const settled = SETTLED_MESSAGE[saved.status];
+      if (!settled) showError(`The payout was not booked: ${notBookedReason(saved)}`);
+      else if (saved.qbNote) showWarning(withNote(settled, saved.qbNote));
+      else showSuccess(settled);
     });
   const needReason = () => {
     if (!reason.trim()) showError("Enter a reason first");
