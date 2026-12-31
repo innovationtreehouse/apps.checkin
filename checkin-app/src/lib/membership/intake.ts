@@ -6,7 +6,7 @@ import { personActor } from "@/lib/auditActor";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { isPrismaError, uniqueViolationFields } from "@/lib/prismaUniqueViolation";
 import { EMAIL_IN_USE_REFUSAL } from "@/lib/household/emailInUse";
-import type { OrgMembershipProcess } from "@/generated/prisma/client";
+import type { OrgMembershipProcess, Person } from "@/generated/prisma/client";
 import { IN_FLIGHT_INITIAL_STATUSES } from "@/lib/membership/phases";
 import { getExternalStatus, advanceExternalIfComplete } from "@/lib/membership/external";
 import { getOwnBackgroundCheck } from "@/lib/membership/checkStarted";
@@ -85,6 +85,9 @@ export interface IntakeSaveInput {
     secondaryParent?: ParentInput | null;
     children?: ChildInput[];
 }
+
+/** What the under-18 rule reads of the caller: their age, and the details they can't change. */
+type CallerOnFile = Pick<Person, "name" | "allergies" | "dateOfBirth" | "isDeclaredAdult" | "ageToCome">;
 
 type AgeOnFile = { dateOfBirth: Date | null; isDeclaredAdult: boolean | null };
 
@@ -370,12 +373,12 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
     let youthSelfEditReported = false;
     const differs = (submitted: string | null | undefined, stored: string | null | undefined) =>
         submitted !== undefined && (submitted || null) !== (stored || null);
-    const isYouthSelfEdit = (personId: number | undefined, submitted: Pick<ParentInput, "name" | "dob" | "over25" | "allergies">) => {
-        if (personId !== userId || !isYouthPerson(user, today)) return false;
+    const isYouthSelfEdit = (caller: CallerOnFile | undefined, personId: number | undefined, submitted: Pick<ParentInput, "name" | "dob" | "over25" | "allergies">) => {
+        if (personId !== userId || !caller || !isYouthPerson(caller, today)) return false;
         const changed = !!submitted.over25
-            || differs(submitted.name ?? undefined, user.name)
-            || differs(submitted.dob, user.dateOfBirth?.toISOString().slice(0, 10))
-            || differs(submitted.allergies, user.allergies);
+            || differs(submitted.name ?? undefined, caller.name)
+            || differs(submitted.dob, caller.dateOfBirth?.toISOString().slice(0, 10))
+            || differs(submitted.allergies, caller.allergies);
         if (changed && !youthSelfEditReported) {
             youthSelfEditReported = true;
             rejections.push({
@@ -437,7 +440,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
             // person: a form loaded before they moved away would create a second record for them.
             const onFile = new Map((await tx.person.findMany({
                 where: { householdId },
-                select: { id: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true },
+                select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, allergies: true },
             })).map((p) => [p.id, p]));
             if ([input.secondaryParent, ...(input.children ?? [])].some((p) => p?.id && !onFile.has(p.id))) {
                 throw new IntakeError("household_changed", "Someone on this form is no longer in your household. Reload and try again.");
@@ -467,14 +470,14 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                 }
             }
 
+            const callerOnFile = onFile.get(userId);
             // Primary parent is always the caller.
-            if (input.primaryParent && !isYouthSelfEdit(userId, input.primaryParent)) {
+            if (input.primaryParent && !isYouthSelfEdit(callerOnFile, userId, input.primaryParent)) {
                 // A submitted-but-blank name is rejected rather than silently dropped
                 // — this is the caller's own name, always required.
                 if (input.primaryParent.name !== undefined && !nameWrite(input.primaryParent.name)) {
                     throw new IntakeError("name_required", "Your name is required.", ["primaryName"]);
                 }
-                const callerOnFile = onFile.get(userId);
                 // The primary applicant is already a household lead (set at startIntake).
                 await tx.person.update({
                     where: { id: userId },
@@ -487,7 +490,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
             }
 
             // Secondary parent: update if the form names them by id, else create.
-            if (input.secondaryParent && !isYouthSelfEdit(input.secondaryParent.id, input.secondaryParent)) {
+            if (input.secondaryParent && !isYouthSelfEdit(callerOnFile, input.secondaryParent.id, input.secondaryParent)) {
                 const sp = input.secondaryParent;
                 let spName: string | undefined;
                 if (sp.id) {
@@ -535,7 +538,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
             // Children are non-lead household members. Update those named by id,
             // create the rest. Never delete; never add a HouseholdLead row.
             for (const child of input.children ?? []) {
-                if (isYouthSelfEdit(child.id, child)) continue;
+                if (isYouthSelfEdit(callerOnFile, child.id, child)) continue;
                 let childName: string | undefined;
                 if (child.id) {
                     const submittedName = nameWrite(child.name);
@@ -570,7 +573,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
             // Members added in this save (children / second parent) may collide with an
             // existing emergency contact — re-evaluate and flag (direction B).
             const contactWarning = await reconcileAndWarn(tx, householdId);
-            emails.push(...await notifyBoardOfYouthLeads(tx, user.household?.householdMembers ?? []));
+            emails.push(...await notifyBoardOfYouthLeads(tx, [...onFile.values()]));
             return contactWarning;
         }, { maxWait: 5_000, timeout: 15_000 });
     } catch (e) {

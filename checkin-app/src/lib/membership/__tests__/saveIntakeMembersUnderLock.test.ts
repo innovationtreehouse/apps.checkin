@@ -47,7 +47,7 @@ jest.mock('@/lib/membership/checkStarted', () => ({ getOwnBackgroundCheck: jest.
 const CALLER = 1, SECOND_PARENT = 4, CHILD = 5;
 const childDob = new Date(Date.UTC(new Date().getUTCFullYear() - 9, 0, 1));
 
-type Member = { id: number; isHouseholdLead: boolean; dateOfBirth: Date | null; isDeclaredAdult: boolean; ageToCome: null };
+type Member = { id: number; isHouseholdLead: boolean; dateOfBirth: Date | null; isDeclaredAdult: boolean; ageToCome: null; name?: string; allergies?: string | null };
 const caller: Member = { id: CALLER, isHouseholdLead: true, dateOfBirth: null, isDeclaredAdult: true, ageToCome: null };
 const secondParent: Member = { id: SECOND_PARENT, isHouseholdLead: true, dateOfBirth: null, isDeclaredAdult: true, ageToCome: null };
 const child: Member = { id: CHILD, isHouseholdLead: false, dateOfBirth: childDob, isDeclaredAdult: false, ageToCome: null };
@@ -135,6 +135,64 @@ describe('saveIntake with an age added before the household is locked', () => {
 
         expect(mockPerson.update).not.toHaveBeenCalled();
     });
+});
+
+describe('saveIntake when the caller is under 18 once the household is locked', () => {
+    const noAge: Member = { ...caller, isDeclaredAdult: false };
+    const youth: Member = { ...noAge, dateOfBirth: childDob, name: 'Caller', allergies: 'nuts' };
+    const kid = { id: CHILD, name: 'Kid' };
+
+    it.each<[string, IntakeSaveInput]>([
+        ['the primary parent, over 25', { primaryParent: { dob: '', over25: true }, children: [kid] }],
+        ['the second parent, over 25', { secondaryParent: { id: CALLER, dob: '', over25: true }, children: [kid] }],
+        ['a child with another date', { children: [{ id: CALLER, dob: '1990-01-01' }, kid] }],
+        ['a child with a blank date', { children: [{ id: CALLER, dob: '' }, kid] }],
+    ])('leaves their record as it is when the form names them as %s, and saves the rest', async (_section, input) => {
+        members([noAge, child], [youth, child]);
+
+        const { rejections } = await saveIntake(CALLER, input);
+
+        expect(rejections).toEqual([{
+            section: 'primaryParent',
+            code: 'youth',
+            message: "We saved the rest of the form, but someone under 18 can't change their own details, so yours were left as they were.",
+        }]);
+        expect(mockPerson.update.mock.calls.map(([args]) => args)).toEqual([{ where: { id: CHILD }, data: { name: 'Kid' } }]);
+        expect(addHouseholdLead).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, Member]>([
+        ['unchanged since the save began', youth],
+        ['changed since the save began', { ...youth, name: 'Old Name', allergies: null }],
+    ])('reports nothing when the form sends the details on file, %s', async (_when, before) => {
+        members([before], [youth]);
+
+        const { rejections } = await saveIntake(CALLER, {
+            primaryParent: { name: 'Caller', dob: childDob.toISOString().slice(0, 10), over25: false, allergies: 'nuts' },
+        });
+
+        expect(rejections).toEqual([]);
+        expect(mockPerson.update).not.toHaveBeenCalled();
+    });
+});
+
+it('gives the Board alert the dates of birth read under the lock', async () => {
+    const underLock = [caller, { ...secondParent, dateOfBirth: childDob, isDeclaredAdult: false }, child];
+    members([caller, secondParent, child], underLock);
+
+    await saveIntake(CALLER, { children: [{ id: CHILD, name: 'Kid' }] });
+
+    expect(notifyBoardOfYouthLeads).toHaveBeenCalledTimes(1);
+    expect(notifyBoardOfYouthLeads).toHaveBeenCalledWith(mockTx, underLock);
+});
+
+it('saves the details of an adult caller whose record is unchanged', async () => {
+    members([caller], [caller]);
+
+    const { rejections } = await saveIntake(CALLER, { primaryParent: { name: 'Caller', allergies: 'bees' } });
+
+    expect(rejections).toEqual([]);
+    expect(mockPerson.update.mock.calls.map(([args]) => args)).toEqual([{ where: { id: CALLER }, data: { name: 'Caller', allergies: 'bees' } }]);
 });
 
 it('saves the second parent and children of an unchanged household, reading its members after the lock', async () => {
