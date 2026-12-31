@@ -9,6 +9,7 @@ import ReceiptFile from "./ReceiptFile";
 import { useRotation } from "./useRotation";
 import { describeKept, describeShort, EXPENSE_REJECTED, REJECTED_AS_COPY } from "../lib/describeReceipt";
 import type { DuplicateGroup, DuplicateMember } from "../lib/duplicateGroup";
+import { MAX_REJECT_REASON, reasonError } from "../lib/reasonLimits";
 import { retailerKey } from "../lib/retailer";
 
 export interface CompareLine {
@@ -152,10 +153,11 @@ function MemberLabel({ member, hrefOf }: { member: DuplicateMember; hrefOf: (id:
 /** Finance's reject of one match, with the reason it requires. */
 function RejectMatch({ title, onReject }: { title: string; onReject: (reason: string) => void }) {
   const [reason, setReason] = useState("");
+  const tooLong = reasonError(reason, MAX_REJECT_REASON);
   return (
     <Group align="end" gap={4}>
-      <TextInput size="xs" label={`Reason to reject ${title}`} value={reason} onChange={(e) => setReason(e.currentTarget.value)} />
-      <Button size="xs" variant="light" color="red" disabled={!reason.trim()} onClick={() => onReject(reason.trim())}>Reject {title}</Button>
+      <TextInput size="xs" label={`Reason to reject ${title}`} error={tooLong} value={reason} onChange={(e) => setReason(e.currentTarget.value)} />
+      <Button size="xs" variant="light" color="red" disabled={!reason.trim() || !!tooLong} onClick={() => onReject(reason.trim())}>Reject {title}</Button>
     </Group>
   );
 }

@@ -6,6 +6,7 @@ import MailCatchUp from "../components/MailCatchUp";
 import ReceiptFile from "../components/ReceiptFile";
 import { api, BASE, errorMessage, send, useLoad } from "../components/api";
 import { releaseAll, releaseOne } from "../components/releaseAll";
+import { MAX_REASON, reasonError } from "../lib/reasonLimits";
 import { heldMailDiscardAt, heldMailDiscardLine, heldMailDueForDiscard } from "../lib/mailWarnings";
 
 interface MailItem {
@@ -146,6 +147,7 @@ function MailItemCard({ item, claim, onDone }: { item: MailItem; claim: Claim | 
   const { formatDate, formatDateTime } = useOrgTimeFormat();
   const [email, setEmail] = useState("");
   const [reason, setReason] = useState("");
+  const tooLong = reasonError(reason, MAX_REASON);
   const path = `/mail-items/${item.id}`;
   const act = async (verb: string, body: unknown, success: string, failed: string) => {
     if (await send(`${path}/${verb}`, "POST", body, success, failed)) onDone();
@@ -195,13 +197,13 @@ function MailItemCard({ item, claim, onDone }: { item: MailItem; claim: Claim | 
           <Text size="sm" c="dimmed">This address can&apos;t be remembered as the assignee&apos;s: its sender check did not pass.</Text>
         )}
         <Group align="end">
-          <TextInput label="Discard reason" value={reason} onChange={(e) => setReason(e.currentTarget.value)} style={{ flex: 1 }} />
-          <Button color="red" variant="light" disabled={!reason.trim()} onClick={() => act("discard", { reason }, "Discarded", "Couldn't discard this mail")}>Discard</Button>
+          <TextInput label="Discard reason" error={tooLong} value={reason} onChange={(e) => setReason(e.currentTarget.value)} style={{ flex: 1 }} />
+          <Button color="red" variant="light" disabled={!reason.trim() || !!tooLong} onClick={() => act("discard", { reason }, "Discarded", "Couldn't discard this mail")}>Discard</Button>
           {!item.refusal && (
             <Button
               color="red"
               variant="subtle"
-              disabled={!reason.trim()}
+              disabled={!reason.trim() || !!tooLong}
               onClick={() => act("discard", { reason, ignoreFile: true }, "Discarded; this file is ignored from now on", "Couldn't discard and ignore this file")}
             >
               Discard and ignore this file from now on

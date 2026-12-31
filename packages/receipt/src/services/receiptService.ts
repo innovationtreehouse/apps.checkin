@@ -27,6 +27,7 @@ import { lineTotalAfterEdit } from "../lib/lineMath";
 import { messageFiles } from "../lib/mailLedger";
 import { deleteStoredFiles, readStoredFile, RETENTION_FILE_DELETED } from "../lib/fileStorage";
 import { listFilterWhere, type ReceiptListFilter } from "../lib/listFilter";
+import { MAX_REASON } from "../lib/reasonLimits";
 import { oweOutcomeNotice, sendOutcomeNotices } from "./outcomeNotices";
 import { BODY_COPY_DISCARDED, checkDuplicate, financialReviewReasons, getOrgSettings, pushReceipt, runFullFlow, SUBMITTER_CORRECTION_FIELDS } from "../lib/receipt-flow";
 import { listWords, missingDetails } from "../lib/missingDetails";
@@ -460,7 +461,7 @@ async function reserveOcrCall(actor: Actor): Promise<number> {
   });
 }
 
-const ResetReasonSchema = z.object({ reason: z.string().trim().min(1, "A reason is required").max(500) }).strict();
+const ResetReasonSchema = z.object({ reason: z.string().trim().min(1, "A reason is required").max(MAX_REASON) }).strict();
 
 /**
  * Finance or the Board gives `personId` a full reading allowance from now: one audit row naming

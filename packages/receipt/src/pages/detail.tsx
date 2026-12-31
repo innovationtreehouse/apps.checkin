@@ -20,6 +20,7 @@ import { isReadingAction, type ReceiptAuditAction } from "../lib/auditActions";
 import { day, REJECTED_AS_COPY } from "../lib/describeReceipt";
 import type { DuplicateGroup } from "../lib/duplicateGroup";
 import { missingDetails } from "../lib/missingDetails";
+import { MAX_REASON, MAX_REJECT_REASON, reasonError } from "../lib/reasonLimits";
 import { OCR_OFF_NOTE } from "../lib/ocrOff";
 import { OCR_DELAYED } from "../lib/ocrAllowance";
 import AllowanceReset from "../components/AllowanceReset";
@@ -211,6 +212,8 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
   }, [loadErrors]);
   const [note, setNote] = useState("");
   const [rejectReason, setRejectReason] = useState("");
+  const noteTooLong = reasonError(note, MAX_REASON);
+  const rejectTooLong = reasonError(rejectReason, MAX_REJECT_REASON);
   // The dollar total as typed; null until then, when the field shows the one already entered.
   const [usdTotal, setUsdTotal] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
@@ -585,8 +588,8 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
                 )}
                 {!TERMINAL.has(r.state) && !r.pushedAt && decides && (
                   <Group align="end" gap="xs">
-                    <Textarea label="Reason to reject" autosize value={rejectReason} onChange={(e) => setRejectReason(e.currentTarget.value)} style={{ flex: 1 }} />
-                    <Button size="xs" color="red" variant="light" disabled={saving || !rejectReason.trim()} onClick={() => void act("/reject", "POST", { reason: rejectReason.trim() }, "Rejected", "Couldn't reject this receipt", true)}>Reject</Button>
+                    <Textarea label="Reason to reject" error={rejectTooLong} autosize value={rejectReason} onChange={(e) => setRejectReason(e.currentTarget.value)} style={{ flex: 1 }} />
+                    <Button size="xs" color="red" variant="light" disabled={saving || !rejectReason.trim() || !!rejectTooLong} onClick={() => void act("/reject", "POST", { reason: rejectReason.trim() }, "Rejected", "Couldn't reject this receipt", true)}>Reject</Button>
                   </Group>
                 )}
                 {r.state === "financial_review" && own && <Text size="sm" c="dimmed">Someone else in finance decides on your own receipt.</Text>}
@@ -602,8 +605,8 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
                 )}
                 {(r.state === "discarded" || r.state === "rejected") && (
                   <Group align="end">
-                    <TextInput label="Why this file is never a receipt" value={note} onChange={(e) => setNote(e.currentTarget.value)} style={{ flex: 1 }} />
-                    <Button size="xs" variant="light" color="red" disabled={!note.trim()} onClick={() => void act("/ignore-file", "POST", { reason: note }, "This file is ignored in mail from now on", "Couldn't ignore this file")}>
+                    <TextInput label="Why this file is never a receipt" error={noteTooLong} value={note} onChange={(e) => setNote(e.currentTarget.value)} style={{ flex: 1 }} />
+                    <Button size="xs" variant="light" color="red" disabled={!note.trim() || !!noteTooLong} onClick={() => void act("/ignore-file", "POST", { reason: note }, "This file is ignored in mail from now on", "Couldn't ignore this file")}>
                       Ignore this file from now on
                     </Button>
                   </Group>
