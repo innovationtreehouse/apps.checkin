@@ -10,6 +10,7 @@ import { UNDELIVERABLE_LIBRARY } from "@/lib/emailUndeliverableLabel";
 import { EMAIL_FAILURE_SOURCES, logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { SETTLE_ON_PAGE, settledOnPage, shopifyReadErrorText, unreadLine } from "@/lib/problemsLines";
+import type { LibraryName, StepTable } from "@/lib/problemsSteps";
 import { RetryDismissed } from "@/lib/problemRetryDismissed";
 import { currentPostingWarnings } from "@/lib/finance/postingRuns";
 import { checkEmailStuckItems, retryCheckEmail } from "@/lib/membership/positionCheck";
@@ -56,12 +57,22 @@ async function retryOutbox(item: { id: string; step: string }, by: ProblemRetrie
     await retryOutboxEmail(item);
 }
 
-/**
- * Each receipt-flow library's "stuck items" and "retry" ports, and its own Problems lines where it
- * has them; one with no database configured is not read. A source with no `env` lives in the app's
- * own database and is always read.
- */
-const SOURCES: { library: string; env?: string; read: () => Promise<(StuckItem & { detail?: string; alert?: true })[]>; retry: Retry; dismiss?: Dismiss; notices?: () => Promise<Notice[]> }[] = [
+/** What the Problems list calls on each source, and the source's own Problems lines where it has them. */
+interface SourcePorts<Step extends string = string> {
+    read: () => Promise<(StuckItem<Step> & { detail?: string; alert?: true })[]>;
+    retry: Retry;
+    dismiss?: Dismiss;
+    notices?: () => Promise<Notice[]>;
+}
+
+/** A package library with its own database, named in `LibrarySteps`, reading only the steps listed there for it. */
+type PackageSource = { [L in LibraryName]: SourcePorts<string & keyof StepTable<unknown>[L]> & { library: L; env: string } }[LibraryName];
+
+/** A source in the app's own database. */
+type AppSource = SourcePorts & { library: string; env?: undefined };
+
+/** Every source on the Problems list. A package library with no database configured is not read; an app source always is. */
+const SOURCES: (PackageSource | AppSource)[] = [
     {
         library: RECEIPT_LIBRARY,
         env: "RECEIPT_DATABASE_URL",
