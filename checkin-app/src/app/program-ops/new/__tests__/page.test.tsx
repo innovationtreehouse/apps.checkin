@@ -309,7 +309,7 @@ describe("CreateProgramPage", () => {
     const start = screen.getByLabelText("Start Date", { exact: false });
     fireEvent.change(start, { target: { value: "2026-01-10" } });
     fireEvent.change(screen.getByLabelText("End Date", { exact: false }), { target: { value: "2026-10-15" } });
-    fireEvent.click(await screen.findByRole("combobox", { name: /Membership year/ }));
+    fireEvent.click(await screen.findByLabelText("Membership year", { exact: false, selector: "input" }));
     fireEvent.click((await screen.findAllByRole("option"))[0]);
     const submit = screen.getByRole("button", { name: "Create Program" });
     expect(submit).toBeEnabled();
