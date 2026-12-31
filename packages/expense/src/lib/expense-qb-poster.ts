@@ -14,12 +14,12 @@ import { assertOrg, expenseRuntime, getExpenseRuntime, getOrgId } from "../runti
 import {
   claimQbTxn, claimedQbTxnIds, excludedQbTxnIds, lookupOwnEntry, type OwnEntry, type QbMatchEntity,
 } from "../services/qbMatchService";
-import { writeAudit } from "./audit";
+import { writeAudit, type ExpenseAuditAction } from "./audit";
 import type { Actor } from "./workflow-engine";
 import { matchedBaseline } from "./expense-qb-drift";
 import { composeWrite, type Built } from "../qb-write";
 import { logError, logWarn } from "./logger";
-import { qbStatesWhere } from "./qb-match-states";
+import { qbStatesWhere, type QbMatchState } from "./qb-match-states";
 import { outboxHolds } from "./signoff-facts";
 import { SYSTEM_ACTOR } from "./system-actor";
 import type { ExpenseSettings } from "../contract";
@@ -40,7 +40,7 @@ export const POSTABLE_QB_STATES = qbStatesWhere("runPosts");
 export const POSTING = "POSTING";
 
 /** Why an expense must not reach this QuickBooks company, or null when it may. */
-function notSendable(posting: ExpensePosting, e: { isTestData: boolean; vendorName: string | null }) {
+function notSendable(posting: ExpensePosting, e: { isTestData: boolean; vendorName: string | null }): { qbMatchState: SettledState; note: string } | null {
   if (posting.prod) {
     return e.isTestData ? { qbMatchState: "TEST_DATA_REFUSED", note: "not sent to QuickBooks: test data is never posted in prod" } : null;
   }
@@ -92,7 +92,7 @@ export type PostOptions = { book?: boolean; close?: CloseRead; settings?: Expens
 
 /** The org's QuickBooks entries created since `dayStart`, the org's midnight, counted from the audit rows settle() writes. */
 export async function qbCreatesToday(orgId: string, dayStart: Date, client: Db = db): Promise<number> {
-  return client.expenseAuditLog.count({ where: { action: "qb_created", changedAt: { gte: dayStart }, expense: { orgId } } });
+  return client.expenseAuditLog.count({ where: { action: "qb_created" satisfies ExpenseAuditAction, changedAt: { gte: dayStart }, expense: { orgId } } });
 }
 
 /** QuickBooks ids are unique per entity type only, so claims are read for the entity being posted. */
@@ -206,7 +206,20 @@ async function buildWrite(client: Db, orgId: string, expense: Expense, posting: 
   return getExpenseRuntime().outbound("quickbooks.create", rows, async (stripped) => composeWrite(stripped, posting));
 }
 
-type SettleData = { qbMatchState: string; qbVendorId?: string; qbMatchBaseline?: string | null } & ({ qbTxnId?: undefined; qbTxnEntity?: undefined } | { qbTxnId: string; qbTxnEntity: string });
+/** The audit action for each match state a settled post can leave. */
+const SETTLED_ACTIONS = {
+  POST_FAILED: "qb_post_failed",
+  NEEDS_FINANCE: "qb_needs_finance",
+  UNBOOKED: "qb_unbooked",
+  AMBIGUOUS: "qb_ambiguous",
+  CREATED: "qb_created",
+  MATCHED: "qb_matched",
+  NOT_TEST_DATA: "qb_not_test_data",
+  TEST_DATA_REFUSED: "qb_test_data_refused",
+} satisfies { [S in QbMatchState]?: `qb_${Lowercase<S>}` & ExpenseAuditAction };
+type SettledState = keyof typeof SETTLED_ACTIONS;
+
+type SettleData = { qbMatchState: SettledState; qbVendorId?: string; qbMatchBaseline?: string | null } & ({ qbTxnId?: undefined; qbTxnEntity?: undefined } | { qbTxnId: string; qbTxnEntity: string });
 
 /** Settles a post that did not fail. Any outcome but `waiting` leaves the posting step, so it clears a failure. */
 async function settle(tx: Db, before: Expense, outcome: PostOutcome, data: SettleData, notes?: string): Promise<PostOutcome> {
@@ -216,7 +229,7 @@ async function settle(tx: Db, before: Expense, outcome: PostOutcome, data: Settl
   if (before.qbMatchState === data.qbMatchState && !data.qbTxnId) return outcome;
   await writeAudit(tx, SYSTEM_ACTOR, {
     expenseId: before.id,
-    action: `qb_${data.qbMatchState.toLowerCase()}`,
+    action: SETTLED_ACTIONS[data.qbMatchState],
     fieldChanged: "qbMatchState",
     valueBefore: before.qbMatchState,
     valueAfter: data.qbTxnId ? `${data.qbMatchState}:${data.qbTxnId}` : data.qbMatchState,
@@ -328,7 +341,7 @@ async function claimForPost(orgId: string, expenseId: string, posting: ExpensePo
     const current = locked.qbMatchState === POSTING ? { ...locked, qbMatchState: "POST_FAILED" } : locked;
     // State stays postable, so the next drain posts it; a stale claim is released.
     const release = async <O extends PostOutcome>(outcome: O, note: string): Promise<O> => {
-      if (locked.qbMatchState === POSTING) await settle(tx, locked, "waiting", { qbMatchState: current.qbMatchState }, note);
+      if (locked.qbMatchState === POSTING) await settle(tx, locked, "waiting", { qbMatchState: "POST_FAILED" }, note);
       return outcome;
     };
     if (!(await tx.expenseEvent.findFirst({ where: { orgId, expenseId }, select: { id: true } }))) return "waiting";
@@ -459,7 +472,10 @@ async function callAndSettle(orgId: string, expenseId: string, posting: ExpenseP
           if (afterSwitchOn) await flagHeld(tx, expenseId, `submitted after QuickBooks posting switched on, but dated ${date}, in closed books`);
           return settle(tx, before, "queued", { qbMatchState: "UNBOOKED" }, `dated ${date}, on or before the books closing date`);
         case "needs-finance":
-          if (!close.ok) return settle(tx, before, "waiting", { qbMatchState: before.qbMatchState });
+          if (!close.ok) {
+            await tx.expense.update({ where: { id: expenseId }, data: { qbMatchState: before.qbMatchState, qbClaimedAt: null } });
+            return "waiting";
+          }
           return settle(tx, before, "queued", { qbMatchState: "UNBOOKED" });
         case "failed":
           return recordFailure(tx, before, result, drain);
@@ -497,7 +513,7 @@ const ATTEMPT_PREFIX = /^attempt \d+ of \d+: /;
 
 /** Why the expense last went to NEEDS_FINANCE, as finance reads it on the expense; null when no note says. */
 export async function lastPostError(expenseId: string): Promise<string | null> {
-  const last = await db.expenseAuditLog.findFirst({ where: { expenseId, action: "qb_needs_finance" }, orderBy: { changedAt: "desc" }, select: { notes: true } });
+  const last = await db.expenseAuditLog.findFirst({ where: { expenseId, action: "qb_needs_finance" satisfies ExpenseAuditAction }, orderBy: { changedAt: "desc" }, select: { notes: true } });
   return last?.notes?.replace(ATTEMPT_PREFIX, "") || null;
 }
 

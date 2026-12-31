@@ -3,6 +3,7 @@ import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
 import { z } from "zod";
 import type { ExpenseOutcomeStatus, ExpenseOutcomes } from "../contract";
 import { db } from "../db";
+import type { ExpenseAuditAction } from "../lib/audit";
 import { getOrgId } from "../runtime";
 import type { SkipInput } from "./qbMatchService";
 
@@ -59,7 +60,7 @@ export const expenseOutcomes: ExpenseOutcomes = {
         backfill: true,
         needsReimbursement: true,
         approvals: { select: { status: true, notes: true }, orderBy: { id: "asc" } },
-        auditLog: { where: { action: "qb_skipped" }, select: { valueAfter: true }, orderBy: { id: "desc" }, take: 1 },
+        auditLog: { where: { action: "qb_skipped" satisfies ExpenseAuditAction }, select: { valueAfter: true }, orderBy: { id: "desc" }, take: 1 },
         _count: { select: { lineItems: { where: { signoffs: { none: { seat: "SUBMITTER" } } } } } },
       },
     });

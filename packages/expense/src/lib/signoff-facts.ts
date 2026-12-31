@@ -5,7 +5,7 @@ import { getExpenseRuntime } from "../runtime";
 import { isEveryday, lineKind, reimburseeUnknown, withinEverydayLimits, missingSeats, needsBoardApproval, needsBoardSeat, type FilledSeat, type Seat, type SignoffFacts, type StepSigner } from "./signoff";
 import type { ExpenseSettings } from "../contract";
 import { readExpenseSettings } from "../services/settingsService";
-import { writeAudit } from "./audit";
+import { writeAudit, type ExpenseAuditAction } from "./audit";
 import { advanceWorkflowInTx, type Actor } from "./workflow-engine";
 import { ServiceError } from "@checkin/component-kit";
 import { liveIds } from "./livePeople";
@@ -13,6 +13,10 @@ import { taxWaitsOnFinance } from "./reasons";
 import { clearedMatchState, clearPlan, goBackRefusal, type ClearedStep } from "./rules/clearSteps";
 
 export type { ClearedStep };
+
+const REIMBURSEE_SET = "reimbursee_set" satisfies ExpenseAuditAction;
+const BUCKET_MADE_FINAL = "bucket_made_final" satisfies ExpenseAuditAction;
+const SIGNOFF_KEPT_FROZEN = "signoff_kept_frozen" satisfies ExpenseAuditAction;
 
 type SignoffExpense = Pick<
   Expense,
@@ -144,7 +148,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
     db.expenseLineSignoff.findMany({ where: { expenseId: { in: ids } }, select: { expenseId: true, lineItemId: true, seat: true, signerUserId: true, signerHousehold: true } }),
     db.expense.findMany({ where: { id: { in: ids } }, select: { id: true, boardAuthorizedByUserId: true, boardAuthorizedByHousehold: true } }),
     db.expenseAuditLog.findMany({
-      where: { expenseId: { in: ids }, action: { in: ["reimbursee_set", "bucket_made_final"] } },
+      where: { expenseId: { in: ids }, action: { in: [REIMBURSEE_SET, BUCKET_MADE_FINAL] } },
       orderBy: { id: "desc" },
       select: { expenseId: true, action: true, lineItemId: true, userId: true },
     }),
@@ -209,8 +213,8 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
     const conflicted = unique([...parties, ...parties.flatMap(householdOf)]);
     const seated = unique(householdsAtSigning.get(expense.id)!.flatMap(seatedBy));
     const expenseAudits = auditsOf.get(expense.id) ?? [];
-    const setter = expenseAudits.find((a) => a.action === "reimbursee_set")?.userId ?? null;
-    const finalByConflicted = new Set(expenseAudits.filter((a) => a.action === "bucket_made_final" && conflicted.includes(a.userId)).map((a) => a.lineItemId));
+    const setter = expenseAudits.find((a) => a.action === REIMBURSEE_SET)?.userId ?? null;
+    const finalByConflicted = new Set(expenseAudits.filter((a) => a.action === BUCKET_MADE_FINAL && conflicted.includes(a.userId)).map((a) => a.lineItemId));
     const kind = lineKind(expense);
     // A card charge, or a reimbursee not yet named, counts as a member.
     const reimburseeIsMember = kind === "reimbursement" && expense.reimburseePersonId !== null ? isMember.get(expense.reimburseePersonId)! : true;
@@ -462,13 +466,13 @@ export async function clearFrom(
   const filled = await filledSeatsByLine(tx, expenseId);
   const targets = lineItemIds ?? [...facts.keys()];
   const onTargets = { expenseId, lineItemId: { in: targets } };
-  const keptRows = await tx.expenseAuditLog.findMany({ where: { ...onTargets, action: "signoff_kept_frozen" }, orderBy: { id: "desc" }, select: { lineItemId: true, valueBefore: true } });
+  const keptRows = await tx.expenseAuditLog.findMany({ where: { ...onTargets, action: SIGNOFF_KEPT_FROZEN }, orderBy: { id: "desc" }, select: { lineItemId: true, valueBefore: true } });
   const seats = await tx.expenseLineSignoff.findMany({ where: onTargets, orderBy: { id: "asc" } });
   const approvals = await tx.lineItemOwnerApproval.findMany({ where: onTargets, orderBy: { id: "asc" } });
   const { frozenToLog, voided, reopened, goesBack } = clearPlan({ targets, from, state: expense.state, facts, filled, keptRows, seats, approvals });
 
   for (const { lineItemId, kept } of frozenToLog) {
-    await writeAudit(tx, actor, { expenseId, action: "signoff_kept_frozen", lineItemId, fieldChanged: "seat", valueBefore: kept, valueAfter: kept, notes: `the line is fully signed; not cleared: ${reason}` });
+    await writeAudit(tx, actor, { expenseId, action: SIGNOFF_KEPT_FROZEN, lineItemId, fieldChanged: "seat", valueBefore: kept, valueAfter: kept, notes: `the line is fully signed; not cleared: ${reason}` });
   }
   if (voided.length === 0 && reopened.length === 0) return;
 
