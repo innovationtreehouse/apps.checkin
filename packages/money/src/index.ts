@@ -8,6 +8,20 @@
  * bug class (a boundary inventing a dollar-named field and forgetting the ÷100).
  */
 
+declare const centsBrand: unique symbol;
+
+/** An amount in whole cents. A plain number at runtime; only this file makes one. A unit price is not one: it can hold a fraction of a cent. */
+export type Cents = number & { readonly [centsBrand]: true };
+
+/** `T` unless it is `Cents`. A converter from dollars takes this, so passing it cents is a type error. */
+export type NotCents<T> = T extends Cents ? never : T;
+
+/** A number already in whole cents, as `Cents`. Throws unless it is a safe integer. */
+export function asCents(n: number): Cents {
+  if (!Number.isSafeInteger(n)) throw new Error(`Cents must be a safe integer, got ${n}`);
+  return n as Cents;
+}
+
 // Plain decimal text only: Number() would also take "0x10", "1e3" and "+5". Needs a digit, so blank ≠ $0.00.
 const PLAIN_DECIMAL = /^\s*-?(\d+\.?\d*|\.\d+)\s*$/;
 
@@ -33,17 +47,18 @@ function parseDollarsToCents(value: string | number): number {
 }
 
 /** Parse a dollar string/number (e.g. "123.45", 123.45) into integer cents. Throws on blank/NaN/Infinity. */
-export function dollarsToCents(value: string | number): number {
-  const cents = parseDollarsToCents(value);
-  if (Number.isNaN(cents)) throw new Error(`Invalid monetary value: ${value}`);
-  return cents;
+export function dollarsToCents<T extends string | number>(value: NotCents<T>): Cents {
+  const dollars: string | number = value;
+  const cents = parseDollarsToCents(dollars);
+  if (Number.isNaN(cents)) throw new Error(`Invalid monetary value: ${dollars}`);
+  return cents as Cents;
 }
 
 /** Parse a dollar string into integer cents. Returns null for empty/missing/invalid input. */
-export function dollarsToCentsOrNull(value: string | undefined): number | null {
+export function dollarsToCentsOrNull(value: string | undefined): Cents | null {
   if (value === undefined) return null;
   const cents = parseDollarsToCents(value);
-  return Number.isNaN(cents) ? null : cents;
+  return Number.isNaN(cents) ? null : (cents as Cents);
 }
 
 /** Integer cents as a dollar number for an external API's wire format (e.g. QuickBooks); never for display. Throws unless `cents` is a safe integer. */
@@ -57,7 +72,9 @@ export function centsToDecimalString(cents: number): string {
   return centsToDollars(cents).toFixed(2);
 }
 
-/** Sum integer-cent amounts. Inputs must already be integer cents. */
+/** Sum integer-cent amounts. Inputs must already be integer cents. The sum is `Cents` only when every input is. */
+export function sumCents(...amounts: Cents[]): Cents;
+export function sumCents(...amounts: number[]): number;
 export function sumCents(...amounts: number[]): number {
   return amounts.reduce((acc, n) => acc + n, 0);
 }
@@ -72,7 +89,7 @@ export function sumCents(...amounts: number[]): number {
  * Throws unless the total and every weight are safe integers, and unless the total is zero when
  * there are no parts.
  */
-export function allocateCents(totalCents: number, weights: readonly number[]): number[] {
+export function allocateCents(totalCents: number, weights: readonly number[]): Cents[] {
   for (const n of [totalCents, ...weights]) {
     if (!Number.isSafeInteger(n)) throw new Error(`Allocation amounts must be safe integers, got ${n}`);
   }
@@ -103,7 +120,7 @@ export function allocateCents(totalCents: number, weights: readonly number[]): n
     p.floor += one;
     leftover -= 1;
   }
-  return shares.map((p) => Number(p.floor));
+  return shares.map((p) => Number(p.floor) as Cents);
 }
 
 // Floating-point noise in quantity × unit price, not a real fraction of a cent.

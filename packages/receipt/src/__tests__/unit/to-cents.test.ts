@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Cents } from "@checkin/money";
 import { ManualDetailsSchema, toCents } from "../../lib/schemas";
 
 describe("toCents", () => {
@@ -16,6 +17,12 @@ describe("toCents", () => {
 
   it.each(["12abc", "12.5x", "abc", "", "1e3"])("refuses %j", (v) => {
     expect(() => toCents(v)).toThrow();
+  });
+
+  it("refuses Cents at compile time and takes a plain number or a string", () => {
+    type Takes<A extends number | string | undefined> = typeof toCents<A> extends (dollars: A) => Cents ? true : false;
+    const takes: [Takes<Cents>, Takes<number>, Takes<string>] = [false, true, true];
+    expect(takes).toEqual([false, true, true]);
   });
 });
 

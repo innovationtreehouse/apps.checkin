@@ -1,5 +1,38 @@
 import { describe, it, expect } from "vitest";
-import { centsToDecimalString, centsToDollars, dollarsToCents, dollarsToCentsOrNull, sumCents, formatCents } from "./index";
+import { asCents, type Cents, centsToDecimalString, centsToDollars, dollarsToCents, dollarsToCentsOrNull, type NotCents, sumCents, formatCents } from "./index";
+
+describe("asCents", () => {
+  it.each([0, -250, 12345])("takes %s unchanged", (n) => expect(asCents(n)).toBe(n));
+  it.each([1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])("refuses %s", (n) => {
+    expect(() => asCents(n)).toThrow("safe integer");
+  });
+});
+
+describe("Cents at compile time", () => {
+  type Refused<T> = [T] extends [never] ? true : false;
+  type IsCents<T> = [T] extends [Cents] ? true : false;
+
+  it("is refused by the dollar converters, which take a plain number or a string", () => {
+    const refused: [Refused<NotCents<Cents>>, Cents extends Parameters<typeof dollarsToCentsOrNull>[0] ? false : true] = [true, true];
+    const taken: [Refused<NotCents<number>>, Refused<NotCents<string>>] = [false, false];
+    expect(refused.every(Boolean) && !taken.some(Boolean)).toBe(true);
+
+    type Takes<A extends string | number> = typeof dollarsToCents<A> extends (value: A) => Cents ? true : false;
+    const takes: [Takes<Cents>, Takes<number>, Takes<string>] = [false, true, true];
+    expect(takes).toEqual([false, true, true]);
+  });
+
+  it("comes from sumCents only when every input is Cents", () => {
+    const whole = asCents(100);
+    const plain: number = 200;
+    const all = sumCents(whole, whole);
+    const mixed = sumCents(whole, plain);
+    const none = sumCents(plain, plain);
+    const isCents: [IsCents<typeof all>, IsCents<typeof mixed>, IsCents<typeof none>] = [true, false, false];
+    expect(isCents).toEqual([true, false, false]);
+    expect([all, mixed, none]).toEqual([200, 300, 400]);
+  });
+});
 
 describe("centsToDollars", () => {
   it("round-trips through dollarsToCents", () => {
