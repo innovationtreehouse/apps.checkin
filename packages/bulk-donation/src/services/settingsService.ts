@@ -41,7 +41,7 @@ export function settingsChanges(
   if (typeof patch !== "object" || patch === null || Array.isArray(patch)) return { ok: false, status: 400, message: "Settings must be an object" };
   const changes: Partial<DonationSettings> = {};
   for (const [key, value] of Object.entries(patch)) {
-    if (!(key in DEFAULT_DONATION_SETTINGS)) return { ok: false, status: 400, message: `Unknown setting "${key}"` };
+    if (!Object.hasOwn(DEFAULT_DONATION_SETTINGS, key)) return { ok: false, status: 400, message: `Unknown setting "${key}"` };
     const k = key as keyof DonationSettings;
     const max = k === "qbMatchWindowDays" ? MAX_MATCH_WINDOW_DAYS : MAX_CREATES_PER_RUN_CEILING;
     if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > max) {

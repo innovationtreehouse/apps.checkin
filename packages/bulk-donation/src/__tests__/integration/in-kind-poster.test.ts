@@ -1322,6 +1322,19 @@ describeDb("in-kind drain settings", () => {
     await expect(updateDonationSettings(orgId, { qbMatchWindowDays: 3 }, { isFinance: true, isBoard: false }, ACTOR)).resolves.toEqual({ qbMatchWindowDays: 3, qbMaxCreatesPerRun: 100 });
   });
 
+  it("refuses finance raising the per-run limit, saving and recording nothing", async () => {
+    await set({ qbMatchWindowDays: 7, qbMaxCreatesPerRun: 25 });
+    const before = await db.donationOrgSettings.findUniqueOrThrow({ where: { orgId } });
+
+    await expect(updateDonationSettings(orgId, { qbMatchWindowDays: 3, qbMaxCreatesPerRun: 26 }, { isFinance: true, isBoard: false }, ACTOR)).rejects.toMatchObject({
+      status: 403,
+      message: "Raising qbMaxCreatesPerRun takes the board",
+    });
+
+    await expect(db.donationOrgSettings.findUniqueOrThrow({ where: { orgId } })).resolves.toEqual(before);
+    await expect(db.workflowEvent.count()).resolves.toBe(0);
+  });
+
   it("records a change with its before and after", async () => {
     await updateDonationSettings(orgId, { qbMatchWindowDays: 3 }, { isFinance: true, isBoard: false }, ACTOR);
 
