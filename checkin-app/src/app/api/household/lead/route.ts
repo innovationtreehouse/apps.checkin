@@ -90,7 +90,7 @@ export const POST = withAuth(
                 return apiError(OWN_HOUSEHOLD_LEAD, 403);
             }
 
-            // Re-read under the Household lock: a lead must still lead the household, and anyone else must not have joined it.
+            // Re-read under the Household lock: a lead must still lead the household, and anyone else must not have joined it and must still be a Board member or sysadmin.
             const recheckCaller = async (tx: TxClient) => {
                 if (isLeadOfTarget) {
                     const lead = await tx.person.findFirst({ where: { id: userId, ...householdLeadsWhere(targetHouseholdId) }, select: { id: true } });
@@ -99,6 +99,8 @@ export const POST = withAuth(
                 }
                 const lockedRefusal = await findSelfGrantRefusal(tx, userId, subject, LEAD_ATTEMPT);
                 if (lockedRefusal) throw new SelfGrantLeadError(lockedRefusal);
+                const caller = await tx.person.findUnique({ where: { id: userId }, select: CALLER_SELECT });
+                if (!hasAnyRole(caller ?? undefined, SYSADMIN_OR_BOARD)) throw new LeadChangeRefusedError(NOT_A_LEAD_PROMOTION);
             };
 
             const newLead = { householdId: targetHouseholdId, personId };
