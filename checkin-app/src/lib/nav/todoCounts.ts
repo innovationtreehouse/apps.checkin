@@ -17,7 +17,7 @@ import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { UNCLAIMED_HOUSEHOLD_WHERE } from "@/lib/household/filters";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
 import { STATES, type ProgramParticipantStatus } from "@/lib/programs/enrollmentState";
-import { seesHouseholdPaymentStatus } from "@/lib/programs/paymentVisibility";
+import { householdPaymentViewer, seesHouseholdPaymentStatus } from "@/lib/programs/paymentVisibility";
 import { visibleProgramClauses } from "@/lib/programs/visibility";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { expiringApprovals } from "@/lib/trusted-adult/filters";
@@ -223,13 +223,14 @@ async function memberCounts(user: AuthenticatedUser): Promise<TodoCounts["member
     const memberIds = members.map((m) => m.id);
 
     // From the DB, not the session claim, so a lead change applies at once.
-    const [isLead, seesPayments] = await Promise.all([
+    const [isLead, paymentViewer] = await Promise.all([
         prisma.person.findFirst({
             where: { id: user.id, ...householdLeadsWhere(householdId) },
             select: { id: true },
         }).then((p) => p !== null),
-        seesHouseholdPaymentStatus(user.id),
+        householdPaymentViewer(user.id),
     ]);
+    const paysForHousehold = seesHouseholdPaymentStatus(paymentViewer);
 
     const [hh, leadsMissingPhone, membersMissingAge, membershipProcs, trustedAdultAction, trustedAdultApprovals, pendingPrograms] = await Promise.all([
         isLead
@@ -286,10 +287,13 @@ async function memberCounts(user: AuthenticatedUser): Promise<TodoCounts["member
             select: { trustedAdultId: true, reviewBy: true, id: true },
             orderBy: { id: "asc" },
         }),
-        // Unpaid enrollments are payment status: the household lead's alone.
-        seesPayments
+        // Only the places this person may pay for: a household lead's household, or their own
+        // place. An open fee-help request is told to a lead alone, so it is left out for others.
+        paymentViewer?.paysOwnPlace
             ? prisma.programParticipant.findMany({
-                  where: { personId: { in: memberIds }, status: "PENDING" },
+                  where: paysForHousehold
+                      ? { personId: { in: memberIds }, status: "PENDING" }
+                      : { personId: user.id, status: "PENDING", feeHelpRequest: { not: "OPEN" } },
                   select: { programId: true, feeHelpRequest: true, program: { select: { name: true } } },
               })
             : Promise.resolve([]),

@@ -11,6 +11,7 @@ import { aggregateEnrollOutcomes, buildShopifyCheckoutUrl, findRepeatPayments, t
 import { checkoutVariantId } from '@/lib/programs/variants';
 import { isFreeAtMemberPrice } from '@/lib/programs/freePlace';
 import type { EnrollmentClosedBy } from '@/lib/programs/saleState';
+import { useLeadMustPay } from '@/hooks/useLeadMustPay';
 import { useIsLocalInstance, useShopifyStoreDomain } from '@/components/EnvProvider';
 
 export type ProgramDetail = {
@@ -108,6 +109,8 @@ export function useProgramEnrollment(id: string) {
   const checkingAgeSetter = checksAgeSetter && !householdLoad.data && !householdLoad.error;
   const leadMustAddAge = ageUnknown && !!householdLoad.data
     && !mayDeclareAges(session.user.id, (householdLoad.data.household?.householdMembers ?? []).filter((m) => m.isHouseholdLead).map((m) => m.id));
+  const ownStatus = program?.participants?.find((p) => p.personId === session?.user.id)?.status;
+  const leadMustPay = useLeadMustPay(showEnrollmentSelection || ownStatus === 'PENDING' || ownStatus === 'RESERVED');
   // Emergency contact isn't in /api/household; the process-free intake state has it.
   const intakeLoad = useLoad<IntakeAnswer>(showEnrollmentSelection ? '/api/household/intake' : null);
 
@@ -129,6 +132,7 @@ export function useProgramEnrollment(id: string) {
         if (enrolledRow.status === 'RESERVED') return { reason: 'enrolled', label: 'Reserved' };
         if (enrolledRow.status !== 'PENDING') return { reason: 'enrolled', label: 'Enrolled' };
         if (selfBlocked) return { reason: 'dob', label: 'DOB missing' };
+        if (member.id === viewer?.id && leadMustPay) return { reason: 'pending', label: 'A household lead must pay for this place' };
         return { reason: 'pending', label: 'Not paid yet — select to pay now' };
     }
     if (!program) return { reason: null, label: '' };
@@ -162,6 +166,8 @@ export function useProgramEnrollment(id: string) {
   const householdErrorWhat = householdLoad.error ? "your household" : "your emergency contact";
   const reloadHousehold = () => Promise.all([householdLoad.reload(), intakeLoad.reload()]);
   const hasValidEmergencyContact = intakeLoad.data?.hasEmergencyContact === true;
+  // A held place the viewer can't pay for stays selectable, for a scholarship or payment-plan request.
+  const payBlocked = leadMustPay === true && householdMembers.some((m) => selectedParticipantIds.includes(m.id) && enrollBlock(m).reason === 'pending');
   const hasEnrollable = householdMembers.some((m) => { const r = enrollBlock(m).reason; return r === null || r === 'pending'; });
   // A freshly-signed-in user with no enrollable participant or no emergency contact is offered setup instead of a dead end.
   // Only a lead can save the setup form, so it is never offered to someone whose age a lead must add.
@@ -260,7 +266,7 @@ export function useProgramEnrollment(id: string) {
   /** Checks out exactly these children: mock payment on a local instance, else the Shopify redirect. True when leaving the page. */
   const goToCheckout = async ({ enrolledIds, variantId, storeDomain, mockPay }: CheckoutPlan): Promise<boolean> => {
     // Every checkout starts at the server: it refuses a checkout naming
-    // someone outside the household (400) or from a non-lead (403), and mints the member discount code for
+    // someone outside the household (400) or from someone who can't pay for it (403), and mints the member discount code for
     // single-pool programs when the household's membership fee covers the program. A
     // mint failure is non-fatal: an undiscounted link is always a safe fallback,
     // per lib/shopify/discounts.ts's mintMemberDiscountCode contract. The checkout
@@ -372,7 +378,7 @@ export function useProgramEnrollment(id: string) {
         // A place that costs nothing is never paid for again, even once the price has changed.
         const free = (fresh ?? program)?.viewerZeroPricePlaces ?? [];
         const paid = repeats.filter((r) => !free.includes(r.personId));
-        if (paid.length > 0 && !memberPlaceFree) {
+        if (paid.length > 0 && !memberPlaceFree && !leadMustPay) {
           setRepeatPayments(paid);
           // "Pay again" checks out everyone still selected.
           setSelectedParticipantIds((ids) => ids.filter((personId) => !free.includes(personId)));
@@ -406,6 +412,10 @@ export function useProgramEnrollment(id: string) {
         // A refusal pauses before checkout so the family sees who was left out; the accepted claims stay held.
         if (refused.length > 0) {
           setRefusedPause({ refusals: named, accepted: owedIds.map(memberName), plan: owedIds.length > 0 ? plan : null });
+          return;
+        }
+        if (leadMustPay) {
+          showSuccess("Your place is held. A household lead needs to pay for it.");
           return;
         }
         navigating = await goToCheckout(plan);
@@ -446,9 +456,9 @@ export function useProgramEnrollment(id: string) {
   };
 
   return {
-    session, status, program, memberPlaceFree, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown, checkingAgeSetter, leadMustAddAge,
+    session, status, program, memberPlaceFree, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown, checkingAgeSetter, leadMustAddAge, leadMustPay,
     picker: {
-      showIntake, setShowIntake, handleIntakeSaved, loadingHousehold, householdError, householdErrorWhat, reloadHousehold, householdMembers, enrollBlock, needsSetup,
+      showIntake, setShowIntake, handleIntakeSaved, loadingHousehold, householdError, householdErrorWhat, reloadHousehold, householdMembers, enrollBlock, needsSetup, leadMustPay, payBlocked,
       selectedParticipantIds, setSelectedParticipantIds, enrolling, handleEnroll, repeatPayments, setRepeatPayments,
       refusedPause, setRefusedPause, continueToCheckout,
       planKind, setPlanKind, confirmPlanOpened, openConfirmPlan, closeConfirmPlan, handleRequestPaymentPlan,

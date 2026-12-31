@@ -12,7 +12,7 @@ export default function ProgramDetailsCard({ program, ageRange, enrolledCount, i
   ageRange: string | null;
   enrolledCount: number;
   isFull: boolean;
-  myEnrolled: { personId: number; name: string; canGiveUp: boolean; unpaid: boolean; reserved: boolean }[];
+  myEnrolled: { personId: number; name: string; canGiveUp: boolean; unpaid: boolean; reserved: boolean; leadMustPay?: boolean }[];
   seesPayment: boolean;
   isClosed: boolean;
   hasEnded: boolean;
@@ -59,7 +59,8 @@ export default function ProgramDetailsCard({ program, ageRange, enrolledCount, i
                 {m.name} — {m.reserved ? 'Reserved, not yet confirmed' : m.unpaid ? 'Enrolled, not paid yet' : 'Enrolled'}
                 {m.unpaid && (hasEnded
                   ? <>. This program has ended; ask the board about payment.</>
-                  : <>{' '}<Anchor component="button" size="sm" onClick={onPayNow}>Pay now</Anchor></>
+                  : m.leadMustPay ? <>. A household lead must pay for this place.</>
+                  : m.leadMustPay === false && <>{' '}<Anchor component="button" size="sm" onClick={onPayNow}>Pay now</Anchor></>
                 )}
                 {m.canGiveUp && <>{' '}<GiveUpPlace programId={program.id} personId={m.personId} name={m.name} onChanged={onChanged} /></>}
               </Text>

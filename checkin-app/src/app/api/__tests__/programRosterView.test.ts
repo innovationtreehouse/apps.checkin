@@ -115,6 +115,26 @@ describe("GET /api/programs/[id] — roster fetch follows the resolved view", ()
         expect(statusOf(2)).not.toHaveProperty("pendingSince");
     });
 
+    it.each([
+        ["an adult who isn't a lead sees their own status and no other member's", { dateOfBirth: new Date("2005-01-01T00:00:00Z") }, "PENDING"],
+        ["a youth sees no status, their own included", { dateOfBirth: new Date("2014-01-01T00:00:00Z") }, undefined],
+    ])("%s", async (_who, age, own) => {
+        signIn({ id: 2, householdId: HOUSEHOLD_ID });
+        db.programParticipant.findMany.mockResolvedValue([{ programId: PROGRAM_ID }]);
+        db.person.findFirst.mockResolvedValue({ isDeclaredAdult: false, ageToCome: null, householdId: HOUSEHOLD_ID, isHouseholdLead: false, ...age });
+        const mine = { ...ROW.participants[0], personId: 2, status: "PENDING", pendingSince: new Date("2026-08-01T00:00:00Z"), person: { ...ROW.participants[0].person, id: 2 } };
+        const row = { ...ROW, participants: [ROW.participants[0], mine] };
+        db.program.findUnique.mockImplementation(async ({ select }: { select: Record<string, unknown> }) =>
+            Object.fromEntries(Object.entries(row).filter(([k]) => k in select)));
+
+        const body = await get();
+
+        const rowOf = (id: number) => body.participants.find((p: { personId: number }) => p.personId === id);
+        expect(rowOf(2).status).toBe(own);
+        expect(rowOf(2)).not.toHaveProperty("pendingSince");
+        expect(rowOf(1)).not.toHaveProperty("status");
+    });
+
     it("board receives the roster rows", async () => {
         signIn({ id: 77, householdId: 8, isBoardMember: true });
 

@@ -10,7 +10,7 @@ import { parseId } from "@checkin/component-kit";
 import { toApiResponseError } from "@/lib/components/route";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { adultPhoneOnly, emailWithheldParticipants, rosterHousehold, rosterPerson, withholdEmail } from "@/lib/person/leaderEmail";
-import { householdPaymentViewer } from "@/lib/programs/paymentVisibility";
+import { householdPaymentViewer, seesHouseholdPaymentStatus } from "@/lib/programs/paymentVisibility";
 import { zeroPricePlacesFor } from "@/lib/programs/memberPrice";
 import { authorizeProgramEdit, updateProgram, type ProgramPatch, type ProgramRefusal } from "@/lib/programs/update";
 import { DEADLINE_ACKNOWLEDGEMENT_CODE } from "@/lib/programs/reservationRules";
@@ -286,15 +286,11 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
     }
 
     // The enrolled household's view. Payment status (status = paid vs not paid yet)
-    // is staff's, plus a household lead's for their own household. The stripper
-    // can't express "own household", so other rows are dropped of it here —
-    // including every row for a youth.
+    // is staff's, plus a household lead's for their own household and any other known
+    // adult's for their own place. The stripper can't express "own household", so other
+    // rows are dropped of it here — including every row for a youth.
     // The household is read from the DB, not the session, so a move applies at once.
     const viewer = sessionUser ? await householdPaymentViewer(sessionUser.id) : null;
-    const seesPayment = (p: { personId: number; person: { householdId: number } | null }) => !!viewer && (
-        p.personId === sessionUser?.id ||
-        p.person?.householdId === viewer.householdId
-    );
     // A reservation owes nothing, so its status says nothing about payment: everyone
     // in the household sees it.
     const ownHouseholdId = viewer?.householdId ?? (sessionUser
@@ -303,7 +299,8 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
     const inHousehold = (p: { personId: number; person: { householdId: number } | null }) =>
         p.personId === sessionUser?.id || (ownHouseholdId !== undefined && p.person?.householdId === ownHouseholdId);
     const participants = roster.map(({ status, pendingSince, ...row }) => {
-        if (seesPayment(row)) return { ...row, status, pendingSince };
+        if (seesHouseholdPaymentStatus(viewer) && inHousehold(row)) return { ...row, status, pendingSince };
+        if (viewer && row.personId === sessionUser?.id) return { ...row, status };
         return status === 'RESERVED' && inHousehold(row) ? { ...row, status } : row;
     });
     return { Program: { ...run, volunteers: rosterBag.volunteers, participants }, ProgramRosterAge: ages, ProgramReservationSetup: setup, ProgramStaffCheck: [] };

@@ -430,7 +430,7 @@ describe("ProgramEnrollmentPage", () => {
     });
 
     it("labels the entry button 'Continue enrollment' when a household member is payment-pending", async () => {
-        setSession({ id: 101, ageBand: 'adult' });
+        setSession({ id: 100, ageBand: 'adult', householdId: 7 });
         mockFetchJson({
             "/api/household/intake": intakeWithContact, "/api/household": household,
             // person.householdId is what links the participant to the viewer's
@@ -447,8 +447,7 @@ describe("ProgramEnrollmentPage", () => {
         expect(screen.queryByRole("button", { name: "Enroll" })).not.toBeInTheDocument();
     });
 
-    // The API sends no status to a non-lead household member, so the row reads
-    // as plain enrolled and nothing offers checkout.
+    // A row the API sends no status for reads as plain enrolled and offers no checkout.
     it("shows a household row without status as enrolled, with no pay affordance", async () => {
         setSession({ id: 101, ageBand: 'adult', householdId: 7 });
         mockFetchJson({
@@ -534,7 +533,7 @@ describe("ProgramEnrollmentPage", () => {
     });
 
     it("priced program with no Shopify variant configured aborts before enrolling", async () => {
-        setSession({ id: 101, ageBand: 'adult' });
+        setSession({ id: 100, ageBand: 'adult' });
         const fetchMock = mockFetchJson({
             "/api/programs/10/participants": { ok: true },
             "/api/household/intake": intakeWithContact, "/api/household": household,
@@ -839,7 +838,7 @@ describe("ProgramEnrollmentPage", () => {
     });
 
     it("redirects to Shopify checkout for a priced enrollment with a configured variant", async () => {
-        setSession({ id: 101, ageBand: 'adult' });
+        setSession({ id: 100, ageBand: 'adult' });
         setShopifyStoreDomain("shop.example.com"); // redirect requires a store domain
         const memberHousehold = { household: { ...household.household, orgMembership: { status: "ACTIVE" } } };
         mockFetchJson({
@@ -861,7 +860,7 @@ describe("ProgramEnrollmentPage", () => {
     // Single-pool model: an ACTIVE member checking out into a single-variant
     // program fetches a server-minted discount code before redirecting.
     it("fetches a member discount code before redirecting for a single-pool program", async () => {
-        setSession({ id: 101, ageBand: 'adult' });
+        setSession({ id: 100, ageBand: 'adult' });
         setShopifyStoreDomain("shop.example.com");
         const memberHousehold = { household: { ...household.household, orgMembership: { status: "ACTIVE" } } };
         const fetchMock = mockFetchJson({
@@ -886,14 +885,14 @@ describe("ProgramEnrollmentPage", () => {
         );
     });
 
-    // One order pays for one household, paid by its lead: the server refuses a mixed
-    // checkout (400) or a non-lead payer (403) and the page shows its message
+    // One order pays for one household: the server refuses a mixed checkout (400)
+    // or a payer who can't pay for it (403) and the page shows its message
     // instead of redirecting.
     it.each([
         [400, "Everyone in one checkout must be from your household. Pay for each household separately."],
         [403, "Only a household lead can pay for the household."],
     ])("sends the checkout's children for the discount code and stops on a %i refusal", async (status, refusal) => {
-        setSession({ id: 101, ageBand: 'adult' });
+        setSession({ id: 100, ageBand: 'adult' });
         setShopifyStoreDomain("shop.example.com");
         const memberHousehold = { household: { ...household.household, orgMembership: { status: "ACTIVE" } } };
         const routes = mockFetchJson({
@@ -1120,7 +1119,7 @@ describe("ProgramEnrollmentPage", () => {
     // Without the server's checkout signature the order would activate nobody, so
     // the page does not send the family to the store.
     it("stays on the page when the checkout signature can't be fetched", async () => {
-        setSession({ id: 101, ageBand: 'adult' });
+        setSession({ id: 100, ageBand: 'adult' });
         setShopifyStoreDomain("shop.example.com");
         mockFetchJson({
             "/api/programs/10/discount-code": { code: null },
@@ -1294,7 +1293,7 @@ describe("ProgramEnrollmentPage", () => {
     // so a current member not covered through the program's end doesn't get the
     // discount even though /api/household still reports an ACTIVE membership.
     it("still checks the checkout's household when the server flag says pricing-ineligible", async () => {
-        setSession({ id: 101, ageBand: 'adult' });
+        setSession({ id: 100, ageBand: 'adult' });
         setShopifyStoreDomain("shop.example.com");
         const memberHousehold = { household: { ...household.household, orgMembership: { status: "ACTIVE" } } };
         const fetchMock = mockFetchJson({
@@ -1326,7 +1325,7 @@ describe("ProgramEnrollmentPage", () => {
     // The minted code is single-use: dropping it on a stale page flag would orphan it
     // and charge the member full price.
     it("puts the server's discount code on the checkout link even when the page's pricing flag is stale", async () => {
-        setSession({ id: 101, ageBand: 'adult' });
+        setSession({ id: 100, ageBand: 'adult' });
         setShopifyStoreDomain("shop.example.com");
         const memberHousehold = { household: { ...household.household, orgMembership: { status: "ACTIVE" } } };
         mockFetchJson({
@@ -1617,7 +1616,7 @@ describe("ProgramEnrollmentPage", () => {
     });
 
     it("sends one claim per child when Pay on Shopify is clicked twice", async () => {
-        setSession({ id: 101, ageBand: 'adult' });
+        setSession({ id: 100, ageBand: 'adult' });
         setShopifyStoreDomain("shop.example.com");
         let release: () => void = () => {};
         const held = new Promise<void>((resolve) => { release = resolve; });
@@ -1678,7 +1677,7 @@ describe("ProgramEnrollmentPage", () => {
     });
 
     it("priced program: the scholarship request button is disabled while a checkout claim is in flight", async () => {
-        setSession({ id: 101, ageBand: 'adult' });
+        setSession({ id: 100, ageBand: 'adult' });
         setShopifyStoreDomain("shop.example.com");
         let release: () => void = () => {};
         const held = new Promise<void>((resolve) => { release = resolve; });

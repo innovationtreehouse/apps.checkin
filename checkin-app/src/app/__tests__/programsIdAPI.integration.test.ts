@@ -8,6 +8,8 @@
 
 import { GET, PATCH } from '@/app/api/programs/[id]/route';
 import { GET as getMine } from '@/app/api/programs/mine/route';
+import { todoCounts } from '@/lib/nav/todoCounts';
+import type { AuthenticatedUser } from '@/types/auth';
 import { enqueueToList } from '@/lib/emailOutbox';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
@@ -1789,9 +1791,47 @@ describe('Individual Program API Integration Tests', () => {
             }
         });
 
-        it('a non-lead adult household member receives no status', async () => {
-            const rows = await getAs({ id: kidA2Id, householdId: householdAId, householdLead: false, ageBand: 'adult' });
-            expect(rows.every(r => r.status === undefined)).toBe(true);
+        describe('an adult member who is not a lead', () => {
+            const signedInAs = () => ({ id: kidA2Id, householdId: householdAId, householdLead: false, ageBand: 'adult' });
+            const ownPlace = (data: { status?: 'PENDING' | 'ACTIVE'; feeHelpRequest?: 'NONE' | 'OPEN' }) =>
+                fixtureClient.programParticipant.update({ where: { programId_personId: { programId, personId: kidA2Id } }, data });
+            const setAge = (data: { isDeclaredAdult: boolean; ageToCome: 'ADULT' | null }) => prisma.person.update({ where: { id: kidA2Id }, data });
+            const memberTodos = async () => (await todoCounts({ ...signedInAs(), isSysadmin: false, isBoardMember: false } as unknown as AuthenticatedUser)).member;
+
+            beforeAll(async () => { await ownPlace({ status: 'PENDING' }); });
+            afterAll(async () => {
+                await setAge({ isDeclaredAdult: false, ageToCome: null });
+                await ownPlace({ status: 'ACTIVE', feeHelpRequest: 'NONE' });
+            });
+
+            it.each([
+                ['over 25', { isDeclaredAdult: true, ageToCome: null }],
+                ['whose exact age is to come', { isDeclaredAdult: false, ageToCome: 'ADULT' as const }],
+            ])("receives their own status and no other member's: %s", async (_who, age) => {
+                await setAge(age);
+                const rows = await getAs(signedInAs());
+                expect(statusOf(rows, kidA2Id)).toBe('PENDING');
+                expect(rows.filter(r => r.personId !== kidA2Id).every(r => r.status === undefined)).toBe(true);
+                expect(rows.every(r => r.pendingSince === undefined)).toBe(true);
+
+                const mine = await getMine(new Request('http://localhost:4000/api/programs/mine') as unknown as import("next/server").NextRequest, {} as never);
+                const [own] = ((await mine.json()) as { programId: number; status?: string }[]).filter(r => r.programId === programId);
+                expect(own.status).toBe('PENDING');
+                expect(own).not.toHaveProperty('isPaymentPlanRequested');
+            });
+
+            it('is asked to finish enrolling only for a place they may pay for', async () => {
+                await setAge({ isDeclaredAdult: true, ageToCome: null });
+                expect((await memberTodos()).programs.map(t => t.key)).toEqual([`program-${programId}`]);
+                await setAge({ isDeclaredAdult: false, ageToCome: 'ADULT' });
+                expect((await memberTodos()).programs).toEqual([]);
+            });
+
+            it('is told nothing of an open request for fee help', async () => {
+                await setAge({ isDeclaredAdult: true, ageToCome: null });
+                await ownPlace({ feeHelpRequest: 'OPEN' });
+                expect(await memberTodos()).toMatchObject({ programs: [], programsAwaitingFinance: 0 });
+            });
         });
 
         it("the program lead mentor still sees every row's status", async () => {

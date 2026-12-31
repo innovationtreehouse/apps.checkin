@@ -17,7 +17,7 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
   const { id } = use(params);
   const router = useRouter();
   const {
-    session, status, program, memberPlaceFree, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown, checkingAgeSetter, leadMustAddAge, picker,
+    session, status, program, memberPlaceFree, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown, checkingAgeSetter, leadMustAddAge, leadMustPay, picker,
   } = useProgramEnrollment(id);
 
   if ((!program && (programLoad.loading || programLoad.retrying)) || status === "loading") {
@@ -55,9 +55,10 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
       personId: p.personId,
       canGiveUp: !!program.viewerZeroPricePlaces?.includes(p.personId),
       name: p.personId === user?.id ? (p.person?.name || 'You') : (p.person?.name || 'Household member'),
-      // Only a household lead receives status (lib/programs/paymentVisibility).
+      // Only a household lead receives another member's status (lib/programs/paymentVisibility).
       unpaid: p.status === 'PENDING',
       reserved: p.status === 'RESERVED',
+      leadMustPay: p.personId === user?.id ? leadMustPay : false,
     }));
   const reservedPlaces = (program.participants ?? [])
     .filter(p => p.status === 'RESERVED' && p.person && (p.personId === user?.id || (user?.householdId != null && p.person.householdId === user.householdId)))
@@ -66,6 +67,7 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
       name: p.personId === user?.id ? 'You' : (p.person?.name || 'Household member'),
       // The server accepts only the person, if an adult, or an adult lead of their household.
       canAct: user?.ageBand === 'adult' && (p.personId === user.id || !!user.householdLead),
+      leadMustPay: p.personId === user?.id && leadMustPay,
     }));
   const hasPrice = !!(program.orgMemberPriceCents || program.nonOrgMemberPriceCents);
   // Only a known adult is shown a payment obligation, action, or status — their
