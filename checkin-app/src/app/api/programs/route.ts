@@ -73,10 +73,11 @@ const PUBLIC_PROGRAM_SELECT = {
     confirmationReminderDays: true,
 } as const;
 
-// The public catalog: every caller is admitted and sees the same columns; the
-// session only widens which rows. authenticateRequest turns a refused session
-// (denied household, open household question) into an unauthenticated one, so it
-// sees what an anonymous visitor sees. On staging, resolveAccess 401s anonymous.
+// The public catalog: every caller is admitted and sees the same Program columns;
+// a session widens which rows and adds viewerAdministers. authenticateRequest
+// turns a refused session (denied household, open household question) into an
+// unauthenticated one, so it sees what an anonymous visitor sees. On staging,
+// resolveAccess 401s anonymous.
 export const GET = handler('GET /api/programs', async ({ req, auth }) => {
     const user = auth.type === 'session' ? auth.user : undefined;
     try {
@@ -133,12 +134,16 @@ async function catalogRows(req: NextRequest, user: AuthenticatedUser | undefined
         });
     }
 
-    const rows = await prisma.program.findMany({
-        where,
-        orderBy: { startAt: 'asc' },
-        select: { ...PUBLIC_PROGRAM_SELECT, _count: { select: { participants: { where: ENROLLED_PARTICIPANT }, volunteers: true, events: true } } },
-    });
-    return rows.map((prg) => withClosedBy(prg, today));
+    const [rows, administered] = await Promise.all([
+        prisma.program.findMany({
+            where,
+            orderBy: { startAt: 'asc' },
+            select: { ...PUBLIC_PROGRAM_SELECT, _count: { select: { participants: { where: ENROLLED_PARTICIPANT }, volunteers: true, events: true } } },
+        }),
+        prisma.programAdministrator.findMany({ where: { personId: user.id }, select: { programId: true } }),
+    ]);
+    const administeredIds = new Set(administered.map((a) => a.programId));
+    return rows.map((prg) => ({ ...withClosedBy(prg, today), viewerAdministers: administeredIds.has(prg.id) }));
 }
 
 // saleEndedAt is internal-tier and not selected; the off-sale date alone decides, as the claim route does until the sweep runs.
