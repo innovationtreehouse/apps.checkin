@@ -1,6 +1,6 @@
 // Inputs the services accept. Money in the upload and edit shapes is in dollars, as typed.
 import { z } from "zod";
-import { dollarsToCents, dollarsToCentsOrNull } from "@checkin/money";
+import { type Cents, dollarsToCents, dollarsToCentsOrNull, type NotCents } from "@checkin/money";
 import { CURRENCY_CODE, DEFAULT_CURRENCY, DonorEmailSchema, donorEmailRule, InKindDonorFieldsSchema, MAX_LINE_QUANTITY } from "@checkin/receipt-types";
 import { isIsoDate } from "./missingDetails";
 
@@ -29,7 +29,10 @@ const dollarString = z.string().refine((v) => {
   return cents !== null && Number(v) >= 0 && cents <= MAX_CENTS;
 }, DOLLAR_RANGE);
 /** A dollar input from these shapes in cents; missing counts as 0, and text that is not a plain decimal throws. */
-export const toCents = (dollars: number | string | undefined): number => dollarsToCents(dollars ?? 0);
+export const toCents = <T extends number | string | undefined>(dollars: NotCents<T>): Cents => {
+  const typed: number | string | undefined = dollars;
+  return dollarsToCents(typed ?? 0);
+};
 /** A line with no total stores quantity × unit price, which must fit the money column too. */
 export const lineCostFits = (l: { quantity?: number; unitPrice?: number; totalPrice?: number }) =>
   l.totalPrice !== undefined || Math.round((l.quantity ?? 1) * toCents(l.unitPrice)) <= MAX_CENTS;
