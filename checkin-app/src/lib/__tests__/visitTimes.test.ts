@@ -155,4 +155,18 @@ describe("visitEditErrors", () => {
   it("checks the pair once either time changes", () => {
     expect(visitEditErrors(stored, "2026-07-03T10:01:00.000Z", stored.departedAt, now)).toEqual({ departedAt: "Departure time must be after arrival time" });
   });
+
+  describe("on a clock two minutes slow, with a departure one minute ago", () => {
+    const recent = { arrivedAt: "2026-07-03T10:00:00.000Z", departedAt: "2026-07-03T11:59:00.000Z" };
+    const slow = new Date("2026-07-03T11:58:00.000Z");
+    it("accepts the untouched departure when only the arrival changes", () => {
+      expect(visitEditErrors(recent, "2026-07-03T10:30:00.000Z", recent.departedAt, slow)).toEqual({});
+    });
+    it("still refuses a changed departure in the future", () => {
+      expect(visitEditErrors(recent, recent.arrivedAt, "2026-07-03T12:30:00.000Z", slow)).toEqual({ departedAt: "Departure time cannot be in the future." });
+    });
+    it("still refuses a changed arrival in the future", () => {
+      expect(visitEditErrors(recent, "2026-07-03T12:30:00.000Z", recent.departedAt, slow)).toEqual({ arrivedAt: "Arrival time cannot be in the future." });
+    });
+  });
 });
