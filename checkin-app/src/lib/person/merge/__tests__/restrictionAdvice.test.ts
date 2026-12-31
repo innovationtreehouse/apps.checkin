@@ -5,6 +5,7 @@ const lone = (status: Status): MergeKeeperMembership => ({ status, liveOthers: 0
 const leadOfOthers = (status: Status): MergeKeeperMembership => ({ status, liveOthers: 2, isHouseholdLead: true });
 const HAND_OVER = "make someone else the lead of the kept record's household and remove the kept record as its lead from the People page, ";
 const ASSIGN = "assign the merged-away record to the kept record's household from the People page, then merge.";
+const ASSIGN_OR_SWAP = `${ASSIGN} If not, swap which record is kept to see how to merge the other way.`;
 
 /** The refusal's text after the part that says why it refuses. */
 function adviceFor(keep: MergeKeeperMembership, merge: MergeSubjectMembership): string | undefined {
@@ -21,7 +22,8 @@ describe("membershipMergeBlock advice when one household is restricted", () => {
         ["a denied kept side, others left in the ACTIVE one", lone("DENIED"), { status: "ACTIVE", liveOthers: 1 }, boardSettles("merged-away", "kept record's household, then merge.")],
         ["a denied kept side, nobody else in the ACTIVE one", lone("DENIED"), lone("ACTIVE"), boardSettles("merged-away", "kept record's household, swap which record is kept, then merge.")],
         ["a denied kept side leading others, nobody else in the ACTIVE one", leadOfOthers("DENIED"), lone("ACTIVE"), boardSettles("merged-away", `kept record's household, ${HAND_OVER}swap which record is kept, then merge.`)],
-        ["denied and revoked sides", lone("REVOKED"), lone("DENIED"), boardSettles("kept", `merged-away record's household, ${ASSIGN}`)],
+        ["a revoked kept side and a denied merged-away one", lone("REVOKED"), lone("DENIED"), boardSettles("kept", `merged-away record's household, then, if this person belongs in the kept record's household, ${ASSIGN_OR_SWAP}`)],
+        ["a denied kept side and a revoked merged-away one", lone("DENIED"), lone("REVOKED"), boardSettles("merged-away", `kept record's household, then, if this person belongs in the kept record's household, ${ASSIGN_OR_SWAP}`)],
     ])("sends %s to the Board", (_label, keep, merge, advice) => {
         expect(adviceFor(keep, merge)).toBe(advice);
     });
@@ -32,7 +34,7 @@ describe("membershipMergeBlock advice when one household is restricted", () => {
         [lone("REVOKED"), lone("NONE")],
         [lone("REVOKED"), { status: "ACTIVE", liveOthers: 1 }],
     ])("says to assign the merged-away record when it can move: %j, %j", (keep, merge) => {
-        expect(adviceFor(keep, merge)).toBe(`If this person belongs in the kept record's household (${keep.status}), ${ASSIGN} If not, swap which record is kept to see how to merge the other way.`);
+        expect(adviceFor(keep, merge)).toBe(`If this person belongs in the kept record's household (${keep.status}), ${ASSIGN_OR_SWAP}`);
     });
 
     it.each<[string, MergeKeeperMembership, string]>([

@@ -66,19 +66,19 @@ function strandedMembershipAdvice(keep: MergeKeeperMembership): string {
 function restrictionAdvice(keep: MergeKeeperMembership, merge: MergeSubjectMembership): string {
     const aloneInActive = merge.status === "ACTIVE" && merge.liveOthers === 0;
     const handOverLead = leadsOthers(keep) ? HAND_OVER_LEAD : "";
-    const assign = "assign the merged-away record to the kept record's household from the People page, then merge";
+    const assignOrSwap = "assign the merged-away record to the kept record's household from the People page, then merge. If not, swap which record is kept to see how to merge the other way";
 
     if (keep.status === "DENIED" || merge.status === "DENIED") {
         const [denied, other] = keep.status === "DENIED" ? ["kept", "merged-away"] : ["merged-away", "kept"];
         let afterRestore = "then merge";
-        if (keep.status === "REVOKED" || merge.status === "REVOKED") afterRestore = assign;
+        if (keep.status === "REVOKED" || merge.status === "REVOKED") afterRestore = `then, if this person belongs in the kept record's household, ${assignOrSwap}`;
         else if (aloneInActive) afterRestore = `${handOverLead}swap which record is kept, then merge`;
         return `The Board must settle this on the Households page, because nobody can be moved into or out of a denied household. If the denial stands, deny the ${other} record's household too, which stops everyone in it signing in, then merge. If it doesn't, restore the ${denied} record's household, ${afterRestore}.`;
     }
     if (aloneInActive) {
         return `The Board must decide which status this person keeps. To keep REVOKED, revoke the merged-away record's household's membership on the Households page, then merge. To keep ACTIVE, ${handOverLead}swap which record is kept, assign the record now being merged away to the kept record's household from the People page, then merge.`;
     }
-    return `If this person belongs in the kept record's household (${keep.status}), ${assign}. If not, swap which record is kept to see how to merge the other way.`;
+    return `If this person belongs in the kept record's household (${keep.status}), ${assignOrSwap}.`;
 }
 
 /**
