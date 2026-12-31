@@ -232,9 +232,11 @@ async function reopenRefusal(tx: TxClient, process: OrgMembershipProcess, househ
             ...openProcess.where,
             ...((HOUSEHOLD_KINDS as readonly string[]).includes(process.kind)
                 ? { orgMembershipId: process.orgMembershipId, kind: { in: [...HOUSEHOLD_KINDS] } }
-                : process.subjectPersonId === null && process.requestedForHouseholdId !== null
-                    ? { subjectPersonId: null, requestedForHouseholdId: process.requestedForHouseholdId, kind: process.kind }
-                    : { subjectPersonId: process.subjectPersonId, kind: process.kind }),
+                : process.kind === "MEMBERSHIP_RESIGN"
+                    ? { orgMembershipId: process.orgMembershipId, kind: process.kind }
+                    : process.subjectPersonId === null && process.requestedForHouseholdId !== null
+                        ? { subjectPersonId: null, requestedForHouseholdId: process.requestedForHouseholdId, kind: process.kind }
+                        : { subjectPersonId: process.subjectPersonId, kind: process.kind }),
         },
         select: { id: true },
     });

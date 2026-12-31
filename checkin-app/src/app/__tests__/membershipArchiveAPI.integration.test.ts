@@ -346,6 +346,33 @@ describe('Membership application archive API', () => {
         expect((await res.json()).error).toMatch(/already open/i);
     });
 
+    it("reopens a re-sign while another household's is open, and refuses while its own household's is", async () => {
+        const makeMember = async (label: string) => {
+            const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
+            return fixtureClient.orgMembership.create({ data: { memberSince: new Date('2026-01-01'), householdId: hh.id, status: 'ACTIVE' } });
+        };
+        const openResign = (orgMembershipId: number) =>
+            fixtureClient.orgMembershipProcess.create({
+                data: { orgMembershipId, kind: 'MEMBERSHIP_RESIGN', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('MEMBERSHIP_RESIGN', 'PENDING_EXTERNAL_ACTION') },
+            });
+        const own = await makeMember('Resign-own');
+        const other = await makeMember('Resign-other');
+        const { id: processId } = await openResign(own.id);
+        asBoard(boardId);
+        expect((await ARCHIVE(req({ processId }) as never)).status).toBe(200);
+        await openResign(other.id);
+
+        expect((await UNARCHIVE(unarchiveReq({ processId }) as never)).status).toBe(200);
+        expect((await prisma.orgMembershipProcess.findUnique({ where: { id: processId } }))?.status).toBe('PENDING_EXTERNAL_ACTION');
+
+        expect((await ARCHIVE(req({ processId }) as never)).status).toBe(200);
+        const sibling = await openResign(own.id);
+        const res = await UNARCHIVE(unarchiveReq({ processId }) as never);
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toContain(`Another application (#${sibling.id}) is already open`);
+        expect((await prisma.orgMembershipProcess.findUnique({ where: { id: processId } }))?.status).toBe('ARCHIVED');
+    });
+
     it('refuses to unarchive a non-archived process (409 wrong_phase)', async () => {
         const { processId } = await makeProcess('NotArchived', 'PENDING_PAYMENT');
         asBoard(boardId);

@@ -164,9 +164,11 @@ describe("reopenRefusal", () => {
     expect(refusal(nobody, [unnamed(6, 2)])).toBeNull();
   });
 
-  it("does not match one household's re-sign to another's", () => {
+  it("matches a re-sign only to an open re-sign of its own household", () => {
     const resign = application(5, 1, { kind: "MEMBERSHIP_RESIGN", status: "ARCHIVED" });
-    expect(refusal(resign, [application(6, 2, { kind: "MEMBERSHIP_RESIGN" })])).toBeNull();
+    expect(refusal(resign, [application(6, 1, { kind: "MEMBERSHIP_RESIGN" })])).toMatch(/Another application \(#6\) is already open/);
+    expect(refusal(resign, [application(6, 2, { kind: "MEMBERSHIP_RESIGN" }), application(7, 1, { kind: "RENEWAL" })])).toBeNull();
+    expect(refusal(closed, [application(6, 1, { kind: "MEMBERSHIP_RESIGN" })])).toBeNull();
   });
 
   it("refuses a wrong-person close only for a denied household; a later review is the server's to judge", () => {
