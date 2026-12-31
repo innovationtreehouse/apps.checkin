@@ -11,7 +11,7 @@ import { deliverOutbox, enqueueToList } from "@/lib/emailOutbox";
 import type { TxClient } from "@/lib/db-client";
 import { config } from "@/lib/config";
 import { orgToday } from "@/lib/appSettings";
-import { leaderEmailRefusal, programLeaderIneligibility } from "@/lib/programs/leaderEligibility";
+import { leaderEmailRefusal, OWN_HOUSEHOLD_LEADER, programLeaderIneligibility } from "@/lib/programs/leaderEligibility";
 import { isSaleEnded } from "@/lib/programs/saleState";
 import { heldPlacesLock, priceLockedMessage } from "@/lib/programs/priceEdit";
 import { hideBothProducts } from "@/lib/programs/saleSweep";
@@ -124,7 +124,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
                 affectedEntityId: leadMentorId,
                 newData: { reason: "own_household", table: "Program", subject: { personId: leadMentorId, householdId: mentor.householdId }, attempted: { programId, leadMentorId } },
             });
-            return refuse("forbidden", "Forbidden: You cannot make yourself or a member of your household a program lead");
+            return refuse("forbidden", `Forbidden: ${OWN_HOUSEHOLD_LEADER}`);
         }
         if (leadMentorId !== currentProgram.leadMentorId) namedLeader = mentor;
     }

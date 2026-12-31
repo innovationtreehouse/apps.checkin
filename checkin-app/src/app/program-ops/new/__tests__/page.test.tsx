@@ -115,6 +115,18 @@ describe("CreateProgramPage", () => {
     expect(screen.queryByDisplayValue("Mona Mentor (mona@example.com)")).not.toBeInTheDocument();
   });
 
+  it("shows someone in the searcher's own household disabled, with the reason", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const reason = "You cannot make yourself or a member of your household a program lead";
+    mockFetchJson({ "/api/people/search": { people: [{ ...mentor, leaderIneligibility: reason }] } });
+    renderWithProviders(<CreateProgramPage />);
+    await screen.findByLabelText("Program Name", { exact: false });
+
+    await pickMentor();
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Mona Mentor (mona@example.com)")).not.toBeInTheDocument();
+  });
+
   it("handles a failed mentor search (unmatched route -> empty results)", async () => {
     setSession({ id: 1, isBoardMember: true });
     const fetchMock = mockFetchJson({});
