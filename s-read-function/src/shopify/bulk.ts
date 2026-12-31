@@ -100,6 +100,9 @@ export async function getBulkOperation(client: ShopifyClient, id: string): Promi
   }
 }
 
+/** An HTTP answer that ends the download: a redirect, a non-transient status, or a transient one on the last attempt. */
+class BulkDownloadHttpError extends Error {}
+
 /**
  * Download the raw JSONL result verbatim. Reassembly + durable capture happen in
  * ingestBulkOrders.
@@ -132,8 +135,8 @@ export async function downloadBulkJsonl(
       const res = await fetch(safeUrl, { signal: controller.signal, redirect: "manual" });
       if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
         logger.warn("bulk download blocked redirect", { status: res.status });
-        // Non-retryable (recognized prefix): a redirect off the signed URL is not transient.
-        throw new Error(`Failed to download bulk result: HTTP ${res.status} (redirect blocked)`);
+        // Final: a redirect off the signed URL is not transient.
+        throw new BulkDownloadHttpError(`Failed to download bulk result: HTTP ${res.status} (redirect blocked)`);
       }
       if (!res.ok) {
         const transient = res.status === 429 || res.status >= 500;
@@ -142,12 +145,12 @@ export async function downloadBulkJsonl(
           await sleep(backoffMs(attempt));
           continue;
         }
-        throw new Error(`Failed to download bulk result: HTTP ${res.status}`);
+        throw new BulkDownloadHttpError(`Failed to download bulk result: HTTP ${res.status}`);
       }
       return await res.text();
     } catch (err) {
-      // A decided non-retryable HTTP status was already thrown above — let it propagate.
-      if (err instanceof Error && err.message.startsWith("Failed to download bulk result: HTTP")) throw err;
+      // A final HTTP failure propagates without another attempt.
+      if (err instanceof BulkDownloadHttpError) throw err;
       // Otherwise (abort/timeout, network error): retry until the attempt budget is spent.
       if (attempt >= maxAttempts) throw err;
       logger.warn("bulk download retry (timeout/network)", { attempt, err: err instanceof Error ? err.message : String(err) });
