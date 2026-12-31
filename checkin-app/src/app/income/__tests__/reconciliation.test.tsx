@@ -31,7 +31,10 @@ beforeAll(() => {
     ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} }) as unknown as MediaQueryList);
 });
 
-afterEach(() => jest.clearAllMocks());
+afterEach(() => {
+  jest.clearAllMocks();
+  mockLoads["/reconciliation"] = [OPEN_ROW];
+});
 
 const openRow = () => {
   render(<MantineProvider><ReconciliationPage /></MantineProvider>);
@@ -79,5 +82,54 @@ describe("Income reconciliation: what a match or skip saved", () => {
     await listReloaded();
     expect(notifications.show).toHaveBeenCalledTimes(1);
     expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message, color: "yellow", autoClose: false }));
+  });
+});
+
+describe.each([
+  ["Retry create", "retry", { ...OPEN_ROW, kind: "POST_FAILED", reason: "QuickBooks refused: code 6000 (request r1)" }],
+  ["Retry create", "retry", { ...OPEN_ROW, kind: "OVER_CAP" }],
+  ["Book it", "book", OPEN_ROW],
+])("Income reconciliation: what %s (%s) did to the payout", (button, action, listed) => {
+  const press = async (saved: Record<string, unknown>) => {
+    mockLoads["/reconciliation"] = [listed];
+    mockApi.mockResolvedValue({ ...listed, reason: null, qbNote: null, ...saved });
+    openRow();
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    await listReloaded();
+    expect(mockApi).toHaveBeenCalledWith("/reconciliation/7/resolve", { method: "POST", body: JSON.stringify({ action }) });
+    expect(notifications.show).toHaveBeenCalledTimes(1);
+  };
+
+  it.each([
+    ["POSTED", "Booked"],
+    ["MATCHED", "Matched to a deposit already in QuickBooks"],
+    ["RESOLVED", "The payout was already settled"],
+  ])(`a ${listed.kind} payout that comes back %s says "%s"`, async (status, message) => {
+    await press({ status, kind: null });
+    expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message, color: "green" }));
+  });
+
+  it.each([
+    [
+      "a note",
+      { kind: "NO_DEPOSIT", qbNote: "dated in closed books in QuickBooks; it can only be matched or skipped" },
+      "dated in closed books in QuickBooks; it can only be matched or skipped",
+    ],
+    [
+      "a reason, ahead of its note and without QuickBooks' own text",
+      { kind: "POST_FAILED", reason: "QuickBooks refused: code 6240 (request r2)", qbNote: "app entry 5 may need voiding", qbFaultText: "Duplicate Name" },
+      "QuickBooks refused: code 6240 (request r2)",
+    ],
+    ["neither, by its kind", { kind: "AMBIGUOUS_DEPOSIT" }, "More than one deposit could be this payout"],
+    [
+      "neither, still over the cap",
+      { kind: "OVER_CAP" },
+      "it is being posted, its payout changed, or a books-map role it needs has no account",
+    ],
+  ])(`a ${listed.kind} payout still open with %s says it was not booked and why, until dismissed`, async (_name, saved, why) => {
+    await press({ status: "OPEN", ...saved });
+    expect(notifications.show).toHaveBeenCalledWith(
+      expect.objectContaining({ message: `The payout was not booked: ${why}`, color: "red", autoClose: false }),
+    );
   });
 });
