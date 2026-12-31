@@ -39,7 +39,7 @@ jest.mock("@/lib/person/ownHousehold", () => ({ createInOwnHousehold: jest.fn() 
 jest.mock("@/lib/emergencyContacts/service", () => ({ reconcileAndWarn: jest.fn().mockResolvedValue(null) }));
 
 const findPerson = prisma.person.findUnique as jest.Mock;
-const tx = { person: { create: jest.fn(), count: jest.fn().mockResolvedValue(1) }, auditLog: { create: jest.fn() } };
+const tx = { person: { create: jest.fn(), count: jest.fn().mockResolvedValue(1), findMany: jest.fn().mockResolvedValue([]) }, auditLog: { create: jest.fn() } };
 
 function post(body: Record<string, unknown>) {
     return POST(new Request("http://localhost/api/membership-ops/people", { method: "POST", body: JSON.stringify(body) }) as unknown as NextRequest);

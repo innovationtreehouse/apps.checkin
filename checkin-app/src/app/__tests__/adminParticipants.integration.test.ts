@@ -9,6 +9,7 @@
 import { POST } from '@/app/api/membership-ops/people/route';
 import { PUT } from '@/app/api/membership-ops/people/[id]/route';
 import prisma from '@/lib/prisma';
+import { SAME_NAME_CODE } from '@checkin/component-kit/sameName';
 import type { Prisma } from '@/generated/prisma/client';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
@@ -398,6 +399,65 @@ describe('Admin Participants API Integration Tests', () => {
                 const added = await prisma.person.findUnique({ where: { email: 'new-lone-participants-test-join@example.com' } });
                 expect(added?.householdId).toBe(householdId);
                 expect(added?.isHouseholdLead).toBe(false);
+            });
+
+            describe('a name already in the household', () => {
+                const post = (body: Record<string, unknown>) => POST(new Request('http://localhost:4000/api/membership-ops/people', {
+                    method: 'POST',
+                    body: JSON.stringify({ name: 'Repeat Kid', dob: '2015-01-01', ...body }),
+                }) as unknown as Parameters<typeof POST>[0]);
+                const kidsIn = (id: number) => prisma.person.count({ where: { householdId: id, name: 'Repeat Kid' } });
+
+                beforeEach(() => fixtureClient.person.create({ data: { email: 'new-parent-participants-test-lead@example.com', name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId } }));
+
+                async function expectAsked(res: Response) {
+                    expect(res.status).toBe(409);
+                    const body = await res.json();
+                    expect(body.code).toBe(SAME_NAME_CODE);
+                    expect(body.error).toContain('Repeat Kid (#');
+                }
+
+                it.each([
+                    ['the household', () => ({ householdId })],
+                    ["the email of a parent on file", () => ({ parentEmail: 'new-parent-participants-test-lead@example.com' })],
+                ])('refuses a repeat of a saved child given %s, then adds a second one when told to go ahead', async (_given, joins) => {
+                    expect((await post(joins())).status).toBe(200);
+
+                    await expectAsked(await post({ ...joins(), name: ' repeat   KID ' }));
+                    expect(await kidsIn(householdId)).toBe(1);
+
+                    expect((await post({ ...joins(), acknowledgeSameName: true })).status).toBe(200);
+                    expect(await kidsIn(householdId)).toBe(2);
+                });
+
+                it('refuses a repeat of a saved new parent and child', async () => {
+                    const both = { parentEmail: 'new-parent-participants-test-repeat@example.com', parentName: 'Repeat Parent', parentOver25: true };
+                    const first = await post(both);
+                    expect(first.status).toBe(200);
+                    const { participant } = await first.json();
+                    try {
+                        await expectAsked(await post(both));
+                        expect(await prisma.person.count({ where: { householdId: participant.householdId } })).toBe(2);
+                    } finally {
+                        await wipe([{ householdId: participant.householdId }]);
+                    }
+                });
+
+                it('adds one child of two saves at the same moment, and refuses the other', async () => {
+                    const results = await Promise.all([post({ householdId }), post({ householdId })]);
+
+                    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+                    expect(await kidsIn(householdId)).toBe(1);
+                });
+
+                it('gives no warning for the same name in another household', async () => {
+                    const other = await householdWithLead(fixtureClient, { name: 'Other Participants Test' }, { name: 'Repeat Kid' });
+                    try {
+                        expect((await post({ householdId })).status).toBe(200);
+                    } finally {
+                        await wipe([{ householdId: other }]);
+                    }
+                });
             });
 
             describe('the household emergency contacts', () => {

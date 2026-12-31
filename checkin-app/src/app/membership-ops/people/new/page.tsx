@@ -10,7 +10,8 @@ import { EntityPicker } from '@/components/admin/EntityPicker';
 import { isYouth } from '@/lib/time';
 import type { AgeToCome } from '@/generated/prisma/client';
 import { Button, Card, Checkbox, Container, Paper, Stack, Text, TextInput } from '@mantine/core';
-import { errorMessage, HttpError, LoadError, showError, showSuccess, showWarning } from '@checkin/component-ui';
+import { SAME_NAME_CODE } from '@checkin/component-kit/sameName';
+import { errorMessage, HttpError, LoadError, SameNameWarning, showError, showSuccess, showWarning } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
 import { isValidEmail } from '@/lib/emergencyContacts/identity';
 import { householdLabel } from "@/lib/household/label";
@@ -60,6 +61,9 @@ function NewParticipantForm() {
   const usesParent = isYouthSelected && !!parentEmail && !householdId;
 
   const [saving, setSaving] = useState(false);
+  // The server's words for a name already in the household, kept with what it was about; changing any of that hides the warning.
+  const [sameName, setSameName] = useState<{ about: string; message: string } | null>(null);
+  const about = JSON.stringify([name, householdId, usesParent && parentEmail]);
   const [fieldErrors, setFieldErrors] = useState<{ email?: string; parentEmail?: string }>({});
 
   const { data: linked, error: linkedError, reload: reloadLinked } = useLoad<{ household?: { id: number; name: string | null } }>(
@@ -81,8 +85,7 @@ function NewParticipantForm() {
     return null;
   }
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const save = async (acknowledgeSameName: boolean) => {
     const invalid = {
       email: email && !isValidEmail(email) ? "Invalid email format" : undefined,
       parentEmail: usesParent && !isValidEmail(parentEmail) ? "Invalid parent email format" : undefined,
@@ -90,6 +93,7 @@ function NewParticipantForm() {
     setFieldErrors(invalid);
     if (invalid.email || invalid.parentEmail) return;
     setSaving(true);
+    setSameName(null);
 
     try {
       const data = await api<{ participant: { email: string | null }; warning: BoardContactWarningFields | null }>('/api/membership-ops/people', {
@@ -103,7 +107,8 @@ function NewParticipantForm() {
           dob: over25 ? null : (dob || null),
           over25,
           ...(ageToCome && { ageToCome }),
-          householdId: householdId ? parseInt(householdId) : null
+          householdId: householdId ? parseInt(householdId) : null,
+          ...(acknowledgeSameName && { acknowledgeSameName }),
         })
       });
 
@@ -122,7 +127,8 @@ function NewParticipantForm() {
       setHouseholdId("");
       setHouseholdSearch("");
     } catch (err) {
-      if (err instanceof HttpError && err.fields.includes("email")) setFieldErrors({ email: errorMessage(err) });
+      if (err instanceof HttpError && err.code === SAME_NAME_CODE) setSameName({ about, message: err.message });
+      else if (err instanceof HttpError && err.fields.includes("email")) setFieldErrors({ email: errorMessage(err) });
       else if (err instanceof HttpError && err.fields.includes("parentEmail") && usesParent) setFieldErrors({ parentEmail: errorMessage(err) });
       else showError(errorMessage(err));
     } finally {
@@ -150,7 +156,7 @@ function NewParticipantForm() {
         </Text>
 
 
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={(e) => { e.preventDefault(); void save(false); }}>
           <Stack>
             <TextInput
               label="Full Name"
@@ -278,6 +284,8 @@ function NewParticipantForm() {
                 )}
               </Paper>
             )}
+
+            {sameName?.about === about && <SameNameWarning message={sameName.message} onAddAnyway={() => void save(true)} busy={saving} />}
 
             <Button type="submit" disabled={submitDisabled} loading={saving} mt="sm">
               Create Participant
