@@ -242,7 +242,7 @@ describe("ProgramEnrollmentPage", () => {
     // assertions above are about the viewer's age and not a broken fixture.
     it("still shows the payment-pending resume to an adult in the same household", async () => {
         // householdId is what links the pending row to the viewer in myEnrolled.
-        setSession({ id: 100, ageBand: 'adult', householdId: 7 });
+        setSession({ id: 100, ageBand: 'adult', householdId: 7, householdLead: true });
         mockFetchJson({
             "/api/household/intake": intakeWithContact, "/api/household": household,
             "/api/programs/10": baseProgram({
@@ -430,7 +430,7 @@ describe("ProgramEnrollmentPage", () => {
     });
 
     it("labels the entry button 'Continue enrollment' when a household member is payment-pending", async () => {
-        setSession({ id: 100, ageBand: 'adult', householdId: 7 });
+        setSession({ id: 100, ageBand: 'adult', householdId: 7, householdLead: true });
         mockFetchJson({
             "/api/household/intake": intakeWithContact, "/api/household": household,
             // person.householdId is what links the participant to the viewer's
@@ -445,6 +445,43 @@ describe("ProgramEnrollmentPage", () => {
         expect(screen.getByRole("button", { name: "Pay now" })).toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Continue enrollment" })).toBeInTheDocument();
         expect(screen.queryByRole("button", { name: "Enroll" })).not.toBeInTheDocument();
+    });
+
+    describe("a roster viewer who doesn't lead their household, with a relative's unpaid place", () => {
+        function openAs(viewer: object, program: object = {}) {
+            setSession({ id: 103, ageBand: 'adult', householdId: 7, householdLead: false, ...viewer });
+            mockFetchJson({
+                "/api/household/intake": intakeWithContact, "/api/household": household,
+                "/api/programs/10": baseProgram({
+                    participants: [{ personId: 101, status: "PENDING", person: { name: "Kid One", householdId: 7 } }],
+                    orgMemberPriceCents: 5000, minAge: null, maxAge: null, ...program,
+                }),
+            });
+            renderPage();
+        }
+
+        // Only a sysadmin or the Board may request a payment plan for the relative.
+        it.each([
+            ["a Board member", { isBoardMember: true }, {}, "Continue enrollment"],
+            ["a sysadmin", { isSysadmin: true }, {}, "Continue enrollment"],
+            ["the program's leader", {}, { leadMentorId: 103 }, "Enroll"],
+        ])("tells %s that a lead must pay", async (_who, viewer, program, button) => {
+            openAs(viewer, program);
+            expect(await screen.findByText(/Kid One — Enrolled, not paid yet\. A household lead must pay for this place\./)).toBeInTheDocument();
+            expect(screen.queryByRole("button", { name: "Pay now" })).not.toBeInTheDocument();
+            expect(screen.getByRole("button", { name: button })).toBeEnabled();
+        });
+
+        it("closes a full program to its leader, who can't act on the place", async () => {
+            openAs({}, { leadMentorId: 103, enrollmentClosedBy: "FULL" });
+            expect(await screen.findByRole("button", { name: /Enrollment Closed \(Full\)/ })).toBeDisabled();
+        });
+
+        it("says a lead can ask the board once the program has ended", async () => {
+            openAs({ isBoardMember: true }, { phase: "FINISHED", enrollmentStatus: "CLOSED", enrollmentClosedBy: "SALE_ENDED" });
+            expect(await screen.findByText(/This program has ended\. A household lead must pay for this place, and can ask the board how\./)).toBeInTheDocument();
+            expect(screen.queryByText(/ask the board about payment/)).not.toBeInTheDocument();
+        });
     });
 
     // A row the API sends no status for reads as plain enrolled and offers no checkout.
@@ -1413,7 +1450,7 @@ describe("ProgramEnrollmentPage", () => {
     });
 
     it("keeps a full or ended program payable for a household with an unpaid claim", async () => {
-        setSession({ id: 100, householdId: 7, ageBand: 'adult' });
+        setSession({ id: 100, householdId: 7, ageBand: 'adult', householdLead: true });
         mockFetchJson({
             "/api/programs/10": baseProgram({
                 enrollmentClosedBy: "FULL",
@@ -1432,7 +1469,7 @@ describe("ProgramEnrollmentPage", () => {
         ["closed by the off-sale sweep", "SALE_ENDED"],
         ["closed by hand", "CLOSED"],
     ])("keeps an unpaid claim payable once enrollment is %s", async (_label, closedBy) => {
-        setSession({ id: 100, householdId: 7, ageBand: 'adult' });
+        setSession({ id: 100, householdId: 7, ageBand: 'adult', householdLead: true });
         mockFetchJson({
             "/api/programs/10": baseProgram({
                 enrollmentStatus: "CLOSED",
@@ -1448,7 +1485,7 @@ describe("ProgramEnrollmentPage", () => {
     });
 
     it("keeps an unpaid claim payable on a running program whose enrollment has closed", async () => {
-        setSession({ id: 100, householdId: 7, ageBand: 'adult' });
+        setSession({ id: 100, householdId: 7, ageBand: 'adult', householdLead: true });
         mockFetchJson({
             "/api/programs/10": baseProgram({
                 phase: "RUNNING",
@@ -1465,7 +1502,7 @@ describe("ProgramEnrollmentPage", () => {
     });
 
     it("offers no payment once the program has ended and sends the household to the board", async () => {
-        setSession({ id: 100, householdId: 7, ageBand: 'adult' });
+        setSession({ id: 100, householdId: 7, ageBand: 'adult', householdLead: true });
         mockFetchJson({
             "/api/programs/10": baseProgram({
                 phase: "FINISHED",
