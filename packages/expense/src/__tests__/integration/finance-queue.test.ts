@@ -2,7 +2,11 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { describeDb } from "../helpers/db";
 import { db } from "../../db";
-import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, seedOrgSettings, ORG } from "../helpers/seed";
+import { bindPorts, directory, principal, seedApproval, seedExpense, seedHold, seedLineItem, seedOrgSettings, ORG } from "../helpers/seed";
+import { finance } from "../../routes";
+import { assignOwner } from "../../services/approvalService";
+import { setDepreciationCycle, submitCapitalReview } from "../../services/capitalService";
+import { recordBoardAuthorization, setReimbursee } from "../../services/signoffService";
 import { financeQueueActionable, financeQueueCounts, financeQueueRows } from "../../services/financeQueueService";
 import { expenseActionCounts, expensesAwaitingMyApproval, signoffsAwaitingCount } from "../../services/badgeCounts";
 import { raiseFlag } from "../../services/flagService";
@@ -81,6 +85,36 @@ describeDb("finance queue — expenses tab", () => {
 
     bindPorts({ signoff: directory({ finance: [3], households: [[3, 11]] }) });
     expect((await financeQueueCounts(FINANCE)).expenses).toEqual({ actionable: 1, total: 2, byReason: { CAPITAL_REVIEW: 1 } });
+  });
+
+  it("assigning a line's bucket clears its reason", async () => {
+    const id = await seedExpense({ state: "assign_ownership" });
+    const approvalId = await seedApproval(id, await seedLineItem(id));
+    expect(await codes(FINANCE, "expenses", id)).toEqual(["BUCKET_TO_ASSIGN"]);
+
+    await assignOwner(FINANCE, id, approvalId, 100);
+    expect(await codes(FINANCE, "expenses", id)).toEqual([]);
+  });
+
+  it("naming the reimbursee clears its reason", async () => {
+    const id = await seedExpense({ state: "owner_approval", needsReimbursement: true });
+    await seedApproval(id, await seedLineItem(id), { budgetOwnerId: 100 });
+    expect(await codes(FINANCE, "expenses", id)).toEqual(["REIMBURSEE_TO_NAME"]);
+
+    await setReimbursee(ORG, id, { personId: 1 }, FINANCE);
+    expect(await codes(FINANCE, "expenses", id)).toEqual([]);
+  });
+
+  it("each capital step clears its own reason, and the next step's takes its place", async () => {
+    const id = await seedExpense({ state: "capital_review" });
+    const lineItemId = await seedLineItem(id);
+    expect(await codes(FINANCE, "expenses", id)).toEqual(["CAPITAL_REVIEW"]);
+
+    await submitCapitalReview(FINANCE, id, { lineItems: [{ lineItemId, isCapital: true, capitalBudgetOwnerId: 100 }] });
+    expect(await codes(FINANCE, "expenses", id)).toEqual(["DEPRECIATION_CYCLE"]);
+
+    await setDepreciationCycle(FINANCE, id, { items: [{ lineItemId, depreciationYears: 5, budgetOwnerId: 100 }] });
+    expect(await codes(FINANCE, "expenses", id)).toEqual([]);
   });
 
   it("gives a viewer with neither role nothing", async () => {
@@ -180,6 +214,14 @@ describeDb("finance queue — To sign and Board tabs", () => {
     expect(await codes(FINANCE, "board", id)).not.toContain("BOARD_APPROVAL");
   });
 
+  it("recording the Board's authorization clears its reason", async () => {
+    const { id } = await pending({ receiptTotalCents: 234_000 });
+    expect(await codes(FINANCE, "board", id)).toContain("BOARD_APPROVAL");
+
+    await recordBoardAuthorization(FINANCE, id, "Board minutes, item 4");
+    expect(await codes(FINANCE, "board", id)).not.toContain("BOARD_APPROVAL");
+  });
+
   it("counts only lines whose earlier steps are done, from the line-actions function, in any open state", async () => {
     const id = await seedExpense({ state: "owner_approval" });
     const [approved, pendingLine] = [await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" }), await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" })];
@@ -205,6 +247,23 @@ describeDb("finance queue — To sign and Board tabs", () => {
     const { id } = await pending();
     expect(await codes(BOARD, "board", id)).toEqual(["BOARD_SIGNATURE"]);
     expect(await financeQueueActionable(BOARD, 99)).toBe(1);
+  });
+});
+
+describeDb("GET finance-queue", () => {
+  const read = (tab: string) => finance.financeQueue({ req: new Request(`http://test/api/expense/finance-queue?tab=${tab}`), params: {}, principal: FINANCE });
+
+  it("answers each tab with its own rows", async () => {
+    const review = await seedExpense({ state: "capital_review" });
+    const held = await seedExpense({ state: "qb_pending" });
+    await seedHold(held, await seedLineItem(held));
+
+    expect(await read("expenses")).toEqual({ FinanceQueueRow: [expect.objectContaining({ expenseId: review })] });
+    expect(await read("holds")).toEqual({ FinanceQueueRow: [expect.objectContaining({ expenseId: held })] });
+  });
+
+  it("refuses a tab it does not have, not an empty list", async () => {
+    await expect(read("approvals")).rejects.toMatchObject({ status: 400, message: "tab must be one of: expenses, to_sign, holds, qb, board" });
   });
 });
 

@@ -57,6 +57,7 @@ let rows: OutboxRow[] = [];
 let nextId = 1;
 let boardAddress: string | null = "board@example.org";
 let boardBouncedAt: Date | null = null;
+let financeAddress: string | null = "finance@example.org";
 const people: Record<number, { name: string; email: string | null }> = {
     5: { name: "Pat Lee", email: "pat@example.org" },
     6: { name: "Sam Roe", email: null },
@@ -112,7 +113,7 @@ const outbox = {
 const mockPrisma = {
     emailOutbox: outbox,
     emailTemplate: { findUnique: jest.fn(async () => null) },
-    boardSettings: { findUnique: jest.fn(async () => ({ boardEmailAddress: boardAddress, boardEmailBouncedAt: boardBouncedAt, financeAlertEmailAddress: "finance@example.org" })) },
+    boardSettings: { findUnique: jest.fn(async () => ({ boardEmailAddress: boardAddress, boardEmailBouncedAt: boardBouncedAt, financeAlertEmailAddress: financeAddress })) },
     person: {
         findMany: jest.fn(async () => [{ email: "lead@example.org" }, { email: "LEAD@example.org" }, { email: "other@example.org" }]),
         findUnique: jest.fn(async ({ where }: { where: { id: number } }) => people[where.id] ?? null),
@@ -176,6 +177,7 @@ beforeEach(() => {
     nextId = 1;
     boardAddress = "board@example.org";
     boardBouncedAt = null;
+    financeAddress = "finance@example.org";
     people[5] = { name: "Pat Lee", email: "pat@example.org" };
     people[6] = { name: "Sam Roe", email: null };
     mockDeliver.mockReset();
@@ -541,6 +543,19 @@ describe("an unset list", () => {
         await retryOutboxEmail({ id: "1", step: FAILED_STEP });
         expect(mockDeliver).toHaveBeenCalledWith("board@example.org", expect.any(String), expect.any(String), expect.anything());
         expect(rows[0].status).toBe("SENT");
+    });
+});
+
+describe("an unset finance alert address", () => {
+    it.each([[null], ["  "]])("sends a finance alert to no one, the Board included, and lists it on Problems naming the missing address (%p)", async (address) => {
+        financeAddress = address;
+        await postToList("finance", "finance.bucketClassUnusable", { bucketName: "Robotics", issue: "Robotics's Class is inactive.", actionLink: "https://example.org/budgets" });
+        await sweepEmailOutbox();
+
+        expect(mockDeliver).not.toHaveBeenCalled();
+        expect(await outboxStuckItems()).toEqual([expect.objectContaining({
+            detail: "Budget bucket Class alert to the finance alert address. The finance alert address is not set (Settings → Email)",
+        })]);
     });
 });
 

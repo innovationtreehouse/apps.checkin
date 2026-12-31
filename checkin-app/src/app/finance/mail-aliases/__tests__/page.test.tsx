@@ -1,8 +1,10 @@
 type Rtl = typeof import("@/test-helpers/rtl");
 jest.mock("next/navigation", () => jest.requireActual<Rtl>("@/test-helpers/rtl").navMock());
 jest.mock("next-auth/react", () => jest.requireActual<Rtl>("@/test-helpers/rtl").authMock());
+jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 
 import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { notifications } from "@mantine/notifications";
 import { mockFetchJson, renderWithProviders, resetRtl, router, setSession } from "@/test-helpers/rtl";
 import MailAliasesPage from "../page";
 
@@ -31,6 +33,26 @@ describe("mail aliases page", () => {
 
     expect(await screen.findByText("Couldn't load mail aliases")).toBeInTheDocument();
     expect(screen.queryByText("No aliases yet.")).not.toBeInTheDocument();
+  });
+
+  it("shows why an alias was refused and keeps what was typed", async () => {
+    setSession({ id: 1, isFinance: true });
+    const answer = mockFetchJson({ [ROUTE]: { PersonMailAlias: [] } });
+    const refusal = { error: "That address already belongs to someone" };
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === "POST"
+        ? ({ ok: false, status: 409, json: async () => refusal, text: async () => JSON.stringify(refusal) }) as Response
+        : answer(input, init),
+    ) as unknown as typeof fetch;
+    renderWithProviders(<MailAliasesPage />);
+
+    fireEvent.change(await screen.findByLabelText(/Person's sign-in email/), { target: { value: "pat@example.com" } });
+    fireEvent.change(screen.getByLabelText(/Address to add/), { target: { value: "pat.home@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", title: "Mail aliases", message: refusal.error })));
+    expect(screen.getByLabelText(/Person's sign-in email/)).toHaveValue("pat@example.com");
+    expect(screen.getByLabelText(/Address to add/)).toHaveValue("pat.home@example.com");
   });
 
   it("fetches nothing for anyone else", () => {

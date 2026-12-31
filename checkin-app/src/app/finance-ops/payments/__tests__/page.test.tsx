@@ -194,6 +194,22 @@ describe("finance-ops/payments — last-sync line", () => {
 });
 
 describe("finance-ops/payments — sync status", () => {
+    it("shows why a sync could not start, claims no sync, and lets the person try again", async () => {
+        const answer = mockSync([{ status: 200, body: previousRun }]);
+        const refusal = { error: "The Shopify reader could not be started" };
+        global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+            init?.method === "POST"
+                ? ({ ok: false, status: 500, json: async () => refusal, text: async () => JSON.stringify(refusal) }) as Response
+                : answer(input, init),
+        ) as unknown as typeof fetch;
+        renderWithProviders(<PaymentProblemsPage />);
+
+        fireEvent.click(await screen.findByRole("button", { name: /Sync Shopify now/ }));
+
+        await waitFor(() => expect(messages()).toEqual([refusal.error]));
+        expect(lastShown()).toMatchObject({ color: "red", autoClose: false });
+        await waitFor(() => expect(screen.getByRole("button", { name: /Sync Shopify now/ })).toBeEnabled());
+    });
 
     it("reports an unreadable mirror as unreadable — NOT as 'still running'", async () => {
         // The sync did start, so the message must own that AND admit it
