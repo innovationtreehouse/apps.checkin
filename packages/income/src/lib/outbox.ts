@@ -1,4 +1,4 @@
-import { MAX_CREATES_PER_RUN_CEILING, SWEEP_DAYS, appKeysOf, ownEntryOf, faultTextColumn, findOrCreate, isThrottled, retryNextRun, runDrain, postFailure, postFailureError, type BooksMapRole, type PostFailure, type PostingTurn, type FindOrCreateResult, type QuickBooksClient, type TxnWrite, type WaitingToPost, type WriteLine } from "@checkin/quickbooks";
+import { MAX_CREATES_PER_RUN_CEILING, SWEEP_DAYS, appKeysOf, ownEntryOf, findOrCreate, isThrottled, retryNextRun, runDrain, postFailure, postFailureError, type BooksMapRole, type PostFailure, type PostingTurn, type FindOrCreateResult, type QuickBooksClient, type TxnWrite, type WaitingToPost, type WriteLine } from "@checkin/quickbooks";
 import { asCents } from "@checkin/money";
 import { db, isUniqueConstraintError } from "../db";
 import type { PayoutReconciliation } from "../generated/prisma/client";
@@ -24,7 +24,6 @@ import {
 } from "./sources";
 import {
   RECON_KIND,
-  RECON_ORIGIN,
   RECON_RESOLUTION,
   addDays,
   answeredEntryRef,
@@ -39,6 +38,7 @@ import {
   windowDays,
   type ReconcileResult,
 } from "./reconcile";
+import { settlePayout, type PayoutAnswer } from "./rules/settlePayout";
 
 /** What one payout's turn through the outbox did; `throttled`: QuickBooks throttled it and the payout is as it was. */
 export type PostOutcome = "posted" | "matched" | "queued" | "failed" | "throttled" | "waiting" | "over_cap" | "held";
@@ -346,27 +346,12 @@ async function lookAfterLostAnswer(posting: IncomePosting, orgId: string, row: P
   }
 }
 
-type PostResult = FindOrCreateResult | { kind: "own"; deposit: QbDeposit } | { kind: "conflict"; note: string } | { kind: "throttled" };
+/** What the call step came back with: a found deposit is still an id, read in full before the settle step. */
+type PostResult = FindOrCreateResult | Exclude<PayoutAnswer, { kind: "found" }>;
 
 /** Whether two reads of a row carry the same deposit: its date, net and expected lines. */
 const sameDeposit = (a: PayoutReconciliation, b: PayoutReconciliation) =>
   a.payoutDate === b.payoutDate && a.payoutNetCents === b.payoutNetCents && JSON.stringify(expectedOf(a)) === JSON.stringify(expectedOf(b));
-
-/** A deposit the post saw, held as created (its key) or matched. */
-function holdingData(d: QbDeposit, origin: string): RowData {
-  return {
-    status: origin === RECON_ORIGIN.CREATED ? PayoutReconciliationStatus.POSTED : PayoutReconciliationStatus.MATCHED,
-    kind: null,
-    resolution: RECON_RESOLUTION.AUTO,
-    origin,
-    reason: null,
-    qbFaultText: null,
-    qbNote: null,
-    depositId: d.id,
-    depositTxnDate: d.txnDate,
-    depositTotalCents: d.totalCents,
-  };
-}
 
 /**
  * One payout's turn through the outbox, in three steps. Claim: a short transaction marks the
@@ -524,71 +509,40 @@ export async function postPayout(
   const reportFailed = (failure: PostFailure) =>
     incomeRuntime.failed("deposit-build", write ? postFailureError(failure) : buildErr, `payout reconciliation ${id}`);
 
+  const answerOf = (r: PostResult): PayoutAnswer => {
+    if (r.kind !== "found") return r;
+    if (!found) throw new Error("a found deposit was not read");
+    return { kind: "found", via: r.via, deposit: found };
+  };
+
   const settleIn = () => db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM payout_reconciliations WHERE id = ${id} FOR UPDATE`;
     const current = await tx.payoutReconciliation.findUniqueOrThrow({ where: { id } });
-    if (current.postClaimedAt?.getTime() !== claimedAt.getTime()) {
-      // Another post took the payout over; a deposit this one created is now finance's to void or link.
-      if (result.kind !== "created") return { outcome: "waiting" as const, row: current };
-      const note = `app entry ${result.id} may need voiding: its post lost the payout to another`;
-      const saved = await tx.payoutReconciliation.update({ where: { id }, data: { qbNote: nextNote(current.qbNote, null, note) } });
-      await audit(tx, orgId, "reconciliation.lost_claim", current, saved, { ...actor, reason: note });
-      return { outcome: "failed" as const, row: saved };
-    }
-
-    // An outcome that sets a note keeps any warning about another stray app entry on the row.
-    const settle = async (outcome: PostOutcome, action: IncomeAuditAction, data: RowData, reason?: string) => {
-      const note = data.qbNote === undefined ? {} : { qbNote: nextNote(current.qbNote, data.depositId ?? null, data.qbNote) };
-      const transient = outcome === "failed" ? {} : { qbTransientFailures: 0 };
-      const saved = await tx.payoutReconciliation.update({ where: { id }, data: { qbFaultText: null, qbFirstFailedAt: null, ...transient, ...data, ...note, postClaimedAt: null } });
-      await audit(tx, orgId, action, current, saved, { ...actor, reason });
-      return { outcome, row: saved };
-    };
-    const toQueue = (kind: string, note: string | null) =>
-      settle("queued", "reconciliation.opened", { status: PayoutReconciliationStatus.OPEN, kind, reason: null, qbNote: note }, note ?? undefined);
-
-    switch (result.kind) {
-      case "created":
-        return settle("posted", "reconciliation.posted", {
-          status: PayoutReconciliationStatus.POSTED,
-          kind: null,
-          resolution: RECON_RESOLUTION.AUTO,
-          origin: RECON_ORIGIN.CREATED,
-          reason: null,
-          qbNote: null,
-          depositId: result.id,
-          depositTxnDate: write?.fields.txnDate ?? null,
-          depositTotalCents: current.payoutNetCents,
-        });
-      case "own":
-        // The total is the one expected, not the deposit's own, so reconcile raises a deposit at another amount.
-        return settle("posted", "reconciliation.posted", { ...holdingData(result.deposit, RECON_ORIGIN.CREATED), depositTotalCents: current.payoutNetCents });
-      case "found":
-        if (!found) throw new Error("a found deposit was not read");
-        return result.via === "key"
-          ? settle("posted", "reconciliation.posted", holdingData(found, RECON_ORIGIN.CREATED))
-          : settle("matched", "reconciliation.matched", holdingData(found, RECON_ORIGIN.MATCHED));
-      case "ambiguous":
-        return toQueue(RECON_KIND.AMBIGUOUS_DEPOSIT, null);
-      case "conflict":
-        return toQueue(RECON_KIND.AMBIGUOUS_DEPOSIT, result.note);
-      case "closed":
-        return toQueue(RECON_KIND.NO_DEPOSIT, closedNote(current, gate.mayCreate));
-      case "needs-finance":
-        return toQueue(RECON_KIND.NO_DEPOSIT, null);
-      case "throttled":
-        return { outcome: "throttled" as const, row: await tx.payoutReconciliation.update({ where: { id }, data: { postClaimedAt: null } }) };
-      case "failed":
-        // A build reads the app's own records, not QuickBooks, so its failure goes to finance with no retry.
-        if (write && retryLater(result, current.qbTransientFailures)) {
-          console.warn("[income] qb_post_retry_next_run", { id, requestId: result.requestId ?? null });
-          const row = await tx.payoutReconciliation.update({ where: { id }, data: { postClaimedAt: null, qbTransientFailures: current.qbTransientFailures + 1 } });
-          return { outcome: "waiting" as const, row };
-        }
+    const claimHeld = current.postClaimedAt?.getTime() === claimedAt.getTime();
+    // A build reads the app's own records, not QuickBooks, so its failure goes to finance with no retry.
+    const leaveForNextRun = result.kind === "failed" && !!write && retryLater(result, current.qbTransientFailures);
+    const settlement = settlePayout({
+      current,
+      claimHeld,
+      answer: answerOf(result),
+      writeDate: write?.fields.txnDate ?? null,
+      closedNote: closedNote(current, gate.mayCreate),
+      leaveForNextRun,
+      now: new Date(),
+    });
+    if (claimHeld && result.kind === "failed") {
+      if (leaveForNextRun) {
+        console.warn("[income] qb_post_retry_next_run", { id, requestId: result.requestId ?? null });
+      } else {
         // The post failed whether or not this update commits, so the report stands either way.
         reportFailed(result);
-        return settle("failed", "reconciliation.post_failed", { status: PayoutReconciliationStatus.OPEN, kind: RECON_KIND.POST_FAILED, reason: failureNote(result), qbFaultText: faultTextColumn(result), qbFirstFailedAt: current.qbFirstFailedAt ?? new Date() }, result.error);
+      }
     }
+
+    if (settlement.writes === "nothing") return { outcome: settlement.outcome, row: current };
+    const saved = await tx.payoutReconciliation.update({ where: { id }, data: settlement.data });
+    if (settlement.writes === "row and audit") await audit(tx, orgId, settlement.action, current, saved, { ...actor, reason: settlement.reason });
+    return { outcome: settlement.outcome, row: saved };
   });
 
   try {
@@ -601,13 +555,6 @@ export async function postPayout(
     result = { kind: "conflict", note: `deposit ${depositId} is already held by payout ${holder?.id ?? "unknown"}` };
     return settleIn();
   }
-}
-
-/** What finance reads on a failed post: a refusal's fault codes and request id, never the fault text; else the error. */
-function failureNote(f: PostFailure): string {
-  if (!f.codes) return f.error.slice(0, 500);
-  const codes = f.codes.length ? `code ${f.codes.join(", ")}` : "no fault code";
-  return `QuickBooks refused: ${codes} (request ${f.requestId ?? "unknown"})`;
 }
 
 /** Park a row larger than its source's per-run cents cap for finance; it is never auto-created. */
