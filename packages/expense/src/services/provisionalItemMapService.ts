@@ -1,4 +1,4 @@
-import { ProvisionalItemMapStatus } from "../generated/prisma/enums";
+import { ExpenseProvisionalResolutionKind, ProvisionalItemMapStatus } from "../generated/prisma/enums";
 import type { Db } from "../db";
 import { createPartOwnerRepository } from "../repositories/partOwner";
 import type { ProvisionalItemMapRepository } from "../repositories/provisionalItemMap";
@@ -28,7 +28,7 @@ export function createProvisionalItemMapService({
     async approveProvisional(orgId: string, provisionalGtin13: string, realGtin13: string): Promise<void> {
       // Durable, idempotent record of the resolution fact FIRST — so the event is
       // never consumed-and-forgotten even when no provisional row exists yet.
-      await resolutionRepo.upsert(orgId, provisionalGtin13, { kind: "approved", realGtin13 });
+      await resolutionRepo.upsert(orgId, provisionalGtin13, { kind: ExpenseProvisionalResolutionKind.approved, realGtin13 });
 
       const provisional = await provisionalRepo.findByGtin(orgId, provisionalGtin13);
       // No provisional row yet in this consumer — benign no-op. The fact is
@@ -46,7 +46,7 @@ export function createProvisionalItemMapService({
     },
 
     async mapProvisionalToExisting(orgId: string, provisionalGtin13: string, realGtin13: string): Promise<void> {
-      await resolutionRepo.upsert(orgId, provisionalGtin13, { kind: "mapped_to_existing", realGtin13 });
+      await resolutionRepo.upsert(orgId, provisionalGtin13, { kind: ExpenseProvisionalResolutionKind.mapped_to_existing, realGtin13 });
 
       const provisional = await provisionalRepo.findByGtin(orgId, provisionalGtin13);
       if (!provisional) return; // benign no-op — fact persisted, nothing to apply yet
@@ -61,7 +61,7 @@ export function createProvisionalItemMapService({
     },
 
     async rejectProvisional(orgId: string, provisionalGtin13: string, rejectionReason?: string): Promise<void> {
-      await resolutionRepo.upsert(orgId, provisionalGtin13, { kind: "rejected", rejectionReason: rejectionReason ?? null });
+      await resolutionRepo.upsert(orgId, provisionalGtin13, { kind: ExpenseProvisionalResolutionKind.rejected, rejectionReason: rejectionReason ?? null });
 
       const provisional = await provisionalRepo.findByGtin(orgId, provisionalGtin13);
       if (!provisional) return; // benign no-op — fact persisted, nothing to apply yet

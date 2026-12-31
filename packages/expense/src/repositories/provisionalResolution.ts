@@ -1,13 +1,17 @@
 import { isUniqueConstraintError } from "@checkin/pg-kit";
 import type { Db } from "../db";
-import type { ExpenseProvisionalResolution } from "../db/schema";
+import { ExpenseProvisionalResolutionKind, type ExpenseProvisionalResolution } from "../db/schema";
 
-export interface ProvisionalResolutionData {
-  kind: string; // "approved" | "mapped_to_existing" | "rejected"
-  realGtin13?: string | null;
-  rejectionReason?: string | null;
-  sourceEventId?: number | null;
-}
+export type ProvisionalResolutionData =
+  | {
+      kind: typeof ExpenseProvisionalResolutionKind.approved | typeof ExpenseProvisionalResolutionKind.mapped_to_existing;
+      realGtin13: string;
+      sourceEventId?: number | null;
+    }
+  | {
+      kind: typeof ExpenseProvisionalResolutionKind.rejected;
+      rejectionReason?: string | null;
+    };
 
 export function createProvisionalResolutionRepository(db: Db) {
   return {
@@ -25,12 +29,11 @@ export function createProvisionalResolutionRepository(db: Db) {
       provisionalGtin13: string,
       data: ProvisionalResolutionData,
     ): Promise<ExpenseProvisionalResolution> {
-      const payload = {
-        kind: data.kind,
-        realGtin13: data.realGtin13 ?? null,
-        rejectionReason: data.rejectionReason ?? null,
-        sourceEventId: data.sourceEventId ?? null,
-      };
+      // Every column is set, so a re-recorded decision clears what the earlier one stored.
+      const payload =
+        data.kind === ExpenseProvisionalResolutionKind.rejected
+          ? { kind: data.kind, realGtin13: null, rejectionReason: data.rejectionReason ?? null, sourceEventId: null }
+          : { kind: data.kind, realGtin13: data.realGtin13, rejectionReason: null, sourceEventId: data.sourceEventId ?? null };
       try {
         return await db.expenseProvisionalResolution.upsert({
           where: { provisional_resolution_org_gtin_unique: { orgId, provisionalGtin13 } },

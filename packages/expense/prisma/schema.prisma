@@ -660,7 +660,7 @@ model ExpenseProvisionalResolution {
   /// @sensitivity:internal
   provisionalGtin13 String   @map("provisional_gtin13")
   /// @sensitivity:internal
-  kind              String   // "approved" | "mapped_to_existing" | "rejected"
+  kind              ExpenseProvisionalResolutionKind
   /// @sensitivity:internal
   realGtin13        String?  @map("real_gtin13")
   /// @sensitivity:personal
@@ -672,6 +672,12 @@ model ExpenseProvisionalResolution {
 
   @@unique([orgId, provisionalGtin13], name: "provisional_resolution_org_gtin_unique")
   @@map("provisional_resolutions")
+}
+
+enum ExpenseProvisionalResolutionKind {
+  approved
+  mapped_to_existing
+  rejected
 }
 
 model ReceivedExpensePayload {

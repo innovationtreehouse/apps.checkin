@@ -8,6 +8,7 @@ import { fixture } from "@checkin/receipt-contract-fixtures";
 import { describeDb } from "../helpers/db";
 import { bindPorts, directory, principal, seedExpense, ORG } from "../helpers/seed";
 import { db } from "../../db";
+import { ExpenseProvisionalResolutionKind } from "../../db/schema";
 import { receiveCompletedReceipt, replayReceivedPayloads, retryFailedPayload } from "../../services/intakeService";
 import { detail } from "../../routes/expenses";
 import { updateExpenseSettings } from "../../services/settingsService";
@@ -207,9 +208,9 @@ describeDb("S2 intake — has-provisional fixture", () => {
   });
 
   it.each([
-    ["approved", { realGtin13: "0001234500017" }],
-    ["mapped_to_existing", { realGtin13: "0001234500017" }],
-    ["rejected", { rejectionReason: "duplicate" }],
+    [ExpenseProvisionalResolutionKind.approved, { realGtin13: "0001234500017" }],
+    [ExpenseProvisionalResolutionKind.mapped_to_existing, { realGtin13: "0001234500017" }],
+    [ExpenseProvisionalResolutionKind.rejected, { rejectionReason: "duplicate" }],
   ])("a replay re-applying a provisional already resolved as %s builds the expense", async (kind, fact) => {
     const gtin = hasProvisional.lineItems.find((l) => l.isProvisional && l.gtin13)!.gtin13!;
     await db.expenseProvisionalResolution.create({ data: { orgId: hasProvisional.orgId, provisionalGtin13: gtin, kind, ...fact } });
