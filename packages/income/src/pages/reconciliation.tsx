@@ -49,6 +49,11 @@ const KIND_HELP: Record<string, string> = {
 };
 
 const LINKED_OWN_DEPOSIT = "The app had already booked this payout; it is linked to the app's own deposit and your action was not applied";
+const NOT_READY = "it is being posted, its payout changed, or a books-map role it needs has no account";
+
+/** Why a payout is still open after a retry or a booking. An over-cap payout's help says to retry, so it is left out. */
+const notBookedReason = (saved: ReconRow) =>
+  saved.reason || saved.qbNote || (saved.kind && saved.kind !== "OVER_CAP" && KIND_HELP[saved.kind]) || NOT_READY;
 
 async function post<T>(path: string, body: unknown): Promise<T> {
   return api<T>(path, { method: "POST", body: JSON.stringify(body) });
@@ -87,6 +92,14 @@ function RowActions({ row, onDone }: { row: ReconRow; onDone: () => void }) {
     act(() => post<ReconRow>(`/reconciliation/${row.id}/resolve`, body), (saved) => {
       if (saved.status === "POSTED") showWarning(saved.qbNote || LINKED_OWN_DEPOSIT);
       else showSuccess(message);
+    });
+  /** Retry or book. The server answers 200 with the saved row even when nothing was booked. */
+  const book = (action: "retry" | "book") =>
+    act(() => post<ReconRow>(`/reconciliation/${row.id}/resolve`, { action }), (saved) => {
+      if (saved.status === "POSTED") showSuccess("Booked");
+      else if (saved.status === "MATCHED") showSuccess("Matched to a deposit already in QuickBooks");
+      else if (saved.status === "RESOLVED") showSuccess("The payout was already settled");
+      else showError(`The payout was not booked: ${notBookedReason(saved)}`);
     });
   const needReason = () => {
     if (!reason.trim()) showError("Enter a reason first");
@@ -158,10 +171,10 @@ function RowActions({ row, onDone }: { row: ReconRow; onDone: () => void }) {
           Skip
         </Button>
         {(row.kind === "POST_FAILED" || row.kind === "OVER_CAP") && (
-          <Button size="xs" variant="default" disabled={busy} onClick={() => resolve({ action: "retry" }, "Retried")}>Retry create</Button>
+          <Button size="xs" variant="default" disabled={busy} onClick={() => book("retry")}>Retry create</Button>
         )}
         {row.kind === "NO_DEPOSIT" && (
-          <Button size="xs" variant="default" disabled={busy} onClick={() => resolve({ action: "book" }, "Booked")}>Book it</Button>
+          <Button size="xs" variant="default" disabled={busy} onClick={() => book("book")}>Book it</Button>
         )}
         {clearNote}
       </Group>
