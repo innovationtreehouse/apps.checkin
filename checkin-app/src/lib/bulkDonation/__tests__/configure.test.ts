@@ -14,6 +14,7 @@ const searchItems = jest.fn();
 const getItem = jest.fn();
 jest.mock("@checkin/global-catalog", () => ({ readService: { searchItems, getItem }, referenceMatchingService: {} }));
 const applyDonation = jest.fn();
+const donationFailureReason = jest.fn();
 const expectDeposit = jest.fn();
 const depositStatus = jest.fn();
 jest.mock("@checkin/income", () => ({ expectDeposit, depositStatus }));
@@ -24,7 +25,7 @@ jest.mock("@/lib/quickbooks/client", () => ({
 }));
 // local-inventory's root entry pulls in its generated Prisma client too; only the GTIN check and apply are used here.
 jest.mock("@checkin/local-inventory", () => ({
-  inventoryApply: { applyDonation },
+  inventoryApply: { applyDonation, donationFailureReason },
   isProvisionalGtin13: (g: string) => g.startsWith("0200") && g.substring(6, 8) === "27",
 }));
 const signoff = {
@@ -132,6 +133,15 @@ describe("bulk-donation wiring", () => {
     await expect(inventory!.apply({ receiptId: "receipt:abc", orgId: ORG.id, retailer: null, lineItems })).rejects.toThrow("donation:<id>");
     await expect(inventory!.apply({ receiptId: "donation:1", orgId: "other", retailer: null, lineItems })).rejects.toThrow("orgId");
     expect(applyDonation).not.toHaveBeenCalled();
+  });
+
+  it("X11 reads why this org's donation didn't load into stock, and never a receipt's reason", async () => {
+    const { inventory } = await config();
+    donationFailureReason.mockResolvedValue("Not a provisional Part ID: 0011111111116");
+
+    await expect(inventory!.failureReason("donation:42")).resolves.toBe("Not a provisional Part ID: 0011111111116");
+    await expect(inventory!.failureReason("receipt:abc")).rejects.toThrow("donation:<id>");
+    expect(donationFailureReason.mock.calls).toEqual([[ORG.id, "42"]]);
   });
 
   it("names what gift-of-goods posting lacks, from the books map the drain reads", async () => {

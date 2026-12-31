@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HttpError, QUICKBOOKS_LIST_STALE, QuickBooksListsRefresh, createClient, refusalMessage } from "./index";
+import { HttpError, InactivePickWarning, QUICKBOOKS_LIST_STALE, QuickBooksListsRefresh, createClient, refusalMessage } from "./index";
 
 const STATUS = "/api/books-map/quickbooks-lists";
 const REFRESH = "/api/books-map/quickbooks-lists/refresh";
@@ -68,6 +68,30 @@ describe("QuickBooksListsRefresh", () => {
     fireEvent.click(screen.getByRole("button", { name: "Update now" }));
     expect(await screen.findByText("QuickBooks did not return its lists. Try again shortly.")).toBeTruthy();
     expect(onRefreshed).not.toHaveBeenCalled();
+  });
+});
+
+describe("InactivePickWarning", () => {
+  const ACCOUNTS = [{ id: "60", name: "Old supplies", active: false }, { id: "61", name: "Tools", active: true }];
+  const warn = (saved: string | null, options: typeof ACCOUNTS | null = ACCOUNTS) =>
+    show(<InactivePickWarning saved={saved} options={options} advice="Pick an active one." />);
+
+  it.each([
+    ["names a pick QuickBooks made inactive", "60", "Old supplies is inactive in QuickBooks. Pick an active one."],
+    ["gives the id of a pick the list no longer holds", "99", "QuickBooks id 99 is not in QuickBooks' list in the app. Pick an active one."],
+  ])("%s, and offers Update now", (_case, saved, words) => {
+    warn(saved);
+    expect(screen.getByText(words)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Update now" })).toBeTruthy();
+  });
+
+  it.each<[string, string | null, typeof ACCOUNTS | null]>([
+    ["the pick is active", "61", ACCOUNTS],
+    ["nothing is picked", null, ACCOUNTS],
+    ["the list isn't loaded", "99", null],
+  ])("says nothing while %s", (_case, saved, options) => {
+    warn(saved, options);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 
