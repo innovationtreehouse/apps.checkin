@@ -1,7 +1,6 @@
 // The in-kind accept step: every gift, with or without a receipt, is accepted,
 // refused or returned by a finance holder who is outside the uploader's or recorder's household,
 // or by a Board member when every finance holder is conflicted. The screen's warnings never block.
-import { z } from "zod";
 import { db, type DbOrTx } from "../db";
 import { getInKindCapital, getInKindDirectory, getInventoryApply, getOrgId, getOwnerDirectory } from "../runtime";
 import { recordEvent } from "../repositories/audit";
@@ -9,7 +8,7 @@ import { inventorySourceKey } from "../contract";
 import type { AuditContext } from "../workflows/disbursement.actor";
 import { InKindMatchState, type InKindBookingSide, type InKindSource } from "../generated/prisma/enums";
 import { IN_KIND_MATCH_RULES } from "../lib/in-kind-match-states";
-import { MAX_IN_KIND_LINES, MAX_IN_KIND_LINE_VALUE_CENTS, MAX_IN_KIND_TOTAL_CENTS } from "./manualInKindService";
+import type { InKindDecisionInput } from "../lib/in-kind-schemas";
 import { ServiceError } from "@checkin/component-kit";
 import { NO_DONOR_EMAIL_LABEL } from "@checkin/receipt-types";
 import { formatGtinDisplay } from "@checkin/gtin";
@@ -18,21 +17,6 @@ import { letterState, oweDonorLetter, sendDonorLetters } from "../lib/donor-lett
 
 export type { InKindSource } from "../generated/prisma/enums";
 export type InKindOutcome = "ACCEPTED" | "REFUSED" | "RETURNED";
-
-export const InKindDecisionInputSchema = z.object({
-  outcome: z.enum(["accept", "refuse", "return"]),
-  bucketId: z.number().int().positive().optional(),
-  lineValues: z
-    .array(z.object({ lineId: z.number().int().positive(), valueCents: z.number().int().positive().max(MAX_IN_KIND_LINE_VALUE_CENTS) }))
-    .max(MAX_IN_KIND_LINES)
-    .refine((values) => values.reduce((sum, v) => sum + v.valueCents, 0) <= MAX_IN_KIND_TOTAL_CENTS, { message: "The gift's total is over the limit" })
-    .optional(),
-  /** The decider's attestation that they are outside the donor's household; the app cannot check it. */
-  confirmOutsideDonorHousehold: z.literal(true),
-  /** The decider's attestation that the goods exist and arrived, not only the receipt; a first accept requires it. */
-  confirmGoodsReceived: z.literal(true).optional(),
-});
-export type InKindDecisionInput = z.infer<typeof InKindDecisionInputSchema>;
 
 const NO_DONOR_EMAIL_YET = `Add the donor's email, or tick "${NO_DONOR_EMAIL_LABEL}", on the gift's page first`;
 

@@ -3,41 +3,13 @@
 // into inventory under `donation:<id>` (X11).
 import { z } from "zod";
 import { db } from "../db";
-import { InKindDonorEntrySchema, inventorySourceKey } from "../contract";
+import { inventorySourceKey } from "../contract";
+import { ManualInKindInputSchema, type ManualInKindInput } from "../lib/in-kind-schemas";
 import { catalogNotConnected, getCatalogLookup, getInventoryApply } from "../runtime";
 import { recordEvent } from "../repositories/audit";
 import type { AuditContext } from "../workflows/disbursement.actor";
 import { kindOf, ServiceError } from "@checkin/component-kit";
 import { formatGtinDisplay } from "@checkin/gtin";
-
-export const MAX_IN_KIND_LINE_QUANTITY = 100_000;
-export const MAX_IN_KIND_LINE_VALUE_CENTS = 100_000_000;
-export const MAX_IN_KIND_LINES = 200;
-/** A ceiling on a gift's suggested total ($1,000,000); the large-value warning is separate. */
-export const MAX_IN_KIND_TOTAL_CENTS = 100_000_000;
-export const MAX_IN_KIND_DESCRIPTION = 500;
-
-export const ManualInKindInputSchema = z.object({
-  donor: InKindDonorEntrySchema,
-  donationDate: z.iso.date(),
-  lines: z
-    .array(
-      z.object({
-        gtin13: z.string().min(1),
-        quantity: z.number().int().positive().max(MAX_IN_KIND_LINE_QUANTITY),
-        /** What was given; never the donor. */
-        description: z.string().trim().max(MAX_IN_KIND_DESCRIPTION).nullable().optional(),
-        /** Ops' suggestion for the line's total value, not per unit; finance decides the value. */
-        suggestedValueCents: z.number().int().nonnegative().max(MAX_IN_KIND_LINE_VALUE_CENTS).nullable().optional(),
-      }),
-    )
-    .min(1)
-    .max(MAX_IN_KIND_LINES)
-    .refine((lines) => lines.reduce((sum, l) => sum + (l.suggestedValueCents ?? 0), 0) <= MAX_IN_KIND_TOTAL_CENTS, {
-      message: "The suggested total is over the limit",
-    }),
-});
-export type ManualInKindInput = z.infer<typeof ManualInKindInputSchema>;
 
 const LIST_SELECT = {
   id: true,

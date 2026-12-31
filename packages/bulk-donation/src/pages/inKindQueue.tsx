@@ -7,9 +7,13 @@ import { formatGtinDisplay } from "@checkin/gtin";
 import { dollarsToCents, formatCents } from "@checkin/money";
 import type { InKindMatchState } from "../generated/prisma/enums";
 import { inKindStatesWhere } from "../lib/in-kind-match-states";
+import { bodyErrors, type BodyErrors } from "../components/bodyErrors";
+import {
+  InKindDecisionInputSchema, InKindQbResolveInputSchema, MAX_IN_KIND_LINE_VALUE_CENTS, MAX_IN_KIND_LINES, MAX_IN_KIND_QB_REASON, MAX_IN_KIND_TOTAL_CENTS, MAX_QB_ID,
+} from "../lib/in-kind-schemas";
 import { freeLines } from "../lib/in-kind-value";
 import { LINE_ACCOUNT_TYPES, QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
-import { HttpError, InactivePickWarning, LoadError, QuickBooksListsRefresh, showSuccess, showWarning } from "@checkin/component-ui";
+import { HttpError, InactivePickWarning, LoadError, QuickBooksListsRefresh, showError, showSuccess, showWarning } from "@checkin/component-ui";
 import { IN_KIND_STATE as STATE, type InKindSource, type WaitingOn } from "../components/inKindState";
 
 interface QueueLine {
@@ -76,6 +80,22 @@ const WARNINGS: { key: "warnDonorSurnameMatch" | "warnDonorIsRecorder" | "warnLa
   { key: "warnDonorReplaced", text: "The donor was replaced after the gift was recorded." },
 ];
 
+const DECISION_WORDS = {
+  bucketId: "Pick a bucket",
+  "lineValues.valueCents": `Enter a value from $0.01 to ${formatCents(MAX_IN_KIND_LINE_VALUE_CENTS)}`,
+  lineValues: `One gift takes a value on at most ${MAX_IN_KIND_LINES} lines`,
+  "lineValues:custom": `The values can total at most ${formatCents(MAX_IN_KIND_TOTAL_CENTS)}`,
+};
+
+const QB_ID_WORDS = `Enter an id of at most ${MAX_QB_ID} characters`;
+const QB_WORDS = {
+  reason: `Enter at most ${MAX_IN_KIND_QB_REASON} characters`,
+  journalEntryId: QB_ID_WORDS,
+  depositId: QB_ID_WORDS,
+  purchaseId: QB_ID_WORDS,
+  quickBooksAccountId: "Pick another account; this one's QuickBooks id is not a number",
+};
+
 function useRoles(): { isFinance: boolean; isBoard: boolean } {
   const viewer = useViewer();
   return { isFinance: viewer?.isFinance === true, isBoard: viewer?.isBoardMember === true };
@@ -110,14 +130,20 @@ function DecidePanel({ item, buckets, onDone }: { item: QueueItem; buckets: Buck
     bucketOptions.unshift({ value: String(item.budgetOwnerId), label: item.budgetOwnerName ?? "Current bucket" });
   }
 
+  const bodyFor = (outcome: "accept" | "refuse" | "return") => ({
+    outcome,
+    confirmOutsideDonorHousehold: true,
+    ...(outcome === "accept" ? { bucketId: Number(bucketId) } : {}),
+    ...(outcome === "accept" && !accepted ? { confirmGoodsReceived: true } : {}),
+    ...(outcome === "accept" && needsValues ? { lineValues: valued.map((l) => ({ lineId: l.id, valueCents: valueCents(l.id) })) } : {}),
+  });
+  const mayAccept = attested && (accepted || goodsConfirmed) && !!bucketId && (!needsValues || allValued);
+  const errors: BodyErrors = (mayAccept && bodyErrors(InKindDecisionInputSchema, bodyFor("accept"), DECISION_WORDS)) || {};
+  const giftError = errors.lineValues ?? errors.form;
+
   async function send(outcome: "accept" | "refuse" | "return") {
-    const body = {
-      outcome,
-      confirmOutsideDonorHousehold: true,
-      ...(outcome === "accept" ? { bucketId: Number(bucketId) } : {}),
-      ...(outcome === "accept" && !accepted ? { confirmGoodsReceived: true } : {}),
-      ...(outcome === "accept" && needsValues ? { lineValues: valued.map((l) => ({ lineId: l.id, valueCents: valueCents(l.id) })) } : {}),
-    };
+    const body = bodyFor(outcome);
+    if (bodyErrors(InKindDecisionInputSchema, body, DECISION_WORDS)) return;
     setBusy(true);
     const label = accepted ? "Bucket changed" : outcome === "accept" ? "Gift accepted" : outcome === "refuse" ? "Gift refused" : "Gift marked returned";
     await act(() => api(`/in-kind/${item.source}/${item.id}/decision`, { method: "POST", body: JSON.stringify(body) }), label, onDone);
@@ -144,7 +170,7 @@ function DecidePanel({ item, buckets, onDone }: { item: QueueItem; buckets: Buck
                 <Table.Td>{l.quantity}</Table.Td>
                 <Table.Td>
                   {takesValue(l) ? (
-                    <NumberInput aria-label={`Value of line ${l.id}`} min={0} decimalScale={2} value={values[l.id]} onChange={(v) => setValues({ ...values, [l.id]: v === "" ? "" : Number(v) || 0 })} w={140} />
+                    <NumberInput aria-label={`Value of line ${l.id}`} min={0} decimalScale={2} value={values[l.id]} onChange={(v) => setValues({ ...values, [l.id]: v === "" ? "" : Number(v) || 0 })} error={errors[`lineValues.${valued.indexOf(l)}.valueCents`]} w={140} />
                   ) : (
                     formatCents(l.valueCents)
                   )}
@@ -160,6 +186,7 @@ function DecidePanel({ item, buckets, onDone }: { item: QueueItem; buckets: Buck
           data={bucketOptions}
           value={bucketId}
           onChange={setBucketId}
+          error={errors.bucketId}
           searchable
           w={320}
         />
@@ -175,8 +202,9 @@ function DecidePanel({ item, buckets, onDone }: { item: QueueItem; buckets: Buck
             onChange={(e) => setGoodsConfirmed(e.currentTarget.checked)}
           />
         )}
+        {giftError && <Text size="sm" c="red" role="alert">{giftError}</Text>}
         <Group>
-          <Button onClick={() => send("accept")} disabled={!attested || (!accepted && !goodsConfirmed) || !bucketId || (needsValues && !allValued)} loading={busy}>{accepted ? "Change bucket" : "Accept"}</Button>
+          <Button onClick={() => send("accept")} disabled={!mayAccept} loading={busy}>{accepted ? "Change bucket" : "Accept"}</Button>
           {!accepted && (
             <>
               <Button variant="light" color="red" onClick={() => send("refuse")} disabled={!attested} loading={busy}>Refuse</Button>
@@ -202,6 +230,9 @@ const LINKED_OWN_ENTRY = "This gift is linked to the journal entry the app itsel
 
 type QbAction = Record<string, string | number | boolean | null>;
 
+/** What to fix in an action's body, once it is `ready` to send. */
+const qbErrors = (ready: boolean, body: QbAction): BodyErrors => (ready && bodyErrors(InKindQbResolveInputSchema, body, QB_WORDS)) || {};
+
 /**
  * Finance's QuickBooks actions on one gift: book it, skip it with a basis and a reason, or match entries
  * booked by hand by id, while the drain holds it for finance; and clear its note once answered.
@@ -224,6 +255,17 @@ function QbPanel({ item, onDone }: { item: QueueItem; onDone: () => void }) {
   const nameOf = new Map((live.data ?? []).map((a) => [a.id, a.name]));
   const options = (live.data ?? []).filter((a) => a.active && DONATED_TYPES.has(a.accountType)).map((a) => ({ value: a.id, label: `${a.name} (${a.accountType})` }));
 
+  const clearBody: QbAction = { action: "clear", reason: clearReason };
+  const skipBody: QbAction = { action: "skip", basis, reason, ...(checkedQuickBooks && { checkedQuickBooks }) };
+  const entryBody: QbAction = { action: "match", journalEntryId: journalEntryId.trim() };
+  const pairBody: QbAction = { action: "match", depositId: depositId.trim(), purchaseId: purchaseId.trim() };
+  const accountBody = (lineId: number): QbAction => ({ action: "set-account", lineId, quickBooksAccountId: lineAccount[lineId] ?? "" });
+  const mayClear = !!clearReason.trim();
+  const maySkip = !!basis && !!reason.trim();
+  const mayMatchEntry = !!journalEntryId.trim();
+  const mayMatchPair = !!depositId.trim() && !!purchaseId.trim();
+  const pairErrors = qbErrors(mayMatchPair, pairBody);
+
   async function post(body: QbAction) {
     try {
       return await api<QueueItem>(`/in-kind/${item.source}/${item.id}/qb-resolve`, { method: "POST", body: JSON.stringify(body) });
@@ -234,6 +276,11 @@ function QbPanel({ item, onDone }: { item: QueueItem; onDone: () => void }) {
   }
 
   async function send(body: QbAction, ok: string | ((saved: QueueItem) => void)) {
+    const refused = bodyErrors(InKindQbResolveInputSchema, body, QB_WORDS);
+    if (refused) {
+      if (refused.form) showError(refused.form);
+      return;
+    }
     setBusy(true);
     await act(() => post(body), ok, onDone);
     setBusy(false);
@@ -251,8 +298,8 @@ function QbPanel({ item, onDone }: { item: QueueItem; onDone: () => void }) {
       <Stack>
         {item.qbNote && (
           <Group align="end">
-            <TextInput label="How it was answered" placeholder="Voided the entry in QuickBooks, …" value={clearReason} onChange={(e) => setClearReason(e.currentTarget.value)} w={320} />
-            <Button variant="light" color="gray" onClick={() => send({ action: "clear", reason: clearReason }, "Note cleared")} disabled={!clearReason.trim()} loading={busy}>
+            <TextInput label="How it was answered" placeholder="Voided the entry in QuickBooks, …" value={clearReason} onChange={(e) => setClearReason(e.currentTarget.value)} error={qbErrors(mayClear, clearBody).reason} w={320} />
+            <Button variant="light" color="gray" onClick={() => send(clearBody, "Note cleared")} disabled={!mayClear} loading={busy}>
               Clear note
             </Button>
           </Group>
@@ -269,10 +316,10 @@ function QbPanel({ item, onDone }: { item: QueueItem; onDone: () => void }) {
                     {l.quickBooksAccountId ? `Set by hand: ${nameOf.get(l.quickBooksAccountId) ?? l.quickBooksAccountId}` : "From the account rules"}
                   </Text>
                 </Text>
-                <Select label="Account" searchable data={options} value={lineAccount[l.id] ?? null} onChange={(v) => setLineAccount({ ...lineAccount, [l.id]: v })} w={280} />
+                <Select label="Account" searchable data={options} value={lineAccount[l.id] ?? null} onChange={(v) => setLineAccount({ ...lineAccount, [l.id]: v })} error={qbErrors(!!lineAccount[l.id], accountBody(l.id)).quickBooksAccountId} w={280} />
                 <Button
                   variant="light"
-                  onClick={() => send({ action: "set-account", lineId: l.id, quickBooksAccountId: lineAccount[l.id] ?? "" }, "Account set")}
+                  onClick={() => send(accountBody(l.id), "Account set")}
                   disabled={!lineAccount[l.id]}
                   loading={busy}
                 >
@@ -299,28 +346,28 @@ function QbPanel({ item, onDone }: { item: QueueItem; onDone: () => void }) {
             </Radio.Group>
             {unsure && <Checkbox label="I checked QuickBooks; skip anyway" checked={checkedQuickBooks} onChange={(e) => setCheckedQuickBooks(e.currentTarget.checked)} />}
             <Group align="end">
-              <TextInput label="Reason" placeholder="Journal entry 1234, out of scope, …" value={reason} onChange={(e) => setReason(e.currentTarget.value)} w={320} />
+              <TextInput label="Reason" placeholder="Journal entry 1234, out of scope, …" value={reason} onChange={(e) => setReason(e.currentTarget.value)} error={qbErrors(maySkip, skipBody).reason} w={320} />
               <Button
                 variant="light"
                 color="gray"
-                onClick={() => settle({ action: "skip", basis, reason, ...(checkedQuickBooks && { checkedQuickBooks }) }, "Skipped", NOT_SKIPPED)}
-                disabled={!basis || !reason.trim()}
+                onClick={() => settle(skipBody, "Skipped", NOT_SKIPPED)}
+                disabled={!maySkip}
                 loading={busy}
               >
                 Skip
               </Button>
             </Group>
             <Group align="end">
-              <TextInput label="Journal entry id" value={journalEntryId} onChange={(e) => setJournalEntryId(e.currentTarget.value)} w={160} />
-              <Button variant="light" onClick={() => settle({ action: "match", journalEntryId: journalEntryId.trim() }, "Matched", LINKED_OWN_ENTRY)} disabled={!journalEntryId.trim()} loading={busy}>Match</Button>
+              <TextInput label="Journal entry id" value={journalEntryId} onChange={(e) => setJournalEntryId(e.currentTarget.value)} error={qbErrors(mayMatchEntry, entryBody).journalEntryId} w={160} />
+              <Button variant="light" onClick={() => settle(entryBody, "Matched", LINKED_OWN_ENTRY)} disabled={!mayMatchEntry} loading={busy}>Match</Button>
             </Group>
             <Group align="end">
-              <TextInput label="Deposit id" value={depositId} onChange={(e) => setDepositId(e.currentTarget.value)} w={160} />
-              <TextInput label="Purchase id" value={purchaseId} onChange={(e) => setPurchaseId(e.currentTarget.value)} w={160} />
+              <TextInput label="Deposit id" value={depositId} onChange={(e) => setDepositId(e.currentTarget.value)} error={pairErrors.depositId} w={160} />
+              <TextInput label="Purchase id" value={purchaseId} onChange={(e) => setPurchaseId(e.currentTarget.value)} error={pairErrors.purchaseId} w={160} />
               <Button
                 variant="light"
-                onClick={() => settle({ action: "match", depositId: depositId.trim(), purchaseId: purchaseId.trim() }, "Matched", LINKED_OWN_ENTRY)}
-                disabled={!depositId.trim() || !purchaseId.trim()}
+                onClick={() => settle(pairBody, "Matched", LINKED_OWN_ENTRY)}
+                disabled={!mayMatchPair}
                 loading={busy}
               >
                 Match pair
