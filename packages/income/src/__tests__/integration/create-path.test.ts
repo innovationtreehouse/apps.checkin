@@ -2646,4 +2646,40 @@ describeDb("reconciliationService — what stops a finance action", () => {
     expect(await rowFor(p)).toMatchObject({ status: "OPEN", kind: "NO_DEPOSIT", qbCreateAttemptedAt: null });
     expect(qbo.posts).toHaveLength(0);
   });
+
+  it("refuses to retry a failed payout whose Shopify net changed, and leaves it as it was", async () => {
+    await switchOn();
+    const p = payout(2, "2026-06-28", 500);
+    qbo.mode = "reject";
+    await drain();
+    qbo.mode = "ok";
+    const before = await rowFor(p);
+    expect(before).toMatchObject({ status: "OPEN", kind: "POST_FAILED" });
+    setPayout(p, { netCents: 600 });
+
+    await expect(resolve(p, { action: "retry" })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("not ready to book") });
+    expect(await rowFor(p)).toEqual(before);
+    expect(qbo.posts).toHaveLength(1);
+  });
+
+  it("answers a retry with the settled row when another retry booked the payout meanwhile", async () => {
+    await switchOn();
+    const p = payout(2, "2026-06-28", 500);
+    qbo.mode = "reject";
+    await drain();
+    qbo.mode = "ok";
+    let raced = false;
+    // The closing-date read falls after the retry's own status check and before its post.
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (!raced && new URL(String(input)).searchParams.get("query")?.includes("Preferences")) {
+        raced = true;
+        await resolve(p, { action: "retry" });
+      }
+      return qbo.handle(input, init);
+    });
+
+    expect(await resolve(p, { action: "retry" })).toMatchObject({ status: "POSTED", origin: "created" });
+    expect(raced).toBe(true);
+    expect(qbo.posts).toHaveLength(2);
+  });
 });
