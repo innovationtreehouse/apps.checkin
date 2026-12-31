@@ -175,8 +175,8 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
             if (emailChanged) await readdressUnsentEmails(tx, prior.email, updated.email);
             // The new name, phone or email may match an emergency contact, or stop matching one.
             await reconcileHouseholdConflicts(tx, updated.householdId);
-            // The audit row says that an age group was recorded, never which one. Closing the
-            // household question on the same save would tell, so it is left out too.
+            // The audit row says that an age group was recorded, never which one. It shows the
+            // household question closing only on an email change.
             const { ageToCome: _group, householdJoinPending, ...audited } = updateData;
             await tx.auditLog.create({
                 data: {
@@ -187,7 +187,7 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
                     oldData: prior,
                     newData: {
                         ...audited,
-                        ...(householdJoinPending !== undefined && (emailChanged || !ageToCome) && { householdJoinPending }),
+                        ...(emailChanged && { householdJoinPending }),
                         ...(ageToCome && { ageGroupRecorded: true }),
                         ...(emailChangeReason && { emailChangeReason }),
                     },
