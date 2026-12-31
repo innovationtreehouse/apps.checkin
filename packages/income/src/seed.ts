@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import { db } from "./db";
-import { RECON_KIND, RECON_ORIGIN, RECON_RESOLUTION } from "./lib/reconcile";
+import { RECON_KIND, RECON_ORIGIN, RECON_RESOLUTION, type ReconKind } from "./lib/reconcile";
 import { PayoutReconciliationStatus } from "./generated/prisma/enums";
 import { DEPOSIT_SOURCE } from "./lib/sources";
 
@@ -8,7 +8,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const day = (daysAgo: number) => new Date(Date.now() - daysAgo * DAY_MS).toISOString().slice(0, 10);
 
 type SeedDeposit = { totalCents: number; origin: string; resolution: string; reason?: string };
-type SeedPayout = { id: string; daysAgo: number; netCents: number; status: PayoutReconciliationStatus; kind: string | null; deposit?: SeedDeposit };
+type SeedPayout = { id: string; daysAgo: number; netCents: number; status: PayoutReconciliationStatus; kind: ReconKind | null; deposit?: SeedDeposit };
 
 // One Shopify payout per reconciliation state the income screens show, each shaped as reconcile or
 // finance would leave it. Payouts and deposits come from the store mirror and QuickBooks, neither of

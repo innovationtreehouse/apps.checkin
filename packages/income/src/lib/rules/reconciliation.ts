@@ -1,7 +1,7 @@
 import type { MatchResult } from "@checkin/quickbooks";
 import type { MirrorSource } from "../../contract";
 import type { PayoutReconciliation } from "../../generated/prisma/client";
-import { PayoutReconciliationStatus } from "../../generated/prisma/enums";
+import { PayoutReconciliationStatus, type PayoutReconciliationKind } from "../../generated/prisma/enums";
 
 export const RECON_KIND = {
   NO_DEPOSIT: "NO_DEPOSIT",
@@ -23,11 +23,11 @@ export const RECON_KIND = {
    * this kind, so the unpaid payout finance settled does not drift back to the queue.
    */
   PAYOUT_NOT_PAID: "PAYOUT_NOT_PAID",
-} as const;
-export type ReconKind = (typeof RECON_KIND)[keyof typeof RECON_KIND];
+} as const satisfies { [K in PayoutReconciliationKind]: K };
+export type ReconKind = PayoutReconciliationKind;
 
 /** Kinds that clear on their own: the row goes back to waiting once the mirror agrees, if never attempted. */
-const CLEARING_KINDS: (string | null)[] = [RECON_KIND.TXN_SUM_MISMATCH, RECON_KIND.HAND_LOADED, RECON_KIND.PAYOUT_NOT_PAID];
+const CLEARING_KINDS: (ReconKind | null)[] = [RECON_KIND.TXN_SUM_MISMATCH, RECON_KIND.HAND_LOADED, RECON_KIND.PAYOUT_NOT_PAID];
 
 export const RECON_RESOLUTION = { AUTO: "AUTO", MANUAL: "MANUAL", DISMISSED: "DISMISSED" } as const;
 

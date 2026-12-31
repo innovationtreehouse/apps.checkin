@@ -3,7 +3,7 @@ import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { PayoutReconciliation } from "../../generated/prisma/client";
 import { PayoutReconciliationStatus } from "../../generated/prisma/enums";
-import { RECON_KIND, awaitsDeposit, judgePayout, type PayoutChange, type PayoutFact } from "../../lib/rules/reconciliation";
+import { RECON_KIND, awaitsDeposit, judgePayout, type PayoutChange, type PayoutFact, type ReconKind } from "../../lib/rules/reconciliation";
 
 // The fixed seed gives every run the same inputs.
 const RUNS = { seed: 20261231, numRuns: 5000 };
@@ -45,7 +45,7 @@ const BASE_ROW: PayoutReconciliation = {
 const row: fc.Arbitrary<PayoutReconciliation> = fc
   .record({
     status: fc.constantFrom(PayoutReconciliationStatus.WAITING, PayoutReconciliationStatus.OPEN),
-    kind: fc.constantFrom<string | null>(null, ...Object.values(RECON_KIND)),
+    kind: fc.constantFrom<ReconKind | null>(null, ...Object.values(RECON_KIND)),
     payoutNetCents: fc.constantFrom(...NETS),
     qbCreateAttemptedAt: fc.constantFrom<Date | null>(null, LONG_AGO),
     postClaimedAt: fc.constantFrom<Date | null>(null, LONG_AGO),
