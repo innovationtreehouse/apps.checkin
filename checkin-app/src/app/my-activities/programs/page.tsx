@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Badge, Button, Card, Container, Group, SimpleGrid, Text, Title } from '@mantine/core';
 import { LoadError } from '@checkin/component-ui';
+import { useLeadMustPay } from '@/hooks/useLeadMustPay';
 import { useLoad } from '@/lib/api';
 import { formatDateOnly } from '@/lib/time';
 
@@ -28,7 +29,7 @@ type UserProgram = {
 // Payment pill: a reservation, or a still-owed enrollment — either the household's to
 // pay (theme-primary, actionable) or waiting on finance to approve a payment plan
 // (gray, not actionable — don't imply it's settled). The API sends no status to a
-// viewer who may not see it, so youth and non-lead members get no pill. A reservation
+// viewer who may not see it, so a youth gets no pill. A reservation
 // owes nothing until the family confirms it.
 function paymentPill(status: string | undefined, planRequested: boolean | undefined) {
   if (status === 'RESERVED') return <Badge color="gray" variant="light">Reserved, not yet confirmed</Badge>;
@@ -43,6 +44,8 @@ export default function MyProgramsDashboard() {
   const router = useRouter();
 
   const { data: enrollments, error, reload } = useLoad<UserProgram[]>(status === "authenticated" ? '/api/programs/mine' : null);
+
+  const leadMustPay = useLeadMustPay(!!enrollments?.some((e) => e.status === 'PENDING'));
 
   useEffect(() => {
     if (status === "unauthenticated") {
@@ -94,8 +97,11 @@ export default function MyProgramsDashboard() {
               <Text c="dimmed" style={{ flex: 1 }}>
                 {formatDateOnly(program.startAt)} - {formatDateOnly(program.endAt)}
               </Text>
+              {enrollStatus === 'PENDING' && leadMustPay && (
+                <Text size="sm">A household lead must pay for this place</Text>
+              )}
               {/* The program page's enroll button resumes the existing checkout. */}
-              {enrollStatus === 'PENDING' && !isPaymentPlanRequested && (
+              {enrollStatus === 'PENDING' && !isPaymentPlanRequested && leadMustPay === false && (
                 <Button component={Link} href={`/programs/${program.id}`} fullWidth mt="md">
                   Pay now
                 </Button>

@@ -1,26 +1,36 @@
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
-import { ageBand } from "@/lib/programAge";
-import { leadMembersWhere } from "@/lib/household/leads";
+import { isKnownAdult } from "@/lib/programAge";
+import { payerRefusal } from "@/lib/programs/rules/payerRefusal";
+
+/** `paysOwnPlace`: whether they may pay for a place of their own, as every lead here may. */
+export type PaymentViewer = { householdId: number; isLead: boolean; paysOwnPlace: boolean };
 
 /**
- * Whether a non-staff viewer may see the payment status (paid / not paid yet) of
- * their own household's enrollments. Only a household lead who is a known adult;
- * everyone else — a youth, a lead of unknown age, a non-lead household member —
- * sees none, and no family ever sees another household's.
+ * Who a non-staff viewer is to payment status (paid / not paid yet), or null when they
+ * see none. A known adult sees whether their own place is paid; a household lead who is a
+ * known adult sees it for the whole household ({@link seesHouseholdPaymentStatus}). A
+ * youth or an unknown age sees none, and no family ever sees another household's.
  *
  * Read from the DB, not the session claims: a lead change must take effect before
  * the session re-syncs.
  */
-export async function seesHouseholdPaymentStatus(personId: number): Promise<boolean> {
-    return (await householdPaymentViewer(personId)) !== null;
+export async function householdPaymentViewer(personId: number): Promise<PaymentViewer | null> {
+    const person = await prisma.person.findFirst({
+        where: { id: personId },
+        select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, householdId: true, isHouseholdLead: true },
+    });
+    if (!person) return null;
+    const today = await orgToday();
+    if (!isKnownAdult(person, today)) return null;
+    return {
+        householdId: person.householdId,
+        isLead: person.isHouseholdLead,
+        paysOwnPlace: payerRefusal({ isLead: person.isHouseholdLead, payer: person, ownPlaceOnly: true, today }) === null,
+    };
 }
 
-/** {@link seesHouseholdPaymentStatus}, with the household whose payment status the viewer sees; null when they see none. */
-export async function householdPaymentViewer(personId: number): Promise<{ householdId: number } | null> {
-    const lead = await prisma.person.findFirst({
-        where: { id: personId, ...leadMembersWhere() },
-        select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, householdId: true },
-    });
-    return lead && ageBand(lead, await orgToday()) === "adult" ? { householdId: lead.householdId } : null;
+/** Whether the viewer sees every household member's payment status, not only their own. */
+export function seesHouseholdPaymentStatus(viewer: PaymentViewer | null): viewer is PaymentViewer & { isLead: true } {
+    return viewer?.isLead === true;
 }

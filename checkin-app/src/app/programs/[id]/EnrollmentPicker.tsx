@@ -16,7 +16,7 @@ export default function EnrollmentPicker({ ageGated, ageRange, hasPrice, isClose
   controls: EnrollmentPickerControls;
 }) {
   const {
-    showIntake, setShowIntake, handleIntakeSaved, loadingHousehold, householdError, householdErrorWhat, reloadHousehold, householdMembers, enrollBlock, needsSetup,
+    showIntake, setShowIntake, handleIntakeSaved, loadingHousehold, householdError, householdErrorWhat, reloadHousehold, householdMembers, enrollBlock, needsSetup, leadMustPay, payBlocked,
     selectedParticipantIds, setSelectedParticipantIds, enrolling, handleEnroll, repeatPayments, setRepeatPayments,
     refusedPause, setRefusedPause, continueToCheckout,
     planKind, setPlanKind, confirmPlanOpened, openConfirmPlan, closeConfirmPlan, handleRequestPaymentPlan,
@@ -89,10 +89,10 @@ export default function EnrollmentPicker({ ageGated, ageRange, hasPrice, isClose
           fullWidth
           size="md"
           onClick={() => handleEnroll()}
-          disabled={enrolling || selectedParticipantIds.length === 0 || loadingHousehold}
+          disabled={enrolling || payBlocked || selectedParticipantIds.length === 0 || loadingHousehold}
           loading={enrolling}
         >
-          {hasPrice ? "Pay on Shopify" : "Complete Enrollment"}
+          {hasPrice && leadMustPay === false ? "Pay on Shopify" : "Complete Enrollment"}
         </Button>
 
         {hasPrice && !isClosed && seesPayment && (
