@@ -187,13 +187,15 @@ export const cancelRefusal = (r: ProcessRow) => signatureRefusal(r, r.orgMembers
 const isHouseholdKind = (r: ProcessRow) => r.kind === "INITIAL" || r.kind === "RENEWAL";
 
 // The open row that reopening `r` would double: another application for its household, or
-// for a per-person kind another of that kind for its person, or for a review naming
-// nobody another such review for the household that asked.
+// for a re-sign another re-sign for its household, or for a per-person kind another of that
+// kind for its person, or for a review naming nobody another such review for the household
+// that asked.
 const openSibling = (r: ProcessRow, openRows: readonly ProcessRow[]) =>
   openRows.find((p) => {
     if (p.id === r.id) return false;
     if (isHouseholdKind(r)) return isHouseholdKind(p) && !!r.orgMembership && p.orgMembership?.householdId === r.orgMembership.householdId;
     if (p.kind !== r.kind) return false;
+    if (r.kind === "MEMBERSHIP_RESIGN") return !!r.orgMembership && p.orgMembership?.householdId === r.orgMembership.householdId;
     if (r.subjectPerson) return p.subjectPerson?.id === r.subjectPerson.id;
     return !p.subjectPerson && !!r.requestedForHouseholdId && p.requestedForHouseholdId === r.requestedForHouseholdId;
   });
