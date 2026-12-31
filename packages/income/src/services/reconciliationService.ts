@@ -148,7 +148,7 @@ async function goAhead(orgId: string, id: number, actor: Actor, book: boolean) {
   if (turn.outcome === "held") throw new ServiceError(409, `The payout is held: ${turn.row.reason ?? ""}`);
   // A payout another post settled first answers a retry with its settled row.
   if (turn.outcome === "waiting" && (book || turn.row.status === PayoutReconciliationStatus.OPEN)) {
-    throw new ServiceError(409, "The payout is not ready to book: it is being posted, its Shopify payout changed, or a books-map role it needs has no account");
+    throw new ServiceError(409, "The payout is not ready to book: it is being posted, its Shopify payout changed, a books-map role it needs has no account, or its status changed");
   }
   return turn.row;
 }

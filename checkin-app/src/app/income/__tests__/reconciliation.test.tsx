@@ -121,6 +121,16 @@ describe.each([
   });
 
   it.each([
+    ["MATCHED", "Matched to a deposit already in QuickBooks"],
+    ["RESOLVED", "The payout was already settled"],
+  ])(`a ${listed.kind} payout that comes back %s with a note says "%s" and shows the note, until dismissed`, async (status, message) => {
+    await press({ status, kind: null, qbNote: VOIDING_NOTE });
+    expect(notifications.show).toHaveBeenCalledWith(
+      expect.objectContaining({ message: `${message}. The payout's note says: ${VOIDING_NOTE}`, color: "yellow", autoClose: false }),
+    );
+  });
+
+  it.each([
     [
       "a note",
       { kind: "NO_DEPOSIT", qbNote: "dated in closed books in QuickBooks; it can only be matched or skipped" },
