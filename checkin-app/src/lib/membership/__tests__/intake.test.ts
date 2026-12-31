@@ -289,6 +289,17 @@ describe('startIntake race guard', () => {
             expect(prisma.$transaction).not.toHaveBeenCalled();
         });
 
+        it('tells a lead with a personal email that the household includes a staff account', async () => {
+            const lead = { ...user, email: 'parent@example.com' };
+            prisma.person.findUnique.mockResolvedValue({ ...lead, household: { orgMembership: null, householdMembers: [lead, staff] } });
+
+            await expect(startIntake(1)).rejects.toMatchObject({
+                code: 'treehouse_account',
+                message: "Your household includes a staff account, so it can't apply for a family membership. Contact the Board to sort this out.",
+            });
+            expect(ensureHouseholdMembership).not.toHaveBeenCalled();
+        });
+
         it('is refused under the lock when the household already has a membership row', async () => {
             underLock('NONE', []);
             prisma.person.findUnique.mockResolvedValue({ ...user, ...staff, household: { orgMembership: { id: 42 }, householdMembers: [staff] } });

@@ -7,6 +7,10 @@ export const TREEHOUSE_HOUSEHOLD_REFUSAL =
 export const STAFF_APPLICATION_REFUSAL =
     "This is a staff account, so it can't apply for a family membership. Sign in with your personal email to apply.";
 
+/** For a lead signed in with a personal email whose household also holds a staff account. */
+export const STAFF_IN_HOUSEHOLD_APPLICATION_REFUSAL =
+    "Your household includes a staff account, so it can't apply for a family membership. Contact the Board to sort this out.";
+
 export const TREEHOUSE_SIGN_IN_REFUSAL =
     "A staff member uses a separate Treehouse account, so an address on the Treehouse domain can't be given to someone in a family's household.";
 

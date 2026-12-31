@@ -34,7 +34,7 @@ import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { isDesignatedEmail, designatedEmailRefusalForBoard } from "@/lib/membership/volunteerDesignation";
-import { STAFF_APPLICATION_REFUSAL, TREEHOUSE_HOUSEHOLD_REFUSAL, TREEHOUSE_SIGN_IN_REFUSAL, holdsTreehouseAccount, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
+import { STAFF_APPLICATION_REFUSAL, STAFF_IN_HOUSEHOLD_APPLICATION_REFUSAL, TREEHOUSE_HOUSEHOLD_REFUSAL, TREEHOUSE_SIGN_IN_REFUSAL, holdsTreehouseAccount, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 
 /**
@@ -248,7 +248,7 @@ export async function startIntake(userId: number) {
 
     // With no membership row there is no application to continue, so refuse before one is created.
     if (!user.household?.orgMembership && holdsTreehouseAccount(user.household?.householdMembers ?? [])) {
-        throw await startRefusal("treehouse_account", householdId, userId);
+        throw await startRefusal("treehouse_account", householdId, user);
     }
 
     const membershipYear = await openingMembershipYear();
@@ -292,7 +292,7 @@ export async function startIntake(userId: number) {
             return { process };
         });
         if ("process" in outcome) return outcome.process;
-        throw await startRefusal(outcome.refuse, householdId, userId);
+        throw await startRefusal(outcome.refuse, householdId, user);
     } catch (e) {
         // An insert that didn't take this lock can race it — the
         // partial unique index then rejects the duplicate with P2002. Return the winner.
@@ -309,10 +309,10 @@ export async function startIntake(userId: number) {
 
 type StartRefusal = "denied" | "already_member" | "blocked" | "renewal_open" | "treehouse_account" | "no_adult_lead";
 
-async function startRefusal(code: StartRefusal, householdId: number, userId: number) {
+async function startRefusal(code: StartRefusal, householdId: number, caller: { id: number; email: string | null }) {
     switch (code) {
         case "denied":
-            await raiseDeniedHouseholdActivity({ householdId, personId: userId, what: "startIntake refused" });
+            await raiseDeniedHouseholdActivity({ householdId, personId: caller.id, what: "startIntake refused" });
             return new IntakeError("denied", "Your household can't start a membership application. Please contact the board.");
         case "already_member":
             return new IntakeError("already_member", "Your household is already an active member.");
@@ -321,7 +321,7 @@ async function startRefusal(code: StartRefusal, householdId: number, userId: num
         case "renewal_open":
             return new IntakeError("renewal_open", "Your household has a renewal open. Continue the renewal instead.");
         case "treehouse_account":
-            return new IntakeError("treehouse_account", STAFF_APPLICATION_REFUSAL);
+            return new IntakeError("treehouse_account", holdsTreehouseAccount([caller]) ? STAFF_APPLICATION_REFUSAL : STAFF_IN_HOUSEHOLD_APPLICATION_REFUSAL);
         case "no_adult_lead":
             return new IntakeError("no_adult_lead", NO_ADULT_LEAD_REFUSAL);
     }
