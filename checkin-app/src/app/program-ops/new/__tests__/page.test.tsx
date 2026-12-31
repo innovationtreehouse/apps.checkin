@@ -297,6 +297,30 @@ describe("CreateProgramPage", () => {
     expect(screen.getByRole("button", { name: "Create Program" })).toBeDisabled();
   });
 
+  it("keeps Create off when a chosen year is followed by a half-typed start year", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    mockFetchJson({
+      "/api/people/search": { people: [mentor] },
+      "/api/settings/membership": { settings: { BoardSettings: { orgMembershipYearBoundary: "2000-09-01T00:00:00.000Z" } } },
+    });
+    renderWithProviders(<CreateProgramPage />);
+    fireEvent.change(await screen.findByLabelText("Program Name", { exact: false }), { target: { value: "FRC Robotics 2026" } });
+    await pickMentor();
+    const start = screen.getByLabelText("Start Date", { exact: false });
+    fireEvent.change(start, { target: { value: "2026-01-10" } });
+    fireEvent.change(screen.getByLabelText("End Date", { exact: false }), { target: { value: "2026-10-15" } });
+    fireEvent.click(await screen.findByLabelText("Membership year", { exact: false, selector: "input" }));
+    fireEvent.click((await screen.findAllByRole("option"))[0]);
+    const submit = screen.getByRole("button", { name: "Create Program" });
+    expect(submit).toBeEnabled();
+
+    fireEvent.change(start, { target: { value: "0002-01-10" } });
+    expect(submit).toBeDisabled();
+
+    fireEvent.change(start, { target: { value: "2026-01-10" } });
+    expect(submit).toBeEnabled();
+  });
+
   it("names a too-long name on its box and keeps Create off", async () => {
     setSession({ id: 1, isBoardMember: true });
     mockFetchJson({ "/api/people/search": { people: [mentor] } });

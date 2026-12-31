@@ -17,7 +17,7 @@ import { judgePriceEdit } from '@/lib/programs/priceEdit';
 import { judgePhase } from '@/lib/programs/rules/programEdit';
 import { parsePrice } from '@/lib/programs/rules/programPrice';
 import type { EnrollmentStatus, ProgramPhase } from '@/generated/prisma/client';
-import { ProgramYearField, YearBoundaryError, formYearRefusal, formYearsTouched, type YearBoundary } from '../../ProgramYearField';
+import { ProgramYearField, YearBoundaryError, formYearRefusal, formYearsTouched, tooManyYears, type YearBoundary } from '../../ProgramYearField';
 import { ProgramShopifySection } from './ProgramShopifySection';
 import type { ProgramDetail, ParticipantOption } from './page';
 
@@ -349,7 +349,7 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
         </SimpleGrid>
 
         <Group gap="sm">
-          <Button type="submit" disabled={saving || !leadMentorIdInput || yearRefusal !== null} loading={saving}>
+          <Button type="submit" disabled={saving || !leadMentorIdInput || yearRefusal !== null || (judgesYear && tooManyYears(years))} loading={saving}>
             Save Settings
           </Button>
         </Group>

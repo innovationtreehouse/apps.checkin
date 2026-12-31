@@ -16,7 +16,7 @@ import { EntityPicker } from '@/components/admin/EntityPicker';
 import { useUnsavedGuard, shallowEqual } from '@/components/UnsavedChangesProvider';
 
 import { PageLoader } from "@/components/ui/PageLoader";
-import { ProgramYearField, YearBoundaryError, formYearsTouched, useMembershipYearBoundary } from '../ProgramYearField';
+import { ProgramYearField, YearBoundaryError, formYearsTouched, tooManyYears, useMembershipYearBoundary } from '../ProgramYearField';
 type ParticipantOption = {
   id: number;
   name: string | null;
@@ -122,7 +122,7 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
   const yearBoundary = useMembershipYearBoundary(true);
   const years = formYearsTouched(yearBoundary.boundary, startAt, endAt);
   const crossing = years.length > 1;
-  const yearMissing = crossing && (!isBoardMember || appliesToYear == null || !years.includes(appliesToYear));
+  const yearMissing = crossing && (!isBoardMember || appliesToYear == null || !years.includes(appliesToYear) || tooManyYears(years));
   const orgMemberCents = parsePrice(orgMemberPrice) ?? null;
   const nonOrgMemberCents = orgMemberOnly ? null : parsePrice(nonOrgMemberPrice) ?? null;
   const priceRefusal = programPriceRefusal({ free: isFree, orgMemberCents, nonOrgMemberCents, orgMemberOnly });

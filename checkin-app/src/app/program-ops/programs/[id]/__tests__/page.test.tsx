@@ -1192,6 +1192,18 @@ describe("ProgramDetailsPage", () => {
       expect(screen.getByRole("button", { name: "Save Settings" })).toBeDisabled();
     });
 
+    it("blocks saving once a half-typed start year follows a chosen year", async () => {
+      setup();
+      renderPage();
+      await screen.findByDisplayValue("2025-2026");
+
+      fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "0002-06-01" } });
+      expect(screen.getByRole("button", { name: "Save Settings" })).toBeDisabled();
+
+      fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2026-06-01" } });
+      expect(screen.getByRole("button", { name: "Save Settings" })).toBeEnabled();
+    });
+
     it("saves an unchanged year without asking", async () => {
       const fetchMock = setup();
       jest.mocked(modals.openConfirmModal).mockClear();
