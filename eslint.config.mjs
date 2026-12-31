@@ -283,6 +283,8 @@ const eslintConfig = defineConfig([
       "**/packages/lifecycle/src/**/*.ts",
       "**/src/lib/membership/lifecycle.ts",
       "**/src/lib/programs/enrollmentState.ts",
+      "**/src/lib/programs/priceEdit.ts",
+      "**/src/lib/programs/reservationRules.ts",
     ],
     ignores: ["**/__tests__/**", "**/*.test.ts"],
     rules: {
@@ -334,8 +336,8 @@ const eslintConfig = defineConfig([
     },
   },
   {
-    // Lifecycle rules files also stay free of Prisma values, as the lifecycle block above requires.
-    files: ["checkin-app/src/lib/lifecycle/**/rules/**/*.ts", "packages/lifecycle/src/**/rules/**/*.ts"],
+    // The app's screens import its rules files, so those and the lifecycle ones also stay free of Prisma values.
+    files: ["checkin-app/src/lib/**/rules/**/*.ts", "packages/lifecycle/src/**/rules/**/*.ts"],
     ignores: ["**/__tests__/**", "**/*.test.ts"],
     rules: {
       "@typescript-eslint/no-restricted-imports": [

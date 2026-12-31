@@ -9,7 +9,8 @@ import { errorMessage, HttpError, showError, showSuccess, showWarning } from '@c
 import { api } from '@/lib/api';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { parsePrice, PRICE_INVALID, programPriceRefusal, PROGRAM_PRICE_REQUIRED } from '@/lib/programs/rules/programPrice';
-import { ProgramYearField, YearBoundaryError, formYearsTouched, useMembershipYearBoundary } from '../../ProgramYearField';
+import { parseProgramName } from '@/lib/programs/rules/programEdit';
+import { ProgramYearField, YearBoundaryError, formYearRefusal, formYearsTouched, useMembershipYearBoundary } from '../../ProgramYearField';
 import type { ProgramDetail } from './page';
 
 /**
@@ -33,6 +34,9 @@ export function StartNextRunButton({ program, isBoardMember }: { program: Progra
   const yearBoundary = useMembershipYearBoundary(opened);
   const years = formYearsTouched(yearBoundary.boundary, startAt, endAt);
   const crossing = years.length > 1;
+  const yearRefusal = formYearRefusal(yearBoundary.boundary, startAt, endAt, { supplied: crossing ? appliesToYear : null, current: null, isBoardMember });
+  const parsedName = parseProgramName(name);
+  const nameRefusal = parsedName.ok ? undefined : parsedName.message;
 
   const orgMemberCents = free ? null : parsePrice(orgMemberPrice) ?? null;
   const nonOrgMemberCents = free || program.orgMemberOnly ? null : parsePrice(nonOrgMemberPrice) ?? null;
@@ -41,7 +45,7 @@ export function StartNextRunButton({ program, isBoardMember }: { program: Progra
     Number.isNaN(cents) ? PRICE_INVALID : priceTried && cents === null ? PROGRAM_PRICE_REQUIRED : undefined;
 
   const submit = async (acknowledgeCheck = false) => {
-    if (priceRefusal) {
+    if (nameRefusal || yearRefusal || priceRefusal) {
       setPriceTried(true);
       return;
     }
@@ -86,12 +90,12 @@ export function StartNextRunButton({ program, isBoardMember }: { program: Progra
             The new run copies this one&apos;s settings and staff, and its participants can be carried over.
             Runs in the same membership year need different names.
           </Text>
-          <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} required />
+          <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} error={nameRefusal} required />
           <Group grow>
             <TextInput type="date" label="Start date" value={startAt} onChange={(e) => setStartAt(e.currentTarget.value)} required />
             <TextInput type="date" label="End date" value={endAt} onChange={(e) => setEndAt(e.currentTarget.value)} required />
           </Group>
-          {crossing && <ProgramYearField years={years} value={appliesToYear} onChange={setAppliesToYear} canEdit={isBoardMember} />}
+          {crossing && <ProgramYearField years={years} value={appliesToYear} onChange={setAppliesToYear} canEdit={isBoardMember} error={yearRefusal} />}
           <YearBoundaryError load={yearBoundary} />
           <Checkbox label="Free" checked={free} onChange={(e) => setFree(e.currentTarget.checked)} />
           {!free && (

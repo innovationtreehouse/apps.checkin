@@ -5,6 +5,7 @@ jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 
 import { screen, fireEvent, waitFor } from "@testing-library/react";
+import { YEAR_FROM_THE_BOARD } from "@/lib/programs/rules/programEdit";
 import { PRICE_INVALID, PROGRAM_PRICE_REQUIRED } from "@/lib/programs/rules/programPrice";
 import { renderWithProviders, mockFetchJson, resetRtl, router } from "@/test-helpers/rtl";
 import type { ProgramDetail } from "../page";
@@ -16,9 +17,12 @@ const FULL = /^Full price/;
 beforeEach(() => resetRtl());
 
 /** Opens the form and returns a reader of the next-run requests sent so far. */
-async function openForm(orgMemberOnly = false) {
-  const fetchMock = mockFetchJson({ "/api/programs/5/next-run": { programId: 6, notice: null } });
-  renderWithProviders(<StartNextRunButton program={{ id: 5, name: "Robotics", orgMemberOnly } as ProgramDetail} isBoardMember />);
+async function openForm(orgMemberOnly = false, isBoardMember = true) {
+  const fetchMock = mockFetchJson({
+    "/api/programs/5/next-run": { programId: 6, notice: null },
+    "/api/settings/membership": { settings: { BoardSettings: { orgMembershipYearBoundary: "2000-09-01T00:00:00.000Z" } } },
+  });
+  renderWithProviders(<StartNextRunButton program={{ id: 5, name: "Robotics", orgMemberOnly } as ProgramDetail} isBoardMember={isBoardMember} />);
   fireEvent.click(screen.getByRole("button", { name: "Start next run" }));
   await screen.findByLabelText(MEMBER);
   return () => fetchMock.mock.calls.filter(([url]) => String(url).includes("/next-run"));
@@ -65,5 +69,29 @@ describe("StartNextRunButton prices", () => {
     create();
     await waitFor(() => expect(sent()).toHaveLength(1));
     expect(JSON.parse(String(sent()[0][1]?.body))).toMatchObject({ free: true, orgMemberPrice: null, nonOrgMemberPrice: null });
+  });
+});
+
+describe("StartNextRunButton name and membership year", () => {
+  it("names a blank name on its box and sends nothing", async () => {
+    const sent = await openForm();
+    fireEvent.click(screen.getByLabelText("Free"));
+    type(/^Name/, "  ");
+    expect(screen.getByLabelText(/^Name/)).toHaveAccessibleDescription("Program name is required");
+    create();
+    expect(sent()).toHaveLength(0);
+  });
+
+  it.each([
+    ["a Board member for the year", true, "These dates cross the membership year boundary. Choose the membership year from the budget approval: 2025-2026 or 2026-2027."],
+    ["anyone else to go to the Board", false, YEAR_FROM_THE_BOARD],
+  ])("asks %s when the dates cross, and sends nothing", async (_label, isBoardMember, message) => {
+    const sent = await openForm(false, isBoardMember);
+    fireEvent.click(screen.getByLabelText("Free"));
+    type(/^Start date/, "2026-06-01");
+    type(/^End date/, "2026-10-01");
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    create();
+    expect(sent()).toHaveLength(0);
   });
 });

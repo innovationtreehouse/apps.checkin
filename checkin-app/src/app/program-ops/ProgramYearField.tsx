@@ -4,6 +4,7 @@ import { Alert, Select, Text } from '@mantine/core';
 import { LoadError } from '@checkin/component-ui';
 import { useLoad } from '@/lib/api';
 import { membershipYearLabel, programYearsTouched } from '@/lib/programYear';
+import { judgeProgramYear, YEAR_FROM_THE_BOARD, type ProgramYearInput } from '@/lib/programs/rules/programEdit';
 
 type MembershipSettingsAnswer = { settings?: { BoardSettings?: { orgMembershipYearBoundary?: string | null } } };
 
@@ -27,22 +28,30 @@ export function formYearsTouched(boundary: Date | null, startAt: string, endAt: 
   return programYearsTouched(boundary, new Date(startAt), new Date(endAt));
 }
 
+/** Why the server would refuse the membership year for the form's dates; null when it wouldn't, or while the dates or the boundary are unknown. */
+export function formYearRefusal(boundary: Date | null, startAt: string, endAt: string, input: Omit<ProgramYearInput, 'startAt' | 'endAt'>): string | null {
+  if (!boundary || formYearsTouched(boundary, startAt, endAt).length === 0) return null;
+  const year = judgeProgramYear(boundary, { ...input, startAt: new Date(startAt), endAt: new Date(endAt) });
+  return year.ok ? null : year.message;
+}
+
 /**
  * Shown only when the dates cross the boundary. The Board records the year from
  * the budget approval; anyone else reads it, or is told to ask the Board.
  */
-export function ProgramYearField({ years, value, onChange, canEdit }: {
+export function ProgramYearField({ years, value, onChange, canEdit, error }: {
   years: number[];
   value: number | null;
   onChange: (year: number | null) => void;
   canEdit: boolean;
+  error?: string | null;
 }) {
   if (years.length < 2) return null;
   const stated = value != null && years.includes(value) ? value : null;
   if (!canEdit) {
     return stated != null
       ? <Text size="sm">Membership year: {membershipYearLabel(stated)} (set by the Board)</Text>
-      : <Alert color="yellow" variant="light">These dates cross the membership year boundary, so the program&apos;s membership year comes from its budget approval. Ask the Board to set it.</Alert>;
+      : <Alert color="yellow" variant="light">{YEAR_FROM_THE_BOARD}</Alert>;
   }
   return (
     <Select
@@ -53,6 +62,7 @@ export function ProgramYearField({ years, value, onChange, canEdit }: {
       data={years.map((y) => ({ value: String(y), label: membershipYearLabel(y) }))}
       value={stated != null ? String(stated) : null}
       onChange={(v) => onChange(v ? Number(v) : null)}
+      error={error}
     />
   );
 }
