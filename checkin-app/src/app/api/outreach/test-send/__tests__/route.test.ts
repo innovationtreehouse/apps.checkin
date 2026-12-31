@@ -35,3 +35,17 @@ describe('POST /api/outreach/test-send: the length limit', () => {
         expect(sendTemplateTest).not.toHaveBeenCalled();
     });
 });
+
+describe('POST /api/outreach/test-send: the body shape', () => {
+    it.each(['subject', 'body'])('refuses a number as %s without sending', async (field) => {
+        const res = await testSend({ subject: 'Hi', body: 'Hi', [field]: 5 });
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe(`${field} must be a string`);
+        expect(sendTemplateTest).not.toHaveBeenCalled();
+    });
+
+    it('refuses a JSON body of null without sending', async () => {
+        expect((await testSend(null)).status).toBe(400);
+        expect(sendTemplateTest).not.toHaveBeenCalled();
+    });
+});

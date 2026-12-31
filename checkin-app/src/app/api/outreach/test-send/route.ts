@@ -23,16 +23,21 @@ export const POST = withAuth({ roles: ROLES }, async (req, auth) => {
     const to = auth.user.email;
     if (!to) return apiError("Your account has no email on file.", 400);
 
-    let body: { emailType?: string; subject?: string; body?: string };
+    let input: unknown;
     try {
-        body = await req.json();
+        input = await req.json();
     } catch {
         return apiError("Invalid JSON", 400);
     }
+    if (typeof input !== "object" || input === null || Array.isArray(input)) return apiError("Invalid JSON", 400);
+    const body = input as { emailType?: unknown; subject?: unknown; body?: unknown };
     const emailType: EmailType = body.emailType === "reminder" ? "reminder" : "opening";
     const key = OUTREACH_KEY[emailType];
-    const draft = { subject: body.subject ?? "", body: body.body ?? "" };
+    const draft = { subject: "", body: "" };
     for (const field of ["subject", "body"] as const) {
+        const value = body[field] ?? "";
+        if (typeof value !== "string") return apiError(`${field} must be a string`, 400);
+        draft[field] = value;
         if (draft[field].length > EMAIL_TEXT_MAX_LEN) return apiError(`${field} must be ${EMAIL_TEXT_MAX_LEN} characters or fewer`, 400);
     }
     const tokens = REGISTRY[key].allowedTokens;
