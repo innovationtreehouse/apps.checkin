@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { KindedError, type FailureKind } from "@checkin/component-kit";
-import { centsToDollars } from "@checkin/money";
+import { centsToDollars, type Cents } from "@checkin/money";
 import { CREATE, CREATE_JOURNAL, CREATE_SANDBOX_LIST } from "./internal";
 import { TEST_NOTE_MARKER, assertPayloadMarked, assertSandboxListWrite } from "./guard";
 import { qbPacer, type Pacer } from "./pacer";
@@ -162,7 +162,7 @@ export type WritableEntity = (typeof WRITABLE_ENTITIES)[number];
 
 /** One booked line: integer cents to an account, optionally a Class (a bucket's QB ref). */
 export interface WriteLine {
-  amountCents: number;
+  amountCents: Cents;
   accountId: string;
   classId?: string;
   description?: string;
@@ -197,7 +197,7 @@ export interface DepositFields {
 /** One JournalEntry line: a debit or credit of positive integer cents to an account. */
 export interface JournalLine {
   postingType: "Debit" | "Credit";
-  amountCents: number;
+  amountCents: Cents;
   accountId: string;
   classId?: string;
   description?: string;

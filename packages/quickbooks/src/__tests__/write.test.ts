@@ -1,8 +1,9 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { KindedError, kindOf } from "@checkin/component-kit";
+import { asCents } from "@checkin/money";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_KEY_SENT, QboRequestError, QboThrottledError, QuickBooksClient, WRITABLE_ENTITIES, appKeyOf, assertAppKey, isThrottled, qbKey, sentLength, type TxnWrite, type WriteRequest } from "../client";
+import { MAX_KEY_SENT, QboRequestError, QboThrottledError, QuickBooksClient, WRITABLE_ENTITIES, appKeyOf, assertAppKey, isThrottled, qbKey, sentLength, type JournalLine, type TxnWrite, type WriteLine, type WriteRequest } from "../client";
 import { FaultText } from "../faultText";
 import type { MatchRequest, ownEntryOf } from "../match";
 import { TRANSIENT_RETRIES, createVendor, faultTextColumn, findOrCreate, findOrCreateInKindJournal, postFailure, postFailureError, retryNextRun, type FindOrCreateRequest, type InKindJournalRequest } from "../write";
@@ -43,20 +44,20 @@ const deposit: TxnWrite = {
     txnDate: "2025-03-05",
     depositToAccountId: "35",
     lines: [
-      { amountCents: 100_00, accountId: "80", classId: "7", description: "Camp" },
-      { amountCents: 23_45, accountId: "81" },
-      { amountCents: -3_00, accountId: "90" },
+      { amountCents: asCents(100_00), accountId: "80", classId: "7", description: "Camp" },
+      { amountCents: asCents(23_45), accountId: "81" },
+      { amountCents: asCents(-3_00), accountId: "90" },
     ],
     memo: "Shopify payout",
   },
 };
 const purchase: TxnWrite = {
   entity: "Purchase",
-  fields: { txnDate: "2025-03-05", paymentType: "CreditCard", accountId: "41", vendorId: "5", lines: [{ amountCents: 19_99, accountId: "60", classId: "7" }] },
+  fields: { txnDate: "2025-03-05", paymentType: "CreditCard", accountId: "41", vendorId: "5", lines: [{ amountCents: asCents(19_99), accountId: "60", classId: "7" }] },
 };
 const bill: TxnWrite = {
   entity: "Bill",
-  fields: { txnDate: "2025-03-05", vendorId: "5", dueDate: "2025-04-04", lines: [{ amountCents: 42_10, accountId: "60" }] },
+  fields: { txnDate: "2025-03-05", vendorId: "5", dueDate: "2025-04-04", lines: [{ amountCents: asCents(42_10), accountId: "60" }] },
 };
 
 const req = (over: Partial<FindOrCreateRequest> = {}): FindOrCreateRequest => ({
@@ -94,6 +95,14 @@ describe("closed-enum writer", () => {
     const check = { entity: "Purchase", fields: { ...purchase.fields, paymentType: "Check" } } as unknown as WriteRequest;
     await expect(client()[CREATE](check, KEY)).rejects.toThrow(/Cash or CreditCard/);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("takes only Cents as a line's amount: a plain number is refused at compile time", () => {
+    type LineAmount = WriteLine["amountCents"] | JournalLine["amountCents"];
+    type Refused<T> = [T] extends [LineAmount] ? false : true;
+    const refused: Refused<number> = true;
+    const taken: Refused<ReturnType<typeof asCents>> = false;
+    expect(refused && !taken).toBe(true);
   });
 
   it("has exactly one QuickBooks POST in the package source, the create path", () => {
@@ -166,9 +175,8 @@ describe("closed-enum writer", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("rejects non-integer cents, non-numeric refs, empty lines and a forged key marker", async () => {
+  it("rejects non-numeric refs, empty lines and a forged key marker", async () => {
     const bad: TxnWrite[] = [
-      { entity: "Deposit", fields: { ...deposit.fields, lines: [{ amountCents: 1.5, accountId: "80" }] } },
       { entity: "Deposit", fields: { ...deposit.fields, depositToAccountId: "35' OR 1=1" } },
       { entity: "Deposit", fields: { ...deposit.fields, lines: [] } },
       { entity: "Deposit", fields: { ...deposit.fields, memo: "[checkin:other]" } },
@@ -669,9 +677,9 @@ describe("findOrCreateInKindJournal", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it.each([0, -50_00, 50.5])("the client's journal create refuses a line amount of %s cents before any request", async (amountCents) => {
+  it.each([0, -50_00])("the client's journal create refuses a line amount of %s cents before any request", async (amountCents) => {
     const { txnDate, memo, lines } = jreq();
-    const bad = lines.map((l) => (l.accountId === "600" ? { ...l, amountCents } : l));
+    const bad = lines.map((l) => ({ ...l, amountCents: asCents(l.accountId === "600" ? amountCents : l.amountCents) }));
     await expect(client()[CREATE_JOURNAL]({ txnDate, memo, lines: bad }, IN_KIND_KEY)).rejects.toThrow("QBO journal line amounts must be positive whole cents");
     expect(fetchMock).not.toHaveBeenCalled();
   });

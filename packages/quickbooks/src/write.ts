@@ -1,5 +1,5 @@
 import { KindedError, kindOf, type FailureKind } from "@checkin/component-kit";
-import { sumCents } from "@checkin/money";
+import { asCents, sumCents } from "@checkin/money";
 import { QboRequestError, appKeyOf, isThrottled, assertAppKey, qboDate, type JournalEntryFields, type JournalLine, type QbKey, type QuickBooksClient, type TxnWrite } from "./client";
 import { billCandidate, depositCandidate, findMatch, journalCandidate, purchaseCandidate, type MatchCandidate, type MatchRequest } from "./match";
 import { CREATE, CREATE_JOURNAL } from "./internal";
@@ -192,9 +192,10 @@ export interface InKindJournalRequest extends Pick<MatchRequest, "window" | "cla
  */
 export async function findOrCreateInKindJournal(client: QuickBooksClient, req: InKindJournalRequest): Promise<FindOrCreateResult> {
   try {
-    const fields: JournalEntryFields = { txnDate: req.txnDate, memo: req.memo, lines: req.lines.map((l) => inKindLine(l, req.accounts)) };
+    const lines = req.lines.map((l) => inKindLine(l, req.accounts));
+    if (lines.some((l) => !Number.isSafeInteger(l.amountCents) || l.amountCents <= 0)) throw new Error("In-kind journal amounts must be positive whole cents");
+    const fields: JournalEntryFields = { txnDate: req.txnDate, memo: req.memo, lines: lines.map((l) => ({ ...l, amountCents: asCents(l.amountCents) })) };
     const total = (side: JournalLine["postingType"]) => sumCents(...fields.lines.filter((l) => l.postingType === side).map((l) => l.amountCents));
-    if (fields.lines.some((l) => !Number.isSafeInteger(l.amountCents) || l.amountCents <= 0)) throw new Error("In-kind journal amounts must be positive whole cents");
     if (total("Credit") === 0 || total("Debit") !== total("Credit")) throw new Error("In-kind journal entry is not balanced");
     assertAppKey(req.key);
     checkDates(req.txnDate, req);
@@ -210,7 +211,7 @@ export async function findOrCreateInKindJournal(client: QuickBooksClient, req: I
   }
 }
 
-function inKindLine(l: InKindJournalLine, accounts: InKindJournalRequest["accounts"]): JournalLine {
+function inKindLine(l: InKindJournalLine, accounts: InKindJournalRequest["accounts"]): InKindJournalLine {
   const income = accounts.INKIND_INCOME;
   if (!income) throw new KindedError("settings", "The books map has no account for INKIND_INCOME");
   if (l.postingType === "Credit" && l.accountId !== income) throw new Error("An in-kind journal entry may credit only in-kind income");

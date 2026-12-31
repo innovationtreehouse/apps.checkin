@@ -1,6 +1,7 @@
 // Setup of the dev sandbox: the Classes and accounts the dev reset links (docs/ops/dev-instance.md,
 // "Setup scripts") and the fixtures the vendor live checks need. Creates only what is missing; never
 // changes or deletes an existing record.
+import { asCents } from "@checkin/money";
 import { QboRequestError, qbKey, type QuickBooksClient, type SandboxListEntity } from "./client";
 import { assertQboClientId, assertQboTarget } from "./guard";
 import { CREATE, CREATE_SANDBOX_LIST } from "./internal";
@@ -168,7 +169,7 @@ export async function ensureVendorcheckFixtures(client: SandboxSetupClient, run 
     const txnDate = new Date().toISOString().slice(0, 10);
     for (let i = held; i < VENDORCHECK_MIN_DEPOSITS; i++) {
       await client[CREATE](
-        { entity: "Deposit", fields: { txnDate, depositToAccountId: bank, lines: [{ amountCents: 1_00, accountId: income }], memo: "TEST-Vendorcheck page-size fixture" } },
+        { entity: "Deposit", fields: { txnDate, depositToAccountId: bank, lines: [{ amountCents: asCents(1_00), accountId: income }], memo: "TEST-Vendorcheck page-size fixture" } },
         qbKey("vendorcheck", `setup${run}-${i}`),
       );
     }

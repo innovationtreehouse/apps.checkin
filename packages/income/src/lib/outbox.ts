@@ -1,4 +1,5 @@
 import { MAX_CREATES_PER_RUN_CEILING, SWEEP_DAYS, appKeysOf, ownEntryOf, faultTextColumn, findOrCreate, isThrottled, retryNextRun, runDrain, postFailure, postFailureError, type BooksMapRole, type PostFailure, type PostingTurn, type FindOrCreateResult, type QuickBooksClient, type TxnWrite, type WaitingToPost, type WriteLine } from "@checkin/quickbooks";
+import { asCents } from "@checkin/money";
 import { db, isUniqueConstraintError } from "../db";
 import type { PayoutReconciliation } from "../generated/prisma/client";
 import { PayoutReconciliationStatus } from "../generated/prisma/enums";
@@ -268,7 +269,7 @@ async function depositWrite(payoutDate: string, basis: DepositBasis, accounts: R
       depositToAccountId: account(bankRole),
       memo: "expected" in basis ? (basis.expected.memo ?? "Benevity disbursement") : "Shopify payout",
       lines: lines.map((l): WriteLine => {
-        const base = { amountCents: l.amountCents, accountId: l.accountId ?? account(l.role), ...(l.description ? { description: l.description } : {}) };
+        const base = { amountCents: asCents(l.amountCents), accountId: l.accountId ?? account(l.role), ...(l.description ? { description: l.description } : {}) };
         if (l.budgetOwnerId === null) return base;
         const bucket = buckets.get(l.budgetOwnerId);
         if (!bucket) throw new Error(`bucket ${l.budgetOwnerId} is not in the owner directory`);

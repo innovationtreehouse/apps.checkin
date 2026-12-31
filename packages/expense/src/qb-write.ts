@@ -2,7 +2,7 @@
 // database: the poster reads the rows and the host's gateway strips them before this runs.
 import { isQuickBooksId, type TxnWrite } from "@checkin/quickbooks";
 import type { ExpensePosting, OutboundBag } from "./contract";
-import { allocateCents } from "@checkin/money";
+import { allocateCents, asCents, type Cents } from "@checkin/money";
 import type { Expense, ExpenseLineItem } from "./db/schema";
 
 /** How an expense pays from its payment account: a credit card by card, a bank account by cash; any other type pays nothing. */
@@ -79,7 +79,7 @@ function int(r: Row | undefined, field: string): number | null {
   return typeof v === "number" ? v : null;
 }
 
-type WriteLineRow = { id: number; description: string; account: string | null; amountCents: number };
+type WriteLineRow = { id: number; description: string; account: string | null; amountCents: Cents };
 
 const notPassed = (field: string) => ({ error: `${field} did not pass the outbound gateway` });
 
@@ -89,12 +89,12 @@ function writeLineRow(r: Row): WriteLineRow | null {
   const description = text(r, "description");
   const totalPriceCents = int(r, "totalPriceCents");
   if (id === null || description === null || totalPriceCents === null || !("resolvedQbAccount" in r)) return null;
-  const amountCents = lineCents({
+  const amountCents = asCents(lineCents({
     totalPriceCents,
     allocatedTaxCents: int(r, "allocatedTaxCents"),
     allocatedShippingCents: int(r, "allocatedShippingCents"),
     allocatedDiscountCents: int(r, "allocatedDiscountCents"),
-  });
+  }));
   return { id, description, account: text(r, "resolvedQbAccount") || null, amountCents };
 }
 
@@ -116,7 +116,7 @@ function lineClasses(stripped: OutboundBag, lines: WriteLineRow[]): Map<number, 
   return classes;
 }
 
-type WriteLine = { amountCents: number; accountId: string; classId: string; description: string };
+type WriteLine = { amountCents: Cents; accountId: string; classId: string; description: string };
 
 /** An amount that books as its own line: the expense's field, its name, and the books map's account for it. */
 type OwnLine = { field: "tipCents" | "feeCents"; name: string; account: string; description: string };
@@ -134,7 +134,7 @@ function ownLine(kind: OwnLine, expense: Row, lines: WriteLineRow[], classes: Ma
   if (cents === 0) return null;
   if (!accountId) return { unpostable: `the expense has a ${kind.name} and the books map has no ${kind.account} account` };
   const largest = lines.reduce((a, b) => (b.amountCents > a.amountCents ? b : a));
-  return { amountCents: cents, accountId, classId: classes.get(largest.id)!, description: kind.description };
+  return { amountCents: asCents(cents), accountId, classId: classes.get(largest.id)!, description: kind.description };
 }
 
 /**
