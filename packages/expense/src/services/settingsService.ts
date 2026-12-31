@@ -84,6 +84,9 @@ export async function updateExpenseSettings(
   const changes = ExpenseSettingsPatchSchema.parse(patch);
 
   return db.$transaction(async (tx) => {
+    // The row is created first so an org's first save has one to lock.
+    await tx.expenseOrgSettings.createMany({ data: [{ orgId }], skipDuplicates: true });
+    await tx.$queryRaw`SELECT org_id FROM org_settings WHERE org_id = ${orgId} FOR UPDATE`;
     const current = await readExpenseSettings(tx, orgId);
     const keys = (Object.keys(changes) as (keyof ExpenseSettings)[]).filter((k) => changes[k] !== current[k]);
     if (keys.length === 0) return current;
@@ -99,12 +102,7 @@ export async function updateExpenseSettings(
       throw new ServiceError(400, "The QuickBooks limit per run cannot be above the limit per day");
     }
     const pick = (s: Partial<ExpenseSettings>) => Object.fromEntries(keys.map((k) => [k, s[k]]));
-    const next = await tx.expenseOrgSettings.upsert({
-      where: { orgId },
-      create: { orgId, ...changes },
-      update: changes,
-      select: SELECT,
-    });
+    const next = await tx.expenseOrgSettings.update({ where: { orgId }, data: changes, select: SELECT });
     await tx.expenseOrgSettingsChange.create({
       data: {
         orgId,
