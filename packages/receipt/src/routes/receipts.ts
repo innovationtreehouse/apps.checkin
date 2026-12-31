@@ -6,6 +6,7 @@ import { httpError, parseId, query, readJson } from "@checkin/component-kit";
 import { z } from "zod";
 import type { ReceiptFileRouteHandler, ReceiptRouteHandler } from "../contract";
 import { parseListFilter } from "../lib/listFilter";
+import { MAX_REJECT_REASON } from "../lib/reasonLimits";
 import { importReceipts } from "../services/importService";
 import { orgSettingsService } from "../services/orgSettingsService";
 import { stuckNoticeReason } from "../services/outcomeNotices";
@@ -122,11 +123,11 @@ export const approve: ReceiptRouteHandler = async ({ req, params }) => {
   return { ReceiptView: await receiptService.approveFinancial(params.id, body) };
 };
 
-const RejectBody = z.object({ reason: z.string().trim().min(1).max(2000) }).strict();
+const RejectBody = z.object({ reason: z.string().trim().min(1).max(MAX_REJECT_REASON) }).strict();
 
 export const reject: ReceiptRouteHandler = async ({ req, params }) => {
   const body = RejectBody.safeParse(await readJson(req));
-  if (!body.success) throw httpError(400, "A reason of up to 2000 characters is required to reject a receipt");
+  if (!body.success) throw httpError(400, `A reason of up to ${MAX_REJECT_REASON} characters is required to reject a receipt`);
   return { ReceiptView: await receiptService.rejectFinancial(params.id, body.data.reason) };
 };
 

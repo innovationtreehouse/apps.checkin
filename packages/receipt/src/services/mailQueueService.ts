@@ -13,6 +13,7 @@ import { deleteStoredFiles, readStoredFile } from "../lib/fileStorage";
 import type { ReceiptAuditAction } from "../lib/auditActions";
 import { DAY_MS } from "../lib/limits";
 import { MAIL_WARNING_MS } from "../lib/mailWarnings";
+import { MAX_REASON } from "../lib/reasonLimits";
 import { ServiceError } from "@checkin/component-kit";
 import { MAIL_MESSAGE } from "../stuckItems";
 import { ReceiptMailItemStatus } from "../generated/prisma/enums";
@@ -24,7 +25,7 @@ const AssignSchema = z.union([
   z.object({ release: z.literal(true) }).strict(),
   z.object({ claimed: z.literal(true) }).strict(),
 ]);
-const REASON = z.string().trim().min(1, "A reason is required").max(500);
+const REASON = z.string().trim().min(1, "A reason is required").max(MAX_REASON);
 const IGNORABLE_STATES = new Set(["discarded", "rejected"]);
 const DiscardSchema = z.object({ reason: REASON, ignoreFile: z.literal(true).optional(), notTheirs: z.literal(true).optional() }).strict();
 const IgnoreSchema = z.object({ reason: REASON }).strict();
