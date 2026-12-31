@@ -6,7 +6,7 @@ import { TEST_PREFIX } from "@checkin/quickbooks";
 import { db } from "../db";
 import type { DepositHandOverFailure, DonationDepositLine, DonationExpectedDeposit, IncomeDeposits } from "../contract";
 import type { DisbursementEvent, Transaction } from "../generated/prisma/client";
-import { recordEvent } from "../repositories/audit";
+import { recordEvent, type WorkflowEventType } from "../repositories/audit";
 import { getIncomeDeposits } from "../runtime";
 
 /** Disbursement ids per depositStatus read. */
@@ -18,7 +18,7 @@ const DESCRIPTION = { donation: "Benevity donations", match: "Benevity matches" 
 export const depositSendable = (deposits: IncomeDeposits, disbursementId: string) => disbursementId.startsWith(TEST_PREFIX) !== deposits.prod;
 
 /** Marks a disbursement as told to finance, so a batch that never hands over is raised once. */
-const RAISED_EVENT = "DEPOSIT_HANDOVER_RAISED";
+const RAISED_EVENT = "DEPOSIT_HANDOVER_RAISED" satisfies WorkflowEventType;
 
 /** A deposit that can't be built; its reason goes to finance. */
 type Refusal = { ok: false; reason: string };
