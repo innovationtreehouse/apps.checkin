@@ -79,7 +79,7 @@ describe('Household API Integration Tests', () => {
     afterAll(async () => {
         // Find trailing records created during test
         const newDobs = await prisma.person.findMany({
-            where: { email: { contains: 'child-household-api-test' } },
+            where: { email: { contains: 'household-api-test' } },
             select: { id: true, householdId: true }
         });
         const currentIds = [testUserId, testMemberId, testOtherHouseUserId, ...(newDobs.map(u => u.id))];
@@ -281,6 +281,30 @@ describe('Household API Integration Tests', () => {
             expect(res.status).toBe(200);
             const data = await res.json();
             expect(data.member.name).toBe('Non Staff Child');
+        });
+
+        it('should let a household with two adult leads add a third adult, who is not a lead', async () => {
+            const { id: twoLeadHouseholdId } = await prisma.household.create({ data: { name: 'Two Lead Household' } });
+            const [lead] = await Promise.all(['first', 'second'].map((which) => fixtureClient.person.create({
+                data: {
+                    email: `${which}-lead-household-api-test@example.com`, name: `${which} lead`,
+                    isDeclaredAdult: true, isHouseholdLead: true, householdId: twoLeadHouseholdId,
+                },
+            })));
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: lead.id, householdId: twoLeadHouseholdId } });
+
+            const req = new Request('http://localhost:4000/api/household', {
+                method: 'PATCH',
+                body: JSON.stringify({ memberName: 'Third Adult', memberEmail: 'third-adult-household-api-test@example.com', memberDob: '1980-01-01' })
+            });
+
+            const res = await PATCH(req as unknown as import("next/server").NextRequest);
+            expect(res.status).toBe(200);
+            const data = await res.json();
+            const created = await prisma.person.findUniqueOrThrow({ where: { id: data.member.id } });
+            expect(created.householdId).toBe(twoLeadHouseholdId);
+            expect(created.isHouseholdLead).toBe(false);
+            expect(await prisma.person.count({ where: { householdId: twoLeadHouseholdId, isHouseholdLead: true } })).toBe(2);
         });
     });
 });
