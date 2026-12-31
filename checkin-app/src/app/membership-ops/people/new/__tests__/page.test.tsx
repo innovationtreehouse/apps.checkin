@@ -7,6 +7,7 @@ jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), u
 import { screen, fireEvent, waitFor } from "@testing-library/react";
 import { renderWithProviders, mockFetchJson, setSession, setSearchParams, resetRtl, router } from "@/test-helpers/rtl";
 import { notifications } from "@mantine/notifications";
+import { TREEHOUSE_SIGN_IN_REFUSAL } from "@/lib/household/treehouseAccount";
 import NewParticipantPage from "../page";
 
 beforeEach(() => { resetRtl(); (notifications.show as jest.Mock).mockClear(); });
@@ -440,7 +441,10 @@ describe("membership-ops/people/new page", () => {
       expect.objectContaining({ color: "red", message: "Couldn't reach the server. Check your connection and try again.", autoClose: false })));
   });
 
-  it("highlights the email input when the route names it", async () => {
+  it.each([
+    ["a duplicate", "A participant with this email already exists"],
+    ["an address on the organization's sign-in domain", TREEHOUSE_SIGN_IN_REFUSAL],
+  ])("shows the server's reason beside the email when it refuses %s", async (_case, reason) => {
     setSession({ id: 1, isSysadmin: true });
     renderWithProviders(<NewParticipantPage />);
     await screen.findByText("Register New User");
@@ -448,10 +452,10 @@ describe("membership-ops/people/new page", () => {
     fireEvent.change(screen.getByPlaceholderText("jane.doe@example.com"), { target: { value: "jane@example.com" } });
     fireEvent.click(screen.getByLabelText("Individual is over 25"));
 
-    const body = { error: "A participant with this email already exists", fields: ["email"] };
+    const body = { error: reason, fields: ["email"] };
     global.fetch = jest.fn(async () => ({ ok: false, status: 409, json: async () => body, text: async () => JSON.stringify(body) })) as unknown as typeof fetch;
     fireEvent.click(screen.getByRole("button", { name: "Create Participant" }));
-    expect(await screen.findByText("This email is already registered.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByPlaceholderText("jane.doe@example.com")).toHaveAccessibleDescription(expect.stringContaining(reason)));
     expect(notifications.show).not.toHaveBeenCalledWith(expect.objectContaining({ color: "red" }));
   });
 
