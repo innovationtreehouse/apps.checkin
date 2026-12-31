@@ -8,6 +8,7 @@ import { LoadError } from '@checkin/component-ui';
 import { useLoad } from '@/lib/api';
 import { formatDateOnly } from '@/lib/time';
 import { PageContainer } from '@/components/ui/PageContainer';
+import { mayManageProgram } from '@/lib/programs/rules/programAccess';
 import type { EnrollmentClosedBy } from '@/lib/programs/saleState';
 
 import { PageLoader } from "@/components/ui/PageLoader";
@@ -23,6 +24,8 @@ type ProgramSummary = {
   // Server-derived: why a new claim would be refused, null when open.
   enrollmentClosedBy: EnrollmentClosedBy | null;
   leadMentorId: number | null;
+  // Absent when signed out.
+  viewerAdministers?: boolean;
   maxParticipants: number | null;
   _count?: {
     participants: number;
@@ -99,7 +102,7 @@ export default function PublicProgramsDirectory() {
         <SimpleGrid cols={{ base: 1, sm: 2, md: 3 }}>
           {programs.map((program) => {
             const isOwner = session && session.user?.id === program.leadMentorId;
-            const canManage = session && (session.user?.isSysadmin || session.user?.isBoardMember || session.user?.isFinance || isOwner);
+            const canManage = mayManageProgram(session?.user, program);
             return (
               <Card key={program.id} withBorder radius="md" padding="lg">
                 <Group justify="space-between" align="flex-start" mb="sm">

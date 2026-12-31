@@ -4,7 +4,8 @@
 /**
  * GET /api/programs serves the public catalog through handler(): an anonymous
  * caller, a session the handler refuses and a signed-in member all get the same
- * rows and columns, and leadMentorNotificationSettings never leaves the server.
+ * rows and Program columns, a signed-in caller also gets viewerAdministers, and
+ * leadMentorNotificationSettings never leaves the server.
  */
 import type { NextRequest as NextRequestType } from "next/server";
 import { getServerSession } from "next-auth/next";
@@ -19,7 +20,7 @@ jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
-    default: { program: { findMany: jest.fn() } },
+    default: { program: { findMany: jest.fn() }, programAdministrator: { findMany: jest.fn() } },
 }));
 jest.mock("@/lib/orgMembership", () => ({
     ...jest.requireActual("@/lib/orgMembership"),
@@ -37,6 +38,7 @@ jest.mock("@/lib/logger", () => ({
 const { NextRequest } = jest.requireActual<{ NextRequest: typeof NextRequestType }>("next/server");
 const mockSession = getServerSession as jest.MockedFunction<typeof getServerSession>;
 const findMany = prisma.program.findMany as unknown as jest.Mock;
+const administeredFindMany = prisma.programAdministrator.findMany as unknown as jest.Mock;
 
 const CATALOG_FIELDS = [
     "id", "name", "leadMentorId", "startAt", "endAt", "appliesToYear", "phase",
@@ -110,6 +112,7 @@ beforeEach(() => {
     clearStaleCache();
     mockSession.mockReset();
     jest.mocked(isMembershipFeeSettled).mockResolvedValue(false);
+    administeredFindMany.mockResolvedValue([]);
     serveRows();
 });
 
@@ -122,6 +125,23 @@ describe("GET /api/programs", () => {
         expect(body[0]._count).toEqual(COUNTS);
         expect(body[0].enrollmentClosedBy).toBe("FULL");
         expect(body[0]).not.toHaveProperty("leadMentorNotificationSettings");
+        expect(administeredFindMany).not.toHaveBeenCalled();
+    });
+
+    it("tells a signed-in caller which programs they administer, and never a signed-out visitor after them", async () => {
+        findMany.mockImplementation(async ({ select }: Select) =>
+            [11, 12].map((id) => (select?._count && !select.name ? { id, _count: COUNTS } : { ...dbRow(), id })));
+        administeredFindMany.mockResolvedValue([{ programId: 11 }]);
+
+        const { body } = await catalog({ id: 5 });
+        expect(body.map((row) => [row.id, row.viewerAdministers])).toEqual([[11, true], [12, false]]);
+        expect(administeredFindMany).toHaveBeenCalledTimes(1);
+        expect(administeredFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { personId: 5 } }));
+
+        const anonymous = await catalog(null);
+        expect(anonymous.body).toHaveLength(2);
+        for (const row of anonymous.body) expect(row).not.toHaveProperty("viewerAdministers");
+        expect(administeredFindMany).toHaveBeenCalledTimes(1);
     });
 
     it.each([
@@ -140,10 +160,10 @@ describe("GET /api/programs", () => {
         expect(isMembershipFeeSettled).not.toHaveBeenCalled();
     });
 
-    it("gives a signed-in member the same catalog an anonymous caller gets", async () => {
+    it("gives a signed-in member the catalog an anonymous caller gets, plus viewerAdministers", async () => {
         const anonymous = await catalog(null);
         const member = await catalog({ id: 5 });
-        expect(member).toEqual(anonymous);
+        expect(member).toEqual({ ...anonymous, body: anonymous.body.map((row) => ({ ...row, viewerAdministers: false })) });
         expect(member.body[0]).not.toHaveProperty("leadMentorNotificationSettings");
         expect(isMembershipFeeSettled).toHaveBeenCalledWith(5);
     });
@@ -227,7 +247,7 @@ describe("GET /api/programs", () => {
     it("never sends leadMentorNotificationSettings to the Board", async () => {
         const { status, body } = await catalog({ id: 5, isBoardMember: true });
         expect(status).toBe(200);
-        expect(Object.keys(body[0]).sort()).toEqual([...CATALOG_FIELDS, "enrollmentClosedBy", "_count"].sort());
+        expect(Object.keys(body[0]).sort()).toEqual([...CATALOG_FIELDS, "enrollmentClosedBy", "viewerAdministers", "_count"].sort());
     });
 
     it("leaves _count off when the live counts do not answer", async () => {

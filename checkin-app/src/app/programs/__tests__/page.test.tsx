@@ -52,6 +52,19 @@ describe("PublicProgramsDirectory", () => {
     await waitFor(() => expect(screen.getByLabelText("Show active only")).not.toBeChecked());
   });
 
+  it.each([
+    ["shows an administrator", { id: 7 }, true, 1],
+    ["shows the program's leader", { id: 1 }, false, 1],
+    ["shows Finance", { id: 8, isFinance: true }, false, 1],
+    ["hides from another member", { id: 42 }, false, 0],
+  ])("%s the Manage link", async (_who, user, viewerAdministers, links) => {
+    setSession(user);
+    mockFetchJson({ "/api/programs?active=true": [{ ...programs[0], viewerAdministers }] });
+    renderWithProviders(<PublicProgramsDirectory />);
+    await screen.findByText("Robotics Club");
+    expect(screen.queryAllByRole("link", { name: "Manage" })).toHaveLength(links);
+  });
+
   it("shows an empty state with no active programs", async () => {
     mockFetchJson({ "/api/programs?active=true": [] });
     renderWithProviders(<PublicProgramsDirectory />);
