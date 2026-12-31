@@ -118,7 +118,7 @@ function eventLabel(eventType: string): string {
 
 /** The one detail of an event's payload worth a reader's time: an outcome. */
 function eventDetail(e: GiftEvent): string {
-  if (e.eventType !== "IN_KIND_DECIDED" || !e.payload) return "";
+  if (e.eventType !== ("IN_KIND_DECIDED" satisfies InKindEventType) || !e.payload) return "";
   try {
     const outcome = (JSON.parse(e.payload) as { outcome?: unknown }).outcome;
     return typeof outcome === "string" ? ` (${OUTCOME[outcome] ?? outcome})` : "";

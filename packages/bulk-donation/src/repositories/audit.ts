@@ -1,4 +1,5 @@
 import type { DbOrTx } from "../db";
+import { IN_KIND_EVENT_TYPES } from "../components/inKindEvents";
 
 export type EntityType =
   | "disbursement"
@@ -10,12 +11,35 @@ export type EntityType =
   | "manual_in_kind"
   | "donation_org_settings";
 
+/** Every event the library records. Stored rows hold these strings, so renaming one hides its past rows from queries. */
+export const WORKFLOW_EVENT_TYPES = [
+  ...IN_KIND_EVENT_TYPES,
+  "ACCOUNT_MAP_CREATED",
+  "ACCOUNT_MAP_UPDATED",
+  "ACCOUNT_MAP_DELETED",
+  "COMMENT_RULE_DELETED",
+  "FILE_UPLOADED",
+  "FILE_BLOB_DELETED",
+  "OWNER_ASSIGNED",
+  "ORG_LEVEL_MARKED",
+  "HOLD_CREATED",
+  "HOLD_RELEASED",
+  "HOLD_RESOLVED",
+  "HOLD_RESUBMITTED",
+  "STATE_TRANSITION",
+  "DISBURSEMENT_COMPLETED",
+  "DEPOSIT_HANDOVER_RAISED",
+  "SETTINGS_UPDATED",
+  "IN_KIND_QB_SWITCHED_ON",
+] as const;
+export type WorkflowEventType = (typeof WORKFLOW_EVENT_TYPES)[number];
+
 export interface WorkflowEventInput {
   orgId: string;
   disbursementId?: string | null;
   entityType: EntityType;
   entityId?: string | number | null;
-  eventType: string;
+  eventType: WorkflowEventType;
   actorUserId?: number | null;
   actorUsername?: string | null;
   correlationId?: string | null;

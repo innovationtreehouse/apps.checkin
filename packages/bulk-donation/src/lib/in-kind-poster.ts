@@ -37,7 +37,7 @@ import {
 import { db, isUniqueConstraintError, type DbOrTx } from "../db";
 import { bulkDonationRuntime, getInKindAccounts, getInKindQbPosting, orgDay } from "../runtime";
 import type { InKindQbPosting } from "../contract";
-import { recordEvent } from "../repositories/audit";
+import { recordEvent, type WorkflowEventType } from "../repositories/audit";
 import { readDonationSettings, type DonationSettings } from "../services/settingsService";
 import type { AuditContext } from "../workflows/disbursement.actor";
 import { inKindReadiness, type GiftToBook, type ReadinessContext } from "../services/inKindAcceptService";
@@ -486,9 +486,9 @@ function outcomeOf(saved: Settlement): InKindPostOutcome {
 }
 
 /** The audit event of finance clearing a gift's note; its `answeredEntries` name the stray entries it answered. */
-export const IN_KIND_NOTE_CLEARED = "IN_KIND_QB_NOTE_CLEARED";
+export const IN_KIND_NOTE_CLEARED = "IN_KIND_QB_NOTE_CLEARED" satisfies WorkflowEventType;
 /** The audit event of a settlement; finance's skip names the stray entries it answered in `answeredEntries`. */
-export const IN_KIND_SETTLED = "IN_KIND_QB_SETTLED";
+export const IN_KIND_SETTLED = "IN_KIND_QB_SETTLED" satisfies WorkflowEventType;
 /** How a cleared note's audit names a stray app entry it answered. */
 export const answeredEntryRef = (entryId: string) => `JournalEntry:${entryId}`;
 
