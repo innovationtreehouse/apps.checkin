@@ -78,3 +78,18 @@ export const OCR_FAILED_PREFIX = "ocr_failed:";
 
 /** A named action, a failed reading by its kind, or the machine's event on a move given no wording of its own. */
 export type ReceiptAuditAction = (typeof RECEIPT_AUDIT_ACTIONS)[number] | `${typeof OCR_FAILED_PREFIX}${FailureKind}` | ReceiptEvent;
+
+const READING_ACTIONS: ReadonlySet<string> = new Set<string>([
+  "ocr_call",
+  "ocr_call_refunded",
+  "ocr_allowance_reset",
+  "ocr_read_one",
+  "ocr_retry_started",
+  "ocr_delayed",
+  "ocr_complete",
+  "ocr_result_refused",
+  "ocr_failed",
+] satisfies ReceiptAuditAction[]);
+
+/** Whether an audit row's action is about reading the receipt. */
+export const isReadingAction = (action: string): boolean => READING_ACTIONS.has(action) || action.startsWith(OCR_FAILED_PREFIX);
