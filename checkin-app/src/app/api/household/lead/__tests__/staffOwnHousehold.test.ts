@@ -27,13 +27,21 @@ jest.mock("@/lib/household/leads", () => ({
     addHouseholdLead: jest.fn().mockResolvedValue({ created: true }),
     removeHouseholdLead: jest.fn().mockResolvedValue({ removed: true }),
 }));
-jest.mock("@/lib/prisma", () => ({
-    __esModule: true,
-    default: {
-        person: { findUnique: jest.fn() },
-        $transaction: jest.fn((fn: (t: unknown) => unknown) => fn({})),
-    },
+jest.mock("@/lib/household/archiveGuard", () => ({
+    ...jest.requireActual("@/lib/household/archiveGuard"),
+    lockLiveHouseholds: jest.fn(),
 }));
+jest.mock("@/lib/prisma", () => {
+    const person = { findUnique: jest.fn() };
+    return {
+        __esModule: true,
+        default: {
+            person,
+            // The transaction reads the same people. Inherited, so the client still equals `{}` below.
+            $transaction: jest.fn((fn: (t: unknown) => unknown) => fn(Object.create({ person }))),
+        },
+    };
+});
 
 const ME = 1;
 const OTHER = 3;
