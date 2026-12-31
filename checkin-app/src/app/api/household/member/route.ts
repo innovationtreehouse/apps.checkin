@@ -20,7 +20,7 @@ import { canonicalizeEmail } from "@/lib/emailNormalize";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 import { EMAIL_IN_USE_REFUSAL, isBadEmailChange, isEmailInUseError } from "@/lib/household/emailInUse";
 import { trustStatus } from "@/lib/roles";
-import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
+import { lockAndFindDeniedHousehold, raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor } from "@/lib/auditActor";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
@@ -31,6 +31,9 @@ import { TreehouseSignInError, refusesTreehouseSignIn } from "@/lib/household/tr
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 
 class BecameTrustedError extends Error {}
+class LeftHouseholdError extends Error {}
+
+const MEMBER_NOT_FOUND = "That household member was not found";
 
 export const PATCH = withAuth(
     {},
@@ -78,7 +81,7 @@ export const PATCH = withAuth(
                 include: EMAIL_LOCK_RELATIONS,
             });
             if (!targetHouseholdMember || targetHouseholdMember.householdId !== householdId) {
-                return apiError("That household member was not found", 404);
+                return apiError(MEMBER_NOT_FOUND, 404);
             }
 
             const today = await orgToday();
@@ -123,7 +126,12 @@ export const PATCH = withAuth(
             }
 
             const { updatedHouseholdMember, leadRejection, deniedLead, warning, promoted, emails } = await prisma.$transaction(async (tx) => {
+                // Lead changes lock OrgMembership before Household (lib/lockOrder.ts). The result is
+                // unused: addHouseholdLead refuses a denied household, and the field edits still save.
+                if (isLead !== undefined) await lockAndFindDeniedHousehold(tx, [householdId]);
                 await lockLiveHouseholds(tx, [householdId]);
+                // A household move holds the same lock, so this sees one that committed while the edit waited.
+                if (!await tx.person.findFirst({ where: { id: personId, householdId }, select: { id: true } })) throw new LeftHouseholdError();
                 if (email !== undefined && !holdsGrant) await refuseLeavingNoLeadWithEmail(tx, householdId, personId, { email });
                 if (emailChanged && await refusesTreehouseSignIn(tx, { id: personId, householdId }, email)) throw new TreehouseSignInError();
                 if (email && !holdsGrant && email.toLowerCase() !== targetHouseholdMember.email?.toLowerCase()) {
@@ -249,6 +257,7 @@ export const PATCH = withAuth(
             if (error instanceof HouseholdLeadLimitError || error instanceof InvalidDobError) {
                 return apiError(error.message, 400);
             }
+            if (error instanceof LeftHouseholdError) return apiError(MEMBER_NOT_FOUND, 404);
             if (error instanceof BecameTrustedError) {
                 const { replyTo } = await getEmailSenderIdentity();
                 return apiError(lockedEmailHelp(replyTo?.[0]), 400);

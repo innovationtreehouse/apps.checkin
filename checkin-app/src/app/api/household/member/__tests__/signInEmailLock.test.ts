@@ -33,7 +33,7 @@ jest.mock("@/lib/household/leads", () => ({
 }));
 
 const tx = {
-    person: { update: jest.fn(), findUnique: jest.fn() },
+    person: { findFirst: jest.fn().mockResolvedValue({}), update: jest.fn(), findUnique: jest.fn() },
     auditLog: { create: jest.fn() },
     emailOutbox: { updateMany: jest.fn() },
 };
