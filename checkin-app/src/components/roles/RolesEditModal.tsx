@@ -46,6 +46,8 @@ export interface RolesEditModalProps {
   me: RolesEditActor | undefined;
   /** How many people hold the board role, the target included. */
   boardCount: number;
+  /** The target is the viewer or in their household, so the server refuses every change this window makes. */
+  ownHousehold?: boolean;
   onClose: () => void;
   /** Called with the server's post-write user (five booleans + id/email/name) after a successful save. */
   onSaved: (updatedUser: RolesEditTarget) => void;
@@ -72,6 +74,9 @@ const REFUSAL_WORDING: Record<Exclude<RoleChangeRefusal["reason"], "matrix">, st
   "agreement-required": "Granted only to a Key Volunteer who has signed the current Key Volunteer Agreement",
   "removal-order": "Remove Board, BG reviewer and Finance first",
 };
+
+const OWN_HOUSEHOLD_WORDING =
+  "You cannot change roles for yourself or anyone in your own household — someone outside your household must.";
 
 const refusalWording = (refusal: RoleChangeRefusal) =>
   refusal.reason === "matrix" ? refusal.message : REFUSAL_WORDING[refusal.reason];
@@ -108,7 +113,7 @@ function refusedChanges(
  * The role editor: one switch per ROLE_FLAGS entry, its confirm-delta modal and the
  * PATCH /api/roles call. Opened only from the holders-first `/membership-ops/roles` page.
  */
-export function RolesEditModal({ target, me, boardCount, onClose, onSaved }: RolesEditModalProps) {
+export function RolesEditModal({ target, me, boardCount, ownHousehold = false, onClose, onSaved }: RolesEditModalProps) {
   const [rolesForm, setRolesForm] = useState<Record<RoleFlag, boolean>>(() => flagsFromTarget(null));
   // Tracked separately from rolesForm: canAccessStaging is not a ROLE_FLAGS entry
   // (see RolesEditTarget) — it has its own sysadmin-only rule, not the board-symmetric matrix.
@@ -116,13 +121,15 @@ export function RolesEditModal({ target, me, boardCount, onClose, onSaved }: Rol
   const [savingRoles, setSavingRoles] = useState(false);
   const { formatDate } = useOrgTime();
 
-  // Re-seed the form whenever a new target is opened.
+  // Another person seeds the form afresh; a reread of the same person keeps the switches flipped and not yet saved.
   const [seededFor, setSeededFor] = useState<RolesEditTarget | null>(null);
   if (seededFor !== target) {
     setSeededFor(target);
     if (target) {
-      setRolesForm(flagsFromTarget(target));
-      setStagingForm(!!target.canAccessStaging);
+      const before = seededFor?.id === target.id ? seededFor : null;
+      const flips = before ? changedRoles(flagsFromTarget(before), rolesForm) : {};
+      setRolesForm({ ...flagsFromTarget(target), ...flips });
+      if (!before || stagingForm === !!before.canAccessStaging) setStagingForm(!!target.canAccessStaging);
     }
   }
 
@@ -227,14 +234,15 @@ export function RolesEditModal({ target, me, boardCount, onClose, onSaved }: Rol
   return (
     <Modal opened={target !== null} onClose={onClose} title={<Text span fw={700} fz="lg">Edit Roles — {target?.name || target?.email}</Text>}>
       <Stack>
+        {ownHousehold && <Text size="sm" c="dimmed">{OWN_HOUSEHOLD_WORDING}</Text>}
         {ROLE_FLAGS.map((field) => {
-          const reason = flipRefusal(field);
+          const reason = ownHousehold ? null : flipRefusal(field);
           const processId = target?.kvaOpenProcessId ?? null;
           const switchEl = (
             <Switch
               label={roleLabel(field)}
               checked={rolesForm[field]}
-              disabled={reason !== null}
+              disabled={ownHousehold || reason !== null}
               onChange={(e) => {
                 const checked = e.currentTarget.checked;
                 setRolesForm((f) => ({ ...f, [field]: checked }));
@@ -260,6 +268,7 @@ export function RolesEditModal({ target, me, boardCount, onClose, onSaved }: Rol
                       size="compact-xs"
                       variant="light"
                       loading={recording}
+                      disabled={ownHousehold}
                       onClick={() => modals.openConfirmModal({
                         title: "Record a paper signature?",
                         children: <Text size="sm">Record that {target.name || target.email} signed the Key Volunteer Agreement on paper.</Text>,
@@ -283,6 +292,7 @@ export function RolesEditModal({ target, me, boardCount, onClose, onSaved }: Rol
             label="Staging access (ops-stg)"
             description="Admits this person to ops-stg even though they are not a verified org member."
             checked={stagingForm}
+            disabled={ownHousehold}
             onChange={(e) => setStagingForm(e.currentTarget.checked)}
           />
         )}
@@ -292,7 +302,7 @@ export function RolesEditModal({ target, me, boardCount, onClose, onSaved }: Rol
       </Stack>
       <Group justify="flex-end" mt="lg">
         <Button variant="default" onClick={onClose} disabled={savingRoles}>Cancel</Button>
-        <Button onClick={handleSaveRoles} disabled={savingRoles || refusedNow.size > 0} loading={savingRoles}>Save</Button>
+        <Button onClick={handleSaveRoles} disabled={savingRoles || ownHousehold || refusedNow.size > 0} loading={savingRoles}>Save</Button>
       </Group>
     </Modal>
   );

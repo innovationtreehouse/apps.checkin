@@ -180,6 +180,38 @@ describe("RolesEditModal", () => {
         expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
     });
 
+    it("turns everything off, with one line saying why, for the viewer's own household", () => {
+        const kv = { ...stagingTarget, isKeyVolunteer: true, kvaSignedCurrent: false, kvaOpenProcessId: 41 };
+        renderWithProviders(<RolesEditModal target={kv} me={{ isBoardMember: true, isSysadmin: true }} boardCount={2} ownHousehold onClose={jest.fn()} onSaved={jest.fn()} />);
+
+        expect(screen.getByText(/You cannot change roles for yourself or anyone in your own household/)).toBeInTheDocument();
+        screen.getAllByRole("switch").forEach((s) => expect(s).toBeDisabled());
+        expect(screen.getByLabelText(/Staging access/)).toBeDisabled();
+        expect(screen.getByRole("button", { name: "Record signed by hand" })).toBeDisabled();
+        expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    });
+
+    it("a reread of the same person takes the new row and keeps the unsaved flips", () => {
+        function Harness() {
+            const [target, setTarget] = useState<RolesEditTarget>(stagingTarget);
+            return (
+                <>
+                    <button onClick={() => setTarget({ ...stagingTarget, isOperations: true })}>Reread</button>
+                    <RolesEditModal target={target} me={{ isBoardMember: true, isSysadmin: true }} boardCount={2} onClose={jest.fn()} onSaved={jest.fn()} />
+                </>
+            );
+        }
+        renderWithProviders(<Harness />);
+        fireEvent.click(screen.getByLabelText("Keyholder"));
+        fireEvent.click(screen.getByLabelText(/Staging access/));
+
+        fireEvent.click(screen.getByText("Reread"));
+
+        expect(screen.getByLabelText("Keyholder")).toBeChecked();
+        expect(screen.getByLabelText(/Staging access/)).toBeChecked();
+        expect(screen.getByLabelText("Operations")).toBeChecked();
+    });
+
     it("records an open agreement as signed by hand", async () => {
         (modals.openConfirmModal as jest.Mock).mockImplementationOnce((opts: { onConfirm: () => void }) => opts.onConfirm());
         const fetchMock = jest.fn(async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => "{}" }));

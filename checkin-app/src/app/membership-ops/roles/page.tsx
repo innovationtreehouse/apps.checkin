@@ -25,7 +25,12 @@ export default function RolesPage() {
   const { user: me, loading, ready } = useRequireRole(MEMBERSHIP_OPS_ADMIN_ROLES);
   const { data, error: loadError, reload } = useLoad<{ people: PersonRow[] }>(ready ? "/api/roles" : null);
   const people = data?.people ?? [];
-  const [target, setTarget] = useState<PersonRow | null>(null);
+  const { data: own } = useLoad<{ household: { householdMembers?: { id: number }[] } | null }>(ready ? "/api/household" : null);
+  const [picked, setPicked] = useState<PersonRow | null>(null);
+  // The list's row is current after a reread; a person found by search may not be in the list.
+  const target = picked && (people.find((row) => row.id === picked.id) ?? picked);
+  const ownHousehold = target !== null
+    && (target.id === me?.id || !!own?.household?.householdMembers?.some((m) => m.id === target.id));
   const { formatDate } = useOrgTime();
 
   const holderLabel = (p: PersonRow, flag: string) => {
@@ -55,7 +60,7 @@ export default function RolesPage() {
           getOptionLabel={(p) => p.name || p.email || `Person #${p.id}`}
           getOptionDescription={(p) => p.email}
           getOptionDisabledReason={() => (data === null ? "Roles haven't loaded yet" : null)}
-          onSelect={(p) => setTarget(people.find((row) => row.id === p.id) ?? p)}
+          onSelect={setPicked}
           onClear={() => {}}
           limit={PEOPLE_PICKER_LIMIT}
         />
@@ -81,7 +86,7 @@ export default function RolesPage() {
               ) : (
                 <Group gap="xs" wrap="wrap">
                   {holders.map((p) => (
-                    <UnstyledButton key={p.id} onClick={() => setTarget(p)}>
+                    <UnstyledButton key={p.id} onClick={() => setPicked(p)}>
                       <RoleBadge role={flag} label={holderLabel(p, flag)} size="lg" />
                     </UnstyledButton>
                   ))}
@@ -96,7 +101,8 @@ export default function RolesPage() {
         target={target}
         me={me}
         boardCount={people.filter((p) => p.isBoardMember).length}
-        onClose={() => setTarget(null)}
+        ownHousehold={ownHousehold}
+        onClose={() => setPicked(null)}
         onSaved={() => { void reload(); }}
       />
     </Stack>
