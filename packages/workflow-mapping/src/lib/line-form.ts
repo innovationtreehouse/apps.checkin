@@ -60,8 +60,10 @@ export function lineFormBody(form: LineFormKind, f: LineFormFields): AssociateBo
   };
 }
 
-/** The largest count the server takes: stock is a 32-bit integer. */
+/** The largest stock count or units per receipt unit the server takes: both are stored as 32-bit integers. */
 export const MAX_STOCK_COUNT = 2_147_483_647;
+
+const WHOLE_NUMBER_WORDS = `Enter a whole number from 1 to ${MAX_STOCK_COUNT.toLocaleString("en-US")}`;
 
 const LINE_FIELD_WORDS: Record<keyof AssociateBody | keyof ProposeBody, string> = {
   gtin13: "Choose an item",
@@ -69,8 +71,8 @@ const LINE_FIELD_WORDS: Record<keyof AssociateBody | keyof ProposeBody, string> 
   proposedCategoryId: "Choose a category",
   proposedSubcategoryId: "Choose a subcategory",
   proposedUsageBehavior: "Choose a usage behavior",
-  conversionFactor: "Enter a whole number, 1 or more",
-  stockCount: `Enter a whole number from 1 to ${MAX_STOCK_COUNT.toLocaleString("en-US")}`,
+  conversionFactor: WHOLE_NUMBER_WORDS,
+  stockCount: WHOLE_NUMBER_WORDS,
 };
 
 /** What to fix in each field of a body the line's route would refuse, or null when it would accept it. */

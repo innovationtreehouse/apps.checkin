@@ -113,9 +113,17 @@ describe("what the line routes accept", () => {
   });
 
   it.each([0, 2.5, -1])("refuses %d units per receipt unit, in plain words", (conversionFactor) => {
-    const words = { conversionFactor: "Enter a whole number, 1 or more" };
+    const words = { conversionFactor: "Enter a whole number from 1 to 2,147,483,647" };
     expect(lineFormErrors("associate", { ...associate, conversionFactor })).toEqual(words);
     expect(lineFormErrors("propose", { ...propose, conversionFactor })).toEqual(words);
+  });
+
+  it("takes up to 2,147,483,647 units per receipt unit, and names the limit above it", () => {
+    const words = { conversionFactor: "Enter a whole number from 1 to 2,147,483,647" };
+    expect(lineFormErrors("associate", { ...associate, conversionFactor: 2_147_483_647 })).toBeNull();
+    expect(lineFormErrors("propose", { ...propose, conversionFactor: 2_147_483_647 })).toBeNull();
+    expect(lineFormErrors("associate", { ...associate, conversionFactor: 2_147_483_648 })).toEqual(words);
+    expect(lineFormErrors("propose", { ...propose, conversionFactor: 2_147_483_648 })).toEqual(words);
   });
 
   it("names a stock count over the largest the server takes", () => {

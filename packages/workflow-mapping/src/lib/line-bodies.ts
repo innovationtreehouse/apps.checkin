@@ -4,7 +4,7 @@ import { z } from "zod";
 export const AssociateBodySchema = z.object({
   gtin13: z.string().min(1),
   // Inventory units per receipt-line unit; integer, defaults to 1 ("each").
-  conversionFactor: z.number().int().positive().optional(),
+  conversionFactor: z.int32().positive().optional(),
   // The stock to add in place of quantity × factor; absent means none is chosen.
   stockCount: stockCountSchema.optional(),
 });
@@ -16,7 +16,7 @@ export const ProposeBodySchema = z.object({
   proposedSubcategoryId: z.number().int().positive(),
   proposedUsageBehavior: z.enum(USAGE_BEHAVIORS),
   // Human-entered: inventory units per receipt-line unit. Integer, default 1.
-  conversionFactor: z.number().int().positive().optional(),
+  conversionFactor: z.int32().positive().optional(),
   // The stock to add in place of quantity × factor; absent means none is chosen.
   stockCount: stockCountSchema.optional(),
 });

@@ -451,7 +451,8 @@ describe("the receiving page for one receipt", () => {
     });
 
     it.each([
-      ["Units per receipt unit", "0", "Enter a whole number, 1 or more", "6", { conversionFactor: 6 }],
+      ["Units per receipt unit", "0", "Enter a whole number from 1 to 2,147,483,647", "6", { conversionFactor: 6 }],
+      ["Units per receipt unit", "2147483648", "Enter a whole number from 1 to 2,147,483,647", "6", { conversionFactor: 6 }],
       ["Stock count", "0", "Enter a whole number from 1 to 2,147,483,647", "5", { conversionFactor: 3, stockCount: 5 }],
       ["Stock count", "2147483648", "Enter a whole number from 1 to 2,147,483,647", "5", { conversionFactor: 3, stockCount: 5 }],
     ])("keeps a refused %s of %s, says what to fix and sends only the corrected one", async (label, refused, problem, corrected, body) => {
@@ -627,7 +628,7 @@ describe("the receiving page for one receipt", () => {
       fireEvent.change(screen.getByLabelText("Units per receipt unit"), { target: { value: "0" } });
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
       await act(async () => {});
-      expect(screen.getByText("Enter a whole number, 1 or more")).toBeInTheDocument();
+      expect(screen.getByText("Enter a whole number from 1 to 2,147,483,647")).toBeInTheDocument();
       expect(screen.getByPlaceholderText("Proposed name")).toHaveValue("Hide glue");
       expect(mockApi).not.toHaveBeenCalledWith("/receipts/7/lines/11/propose", expect.anything());
     });
