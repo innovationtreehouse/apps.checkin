@@ -247,3 +247,115 @@ describe("in-kind queue: inactive QuickBooks accounts", () => {
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Supplies (Expense)"]);
   });
 });
+
+describe("in-kind queue: checking a form before it is sent", () => {
+  const box = (label: string) => screen.getByLabelText(label);
+  const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  /** Types into a box and leaves it, as a person does before pressing the button. */
+  function enter(label: string, value: string) {
+    fireEvent.change(box(label), { target: { value } });
+    fireEvent.blur(box(label));
+  }
+
+  describe("deciding a gift", () => {
+    const VALUE_WORDS = "Enter a value from $0.01 to $1,000,000.00";
+    const line = (id: number, valueCents: number) => ({ id, gtin13: null, description: `Item ${id}`, quantity: 1, valueCents, suggestedValueCents: null, quickBooksAccountId: null });
+
+    // Lines 12 and 13 come to $0 on the receipt, so finance values only them.
+    beforeEach(() => {
+      mockQueue = [{
+        ...unbooked, source: "receipt", receiptId: "r-1", outcome: null, state: "decision", waitingOn: ["decision"], qbState: null, qbNote: null,
+        receiptTotalCents: 1000, lines: [line(11, 1000), line(12, 0), line(13, 0)],
+      }];
+      wrap();
+      press("Decide");
+      fireEvent.click(box("I am not the donor and do not share a household with them."));
+      fireEvent.click(screen.getByLabelText(/I have confirmed these goods exist and arrived/));
+    });
+
+    it("names the refused value on its own line, keeps it and sends nothing, then sends the corrected values", async () => {
+      enter("Value of line 12", "25");
+      enter("Value of line 13", "1000000.01");
+      press("Accept");
+      expect(box("Value of line 13")).toHaveAccessibleDescription(VALUE_WORDS);
+      expect(box("Value of line 13")).toHaveValue("1000000.01");
+      expect(box("Value of line 12")).toBeValid();
+      expect(mockApi).not.toHaveBeenCalled();
+
+      enter("Value of line 13", "30");
+      expect(screen.queryByText(VALUE_WORDS)).toBeNull();
+      press("Accept");
+      await waitFor(() => expect(mockApi).toHaveBeenCalledTimes(1));
+      expect(lastBody()).toEqual({
+        outcome: "accept", bucketId: 1, confirmOutsideDonorHousehold: true, confirmGoodsReceived: true,
+        lineValues: [{ lineId: 12, valueCents: 2500 }, { lineId: 13, valueCents: 3000 }],
+      });
+    });
+
+    it("shows a total over the limit once for the gift, and still lets it be refused", async () => {
+      enter("Value of line 12", "600000");
+      enter("Value of line 13", "600000");
+      press("Accept");
+      expect(screen.getByText("The values can total at most $1,000,000.00")).toBeInTheDocument();
+      expect(box("Value of line 12")).toBeValid();
+      expect(box("Value of line 13")).toBeValid();
+      expect(mockApi).not.toHaveBeenCalled();
+
+      press("Refuse");
+      await waitFor(() => expect(mockApi).toHaveBeenCalledTimes(1));
+      expect(lastBody()).toEqual({ outcome: "refuse", confirmOutsideDonorHousehold: true });
+    });
+  });
+
+  it.each([
+    ["How it was answered", "Clear note", 500, "Enter at most 500 characters", (reason: string) => ({ action: "clear", reason })],
+    ["Reason", "Skip", 500, "Enter at most 500 characters", (reason: string) => ({ action: "skip", basis: "not_to_book", reason })],
+    ["Journal entry id", "Match", 64, "Enter an id of at most 64 characters", (journalEntryId: string) => ({ action: "match", journalEntryId })],
+    ["Purchase id", "Match pair", 64, "Enter an id of at most 64 characters", (purchaseId: string) => ({ action: "match", depositId: "51", purchaseId })],
+  ])("holds a %s over its limit, saying so beside it, then sends it at the limit", async (label, button, limit, words, body) => {
+    wrap();
+    press("QuickBooks");
+    fireEvent.click(box("Shouldn't be booked"));
+    enter("Deposit id", "51");
+    enter(label, "x".repeat(limit + 1));
+    press(button);
+    expect(box(label)).toHaveAccessibleDescription(words);
+    expect(box(label)).toHaveValue("x".repeat(limit + 1));
+    expect(screen.getAllByText(words)).toHaveLength(1);
+    expect(mockApi).not.toHaveBeenCalled();
+
+    enter(label, "x".repeat(limit));
+    expect(screen.queryByText(words)).toBeNull();
+    press(button);
+    await waitFor(() => expect(mockApi).toHaveBeenCalledTimes(1));
+    expect(lastBody()).toEqual(body("x".repeat(limit)));
+  });
+
+  it("holds an account the route would refuse, beside its own line, then sends another", async () => {
+    const WORDS = "Pick another account; this one's QuickBooks id is not a number";
+    mockLive = [
+      { id: "acct-a", name: "Odd id", accountType: "Expense", active: true },
+      { id: "600", name: "Supplies", accountType: "Expense", active: true },
+    ];
+    mockQueue = [{ ...unbooked, lines: [8, 9].map((id) => ({ id, gtin13: null, description: `Item ${id}`, quantity: 1, valueCents: 3500, suggestedValueCents: null, quickBooksAccountId: null })) }];
+    wrap();
+    press("QuickBooks");
+    const account = (nth: number) => screen.getAllByRole("textbox", { name: "Account" })[nth];
+    const choose = async (option: string) => {
+      fireEvent.click(account(1));
+      fireEvent.click(await screen.findByRole("option", { name: option }));
+    };
+    const setAccount = () => fireEvent.click(screen.getAllByRole("button", { name: "Set account" })[1]);
+
+    await choose("Odd id (Expense)");
+    setAccount();
+    expect(account(1)).toHaveAccessibleDescription(WORDS);
+    expect(account(0)).toBeValid();
+    expect(mockApi).not.toHaveBeenCalled();
+
+    await choose("Supplies (Expense)");
+    setAccount();
+    await waitFor(() => expect(mockApi).toHaveBeenCalledTimes(1));
+    expect(lastBody()).toEqual({ action: "set-account", lineId: 9, quickBooksAccountId: "600" });
+  });
+});

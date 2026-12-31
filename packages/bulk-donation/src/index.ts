@@ -34,22 +34,22 @@ export { disbursementService } from "./services/disbursementService";
 export { inKindService, type InKindMoney, type InKindMoneyLine, type SettleKind } from "./services/inKindService";
 export {
   inKindAcceptService,
-  InKindDecisionInputSchema,
-  type InKindDecisionInput,
   type InKindOutcome,
   type InKindSource,
   type WaitingOn,
 } from "./services/inKindAcceptService";
 export { spreadToTotal } from "./lib/in-kind-value";
 export {
-  manualInKindService,
+  InKindDecisionInputSchema,
   ManualInKindInputSchema,
   MAX_IN_KIND_LINE_QUANTITY,
   MAX_IN_KIND_LINE_VALUE_CENTS,
   MAX_IN_KIND_LINES,
   MAX_IN_KIND_TOTAL_CENTS,
+  type InKindDecisionInput,
   type ManualInKindInput,
-} from "./services/manualInKindService";
+} from "./lib/in-kind-schemas";
+export { manualInKindService } from "./services/manualInKindService";
 export { getNavCounts, type DonationNavCounts } from "./services/navCountsService";
 export { transactionService } from "./services/transactionService";
 export { uploadedFileService } from "./services/uploadedFileService";

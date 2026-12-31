@@ -9,7 +9,8 @@ import { describeDb } from "../helpers/db";
 import { db } from "../../db";
 import { configureBulkDonation } from "../../runtime";
 import { loadInKindInventory, recordInKindWithoutReceipt } from "../../inKind";
-import { manualInKindService, type ManualInKindInput } from "../../services/manualInKindService";
+import type { ManualInKindInput } from "../../lib/in-kind-schemas";
+import { manualInKindService } from "../../services/manualInKindService";
 import { TEST_ORG_ID } from "../helpers/factories";
 import { ServiceError } from "@checkin/component-kit";
 

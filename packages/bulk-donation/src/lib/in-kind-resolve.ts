@@ -6,7 +6,6 @@
 import { ServiceError, isServiceError } from "@checkin/component-kit";
 import { dollarsToCents } from "@checkin/money";
 import { LINE_ACCOUNT_TYPES, QUICKBOOKS_LIST_STALE, QUICKBOOKS_UNSURE, THROTTLED_MESSAGE, staleListRefusal, appKeyOf, roleAccountIds, readCloseDate } from "@checkin/quickbooks";
-import { z } from "zod";
 import { db, isUniqueConstraintError } from "../db";
 import { readDonationSettings } from "../services/settingsService";
 import { recordEvent } from "../repositories/audit";
@@ -19,24 +18,7 @@ import {
 } from "./in-kind-poster";
 import { InKindMatchState } from "../generated/prisma/enums";
 import { IN_KIND_MATCH_RULES, type InKindMatchRule } from "./in-kind-match-states";
-
-const qbId = z.string().trim().min(1).max(64);
-
-export const InKindQbResolveInputSchema = z.union([
-  z.object({ action: z.literal("book") }).strict(),
-  z.object({
-    action: z.literal("skip"),
-    basis: z.enum(["booked_by_hand", "not_to_book"]),
-    reason: z.string().trim().min(1, "A reason is required to skip").max(500),
-    /** Finance checked QuickBooks themselves: skip even when the app can't tell whether it booked the gift. */
-    checkedQuickBooks: z.boolean().optional(),
-  }).strict(),
-  z.object({ action: z.literal("match"), journalEntryId: qbId }).strict(),
-  z.object({ action: z.literal("match"), depositId: qbId, purchaseId: qbId }).strict(),
-  z.object({ action: z.literal("clear"), reason: z.string().trim().min(1, "A reason is required to clear a note").max(500) }).strict(),
-  z.object({ action: z.literal("set-account"), lineId: z.number().int().positive(), quickBooksAccountId: z.string().trim().regex(/^\d{1,64}$/, "A QuickBooks account id is digits") }).strict(),
-]);
-export type InKindQbResolveInput = z.infer<typeof InKindQbResolveInputSchema>;
+import type { InKindQbResolveInput } from "./in-kind-schemas";
 
 type Actor = AuditContext & { actorUserId: number };
 type GiftRef = Pick<GiftToBook, "source" | "id" | "entityType" | "entityId">;

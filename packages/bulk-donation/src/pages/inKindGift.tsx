@@ -308,7 +308,7 @@ function CapitalPanel({ gift, onDone }: { gift: Gift; onDone: () => void }) {
         {capital.map((l) => (
           <Group key={l.id} align="flex-end">
             <Text size="sm" w={220}>{lineName(l)}</Text>
-            <NumberInput label="Years" min={1} w={100} value={years[l.id] ?? ""} onChange={(v) => setYears({ ...years, [l.id]: typeof v === "number" ? v : "" })} />
+            <NumberInput label="Years" min={1} allowDecimal={false} w={100} value={years[l.id] ?? ""} onChange={(v) => setYears({ ...years, [l.id]: typeof v === "number" ? v : "" })} />
             <Select label="Owner" data={ownerOptions} w={240} value={owner(l) || null} onChange={(v) => setOwnerOf({ ...ownerOf, [l.id]: v })} />
           </Group>
         ))}
