@@ -73,8 +73,8 @@ async function windowDeposits(row: { orgId: string; source: string; payoutDate: 
 
 /**
  * Before finance matches or dismisses a payout whose create may already have landed, look for
- * the app's own deposit. Found: the payout is linked to it and returned, and finance's action
- * is not applied. Unread, held by another payout, or unclear: refused with QUICKBOOKS_UNSURE.
+ * the app's own deposit. Found: the payout is linked to it at the payout's net and returned, and
+ * finance's action is not applied. Unread, held by another payout, or unclear: refused with QUICKBOOKS_UNSURE.
  * Nothing found, or never attempted: null, and the action goes ahead.
  */
 async function ownEntryFirst(orgId: string, id: number, actor: Actor) {
@@ -114,7 +114,8 @@ async function ownEntryFirst(orgId: string, id: number, actor: Actor) {
           postClaimedAt: null,
           depositId: d.id,
           depositTxnDate: d.txnDate,
-          depositTotalCents: d.totalCents,
+          // The total expected, not the deposit's own, so reconcile raises a deposit at another amount.
+          depositTotalCents: current.payoutNetCents,
         },
       });
       await audit(tx, orgId, "reconciliation.posted", current, saved, { ...actor, reason: note });

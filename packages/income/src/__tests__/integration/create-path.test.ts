@@ -143,7 +143,7 @@ function bind(over: Partial<IncomeConfig> = {}) {
     deposits: quickBooksDepositSource(tokens, realm),
     owners: { list: async () => owners },
     booksMap: shopifyMap,
-    posting: { client: new QuickBooksClient(tokens, realm, new Pacer({ perSecond: 1e6, maxInFlight: 1e6 })), mirrorNewestWins: true },
+    posting: { client: new QuickBooksClient(tokens, realm, new Pacer({ perSecond: 1e6, maxInFlight: 1e6 })), mirrorNewestWins: true, recheckMs: 0 },
     classes: { activeClassIds: async () => activeClasses },
     savedClasses: { activeClassIds: async () => activeClasses },
     alerts: {
@@ -171,11 +171,14 @@ const switchOn = () => drain(ON_AT);
 
 /**
  * A create QuickBooks applied but never answered, on a payout held for finance as POST_FAILED, as
- * one whose drain retry also failed would be. The drain itself leaves the payout for its next run.
+ * one whose drain retry also failed would be. The look for its deposit fails, so the drain itself
+ * leaves the payout for its next run.
  */
 async function droppedForFinance(g: string) {
   qbo.mode = "accept-then-drop";
+  failLookups(503);
   await drain();
+  answerLookups();
   const row = await rowFor(g);
   expect(row).toMatchObject({ status: "WAITING", qbCreateAttemptedAt: expect.any(Date), qbTransientFailures: 1 });
   await db.payoutReconciliation.update({ where: { id: row.id }, data: { status: "OPEN", kind: "POST_FAILED", reason: "QBO create Deposit failed: socket hang up" } });
@@ -188,6 +191,9 @@ const failLookups = (status: number) =>
       ? new Response("{}", { status, headers: { "Retry-After": "0" } })
       : qbo.handle(input, init),
   );
+
+/** Every request reaches the fake company again. */
+const answerLookups = () => vi.mocked(fetch).mockImplementation(qbo.handle);
 
 beforeEach(async () => {
   await clearAll();
@@ -1019,12 +1025,50 @@ describeDb("drainIncomeOutbox — every findOrCreate outcome", () => {
 describeDb("drainIncomeOutbox — replay after a crash", () => {
   beforeEach(switchOn);
 
+  it("QuickBooks accepted but the answer was lost: the same run finds it by key and posts the payout, with one create", async () => {
+    const p = payout(2, "2026-06-28", 500);
+    qbo.mode = "accept-then-drop";
+    expect(await drain()).toMatchObject({ post: { posted: 1, waiting: 0, failed: 0 } });
+    expect(await rowFor(p)).toMatchObject({
+      status: "POSTED", origin: "created", depositId: qbo.deposits.at(-1)?.Id, depositTotalCents: 500, qbTransientFailures: 0, postClaimedAt: null,
+    });
+    expect(qbo.posts).toHaveLength(1);
+  });
+
+  it("a deposit QuickBooks shows only on the second look is posted in the same run, with one create", async () => {
+    const p = payout(2, "2026-06-28", 500);
+    qbo.mode = "accept-then-drop";
+    let looks = 0;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const isLook = new URL(String(input)).searchParams.get("query")?.includes("MetaData.CreateTime");
+      return isLook && ++looks === 1 ? new Response(JSON.stringify({ QueryResponse: {} }), { status: 200 }) : qbo.handle(input, init);
+    });
+
+    expect(await drain()).toMatchObject({ post: { posted: 1, waiting: 0, failed: 0 } });
+    expect(looks).toBe(2);
+    expect(await rowFor(p)).toMatchObject({ status: "POSTED", origin: "created", depositId: qbo.deposits.at(-1)?.Id });
+    expect(qbo.posts).toHaveLength(1);
+  });
+
+  it("finance's retry whose answer is lost finds the deposit by key and posts the payout, with one more create", async () => {
+    const p = payout(2, "2026-06-28", 500);
+    qbo.mode = "reject";
+    await drain();
+    qbo.mode = "accept-then-drop";
+
+    expect(await resolve(p, { action: "retry" })).toMatchObject({ status: "POSTED", origin: "created", depositId: qbo.deposits.at(-1)?.Id });
+    expect(qbo.posts).toHaveLength(2);
+    expect(qbo.deposits).toHaveLength(1);
+  });
+
   it("QuickBooks accepted but the answer was lost: the next run finds it by key and posts nothing", async () => {
     const p = payout(2, "2026-06-28", 500);
     qbo.mode = "accept-then-drop";
+    failLookups(503);
     expect(await drain()).toMatchObject({ post: { waiting: 1, failed: 0 } });
     expect(await rowFor(p)).toMatchObject({ status: "WAITING", kind: null, qbTransientFailures: 1, postClaimedAt: null });
 
+    answerLookups();
     qbo.mode = "ok";
     await drain();
     expect(await rowFor(p)).toMatchObject({ status: "POSTED", origin: "created", depositId: qbo.deposits.at(-1)?.Id, qbTransientFailures: 0 });
@@ -1608,7 +1652,7 @@ describeDb("drainIncomeOutbox — mirror reverts and binding", () => {
   });
 
   it("creates nothing until the mirror is declared newest-wins", async () => {
-    bind({ posting: { client: new QuickBooksClient(tokens, realm, new Pacer({ perSecond: 1e6, maxInFlight: 1e6 })), mirrorNewestWins: false } });
+    bind({ posting: { client: new QuickBooksClient(tokens, realm, new Pacer({ perSecond: 1e6, maxInFlight: 1e6 })), mirrorNewestWins: false, recheckMs: 0 } });
     const p = payout(2, "2026-06-28", 500);
     expect(await drain()).toMatchObject({ reconcile: { status: "ran" }, post: "gated" });
     expect(await rowFor(p)).toMatchObject({ status: "WAITING" });
@@ -2093,7 +2137,7 @@ describeDb("a second source: Benevity deposits handed over through expectDeposit
   const settings = () => db.incomeOrgSettings.findUniqueOrThrow({ where: { orgId: ORG_A } });
 
   it("a Benevity row due while Shopify posting is gated stamps only Benevity; a Shopify payout seen later still ages out to finance", async () => {
-    bind({ booksMap, org: async () => ({ id: ORG_A, name: "A" }), posting: { client: new QuickBooksClient(tokens, realm, new Pacer({ perSecond: 1e6, maxInFlight: 1e6 })), mirrorNewestWins: false } });
+    bind({ booksMap, org: async () => ({ id: ORG_A, name: "A" }), posting: { client: new QuickBooksClient(tokens, realm, new Pacer({ perSecond: 1e6, maxInFlight: 1e6 })), mirrorNewestWins: false, recheckMs: 0 } });
     await expect1();
     await drain();
     expect(await settings()).toMatchObject({ qbPostingOnAt: null, benevityQbPostingOnAt: NOW });
@@ -2409,9 +2453,12 @@ describeDb("drainIncomeOutbox — one retry for a transient failure", () => {
     qbo.mode = "down";
     expect(await drain()).toMatchObject({ post: { waiting: 1, failed: 0 } });
     expect(await rowFor(p)).toMatchObject({ status: "WAITING", kind: null, reason: null, qbTransientFailures: 1, postClaimedAt: null });
+    expect(qbo.posts).toHaveLength(1);
+    expect(qbo.deposits).toHaveLength(0);
 
     qbo.mode = "ok";
     expect(await drain()).toMatchObject({ post: { posted: 1 } });
+    expect(qbo.deposits).toHaveLength(1);
     expect(await rowFor(p)).toMatchObject({ status: "POSTED", qbTransientFailures: 0 });
     expect(await db.incomeAuditLog.count({ where: { action: "reconciliation.post_failed" } })).toBe(0);
   });
@@ -2470,6 +2517,7 @@ describeDb("drainIncomeOutbox — an attempted payout whose own-deposit lookup f
   it("goes to finance once its retry is used, never booking the payout a second time", async () => {
     const p = payout(2, "2026-06-28", 500);
     qbo.mode = "accept-then-drop";
+    failLookups(503);
     await drain();
     expect(await rowFor(p)).toMatchObject({ status: "WAITING", qbTransientFailures: 1 });
     // The deposit QuickBooks accepted is re-dated out of the match window, so only the lookup can find it.
@@ -2477,7 +2525,6 @@ describeDb("drainIncomeOutbox — an attempted payout whose own-deposit lookup f
     if (!own) throw new Error("no deposit");
     own.TxnDate = "2026-08-15";
     qbo.mode = "ok";
-    failLookups(503);
 
     expect(await drain()).toMatchObject({ post: { queued: 1, posted: 0 } });
     expect(await rowFor(p)).toMatchObject({
