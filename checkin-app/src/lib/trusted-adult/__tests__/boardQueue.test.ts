@@ -14,13 +14,13 @@ jest.mock("@/lib/prisma", () => ({
 }));
 
 const VIEWER = 1;
-const QUEUE = {
+const queueWithout = (revoked: number[]) => ({
     household: { archivedAt: null },
     OR: [
         { reviews: { some: { status: { in: ["PENDING_BOARD_REVIEW", "PENDING_SUBJECT_ACTION"] } } } },
-        { reviews: { some: { status: "EXPIRED" }, none: { status: "APPROVED", reviewBy: { gte: expect.any(Date) } } } },
+        { id: { notIn: revoked }, reviews: { some: { status: "EXPIRED" }, none: { status: "APPROVED", reviewBy: { gte: expect.any(Date) } } } },
     ],
-};
+});
 const link = (id: number, over: Record<string, unknown> = {}) => ({
     id,
     householdId: 50,
@@ -73,12 +73,23 @@ it("reads no list value as the queue, and refuses a value it does not know", () 
     expect(parseBoardList("")).toBeNull();
 });
 
+it("leaves a link out of the queue's expired case only when its latest review is revoked", async () => {
+    (prisma.trustedAdult.findMany as jest.Mock).mockResolvedValue([
+        { id: 1, reviews: [{ status: "REVOKED" }] },
+        { id: 2, reviews: [{ status: "EXPIRED" }] },
+        { id: 3, reviews: [{ status: "DENIED" }] },
+    ]);
+
+    expect(await boardListWhere("queue")).toEqual(queueWithout([1]));
+    expect((prisma.trustedAdult.findMany as jest.Mock).mock.calls[0][0].select.reviews).toMatchObject({ orderBy: { id: "desc" }, take: 1 });
+});
+
 describe("the decided list", () => {
     const latest = (id: number, status: string, ...earlier: { status: string; reviewBy: Date }[]) => ({ id, reviews: [{ status, reviewBy: null }, ...earlier] });
     const approvedUntil = (days: number) => ({ status: "APPROVED", reviewBy: new Date(Date.now() + days * 86400000) });
 
     it("holds the links whose latest review is approved or denied or that have an approval in force, and none the queue holds", async () => {
-        (prisma.trustedAdult.findMany as jest.Mock).mockResolvedValue([
+        (prisma.trustedAdult.findMany as jest.Mock).mockResolvedValueOnce([latest(3, "REVOKED")]).mockResolvedValueOnce([
             latest(1, "APPROVED"),
             latest(2, "DENIED"),
             latest(3, "REVOKED"),
@@ -90,14 +101,15 @@ describe("the decided list", () => {
         expect(await boardListWhere("decided")).toEqual({
             household: { archivedAt: null },
             reviews: { some: { status: { in: ["APPROVED", "DENIED"] } } },
-            NOT: QUEUE,
+            NOT: queueWithout([3]),
             id: { in: [1, 2, 5] },
         });
-        expect((prisma.trustedAdult.findMany as jest.Mock).mock.calls[0][0].select.reviews).toMatchObject({ orderBy: { id: "desc" } });
+        expect((prisma.trustedAdult.findMany as jest.Mock).mock.lastCall[0].select.reviews).toMatchObject({ orderBy: { id: "desc" } });
     });
 
     it("gets a conflict answer for each of its links", async () => {
         (prisma.trustedAdult.findMany as jest.Mock)
+            .mockResolvedValueOnce([])
             .mockResolvedValueOnce([latest(1, "APPROVED"), latest(2, "DENIED")])
             .mockResolvedValueOnce([link(1, { trustedAdultEmail: "spouse@example.com" }), link(2)]);
 
