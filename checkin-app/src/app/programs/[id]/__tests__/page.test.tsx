@@ -448,16 +448,28 @@ describe("ProgramEnrollmentPage", () => {
     });
 
     describe("a roster viewer who doesn't lead their household, with a relative's unpaid place", () => {
+        const LEAD_PAYS = "(A household lead must pay for this place)";
+        // The viewer is in the household and isn't its lead.
+        const withViewer = { household: { householdMembers: [
+            ...household.household.householdMembers,
+            { id: 103, name: "Sam Member", dateOfBirth: "1990-01-01", isHouseholdLead: false },
+        ] } };
+
         function openAs(viewer: object, program: object = {}) {
             setSession({ id: 103, ageBand: 'adult', householdId: 7, householdLead: false, ...viewer });
-            mockFetchJson({
-                "/api/household/intake": intakeWithContact, "/api/household": household,
+            setShopifyStoreDomain("shop.example.com");
+            const fetchMock = mockFetchJson({
+                "/api/programs/10/participants": () => ({ enrollment: { status: "PENDING" } }),
+                "/api/programs/10/discount-code": { code: null, signature: "sig" },
+                "/api/programs/10/request-payment-plan": { success: true },
+                "/api/household/intake": intakeWithContact, "/api/household": withViewer,
                 "/api/programs/10": baseProgram({
                     participants: [{ personId: 101, status: "PENDING", person: { name: "Kid One", householdId: 7 } }],
-                    orgMemberPriceCents: 5000, minAge: null, maxAge: null, ...program,
+                    orgMemberPriceCents: 5000, shopifyVariantId: "gid://variant", minAge: null, maxAge: null, ...program,
                 }),
             });
             renderPage();
+            return fetchMock;
         }
 
         // Only a sysadmin or the Board may request a payment plan for the relative.
@@ -470,6 +482,59 @@ describe("ProgramEnrollmentPage", () => {
             expect(await screen.findByText(/Kid One — Enrolled, not paid yet\. A household lead must pay for this place\./)).toBeInTheDocument();
             expect(screen.queryByRole("button", { name: "Pay now" })).not.toBeInTheDocument();
             expect(screen.getByRole("button", { name: button })).toBeEnabled();
+        });
+
+        it.each([
+            ["a Board member", { isBoardMember: true }],
+            ["a sysadmin", { isSysadmin: true }],
+        ])("lets %s request a payment plan for the place in the picker, but not pay", async (_who, viewer) => {
+            const fetchMock = openAs(viewer);
+            fireEvent.click(await screen.findByRole("button", { name: "Continue enrollment" }));
+            await toggleMember("Kid One");
+            expect(screen.getByText(LEAD_PAYS)).toBeInTheDocument();
+            expect(screen.getByRole("button", { name: "Pay on Shopify" })).toBeDisabled();
+            // Their own new place beside it doesn't open checkout for both.
+            await toggleMember("Sam Member");
+            expect(screen.getByRole("button", { name: "Pay on Shopify" })).toBeDisabled();
+            await toggleMember("Sam Member");
+
+            await requestPlan();
+            await waitFor(() => {
+                const request = fetchMock.mock.calls.find(([url]) => String(url).includes("/request-payment-plan"));
+                expect(JSON.parse(String(request?.[1]?.body))).toEqual({ personId: 101, kind: "PAYMENT_PLAN" });
+            });
+            expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/discount-code"))).toBe(false);
+        });
+
+        it("turns the place off in the picker for the program's leader, who still enrolls themself", async () => {
+            openAs({}, { leadMentorId: 103 });
+            fireEvent.click(await screen.findByRole("button", { name: "Enroll" }));
+            expect(await screen.findByLabelText("Kid One")).toBeDisabled();
+            expect(screen.getByText(LEAD_PAYS)).toBeInTheDocument();
+            await toggleMember("Sam Member");
+            expect(screen.getByRole("button", { name: "Pay on Shopify" })).toBeEnabled();
+        });
+
+        it("doesn't send the program's leader to household setup when that place is all that's left", async () => {
+            openAs({}, { leadMentorId: 103, participants: [
+                { personId: 101, status: "PENDING", person: { name: "Kid One", householdId: 7 } },
+                { personId: 103, status: "ACTIVE", person: { name: "Sam Member", householdId: 7 } },
+            ] });
+            fireEvent.click(await screen.findByRole("button", { name: "Enroll" }));
+            expect(await screen.findByLabelText("Kid One")).toBeDisabled();
+            expect(screen.queryByRole("button", { name: /Finish setting up your household/ })).not.toBeInTheDocument();
+        });
+
+        it("still sends a household lead to checkout for the place", async () => {
+            const fetchMock = openAs({ id: 100, householdLead: true });
+            fireEvent.click(await screen.findByRole("button", { name: "Pay now" }));
+            await toggleMember("Kid One");
+            expect(screen.getByText("(Not paid yet — select to pay now)")).toBeInTheDocument();
+            fireEvent.click(screen.getByRole("button", { name: "Pay on Shopify" }));
+
+            expect(await screen.findByText("Redirecting to Shopify for secure payment...")).toBeInTheDocument();
+            const checkout = fetchMock.mock.calls.find(([url]) => String(url).includes("/discount-code"));
+            expect(JSON.parse(String(checkout?.[1]?.body))).toEqual({ personIds: [101] });
         });
 
         it("closes a full program to its leader, who can't act on the place", async () => {

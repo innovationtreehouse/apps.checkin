@@ -11,6 +11,7 @@ import { aggregateEnrollOutcomes, buildShopifyCheckoutUrl, findRepeatPayments, t
 import { checkoutVariantId } from '@/lib/programs/variants';
 import { isFreeAtMemberPrice } from '@/lib/programs/freePlace';
 import type { EnrollmentClosedBy } from '@/lib/programs/saleState';
+import { SYSADMIN_OR_BOARD, hasAnyRole } from '@/lib/roleChecks';
 import { useLeadMustPay } from '@/hooks/useLeadMustPay';
 import { useIsLocalInstance, useShopifyStoreDomain } from '@/components/EnvProvider';
 
@@ -111,12 +112,18 @@ export function useProgramEnrollment(id: string) {
     && !mayDeclareAges(session.user.id, (householdLoad.data.household?.householdMembers ?? []).filter((m) => m.isHouseholdLead).map((m) => m.id));
   const ownStatus = program?.participants?.find((p) => p.personId === session?.user.id)?.status;
   const leadMustPay = useLeadMustPay(showEnrollmentSelection || ownStatus === 'PENDING' || ownStatus === 'RESERVED');
+  // A lead pays for a relative's unpaid place; a sysadmin or the Board may only request a scholarship or payment plan for it.
+  const actsForRelatives = !!session?.user.householdLead || hasAnyRole(session?.user, SYSADMIN_OR_BOARD);
   // Emergency contact isn't in /api/household; the process-free intake state has it.
   const intakeLoad = useLoad<IntakeAnswer>(showEnrollmentSelection ? '/api/household/intake' : null);
 
+  const viewerIsLead = householdLoad.data?.household?.householdMembers?.some((m) => m.id === session?.user.id && m.isHouseholdLead) ?? false;
+  /** Whether checkout would refuse the viewer this member's unpaid place. */
+  const leadMustPayFor = (personId: number) => personId === session?.user.id ? leadMustPay === true : !viewerIsLead;
+
   // Why a member can't be enrolled. Shared by the setup check and the row render
   // so an ineligible member is never selected and then POSTed.
-  const enrollBlock = (member: HouseholdMember): { reason: 'enrolled' | 'pending' | 'age' | 'dob' | 'lead' | null; label: string } => {
+  const enrollBlock = (member: HouseholdMember): { reason: 'enrolled' | 'pending' | 'leadPays' | 'age' | 'dob' | 'lead' | null; label: string } => {
     // Only a known adult may commit THEMSELVES to a program and its charge — the
     // enroll route refuses the rest, so the viewer's own row must never offer it.
     const viewer = session?.user;
@@ -132,12 +139,15 @@ export function useProgramEnrollment(id: string) {
         if (enrolledRow.status === 'RESERVED') return { reason: 'enrolled', label: 'Reserved' };
         if (enrolledRow.status !== 'PENDING') return { reason: 'enrolled', label: 'Enrolled' };
         if (selfBlocked) return { reason: 'dob', label: 'DOB missing' };
-        if (member.id === viewer?.id && leadMustPay) return { reason: 'pending', label: 'A household lead must pay for this place' };
+        if (leadMustPayFor(member.id)) {
+            // Selectable only by someone who may still request a scholarship or payment plan for the place.
+            const mayRequestPlan = member.id === viewer?.id || actsForRelatives;
+            return { reason: mayRequestPlan ? 'pending' : 'leadPays', label: 'A household lead must pay for this place' };
+        }
         return { reason: 'pending', label: 'Not paid yet — select to pay now' };
     }
     if (!program) return { reason: null, label: '' };
     // Only a lead enrolls another member, and only a lead receives that member's age.
-    const viewerIsLead = householdLoad.data?.household?.householdMembers?.some((m) => m.id === viewer?.id && m.isHouseholdLead) ?? false;
     if (member.id !== viewer?.id && !viewerIsLead) return { reason: 'lead', label: 'A household lead must enroll them' };
     if (member.id === viewer?.id && leadMustAddAge) return { reason: 'lead', label: ASK_LEAD_FOR_OWN_AGE };
     // Same eligibility rule as the enroll route: a declared over-25 adult clears
@@ -167,8 +177,9 @@ export function useProgramEnrollment(id: string) {
   const reloadHousehold = () => Promise.all([householdLoad.reload(), intakeLoad.reload()]);
   const hasValidEmergencyContact = intakeLoad.data?.hasEmergencyContact === true;
   // A held place the viewer can't pay for stays selectable, for a scholarship or payment-plan request.
-  const payBlocked = leadMustPay === true && householdMembers.some((m) => selectedParticipantIds.includes(m.id) && enrollBlock(m).reason === 'pending');
-  const hasEnrollable = householdMembers.some((m) => { const r = enrollBlock(m).reason; return r === null || r === 'pending'; });
+  const payBlocked = householdMembers.some((m) => selectedParticipantIds.includes(m.id) && enrollBlock(m).reason === 'pending' && leadMustPayFor(m.id));
+  // An unpaid place only a lead can pay for counts: household setup wouldn't unblock it.
+  const hasEnrollable = householdMembers.some((m) => { const r = enrollBlock(m).reason; return r === null || r === 'pending' || r === 'leadPays'; });
   // A freshly-signed-in user with no enrollable participant or no emergency contact is offered setup instead of a dead end.
   // Only a lead can save the setup form, so it is never offered to someone whose age a lead must add.
   const needsSetup = !leadMustAddAge && (ageUnknown || (!!householdLoad.data && (!hasEnrollable || !hasValidEmergencyContact)));
@@ -456,7 +467,7 @@ export function useProgramEnrollment(id: string) {
   };
 
   return {
-    session, status, program, memberPlaceFree, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown, checkingAgeSetter, leadMustAddAge, leadMustPay,
+    session, status, program, memberPlaceFree, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown, checkingAgeSetter, leadMustAddAge, leadMustPay, actsForRelatives,
     picker: {
       showIntake, setShowIntake, handleIntakeSaved, loadingHousehold, householdError, householdErrorWhat, reloadHousehold, householdMembers, enrollBlock, needsSetup, leadMustPay, payBlocked,
       selectedParticipantIds, setSelectedParticipantIds, enrolling, handleEnroll, repeatPayments, setRepeatPayments,
