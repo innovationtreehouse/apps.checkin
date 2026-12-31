@@ -363,6 +363,7 @@ describe("a refused QuickBooks action", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Pick" }));
     await waitFor(() => expect(mockReload).toHaveBeenCalledWith("/expenses/e1"));
+    expect(mockReload).toHaveBeenCalledWith("/expenses/e1/qb-candidates");
     fetching.mockRestore();
 
     expect(show.mock.calls.map(([shown]) => shown)).toEqual([expect.objectContaining({ color: "red", message: refusal })]);
