@@ -4,7 +4,7 @@
  */
 import { it, expect, beforeEach, afterEach, vi } from "vitest";
 import { describeDb } from "../helpers/db";
-import { db } from "../../db";
+import { db, getPrisma } from "../../db";
 import { configureBulkDonation } from "../../runtime";
 import type { DepositHandOverFailure, DonationDepositStatus, DonationExpectedDeposit, IncomeDeposits } from "../../contract";
 import { makeAccountMapRule, makeFile, makeTransaction, TEST_ORG_ID, TEST_OWNERS } from "../helpers/factories";
@@ -73,7 +73,7 @@ async function complete(disbursementId: string) {
 beforeEach(async () => {
   await db.workflowEvent.deleteMany({});
   await db.disbursementEvent.deleteMany({});
-  await db.disbursementSnapshot.deleteMany({});
+  await getPrisma().disbursementSnapshot.deleteMany({});
   await db.disbursementHold.deleteMany({});
   await db.transaction.deleteMany({});
   await db.uploadedFile.deleteMany({});

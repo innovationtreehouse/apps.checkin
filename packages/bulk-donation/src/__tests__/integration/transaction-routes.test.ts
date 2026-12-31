@@ -1,7 +1,7 @@
 /** The gift routes: list filters, org-scoped detail, and the two owner decisions answered as HTTP. */
 import { it, expect, beforeEach } from "vitest";
 import { describeDb } from "../helpers/db";
-import { db } from "../../db";
+import { db, getPrisma } from "../../db";
 import { transactions } from "../../routes";
 import { configureTestRuntime, makeFile, makeTransaction, TEST_ORG_ID } from "../helpers/factories";
 
@@ -23,7 +23,7 @@ beforeEach(async () => {
   await db.workflowEvent.deleteMany({});
   await db.disbursementEvent.deleteMany({});
   await db.disbursementHold.deleteMany({});
-  await db.disbursementSnapshot.deleteMany({});
+  await getPrisma().disbursementSnapshot.deleteMany({});
   await db.transactionCommentRule.deleteMany({});
   await db.transaction.deleteMany({});
   await db.uploadedFile.deleteMany({});

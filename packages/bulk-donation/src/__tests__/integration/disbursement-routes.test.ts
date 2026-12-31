@@ -1,7 +1,7 @@
 /** Finance's disbursement, settings and upload routes: what each stores or posts, and who or what each refuses. */
 import { beforeEach, expect, it } from "vitest";
 import { describeDb } from "../helpers/db";
-import { db } from "../../db";
+import { db, getPrisma } from "../../db";
 import { disbursements, settings, uploads } from "../../routes";
 import { sendDisbursementEvent } from "../../workflows/disbursement.actor";
 import { configureTestRuntime, makeAccountMapRule, makeFile, makeHold, makeTransaction, TEST_ORG_ID } from "../helpers/factories";
@@ -22,7 +22,7 @@ beforeEach(async () => {
   await db.workflowEvent.deleteMany({});
   await db.disbursementEvent.deleteMany({});
   await db.disbursementHold.deleteMany({});
-  await db.disbursementSnapshot.deleteMany({});
+  await getPrisma().disbursementSnapshot.deleteMany({});
   await db.transaction.deleteMany({});
   await db.uploadedFile.deleteMany({});
   await db.accountMap.deleteMany({});

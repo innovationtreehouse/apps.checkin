@@ -6,7 +6,7 @@
 import { it, expect, beforeEach } from "vitest";
 import type { CompletedReceipt } from "@checkin/receipt-types";
 import { describeDb } from "../helpers/db";
-import { db } from "../../db";
+import { db, getPrisma } from "../../db";
 import { configureBulkDonation } from "../../runtime";
 import { ingestInKind, recordInKindDonor, recordInKindWithoutReceipt } from "../../inKind";
 import { inKindAcceptService, type InKindDecisionInput } from "../../services/inKindAcceptService";
@@ -193,7 +193,7 @@ describeDb("a gift of money through the giving platform's file", () => {
   beforeEach(async () => {
     await db.disbursementEvent.deleteMany({});
     await db.disbursementHold.deleteMany({});
-    await db.disbursementSnapshot.deleteMany({});
+    await getPrisma().disbursementSnapshot.deleteMany({});
     await db.transaction.deleteMany({});
     await db.uploadedFile.deleteMany({});
     await db.accountMap.deleteMany({});

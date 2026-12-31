@@ -4,7 +4,7 @@
  */
 import { it, expect, beforeEach } from "vitest";
 import { describeDb } from "../helpers/db";
-import { db } from "../../db";
+import { db, getPrisma } from "../../db";
 import { parseBenevityCsv } from "../../lib/csv-parser";
 import { uploadedFileService } from "../../services/uploadedFileService";
 import { transactionService } from "../../services/transactionService";
@@ -40,7 +40,7 @@ beforeEach(async () => {
   await db.workflowEvent.deleteMany({});
   await db.disbursementEvent.deleteMany({});
   await db.disbursementHold.deleteMany({});
-  await db.disbursementSnapshot.deleteMany({});
+  await getPrisma().disbursementSnapshot.deleteMany({});
   await db.transactionCommentRule.deleteMany({});
   await db.transaction.deleteMany({});
   await db.uploadedFile.deleteMany({});
@@ -233,7 +233,7 @@ describeDb("upload runs the owner-assigned cycle per new disbursement", () => {
 
     for (const disbursementId of ["D-1", "D-2"]) {
       await db.disbursementEvent.findFirstOrThrow({ where: { orgId, disbursementId } });
-      expect(await db.disbursementSnapshot.count({ where: { orgId, disbursementId } })).toBe(0);
+      expect(await db.disbursementSnapshot.findFirstOrThrow({ where: { orgId, disbursementId } })).toMatchObject({ state: "completed" });
     }
     const completed = await db.workflowEvent.findFirstOrThrow({ where: { orgId, disbursementId: "D-1", eventType: "DISBURSEMENT_COMPLETED" } });
     expect(completed.actorUserId).toBe(1);
@@ -250,7 +250,7 @@ describeDb("upload runs the owner-assigned cycle per new disbursement", () => {
     ]);
 
     expect(await db.disbursementEvent.count({ where: { orgId } })).toBe(0);
-    expect(await db.disbursementSnapshot.count({ where: { orgId, disbursementId: "D-1" } })).toBe(0);
+    expect(await db.disbursementSnapshot.findFirstOrThrow({ where: { orgId, disbursementId: "D-1" } })).toMatchObject({ state: "awaiting_ownership" });
     const d2 = await db.disbursementSnapshot.findFirstOrThrow({ where: { orgId, disbursementId: "D-2" } });
     expect(d2.state).toBe("on_hold");
     expect(await getNavCounts(orgId)).toEqual({ unassignedQueue: 1, disbursementHolds: 1 });

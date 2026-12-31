@@ -1,14 +1,13 @@
 /**
  * Concurrency / optimistic-lock behaviour of sendDisbursementEvent.
  *
- * The actor guards snapshot writes with a version check and retries on
- * OptimisticLockError (up to MAX_RETRIES). These tests fire overlapping
+ * A cycle moves the status row by compare-and-set and retries when it loses. These tests fire overlapping
  * cycles on the SAME disbursement and assert the end state is consistent —
  * no duplicate events, no duplicate pending holds, no thrown error.
  */
 import { it, expect, beforeEach } from "vitest";
 import { describeDb } from "../helpers/db";
-import { db } from "../../db";
+import { db, getPrisma } from "../../db";
 import { sendDisbursementEvent } from "../../workflows/disbursement.actor";
 import { makeFile, makeTransaction, makeAccountMapRule, TEST_ORG_ID } from "../helpers/factories";
 
@@ -18,7 +17,7 @@ let fileId: number;
 beforeEach(async () => {
   await db.disbursementEvent.deleteMany({});
   await db.disbursementHold.deleteMany({});
-  await db.disbursementSnapshot.deleteMany({});
+  await getPrisma().disbursementSnapshot.deleteMany({});
   await db.transaction.deleteMany({});
   await db.uploadedFile.deleteMany({});
   await db.accountMap.deleteMany({});
@@ -44,11 +43,11 @@ describeDb("concurrent successful processing", () => {
     });
     expect(events).toHaveLength(1);
 
-    // Terminal — snapshot removed.
+    // Terminal — the one status row stays.
     const snap = await db.disbursementSnapshot.findFirst({
       where: { orgId, disbursementId },
     });
-    expect(snap).toBeNull();
+    expect(snap?.state).toBe("completed");
   });
 });
 
@@ -117,6 +116,6 @@ describeDb("concurrent resubmit + completion", () => {
     const snap = await db.disbursementSnapshot.findFirst({
       where: { orgId, disbursementId },
     });
-    expect(snap).toBeNull();
+    expect(snap?.state).toBe("completed");
   });
 });
