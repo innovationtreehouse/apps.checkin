@@ -17,7 +17,7 @@ const program = {
 beforeEach(() => resetRtl());
 
 async function badgeColor(label: string) {
-  return (await screen.findByText(label)).closest<HTMLElement>(".mantine-Badge-root")!.style.getPropertyValue("--badge-color");
+  return (await screen.findByText(label, { selector: ".mantine-Badge-label" })).closest<HTMLElement>(".mantine-Badge-root")!.style.getPropertyValue("--badge-color");
 }
 
 it.each(Object.entries(PHASE_BADGE))("shows %s the same on the list and the program page", async (phase, { label }) => {
