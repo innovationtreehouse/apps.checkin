@@ -10,7 +10,9 @@ import { AdminEditHouseholdModal } from "@/components/admin/AdminEditHouseholdMo
 import { PageLoader } from "@/components/ui/PageLoader";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { api, useLoad } from "@/lib/api";
+import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { MEMBERSHIP_PEOPLE_ROLES } from "@/lib/nav/sections/membershipOps";
+import { isValidPhone, PHONE_ERROR } from "@/lib/phone";
 import { AddContactModal } from "./AddContactModal";
 import { AssignHouseholdModal } from "./AssignHouseholdModal";
 import { EditPersonModal } from "./EditPersonModal";
@@ -82,6 +84,8 @@ function PeopleDirectory() {
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editingParticipant, setEditingParticipant] = useState<PersonRow | null>(null);
   const [editForm, setEditForm] = useState<EditForm>({ name: "", email: "", phone: "", isDeclaredAdult: false, ageToCome: null, emailChangeReason: "" });
+  const [editAttempted, setEditAttempted] = useState(false);
+  const editPhoneBad = editForm.phone !== "" && !isValidPhone(editForm.phone);
   const [openingAgreement, setOpeningAgreement] = useState(false);
   const [savingDetails, setSavingDetails] = useState(false);
 
@@ -149,6 +153,8 @@ function PeopleDirectory() {
 
   const saveParticipant = async () => {
     if (!editingParticipant) return;
+    setEditAttempted(true);
+    if (editPhoneBad) return;
     setSavingDetails(true);
     clearError("save-person");
     const { ageToCome, ...details } = editForm;
@@ -196,6 +202,10 @@ function PeopleDirectory() {
   };
 
   const saveContact = async (acknowledgeSameName: boolean) => {
+    if (!isValidEmail(addContactEmail)) {
+      setAddContactFieldErrors({ email: "A valid email is required" });
+      return;
+    }
     setAddContactSaving(true);
     setAddContactSameName(null);
     setAddContactFieldErrors({});
@@ -265,6 +275,7 @@ function PeopleDirectory() {
               onDetails={(p) => {
                 setEditingParticipant(p);
                 setEditForm({ name: p.name || "", email: p.email || "", phone: p.phone || "", isDeclaredAdult: !!p.isDeclaredAdult, ageToCome: p.ageToCome ?? null, emailChangeReason: "" });
+                setEditAttempted(false);
                 setEditModalOpen(true);
               }}
             />
@@ -319,6 +330,7 @@ function PeopleDirectory() {
         person={editingParticipant}
         form={editForm}
         setForm={setEditForm}
+        phoneError={editAttempted && editPhoneBad ? PHONE_ERROR : undefined}
         isBoard={isBoard}
         isSysAdminOrBoard={isSysAdminOrBoard}
         saving={savingDetails}

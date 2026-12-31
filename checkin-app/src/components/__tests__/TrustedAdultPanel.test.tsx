@@ -103,6 +103,28 @@ describe("TrustedAdultPanel", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: /Submit for board review/i })).not.toBeInTheDocument());
   });
 
+  it("shows a bad phone and a bad email on their boxes at once, and sends nothing until they are fixed", async () => {
+    const fetchSpy = mockFetchJson({ "/api/trusted-adults/mine": { trustedAdults: [] }, "/api/trusted-adults": { id: 2 } });
+    renderWithProviders(<TrustedAdultPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: /Add a trusted adult/i }));
+    fireEvent.change(await screen.findByLabelText(/Trusted adult's name/i), { target: { value: "Uncle Bob" } });
+    fireEvent.change(screen.getByLabelText(/For the board: your relationship to this adult/i), { target: { value: "May pick up on Fridays." } });
+    // Ten digits, but no US area code starts with 1.
+    fireEvent.change(screen.getByLabelText(/Their phone/i), { target: { value: "155-222-3333" } });
+    fireEvent.change(screen.getByLabelText(/Their email/i), { target: { value: "bob@localhost" } });
+    const submit = screen.getByRole("button", { name: /Submit for board review/i });
+    fireEvent.click(submit);
+
+    expect(await screen.findByText("That phone number doesn't look right.")).toBeInTheDocument();
+    expect(screen.getByText("That email address doesn't look right.")).toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalledWith("/api/trusted-adults", expect.anything());
+
+    fireEvent.change(screen.getByLabelText(/Their phone/i), { target: { value: "555-222-3333" } });
+    fireEvent.change(screen.getByLabelText(/Their email/i), { target: { value: "" } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith("/api/trusted-adults", expect.objectContaining({ method: "POST" })));
+  });
+
   it("answers the board's request for more information and sends it back", async () => {
     const fetchSpy = mockFetchJson({
       "/api/trusted-adults/mine": { trustedAdults: [trustedAdult({ status: "PENDING_SUBJECT_ACTION" })] },

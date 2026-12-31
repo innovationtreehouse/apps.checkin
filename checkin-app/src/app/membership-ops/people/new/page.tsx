@@ -12,6 +12,7 @@ import type { AgeToCome } from '@/generated/prisma/client';
 import { Button, Card, Checkbox, Container, Paper, Stack, Text, TextInput } from '@mantine/core';
 import { errorMessage, HttpError, LoadError, showError, showSuccess, showWarning } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
+import { isValidEmail } from '@/lib/emergencyContacts/identity';
 import { householdLabel } from "@/lib/household/label";
 import { AGE_GROUP_CHOICES, AGE_GROUP_DESCRIPTION } from "../participants";
 import { boardContactWarning, type BoardContactWarningFields } from "./boardContactWarning";
@@ -82,8 +83,13 @@ function NewParticipantForm() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const invalid = {
+      email: email && !isValidEmail(email) ? "Invalid email format" : undefined,
+      parentEmail: usesParent && !isValidEmail(parentEmail) ? "Invalid parent email format" : undefined,
+    };
+    setFieldErrors(invalid);
+    if (invalid.email || invalid.parentEmail) return;
     setSaving(true);
-    setFieldErrors({});
 
     try {
       const data = await api<{ participant: { email: string | null }; warning: BoardContactWarningFields | null }>('/api/membership-ops/people', {
@@ -182,25 +188,25 @@ function NewParticipantForm() {
             )}
 
             <TextInput
-              type="email"
+              inputMode="email"
               label={`Participant Google Email ${isYouthSelected ? '(Optional for Students)' : ''}`}
               required={!isYouthSelected && !householdId}
               value={email}
               error={fieldErrors.email}
-              onChange={(e) => { setEmail(e.currentTarget.value); setFieldErrors((fe) => ({ ...fe, email: undefined })); }}
+              onChange={(e) => { setEmail(e.currentTarget.value.trim()); setFieldErrors((fe) => ({ ...fe, email: undefined })); }}
               placeholder="jane.doe@example.com"
             />
 
             {isYouthSelected && !householdId && (
               <Paper withBorder radius="md" p="md" bg="var(--mantine-color-grape-light)">
                 <TextInput
-                  type="email"
+                  inputMode="email"
                   label="Parent / Guardian Google Email"
                   description="Because the participant is under 18, a parent or guardian's email is required to associate their accounts — unless you assign them to an existing household below."
                   required
                   value={parentEmail}
                   error={fieldErrors.parentEmail}
-                  onChange={(e) => { setParentEmail(e.currentTarget.value); setFieldErrors((fe) => ({ ...fe, parentEmail: undefined })); }}
+                  onChange={(e) => { setParentEmail(e.currentTarget.value.trim()); setFieldErrors((fe) => ({ ...fe, parentEmail: undefined })); }}
                   placeholder="parent@example.com"
                 />
                 {parentEmail && (

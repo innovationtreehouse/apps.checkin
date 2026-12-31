@@ -6,6 +6,7 @@ import { LoadError, errorMessage, showError } from "@checkin/component-ui";
 import { PageLoader } from "@/components/ui/PageLoader";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { api, useLoad } from "@/lib/api";
+import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { FINANCE_ROLES } from "@/lib/nav/sections/finance";
 
 interface Alias {
@@ -34,11 +35,16 @@ export default function MailAliasesPage() {
   const aliases = data?.PersonMailAlias ?? null;
   const [personEmail, setPersonEmail] = useState("");
   const [address, setAddress] = useState("");
+  const [addressError, setAddressError] = useState<string>();
 
   if (loading || !ready) return <PageLoader />;
 
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isValidEmail(address)) {
+      setAddressError("Invalid email format");
+      return;
+    }
     const done = await send(API, { method: "POST", body: JSON.stringify({ personEmail, address }) });
     if (done) {
       setPersonEmail("");
@@ -56,7 +62,7 @@ export default function MailAliasesPage() {
       <form onSubmit={add}>
         <Group align="flex-end">
           <TextInput required type="email" label="Person's sign-in email" value={personEmail} onChange={(e) => setPersonEmail(e.currentTarget.value)} />
-          <TextInput required type="email" label="Address to add" value={address} onChange={(e) => setAddress(e.currentTarget.value)} />
+          <TextInput required inputMode="email" label="Address to add" value={address} error={addressError} onChange={(e) => { setAddress(e.currentTarget.value); setAddressError(undefined); }} />
           <Button type="submit">Add</Button>
         </Group>
       </form>
