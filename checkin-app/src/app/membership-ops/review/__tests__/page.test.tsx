@@ -80,7 +80,7 @@ describe("membership-ops/review page", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Attest — approve this person" }));
     expect(await screen.findByText("Approve the background check clearance?")).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(1); // the queue GET only — nothing posted yet
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false); // nothing posted yet
     fireEvent.click(screen.getByRole("button", { name: "Attest — approve the clearance" }));
 
     await waitFor(() =>
@@ -105,7 +105,7 @@ describe("membership-ops/review page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
 
     await waitFor(() => expect(screen.queryByText("Approve the background check clearance?")).not.toBeInTheDocument());
-    expect(fetchMock).toHaveBeenCalledTimes(1); // the queue GET only
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false); // nothing posted yet
   });
 
   it("a first approval names the lead and sends the volunteer tick", async () => {
@@ -367,9 +367,10 @@ describe("failed load", () => {
     await settleAfter("/api/membership/reviews");
     expect(screen.queryByText("Nothing awaiting your review right now.")).not.toBeInTheDocument();
     expect(await screen.findByText("Couldn't load the review queue")).toBeInTheDocument();
+    expect(await screen.findByText("Couldn't load the checks not marked started")).toBeInTheDocument();
 
     mockFetchJson({ "/api/membership/reviews": { queue: [] } });
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    screen.getAllByRole("button", { name: "Retry" }).forEach((retry) => fireEvent.click(retry));
     expect(await screen.findByText("Nothing awaiting your review right now.")).toBeInTheDocument();
   });
 });
@@ -421,5 +422,25 @@ describe("Start review over while the reload is in flight", () => {
     expect(screen.getByRole("button", { name: "Start review over" })).toBeDisabled();
     finishReload();
     await waitFor(() => expect(screen.queryByRole("button", { name: "Start review over" })).not.toBeInTheDocument());
+  });
+
+  it("lists the people nobody has marked started, and marks one", async () => {
+    setSession({ id: 1, isBackgroundCheckReviewer: true });
+    let marked = false;
+    const lee = { id: 5, name: "Lee Jones", email: "lee@example.com" };
+    const fetchMock = mockFetchJson({
+      "/api/membership/reviews?unmarked=1": () => ({ queue: marked ? [] : [lee] }),
+      "/api/membership/reviews": { queue: [] },
+      "/api/membership/check-started": () => { marked = true; return { rows: [] }; },
+    });
+    renderPage();
+
+    expect(await screen.findByText("Not marked started yet")).toBeInTheDocument();
+    expect(screen.getByText("lee@example.com")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Mark check started for Lee Jones" }));
+
+    await waitFor(() => expect(screen.queryByText("Not marked started yet")).not.toBeInTheDocument());
+    const post = fetchMock.mock.calls.find(([url]) => String(url).includes("check-started"));
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ personId: 5 });
   });
 });
