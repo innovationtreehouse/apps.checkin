@@ -5,6 +5,7 @@ import { api, errorMessage, useIsFinance, useLoad } from "../components/api";
 import { formatCents } from "@checkin/money";
 import { HttpError, LoadError, showError, showSuccess, showWarning } from "@checkin/component-ui";
 import { QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
+import { strayEntryOf } from "../lib/rules/reconciliation";
 
 interface ReconRow {
   id: number;
@@ -51,9 +52,18 @@ const KIND_HELP: Record<string, string> = {
 const LINKED_OWN_DEPOSIT = "The app had already booked this payout; it is linked to the app's own deposit and your action was not applied";
 const NOT_READY = "it is being posted, its payout changed, or a books-map role it needs has no account";
 
+/** Whether a note holds only stray-entry warnings, each of which may end in "; void …" advice. Such a note never says why a payout is open. */
+const onlyStrayWarnings = (note: string) => note.split("; ").every((part) => strayEntryOf(part) || part.startsWith("void "));
+
+const withNote = (message: string, note: string) => `${message}. The payout's note says: ${note}`;
+
 /** Why a payout is still open after a retry or a booking. An over-cap payout's help says to retry, so it is left out. */
-const notBookedReason = (saved: ReconRow) =>
-  saved.reason || saved.qbNote || (saved.kind && saved.kind !== "OVER_CAP" && KIND_HELP[saved.kind]) || NOT_READY;
+function notBookedReason({ reason, qbNote, kind }: ReconRow): string {
+  if (reason) return reason;
+  const help = kind && kind !== "OVER_CAP" ? KIND_HELP[kind] : undefined;
+  if (help && qbNote && onlyStrayWarnings(qbNote)) return withNote(help, qbNote);
+  return qbNote || help || NOT_READY;
+}
 
 async function post<T>(path: string, body: unknown): Promise<T> {
   return api<T>(path, { method: "POST", body: JSON.stringify(body) });
@@ -96,7 +106,8 @@ function RowActions({ row, onDone }: { row: ReconRow; onDone: () => void }) {
   /** Retry or book. The server answers 200 with the saved row even when nothing was booked. */
   const book = (action: "retry" | "book") =>
     act(() => post<ReconRow>(`/reconciliation/${row.id}/resolve`, { action }), (saved) => {
-      if (saved.status === "POSTED") showSuccess("Booked");
+      if (saved.status === "POSTED" && saved.qbNote) showWarning(withNote("Booked", saved.qbNote));
+      else if (saved.status === "POSTED") showSuccess("Booked");
       else if (saved.status === "MATCHED") showSuccess("Matched to a deposit already in QuickBooks");
       else if (saved.status === "RESOLVED") showSuccess("The payout was already settled");
       else showError(`The payout was not booked: ${notBookedReason(saved)}`);
