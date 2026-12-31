@@ -67,7 +67,7 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
       name: p.personId === user?.id ? 'You' : (p.person?.name || 'Household member'),
       // The server accepts only the person, if an adult, or an adult lead of their household.
       canAct: user?.ageBand === 'adult' && (p.personId === user.id || !!user.householdLead),
-      leadMustPay: p.personId === user?.id && leadMustPay,
+      leadMustPay: p.personId === user?.id ? leadMustPay : false,
     }));
   const hasPrice = !!(program.orgMemberPriceCents || program.nonOrgMemberPriceCents);
   // Only a known adult is shown a payment obligation, action, or status — their

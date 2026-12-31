@@ -11,9 +11,9 @@ import { formatDateOnly } from '@/lib/time';
 
 /**
  * `canAct`: the viewer is the person, an adult, or an adult lead of their household.
- * `leadMustPay`: the place is the viewer's own, and a household lead must pay for it.
+ * `leadMustPay`: the place is the viewer's own, and a household lead must pay for it; undefined until known.
  */
-export type ReservedPlace = { personId: number; name: string; canAct: boolean; leadMustPay?: boolean };
+export type ReservedPlace = { personId: number; name: string; canAct: boolean; leadMustPay: boolean | undefined };
 
 /**
  * The household's reserved places on this run: each confirmed (and from then on
@@ -32,14 +32,16 @@ export function ReservationPanel({ programId, places, deadline, orgMemberPriceCe
   const [busy, setBusy] = useState<number | null>(null);
   if (places.length === 0) return null;
   const free = memberPlaceFree || isFreeProgram({ orgMemberPriceCents, nonOrgMemberPriceCents });
-  const leadPays = places.some((p) => p.leadMustPay);
+  const confirmingMeans = places.some((p) => p.leadMustPay) ? 'a household lead will pay for the place'
+    : places.some((p) => p.leadMustPay === undefined) ? 'the place must be paid for'
+    : 'you will pay for the place';
 
   const act = async (place: ReservedPlace, action: 'confirm' | 'decline') => {
     setBusy(place.personId);
     try {
       await api(`/api/programs/${programId}/reservations/${place.personId}/${action}`, { method: 'POST' });
       showSuccess(action === 'confirm'
-        ? `${place.name}'s place is confirmed.${free ? '' : place.leadMustPay ? ' A household lead needs to pay for it.' : ' Pay for it from this page.'}`
+        ? `${place.name}'s place is confirmed.${free ? '' : place.leadMustPay ? ' A household lead needs to pay for it.' : place.leadMustPay === undefined ? ' It still needs to be paid for.' : ' Pay for it from this page.'}`
         : `${place.name}'s place is declined.`);
       await onChanged();
     } catch (e) {
@@ -62,7 +64,7 @@ export function ReservationPanel({ programId, places, deadline, orgMemberPriceCe
       <Title order={4} mb="xs">Reserved for your household</Title>
       <Text size="sm" mb="sm">
         {deadline ? <>Confirm by <strong>{formatDateOnly(deadline)}</strong>, or the place is released. </> : null}
-        {memberPlaceFree ? 'This run is free for your household as Treehouse Members.' : free ? 'This run is free.' : <>Confirming means {leadPays ? 'a household lead' : 'you'} will pay for the place{orgMemberPriceCents !== null && <>: {formatCents(orgMemberPriceCents)} for Treehouse Members</>}{nonOrgMemberPriceCents !== null && <>, {formatCents(nonOrgMemberPriceCents)} full price</>}.</>}
+        {memberPlaceFree ? 'This run is free for your household as Treehouse Members.' : free ? 'This run is free.' : <>Confirming means {confirmingMeans}{orgMemberPriceCents !== null && <>: {formatCents(orgMemberPriceCents)} for Treehouse Members</>}{nonOrgMemberPriceCents !== null && <>, {formatCents(nonOrgMemberPriceCents)} full price</>}.</>}
       </Text>
       <Stack gap="xs">
         {places.map((place) => (

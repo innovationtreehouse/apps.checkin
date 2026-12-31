@@ -287,13 +287,10 @@ async function memberCounts(user: AuthenticatedUser): Promise<TodoCounts["member
             select: { trustedAdultId: true, reviewBy: true, id: true },
             orderBy: { id: "asc" },
         }),
-        // Only the places this person may pay for: a household lead's household, or their own
-        // place. An open fee-help request is told to a lead alone, so it is left out for others.
+        // Only the places this person may pay for: a household lead's household, or their own place.
         paymentViewer?.paysOwnPlace
             ? prisma.programParticipant.findMany({
-                  where: paysForHousehold
-                      ? { personId: { in: memberIds }, status: "PENDING" }
-                      : { personId: user.id, status: "PENDING", feeHelpRequest: { not: "OPEN" } },
+                  where: { personId: paysForHousehold ? { in: memberIds } : user.id, status: "PENDING" },
                   select: { programId: true, feeHelpRequest: true, program: { select: { name: true } } },
               })
             : Promise.resolve([]),
@@ -326,8 +323,11 @@ async function memberCounts(user: AuthenticatedUser): Promise<TodoCounts["member
         householdTodos.push({ key: `trusted-adult-expiring-${i}`, label: "Renew an expiring trusted adult", href: "/trusted-adults" });
     }
     for (const p of pendingPrograms) {
-        // An open fee-help request → blocked on finance, not the household.
-        if (p.feeHelpRequest === "OPEN") { programsAwaitingFinance++; continue; }
+        // An open fee-help request → blocked on finance, not the household. Only a lead is told of it.
+        if (p.feeHelpRequest === "OPEN") {
+            if (paysForHousehold) programsAwaitingFinance++;
+            continue;
+        }
         programTodos.push({
             key: `program-${p.programId}`,
             label: `Complete enrollment for ${p.program?.name ?? "a program"}`,
