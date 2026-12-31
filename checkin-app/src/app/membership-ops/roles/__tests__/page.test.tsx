@@ -69,6 +69,31 @@ describe("RolesPage — holders-first roles editor", () => {
     });
 });
 
+describe("while the roles load", () => {
+    it("a sysadmin can't open a picked person, so isn't offered Key Volunteer as if there were no Board", async () => {
+        setSession({ id: 99, isSysadmin: true });
+        const dana = { id: 4, name: "Dana Candidate", email: "dana@example.com" };
+        const answered = mockFetchJson({ "/api/roles": { people: [...people, dana] }, "/api/people/search": { people: [dana] } });
+        let release = () => {};
+        const held = new Promise<void>((resolve) => { release = resolve; });
+        global.fetch = (async (...args: Parameters<typeof fetch>) => {
+            if (String(args[0]).includes("/api/roles")) await held;
+            return answered(...args);
+        }) as typeof fetch;
+        renderWithProviders(<RolesPage />);
+
+        fireEvent.change(screen.getByPlaceholderText("Search people by name, email, or ID..."), { target: { value: "dana" } });
+        fireEvent.click(await screen.findByText("Dana Candidate"));
+        expect(screen.getByText("Roles haven't loaded yet")).toBeInTheDocument();
+        expect(screen.queryByText(/Edit Roles/)).not.toBeInTheDocument();
+
+        release();
+        await screen.findByText("Ann Admin");
+        fireEvent.click(screen.getByText("Dana Candidate"));
+        expect(await screen.findByLabelText("Key Volunteer")).toBeDisabled();
+    });
+});
+
 describe("failed load", () => {
     it("shows an error with a retry, never 'No one holds this role.'", async () => {
         setSession({ id: 99, isBoardMember: true });
