@@ -223,7 +223,7 @@ export default function CategoriesClient() {
       <Modal opened={subModalOpen} onClose={closeSubModal} title={editSub ? "Edit Subcategory" : `Add Subcategory to ${selectedCat?.name}`} centered>
         <form onSubmit={handleSubSubmit}>
           <TextInput label="Name" value={subForm.name} error={subErrors.name} onChange={(e) => { setSubForm({ ...subForm, name: e.currentTarget.value }); setSubErrors({ ...subErrors, name: undefined }); }} required data-autofocus mb="sm" />
-          <NumberInput label="Number (1–99)" value={subForm.number || ""} error={subErrors.number} onChange={(v) => { setSubForm({ ...subForm, number: Number(v) }); setSubErrors({ ...subErrors, number: undefined }); }} min={1} max={99} allowDecimal={false} required disabled={!!editSub} description={editSub ? "Cannot change — used in item IDs" : "Unique among active subcategories in this category"} mb="md" />
+          <NumberInput label="Number (1–99)" value={subForm.number || ""} error={subErrors.number} onChange={(v) => { setSubForm({ ...subForm, number: Number(v) }); setSubErrors({ ...subErrors, number: undefined }); }} min={1} max={99} clampBehavior="none" allowDecimal={false} required disabled={!!editSub} description={editSub ? "Cannot change — used in item IDs" : "Unique among active subcategories in this category"} mb="md" />
           <Group justify="flex-end">
             <Button variant="default" onClick={closeSubModal}>Cancel</Button>
             <Button type="submit" loading={saving}>{editSub ? "Save" : "Create"}</Button>

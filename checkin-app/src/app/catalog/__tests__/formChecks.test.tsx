@@ -123,6 +123,7 @@ describe("subcategory form", () => {
     await openSubcategoryDialog("Add");
     type(/^Name/, "Drills");
     type(/^Number/, "100");
+    fireEvent.blur(box(/^Number/));
     press("Create");
     expect(dialog().getByText("Enter a whole number from 1 to 99")).toBeInTheDocument();
     expect(box(/^Name/)).toHaveValue("Drills");

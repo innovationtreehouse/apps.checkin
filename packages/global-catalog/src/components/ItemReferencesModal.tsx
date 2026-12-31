@@ -49,7 +49,7 @@ function ChallengeModal({ row, onClose }: { row: ItemReferenceRow | null; onClos
       {row && (
         <Stack gap="sm">
           <TextInput label="Current factor" value={String(row.conversionFactor)} readOnly />
-          <NumberInput label="Proposed factor" min={1} step={1} allowDecimal={false} allowNegative={false} value={proposed} onChange={setProposed} data-autofocus />
+          <NumberInput label="Proposed factor" min={1} step={1} clampBehavior="none" allowDecimal={false} allowNegative={false} value={proposed} onChange={setProposed} data-autofocus />
           <Textarea label="Reason" maxLength={REASON_MAX} autosize minRows={2} value={reason} onChange={(e) => setReason(e.currentTarget.value)} />
           <Group justify="flex-end">
             <Button variant="default" onClick={close}>Cancel</Button>

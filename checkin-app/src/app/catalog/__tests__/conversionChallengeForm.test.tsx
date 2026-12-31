@@ -35,6 +35,11 @@ describe("filing a conversion challenge from the References dialog", () => {
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "  Sold in 4-packs  " } });
     expect(submit).toBeDisabled();
 
+    fireEvent.change(screen.getByLabelText("Proposed factor"), { target: { value: "0" } });
+    fireEvent.blur(screen.getByLabelText("Proposed factor"));
+    expect(screen.getByLabelText("Proposed factor")).toHaveValue("0");
+    expect(submit).toBeDisabled();
+
     fireEvent.change(screen.getByLabelText("Proposed factor"), { target: { value: "4" } });
     expect(submit).toBeEnabled();
     fireEvent.click(submit);
