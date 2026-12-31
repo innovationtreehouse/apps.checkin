@@ -1,14 +1,18 @@
 import type { Db } from "../db/index";
 import { isUniqueConstraintError } from "../db/index";
-import type { InventoryProvisionalResolution } from "../db/schema";
+import { InventoryProvisionalResolutionKind, type InventoryProvisionalResolution } from "../db/schema";
 
-export interface ProvisionalResolutionInput {
-  kind: string; // "approved" | "mapped_to_existing" | "rejected"
-  realGtin13?: string | null;
-  rejectionReason?: string | null;
-  sourceEventId?: number | null;
-  conversionFactor?: number | null;
-}
+export type ProvisionalResolutionInput =
+  | {
+      kind: typeof InventoryProvisionalResolutionKind.approved | typeof InventoryProvisionalResolutionKind.mapped_to_existing;
+      realGtin13: string;
+      sourceEventId?: number | null;
+      conversionFactor?: number | null;
+    }
+  | {
+      kind: typeof InventoryProvisionalResolutionKind.rejected;
+      rejectionReason?: string | null;
+    };
 
 export function createProvisionalResolutionRepository(db: Db) {
   return {
@@ -23,13 +27,17 @@ export function createProvisionalResolutionRepository(db: Db) {
       provisionalGtin13: string,
       data: ProvisionalResolutionInput,
     ): Promise<InventoryProvisionalResolution> {
-      const payload = {
-        kind: data.kind,
-        realGtin13: data.realGtin13 ?? null,
-        rejectionReason: data.rejectionReason ?? null,
-        sourceEventId: data.sourceEventId ?? null,
-        conversionFactor: data.conversionFactor ?? null,
-      };
+      // Every column is set, so a re-recorded decision clears what the earlier one stored.
+      const payload =
+        data.kind === InventoryProvisionalResolutionKind.rejected
+          ? { kind: data.kind, realGtin13: null, rejectionReason: data.rejectionReason ?? null, sourceEventId: null, conversionFactor: null }
+          : {
+              kind: data.kind,
+              realGtin13: data.realGtin13,
+              rejectionReason: null,
+              sourceEventId: data.sourceEventId ?? null,
+              conversionFactor: data.conversionFactor ?? null,
+            };
       try {
         return await db.inventoryProvisionalResolution.upsert({
           where: { provisional_resolution_org_gtin_unique: { orgId, provisionalGtin13 } },

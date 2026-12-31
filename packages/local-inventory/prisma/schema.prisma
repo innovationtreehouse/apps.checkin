@@ -243,7 +243,7 @@ model InventoryProvisionalResolution {
   /// @sensitivity:public
   provisionalGtin13 String   @map("provisional_gtin13")
   /// @sensitivity:public
-  kind              String   // "approved" | "mapped_to_existing" | "rejected"
+  kind              InventoryProvisionalResolutionKind
   /// @sensitivity:public
   realGtin13        String?  @map("real_gtin13")
   /// @sensitivity:internal
@@ -259,6 +259,12 @@ model InventoryProvisionalResolution {
 
   @@unique([orgId, provisionalGtin13], name: "provisional_resolution_org_gtin_unique")
   @@map("provisional_resolutions")
+}
+
+enum InventoryProvisionalResolutionKind {
+  approved
+  mapped_to_existing
+  rejected
 }
 
 model InventoryReceivedOrgEvent {
