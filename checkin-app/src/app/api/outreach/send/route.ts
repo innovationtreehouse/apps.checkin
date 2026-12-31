@@ -31,12 +31,14 @@ class ConcurrentSendError extends Error {}
  * 409 a plain check-then-insert would only approximate.
  */
 export const POST = withAuth({ roles: ROLES }, async (req, auth) => {
-    let body: { emailType?: string; preview?: unknown };
+    let input: unknown;
     try {
-        body = await req.json();
+        input = await req.json();
     } catch {
         return apiError("Invalid JSON", 400);
     }
+    if (typeof input !== "object" || input === null || Array.isArray(input)) return apiError("Invalid JSON", 400);
+    const body = input as { emailType?: string; preview?: unknown };
     const emailType = body.emailType;
     if (!emailType || !EMAIL_TYPES.has(emailType)) return apiError('emailType must be "opening" or "reminder"', 400);
     if (body.preview !== undefined && typeof body.preview !== "boolean") return apiError("preview must be true or false", 400);

@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 /**
- * The length limit on PUT /api/settings/outreach. Roles, tokens and the round trip are covered by
+ * The body shape and length limit on PUT /api/settings/outreach. Roles, tokens and the round trip are covered by
  * settingsOutreach.integration.test.ts.
  */
 jest.mock('@/lib/auth', () => ({
@@ -61,6 +61,17 @@ describe('PUT /api/settings/outreach: the length limit', () => {
         const res = await put({ ...good, [field]: 'x'.repeat(5001) });
         expect(res.status).toBe(400);
         expect((await res.json()).error).toBe(`${field} must be 5000 characters or fewer`);
+        expect(saveTemplate).not.toHaveBeenCalled();
+        expect(removeTemplate).not.toHaveBeenCalled();
+        expect(audit).not.toHaveBeenCalled();
+    });
+});
+
+describe('PUT /api/settings/outreach: the body', () => {
+    it.each([null, []])('refuses the body %j and saves nothing', async (body) => {
+        const res = await put(body);
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe('Invalid JSON');
         expect(saveTemplate).not.toHaveBeenCalled();
         expect(removeTemplate).not.toHaveBeenCalled();
         expect(audit).not.toHaveBeenCalled();
