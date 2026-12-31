@@ -4,7 +4,7 @@
  * the money side is written once; a withdrawal after money is an anomaly finance settles.
  */
 import { it, expect, beforeEach } from "vitest";
-import type { CompletedReceipt } from "@checkin/receipt-types";
+import { type CompletedReceipt, DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import { describeDb } from "../helpers/db";
 import { db } from "../../db";
 import { giftOutcomes, ingestInKind, recordInKindDonor, withdrawInKind } from "../../inKind";
@@ -24,7 +24,7 @@ function receipt(receiptId: string, totalCents = 2500): CompletedReceipt {
     vendorName: "Hardware Co",
     receiptNumber: null,
     orderNumber: null,
-    currency: "USD",
+    currency: DEFAULT_CURRENCY,
     taxCents: 0,
     shippingCents: 0,
     tipCents: 0, feeCents: 0,
@@ -57,12 +57,12 @@ beforeEach(async () => {
 
 describeDb("in-kind join on receiptId", () => {
   it.each(["", "usd"])("takes the money side of a receipt with a currency of %j", async (currency) => {
-    await ingestInKind({ ...receipt(R1), currency });
+    await ingestInKind(Object.assign(receipt(R1), { currency }));
     expect(await row()).toMatchObject({ receiptTotalCents: 2500 });
   });
 
   it("refuses the money side of a receipt with a currency of \"$\"", async () => {
-    await expect(ingestInKind({ ...receipt(R1), currency: "$" })).rejects.toThrow();
+    await expect(ingestInKind(Object.assign(receipt(R1), { currency: "$" }))).rejects.toThrow();
   });
 
   it("money first waits as donor needed, then waits to be accepted once the donor arrives", async () => {

@@ -1,6 +1,6 @@
 import { CsvError, parse } from "csv-parse/sync";
 import { z } from "zod";
-import { dollarsToCents, dollarsToCentsOrNull, formatCents, sumCents } from "@checkin/money";
+import { asCurrencyCode, dollarsToCents, dollarsToCentsOrNull, formatCents, sumCents } from "@checkin/money";
 
 /**
  * Benevity CSV row after parsing. Monetary fields are INTEGER CENTS.
@@ -75,7 +75,7 @@ const rateNullable = z
 
 const str = z.string().default("");
 
-const ORG_CURRENCY = "USD";
+const ORG_CURRENCY = asCurrencyCode("USD");
 
 const MONTHS: Record<string, string> = {
   jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06",

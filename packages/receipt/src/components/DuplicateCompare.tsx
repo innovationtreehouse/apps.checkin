@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Alert, Anchor, Badge, Button, Group, Paper, SimpleGrid, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { useOrgTimeFormat } from "@checkin/component-ui";
 import { BASE, receiptStateLabel } from "./api";
-import { formatCents } from "@checkin/money";
+import { type CurrencyCode, formatCents } from "@checkin/money";
 import ReceiptFile from "./ReceiptFile";
 import { useRotation } from "./useRotation";
 import { describeKept, describeShort, EXPENSE_REJECTED, REJECTED_AS_COPY } from "../lib/describeReceipt";
@@ -33,7 +33,8 @@ export interface CompareReceipt {
   receiptDate: string | null;
   receiptNumber?: string | null;
   orderNumber?: string | null;
-  currency?: string;
+  /** Checked when a receipt is saved; nothing checks the stored code again before it gets here. */
+  currency?: CurrencyCode;
   shippingCents: number | null;
   taxCents: number | null;
   discountCents: number | null;
@@ -104,7 +105,7 @@ function matchedOn(viewed: CompareReceipt, other: CompareReceipt): string[] {
   return tiers;
 }
 
-function Lines({ title, lines, currency }: { title: string; lines: CompareLine[]; currency?: string }) {
+function Lines({ title, lines, currency }: { title: string; lines: CompareLine[]; currency?: CurrencyCode }) {
   return (
     <Stack gap={4}>
       <Text fw={500} size="sm">{title}</Text>

@@ -84,7 +84,7 @@ export default function UploadPage() {
   const [mode, setMode] = useState<"auto" | "manual">("auto");
   const [retailer, setRetailer] = useState("");
   const [receiptDate, setReceiptDate] = useState("");
-  const [currency, setCurrency] = useState(DEFAULT_CURRENCY);
+  const [currency, setCurrency] = useState<string>(DEFAULT_CURRENCY);
   const [total, setTotal] = useState<BoxValue>("");
   const [tax, setTax] = useState<BoxValue>("");
   const [shipping, setShipping] = useState<BoxValue>("");

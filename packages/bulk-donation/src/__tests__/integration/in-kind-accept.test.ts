@@ -5,7 +5,7 @@
  * the value); the warnings only warn.
  */
 import { it, expect, beforeEach, vi } from "vitest";
-import type { CompletedReceipt } from "@checkin/receipt-types";
+import { type CompletedReceipt, DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import { describeDb } from "../helpers/db";
 import { db } from "../../db";
 import { configureBulkDonation } from "../../runtime";
@@ -81,7 +81,7 @@ function receipt(totalCents = 2500): CompletedReceipt {
     vendorName: "Hardware Co",
     receiptNumber: null,
     orderNumber: null,
-    currency: "USD",
+    currency: DEFAULT_CURRENCY,
     taxCents: 0,
     shippingCents: 0,
     tipCents: 0, feeCents: 0,

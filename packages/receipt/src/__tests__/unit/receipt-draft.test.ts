@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { asCurrencyCode } from "@checkin/money";
 import {
   canAddLine,
   draftBalance,
@@ -171,7 +172,7 @@ describe("planSave", () => {
   });
 
   it("sends a corrected currency, shows amounts in it, and refuses one that is not a code", () => {
-    const euros: ServerReceipt = { ...receipt, currency: "EUR" };
+    const euros: ServerReceipt = { ...receipt, currency: asCurrencyCode("EUR") };
     expect(planSave(euros, { ...EMPTY_DRAFT, header: { currency: "USD" } })).toEqual([{ path: "", method: "PATCH", body: { currency: "USD" } }]);
     expect(draftCurrency(euros, { ...EMPTY_DRAFT, header: { currency: "USD" } })).toBe("USD");
     expect(draftCurrency(euros, { ...EMPTY_DRAFT, header: { currency: "US" } })).toBe("EUR");

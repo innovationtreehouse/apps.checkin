@@ -1,13 +1,11 @@
+import { asCurrencyCode, CURRENCY_CODE, DEFAULT_CURRENCY } from "@checkin/money";
 import { z } from "zod";
+
+export { CURRENCY_CODE, DEFAULT_CURRENCY };
 
 // Bounds per-unit work downstream (one capital asset is minted per unit) while
 // clearing any real bulk purchase.
 export const MAX_LINE_QUANTITY = 100_000;
-
-/** An ISO 4217 code; money formatting throws on anything else. */
-export const CURRENCY_CODE = /^[A-Z]{3}$/;
-/** The currency of a receipt that names none. */
-export const DEFAULT_CURRENCY = "USD";
 
 const cents = z.number().int().nonnegative();
 
@@ -73,7 +71,7 @@ export const CompletedReceiptSchema = z.object({
   currency: z
     .string()
     .transform((code) => code.trim().toUpperCase() || DEFAULT_CURRENCY)
-    .pipe(z.string().regex(CURRENCY_CODE))
+    .pipe(z.string().regex(CURRENCY_CODE).transform(asCurrencyCode))
     .default(DEFAULT_CURRENCY),
   taxCents: cents,
   shippingCents: cents,
@@ -85,7 +83,7 @@ export const CompletedReceiptSchema = z.object({
   receiptTotalCents: cents,
   // The currency and total printed on a receipt that is not in US dollars; every other amount is
   // then in the dollars finance entered. Absent on a receipt in US dollars.
-  originalCurrency: z.string().regex(CURRENCY_CODE).optional(),
+  originalCurrency: z.string().regex(CURRENCY_CODE).transform(asCurrencyCode).optional(),
   originalTotalCents: cents.optional(),
   receiptDate: z.string().nullable(),
   needsReimbursement: z.boolean(),

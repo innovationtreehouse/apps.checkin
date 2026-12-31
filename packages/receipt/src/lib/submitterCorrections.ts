@@ -1,4 +1,4 @@
-import { formatCents } from "@checkin/money";
+import { asCurrencyCode, formatCents } from "@checkin/money";
 import type { ReceiptAuditAction } from "./auditActions";
 /**
  * A submitter's tax or date edits, told apart as entered (the field was blank) or changed (it held
@@ -37,8 +37,9 @@ export function submitterCorrections(edits: FieldEdit[], current: { taxCents: nu
   }
   const tax = first("taxCents");
   if (tax) {
-    const before = isBlank(tax.valueBefore) ? null : formatCents(Number(tax.valueBefore), current.currency);
-    corrections.push({ field: "tax", kind: before === null ? "entered" : "changed", before, after: formatCents(current.taxCents ?? 0, current.currency) });
+    const currency = asCurrencyCode(current.currency);
+    const before = isBlank(tax.valueBefore) ? null : formatCents(Number(tax.valueBefore), currency);
+    corrections.push({ field: "tax", kind: before === null ? "entered" : "changed", before, after: formatCents(current.taxCents ?? 0, currency) });
   }
   return corrections;
 }

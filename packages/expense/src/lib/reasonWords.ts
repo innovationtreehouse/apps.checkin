@@ -1,5 +1,5 @@
 // Each queue reason in plain words, and the place on the expense page that answers it.
-import { formatCents } from "@checkin/money";
+import { asCurrencyCode, formatCents } from "@checkin/money";
 import type { QueueReason, ReasonCode } from "./reasons";
 
 const DRIFT_WORDS: Record<string, string> = { missing: "removed", amount: "amount", key: "app key", accounts: "account", vendor: "vendor" };
@@ -7,9 +7,9 @@ const DRIFT_WORDS: Record<string, string> = { missing: "removed", amount: "amoun
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** The reason in plain words; no kind code, state name or id. */
+/** The reason in plain words; no kind code, state name or id. `currency` is a stored code, checked only by a reason that shows an amount. */
 export function reasonText(r: QueueReason, currency: string): string {
-  const money = (cents: number | null) => formatCents(cents ?? 0, currency);
+  const money = (cents: number | null) => formatCents(cents ?? 0, asCurrencyCode(currency));
   switch (r.code) {
     case "BUCKET_TO_ASSIGN": return "Bucket to assign";
     case "OWNER_EXCEPTION": return "Exception raised by a bucket's owner";

@@ -22,6 +22,29 @@ export function asCents(n: number): Cents {
   return n as Cents;
 }
 
+declare const currencyCodeBrand: unique symbol;
+
+/** A currency code of three capital letters. A plain string at runtime; only this file makes one. */
+export type CurrencyCode = string & { readonly [currencyCodeBrand]: true };
+
+/** The form of an ISO 4217 code; money formatting throws on anything that is not three letters. */
+export const CURRENCY_CODE = /^[A-Z]{3}$/;
+/** The currency of an amount that names none. */
+export const DEFAULT_CURRENCY = "USD" as CurrencyCode;
+
+/** A code trimmed and in capitals, with a blank or missing one read as US dollars. Null when it is not three letters. */
+export function currencyCode(value: string | null | undefined): CurrencyCode | null {
+  const code = value?.trim().toUpperCase() || DEFAULT_CURRENCY;
+  return CURRENCY_CODE.test(code) ? (code as CurrencyCode) : null;
+}
+
+/** `currencyCode`, for a code read from a table. Throws the RangeError money formatting gives for a malformed code. */
+export function asCurrencyCode(value: string | null | undefined): CurrencyCode {
+  const code = currencyCode(value);
+  if (code === null) throw new RangeError(`Invalid currency code : ${value}`);
+  return code;
+}
+
 // Plain decimal text only: Number() would also take "0x10", "1e3" and "+5". Needs a digit, so blank ≠ $0.00.
 const PLAIN_DECIMAL = /^\s*-?(\d+\.?\d*|\.\d+)\s*$/;
 
@@ -181,14 +204,15 @@ export function receiptMath(lines: StoredLine[], charges: ReceiptCharges, receip
 /**
  * Canonical money display formatter. Input is INTEGER CENTS; output is a localized
  * currency string with thousands grouping and the currency's symbol, e.g.
- * `formatCents(1234567)` → "$12,345.67", `formatCents(1234567, "EUR")` → "€12,345.67".
+ * `formatCents(1234567)` → "$12,345.67", `formatCents(1234567, asCurrencyCode("EUR"))` → "€12,345.67".
  * Returns "—" for null/undefined. This is the ONLY money display function in the fleet.
  */
-export function formatCents(cents: number | null | undefined, currency = "USD"): string {
+export function formatCents(cents: number | null | undefined, currency: CurrencyCode = DEFAULT_CURRENCY): string {
   if (cents == null) return "—";
   return new Intl.NumberFormat("en-US", {
     style: "currency",
-    currency: currency || "USD",
+    // A page's currency arrives as unchecked JSON, so it can still be blank here.
+    currency: currency || DEFAULT_CURRENCY,
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
     // Adding 0 turns -0 into 0, which Intl would print as "-$0.00".

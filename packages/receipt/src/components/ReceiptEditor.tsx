@@ -1,5 +1,5 @@
 "use client";
-import { formatCents } from "@checkin/money";
+import { type CurrencyCode, formatCents } from "@checkin/money";
 import { Button, Checkbox, Divider, Fieldset, Group, Paper, Stack, Table, Text, TextInput } from "@mantine/core";
 import { DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import { MAX_LINE_ITEMS } from "../lib/schemas";
@@ -29,7 +29,7 @@ interface Props {
   disabled: boolean;
 }
 
-function balanceText({ math, differenceCents, disagreements }: Balance, currency: string): string {
+function balanceText({ math, differenceCents, disagreements }: Balance, currency: CurrencyCode): string {
   if (!math || differenceCents === null) return "Difference: —";
   if (math.balanced) return "Matches the receipt total";
   if (disagreements.length > 0) return disagreements.join("; ");

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import type { OcrData, OcrResult } from "../../contract";
 import { checkImportBatch } from "../../lib/importBatch";
 import { messageIdOf, messagesOf, splitMbox, stableIdOf } from "../../../scripts/mbox-split";
@@ -158,7 +159,7 @@ const unit = (unitId: string, over: Partial<PrepUnit> = {}): PrepUnit => ({
 const reading = (over: Partial<OcrData> = {}): OcrData => ({
   retailer: "Acme Hardware",
   receiptDate: "2023-05-01",
-  currency: "USD",
+  currency: DEFAULT_CURRENCY,
   shipping: 1,
   tip: 0,
   fee: 0,

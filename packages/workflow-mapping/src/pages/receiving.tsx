@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Alert, Anchor, Badge, Button, Group, SegmentedControl, Table, Text, Title } from "@mantine/core";
 import { invalidateLoads, showError, showSuccess, showWarning, useOrgTimeFormat } from "@checkin/component-ui";
 import { api, stateColor, stateLabel, errorMessage, useCanManage, useLoad } from "../components/api";
-import { formatCents } from "@checkin/money";
+import { type CurrencyCode, formatCents } from "@checkin/money";
 import { isUnreadableReceiptNote } from "../lib/unreadable-receipt";
 
 interface ReceiptRow {
@@ -13,7 +13,8 @@ interface ReceiptRow {
   state: string;
   vendorName?: string | null;
   receiptTotalCents?: number | null;
-  currency: string;
+  /** The server reads the stored receipt through CompletedReceiptSchema, which checks it. */
+  currency: CurrencyCode;
   lineItemCount: number;
   openBackorders: number;
   validationNotes?: string | null;

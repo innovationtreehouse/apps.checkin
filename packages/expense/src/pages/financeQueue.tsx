@@ -1,6 +1,6 @@
 "use client";
 import { clearError, FAILURE_TEXT, LoadError, showError } from "@checkin/component-ui";
-import { formatCents } from "@checkin/money";
+import { asCurrencyCode, formatCents } from "@checkin/money";
 import { useEffect } from "react";
 import Link from "next/link";
 import { Anchor, Badge, Chip, Group, Table, Text } from "@mantine/core";
@@ -108,7 +108,7 @@ export function FinanceQueueList({ tab, counts, reason, returnHref, onReason }: 
                   <Anchor component={Link} href={rowHref(row, queue, returnHref)}>{row.date ?? "No date"}</Anchor>
                 </Table.Td>
                 <Table.Td>{row.vendorName ?? "Unknown vendor"}</Table.Td>
-                <Table.Td>{formatCents(row.amountCents, row.currency)}</Table.Td>
+                <Table.Td>{formatCents(row.amountCents, asCurrencyCode(row.currency))}</Table.Td>
                 <Table.Td>
                   {row.reasons.map((x) => (
                     <Badge key={x.code} variant="light" color="gray" mr={4} style={{ textTransform: "none" }}>{x.text}</Badge>
