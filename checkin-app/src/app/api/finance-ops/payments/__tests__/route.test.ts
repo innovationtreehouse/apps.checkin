@@ -19,24 +19,34 @@ jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 const prismaMock = {
     paymentException: { findMany: jest.fn() },
     orgMembershipProcess: { findMany: jest.fn() },
-    person: { findMany: jest.fn() },
+    person: { findMany: jest.fn(), findUnique: jest.fn() },
     program: { findMany: jest.fn() },
-    personMerge: { findMany: jest.fn() },
+    personMerge: { findMany: jest.fn(), findUnique: jest.fn() },
+    auditLog: { create: jest.fn() },
 };
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
         paymentException: { findMany: (...a: unknown[]) => prismaMock.paymentException.findMany(...a) },
         orgMembershipProcess: { findMany: (...a: unknown[]) => prismaMock.orgMembershipProcess.findMany(...a) },
-        person: { findMany: (...a: unknown[]) => prismaMock.person.findMany(...a) },
+        person: {
+            findMany: (...a: unknown[]) => prismaMock.person.findMany(...a),
+            findUnique: (...a: unknown[]) => prismaMock.person.findUnique(...a),
+        },
         program: { findMany: (...a: unknown[]) => prismaMock.program.findMany(...a) },
-        personMerge: { findMany: (...a: unknown[]) => prismaMock.personMerge.findMany(...a) },
+        personMerge: {
+            findMany: (...a: unknown[]) => prismaMock.personMerge.findMany(...a),
+            findUnique: (...a: unknown[]) => prismaMock.personMerge.findUnique(...a),
+        },
+        auditLog: { create: (...a: unknown[]) => prismaMock.auditLog.create(...a) },
     },
 }));
 
 const ordersByLegacyIdsMock = jest.fn();
 jest.mock('@/lib/shopifyRead/client', () => ({
     ordersByLegacyIds: (...a: unknown[]) => ordersByLegacyIdsMock(...a),
+    orderAttr: (o: { noteAttributes: { key: string; value: string | null }[] | null }, key: string) =>
+        o.noteAttributes?.find((a) => a.key === key)?.value ?? null,
 }));
 
 const diagnoseMock = jest.fn();
@@ -72,6 +82,10 @@ beforeEach(() => {
     orderPanelsMock.mockImplementation(async (orders: { legacyId: string }[]) => new Map(orders.map((o) => [o.legacyId, panel])));
     prismaMock.orgMembershipProcess.findMany.mockResolvedValue([]);
     prismaMock.person.findMany.mockResolvedValue([{ id: 4, name: 'Pat', email: 'pat@example.com' }]);
+    // The viewer (5 or 6) and the people the problems name are in different households.
+    prismaMock.person.findUnique.mockImplementation(async ({ where }: { where: { id: number } }) => ({ id: where.id, householdId: where.id === 5 || where.id === 6 ? 2 : 9 }));
+    prismaMock.personMerge.findMany.mockResolvedValue([]);
+    prismaMock.personMerge.findUnique.mockResolvedValue(null);
     prismaMock.program.findMany.mockResolvedValue([{ id: 3, name: 'Robotics' }]);
     ordersByLegacyIdsMock.mockResolvedValue([
         {
@@ -123,6 +137,7 @@ it('returns the queue with live mirror amounts for a board member, and no buyer 
             reasonAsOfNow: false,
             order: panel,
             live: { financialStatus: 'REFUNDED', totalCents: 5000, totalRefundedCents: 5000, cancelledAt: null },
+            ownHousehold: false,
         },
     ]);
     expect(diagnoseMock).not.toHaveBeenCalled();
@@ -226,4 +241,59 @@ it('lists the row with its live amounts but no panel when building the panels fa
     expect(row.live).toMatchObject({ financialStatus: 'REFUNDED', totalCents: 5000 });
     expect(errorSpy).toHaveBeenCalledWith('Failed to build payment-exception order panels:', expect.any(Error));
     errorSpy.mockRestore();
+});
+
+describe('ownHousehold', () => {
+    const problem = { kind: 'REFUND', severity: 'WARN', status: 'OPEN', processId: null, programId: null, detectedAt, evidence: null, reason: 'Refunded.' };
+    const about = (id: number, personId: number | null, shopifyOrderId: string | null) => ({ ...problem, id, personId, shopifyOrderId });
+    const flags = async () => (await (await GET(req())).json()).map((r: { ownHousehold: boolean | null }) => r.ownHousehold);
+
+    beforeEach(() => {
+        mockSession.mockResolvedValue({ user: { id: 5, isBoardMember: true } });
+        prismaMock.person.findMany.mockResolvedValue([
+            { id: 4, name: 'Pat', email: 'pat@example.com', householdId: 9 },
+            { id: 5, name: 'Viewer', email: 'viewer@example.com', householdId: 2 },
+        ]);
+    });
+
+    afterEach(() => expect(prismaMock.auditLog.create).not.toHaveBeenCalled());
+
+    it('is true on a problem about the viewer and false on one about someone else', async () => {
+        prismaMock.paymentException.findMany.mockResolvedValue([about(1, 5, null), about(2, 4, '900')]);
+        expect(await flags()).toEqual([true, false]);
+        expect(ordersByLegacyIdsMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("is true on a problem on the viewer's household's membership", async () => {
+        prismaMock.paymentException.findMany.mockResolvedValue([{ ...about(1, null, null), processId: 12 }]);
+        prismaMock.orgMembershipProcess.findMany.mockResolvedValue([
+            { id: 12, subjectPersonId: null, orgMembership: { householdId: 2, household: { name: 'Rivera', householdMembers: [] } } },
+        ]);
+        expect(await flags()).toEqual([true]);
+    });
+
+    it('is null on a problem whose order could not be read, unless something else matches', async () => {
+        prismaMock.paymentException.findMany.mockResolvedValue([about(1, 5, '900'), about(2, 4, '900'), about(3, 4, null)]);
+        ordersByLegacyIdsMock.mockRejectedValue(new Error('mirror down'));
+        const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        expect(await flags()).toEqual([true, null, false]);
+        errorSpy.mockRestore();
+    });
+
+    it('is decided without the order when the mirror gives none: it lacks the order, or is not configured', async () => {
+        prismaMock.paymentException.findMany.mockResolvedValue([about(1, 5, '901'), about(2, 4, '901')]);
+        ordersByLegacyIdsMock.mockResolvedValue([]);
+        expect(await flags()).toEqual([true, false]);
+    });
+
+    it('is null on the one problem whose check fails, and the list still loads', async () => {
+        prismaMock.paymentException.findMany.mockResolvedValue([about(1, 77, null), about(2, 4, null)]);
+        prismaMock.person.findUnique.mockImplementation(async ({ where }: { where: { id: number } }) => {
+            if (where.id === 77) throw new Error('db down');
+            return { id: where.id, householdId: 2 };
+        });
+        const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        expect(await flags()).toEqual([null, false]);
+        errorSpy.mockRestore();
+    });
 });

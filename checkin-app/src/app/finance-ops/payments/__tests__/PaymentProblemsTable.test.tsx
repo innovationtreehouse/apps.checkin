@@ -1,6 +1,7 @@
 import { screen, fireEvent } from "@testing-library/react";
 import { renderWithProviders, resetRtl, setShopifyStoreDomain } from "@/test-helpers/rtl";
 import { PaymentProblemsTable } from "../PaymentProblemsTable";
+import { OWN_HOUSEHOLD_PROBLEM_MESSAGE } from "@/lib/finance/ownHouseholdProblemMessage";
 import type { PaymentException } from "../payments";
 
 const base: PaymentException = {
@@ -27,6 +28,7 @@ const base: PaymentException = {
         relatedOrders: [{ legacyId: "5551038", name: "#1038", processedAt: null, financialStatus: "PAID", totalCents: 5000, totalRefundedCents: 0, cancelledAt: null, sameEmail: true, sameVariant: true }],
     },
     live: { financialStatus: "PAID", totalCents: 5000, totalRefundedCents: 0, cancelledAt: null },
+    ownHousehold: false,
 };
 
 afterEach(() => resetRtl());
@@ -92,6 +94,37 @@ describe("PaymentProblemsTable", () => {
         fireEvent.click(screen.getByRole("button", { name: "Unclaim" }));
         expect(actions.onUnclaim).toHaveBeenCalledWith(2);
         expect(screen.getAllByRole("button", { name: "Mark as handled" })).toHaveLength(2);
+    });
+
+    describe("a problem about the viewer's own household", () => {
+        const ACTIONS = ["Claim", "Unclaim", "Mark as handled", "Record dispute won"];
+        const rowsWith = (ownHousehold: boolean | null): PaymentException[] => [
+            { ...base, kind: "CHARGEBACK", ownHousehold },
+            { ...base, id: 2, status: "ACKNOWLEDGED", ownHousehold },
+        ];
+        const actions = { onClaim: jest.fn(), onUnclaim: jest.fn(), onResolve: jest.fn(), onDisputeWon: jest.fn() };
+
+        it("turns the action buttons off and says why", () => {
+            renderWithProviders(<PaymentProblemsTable rows={rowsWith(true)} busyId={null} actions={actions} />);
+            for (const name of ACTIONS) {
+                for (const button of screen.getAllByRole("button", { name })) expect(button).toBeDisabled();
+            }
+            expect(screen.getAllByText(OWN_HOUSEHOLD_PROBLEM_MESSAGE)).toHaveLength(2);
+        });
+
+        it.each([false, null])("leaves the buttons on when ownHousehold is %s", (ownHousehold) => {
+            renderWithProviders(<PaymentProblemsTable rows={rowsWith(ownHousehold)} busyId={null} actions={actions} />);
+            for (const name of ACTIONS) {
+                for (const button of screen.getAllByRole("button", { name })) expect(button).toBeEnabled();
+            }
+            expect(screen.queryByText(OWN_HOUSEHOLD_PROBLEM_MESSAGE)).not.toBeInTheDocument();
+        });
+
+        it("shows a viewer who can't act neither buttons nor the sentence", () => {
+            renderWithProviders(<PaymentProblemsTable rows={rowsWith(true)} busyId={null} actions={null} />);
+            expect(screen.queryByRole("button", { name: "Mark as handled" })).not.toBeInTheDocument();
+            expect(screen.queryByText(OWN_HOUSEHOLD_PROBLEM_MESSAGE)).not.toBeInTheDocument();
+        });
     });
 
     it("shows a claimed problem with no recorded claimer as claimed", () => {

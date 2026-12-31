@@ -63,28 +63,39 @@ export async function findSelfGrantRefusal(
     subject: GrantSubject,
     attempt: GrantAttempt,
 ): Promise<SelfGrantRefusal | null> {
+    return (await selfGrantFinder(db, actorId))(subject, attempt);
+}
+
+/** `findSelfGrantRefusal` for checking one actor against many subjects: reads the actor's household once. */
+export async function selfGrantFinder(
+    db: DbClient,
+    actorId: number,
+): Promise<(subject: GrantSubject, attempt: GrantAttempt) => Promise<SelfGrantRefusal | null>> {
     const actorHouseholdId = await resolveActorHouseholdId(db, actorId);
+    let members: Promise<HouseholdMember[]> | undefined;
 
-    let reason: "actor_household_unresolved" | "own_household" | null = null;
-    let affectedEntityId = actorId;
-    if (actorHouseholdId === null) {
-        reason = "actor_household_unresolved";
-    } else if ("email" in subject) {
-        const match = await ownHouseholdEmailMatch(db, actorHouseholdId, subject.email);
-        if (match !== null) {
-            reason = "own_household";
-            affectedEntityId = match;
+    return async (subject, attempt) => {
+        let reason: "actor_household_unresolved" | "own_household" | null = null;
+        let affectedEntityId = actorId;
+        if (actorHouseholdId === null) {
+            reason = "actor_household_unresolved";
+        } else if ("email" in subject) {
+            const match = emailMatch(await (members ??= householdMembers(db, actorHouseholdId)), subject.email);
+            if (match !== null) {
+                reason = "own_household";
+                affectedEntityId = match;
+            }
+        } else if ("personId" in subject) {
+            affectedEntityId = subject.personId;
+            if (subject.personId === actorId || sharesHousehold(actorHouseholdId, subject.householdId)) reason = "own_household";
+        } else {
+            affectedEntityId = subject.householdId;
+            if (sharesHousehold(actorHouseholdId, subject.householdId)) reason = "own_household";
         }
-    } else if ("personId" in subject) {
-        affectedEntityId = subject.personId;
-        if (subject.personId === actorId || sharesHousehold(actorHouseholdId, subject.householdId)) reason = "own_household";
-    } else {
-        affectedEntityId = subject.householdId;
-        if (sharesHousehold(actorHouseholdId, subject.householdId)) reason = "own_household";
-    }
 
-    if (reason === null) return null;
-    return { actorId, affectedEntityId, newData: { reason, table: attempt.table, subject, attempted: attempt.attempted } };
+        if (reason === null) return null;
+        return { actorId, affectedEntityId, newData: { reason, table: attempt.table, subject, attempted: attempt.attempted } };
+    };
 }
 
 /** Writes a refusal's audit row under `SELF_GRANT_REFUSAL_TABLE`. */
@@ -92,9 +103,14 @@ export async function recordSelfGrantRefusal(db: DbClient, refusal: SelfGrantRef
     await db.auditLog.create({ data: { ...refusal, action: "EDIT", tableName: SELF_GRANT_REFUSAL_TABLE } });
 }
 
-/** The id of the person in the actor's household whose email is `email` (canonical), or null. */
-async function ownHouseholdEmailMatch(db: DbClient, householdId: number, email: string): Promise<number | null> {
+type HouseholdMember = { id: number; email: string | null };
+
+async function householdMembers(db: DbClient, householdId: number): Promise<HouseholdMember[]> {
+    return db.person.findMany({ where: { householdId }, select: { id: true, email: true } });
+}
+
+/** The id of the household member whose email is `email` (canonical), or null. */
+function emailMatch(members: HouseholdMember[], email: string): number | null {
     const canonical = canonicalizeEmail(email);
-    const members = await db.person.findMany({ where: { householdId }, select: { id: true, email: true } });
     return members.find((p) => p.email != null && canonicalizeEmail(p.email) === canonical)?.id ?? null;
 }

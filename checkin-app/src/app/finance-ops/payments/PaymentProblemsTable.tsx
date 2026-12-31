@@ -6,6 +6,7 @@ import { formatCents } from '@checkin/money';
 import { DataTable, type DataTableColumn, type DataTableProps } from '@/components/admin/DataTable';
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { useShopifyStoreDomain } from '@/components/EnvProvider';
+import { OWN_HOUSEHOLD_PROBLEM_MESSAGE } from '@/lib/finance/ownHouseholdProblemMessage';
 import { kindTitle, shopifyOrderUrl, type OrderPanel, type PaymentException } from './payments';
 
 export type ProblemActions = {
@@ -201,29 +202,35 @@ export function PaymentProblemsTable({ rows, error, busyId, actions }: {
     columns.push({
       header: 'Actions',
       align: 'right',
-      render: (row) => (
-        <Group justify="flex-end" gap="xs" wrap="nowrap">
-          {row.status === 'OPEN' ? (
-            <Tooltip label="Tell others you're handling this. Fix it outside this page, then mark it as handled." multiline w={260} events={{ hover: true, focus: true, touch: true }}>
-              <Button size="xs" fz={15} variant="light" disabled={busyId === row.id} onClick={() => actions.onClaim(row.id)}>
-                Claim
+      render: (row) => {
+        const disabled = busyId === row.id || row.ownHousehold === true;
+        return (
+          <Stack gap={4} align="flex-end">
+            <Group justify="flex-end" gap="xs" wrap="nowrap">
+              {row.status === 'OPEN' ? (
+                <Tooltip label="Tell others you're handling this. Fix it outside this page, then mark it as handled." multiline w={260} events={{ hover: true, focus: true, touch: true }}>
+                  <Button size="xs" fz={15} variant="light" disabled={disabled} onClick={() => actions.onClaim(row.id)}>
+                    Claim
+                  </Button>
+                </Tooltip>
+              ) : (
+                <Button size="xs" fz={15} variant="light" disabled={disabled} onClick={() => actions.onUnclaim(row.id)}>
+                  Unclaim
+                </Button>
+              )}
+              <Button size="xs" fz={15} variant="light" disabled={disabled} onClick={() => actions.onResolve(row)}>
+                Mark as handled
               </Button>
-            </Tooltip>
-          ) : (
-            <Button size="xs" fz={15} variant="light" disabled={busyId === row.id} onClick={() => actions.onUnclaim(row.id)}>
-              Unclaim
-            </Button>
-          )}
-          <Button size="xs" fz={15} variant="light" disabled={busyId === row.id} onClick={() => actions.onResolve(row)}>
-            Mark as handled
-          </Button>
-          {row.kind === 'CHARGEBACK' && (
-            <Button size="xs" fz={15} variant="light" disabled={busyId === row.id} onClick={() => actions.onDisputeWon(row)}>
-              Record dispute won
-            </Button>
-          )}
-        </Group>
-      ),
+              {row.kind === 'CHARGEBACK' && (
+                <Button size="xs" fz={15} variant="light" disabled={disabled} onClick={() => actions.onDisputeWon(row)}>
+                  Record dispute won
+                </Button>
+              )}
+            </Group>
+            {row.ownHousehold === true && <Text size="sm" c="dimmed" ta="right" maw={320}>{OWN_HOUSEHOLD_PROBLEM_MESSAGE}</Text>}
+          </Stack>
+        );
+      },
     });
   }
 

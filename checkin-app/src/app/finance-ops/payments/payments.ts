@@ -30,6 +30,8 @@ export type PaymentException = {
     totalRefundedCents: number;
     cancelledAt: string | null;
   } | null;
+  /** The viewer may not act on it: it is about them or their household. Null when the order couldn't be read to tell. */
+  ownHousehold: boolean | null;
 };
 
 /** The order behind a payment problem, as the mirror holds it now. */
