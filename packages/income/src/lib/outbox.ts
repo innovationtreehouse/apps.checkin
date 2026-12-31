@@ -3,7 +3,7 @@ import { db, isUniqueConstraintError } from "../db";
 import type { PayoutReconciliation } from "../generated/prisma/client";
 import { PayoutReconciliationStatus } from "../generated/prisma/enums";
 import type { MirrorBalanceTxn, MirrorOrderLine, MirrorPayout, PayoutMirror, QbDeposit } from "../contract";
-import { getIncomeConfig, incomeRuntime, orgDay } from "../runtime";
+import { getIncomeConfig, incomeRuntime, orgDay, type IncomePosting } from "../runtime";
 import { readIncomeSettings } from "../services/settingsService";
 import { bucketProblems, checkBuckets, type BucketProblem } from "./buckets";
 import { buildDepositLines } from "./deposit-lines";
@@ -326,6 +326,25 @@ export async function ownEntry(
   return { kind: "found", deposit: toQbDeposit(own) };
 }
 
+const RECHECK_MS = 3000;
+
+/**
+ * Look for the deposit of a create that got no answer: at once, and once more after a pause when
+ * QuickBooks shows none, since a new entry can take a moment to appear. A look that fails is not
+ * repeated and counts as finding none, so the create's own failure stands.
+ */
+async function lookAfterLostAnswer(posting: IncomePosting, orgId: string, row: PayoutReconciliation): Promise<OwnEntry> {
+  if (!row.qbCreateAttemptedAt) return { kind: "none" };
+  try {
+    const first = await ownEntry(posting.client, orgId, row, row.qbCreateAttemptedAt);
+    if (first.kind !== "none") return first;
+    await new Promise((r) => setTimeout(r, posting.recheckMs ?? RECHECK_MS));
+    return await ownEntry(posting.client, orgId, row, row.qbCreateAttemptedAt);
+  } catch {
+    return { kind: "none" };
+  }
+}
+
 type PostResult = FindOrCreateResult | { kind: "own"; deposit: QbDeposit } | { kind: "conflict"; note: string } | { kind: "throttled" };
 
 /** Whether two reads of a row carry the same deposit: its date, net and expected lines. */
@@ -353,9 +372,11 @@ function holdingData(d: QbDeposit, origin: string): RowData {
  * payout as being posted, unless its deposit changed since the write was built, and, when the gate
  * lets it create, stamps its first attempt. Call, outside any transaction: an
  * attempted payout first looks for its own deposit by key; otherwise findOrCreate matches,
- * then creates when `gate` allows. Settle: a new transaction saves the result only while the
- * claim is still this post's. found → link (POSTED when it carries the payout's key);
- * created → POSTED; ambiguous or a lookup conflict → finance's queue; failed → POST_FAILED, except
+ * then creates when `gate` allows. A create that times out or gets a network error or 5xx is
+ * looked for by key in the same turn, and is never sent again in it. Settle: a new transaction
+ * saves the result only while the claim is still this post's. found → link (POSTED when it carries
+ * the payout's key); own deposit found by the lookup → POSTED at the payout's net; created → POSTED;
+ * ambiguous or a lookup conflict → finance's queue; failed → POST_FAILED, except
  * on the drain, a first timeout, network error or 5xx since the last post that did not fail, which
  * leaves the payout as it was for the next run;
  * closed or needs-finance → NO_DEPOSIT, finance books it or skips it. A payout not in USD, or with an
@@ -476,6 +497,11 @@ export async function postPayout(
         claimedIds: new Set(held.flatMap((h) => (h.depositId ? [h.depositId] : []))),
         excludedIds: new Set(excluded.map((e) => e.qbTxnId)),
       });
+      if (result.kind === "failed" && result.onCreate && result.failure === "system" && !result.throttled) {
+        const landed = await lookAfterLostAnswer(posting, orgId, claimed);
+        if (landed.kind === "found") result = { kind: "own", deposit: landed.deposit };
+        else if (landed.kind !== "none") result = { kind: "conflict", note: landed.note };
+      }
     }
   }
 
@@ -534,7 +560,8 @@ export async function postPayout(
           depositTotalCents: current.payoutNetCents,
         });
       case "own":
-        return settle("posted", "reconciliation.posted", holdingData(result.deposit, RECON_ORIGIN.CREATED));
+        // The total is the one expected, not the deposit's own, so reconcile raises a deposit at another amount.
+        return settle("posted", "reconciliation.posted", { ...holdingData(result.deposit, RECON_ORIGIN.CREATED), depositTotalCents: current.payoutNetCents });
       case "found":
         if (!found) throw new Error("a found deposit was not read");
         return result.via === "key"
