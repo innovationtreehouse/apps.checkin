@@ -158,7 +158,7 @@ _**But payment-reconciliation is NOT a gap** — V5 found checkin already ships 
 6. ✅ Post to QuickBooks from the expense and line rows → **QB sync-failure/ambiguity queue** (#1274, #1276) — `packages/expense/src/lib/expense-qb-poster.ts:236`, `:569`; `packages/expense/src/services/qbMatchService.ts:242`; `packages/expense/src/lib/expense-qb-drift.ts:35`
 
 ### A14. Donations intake  (bulkdonation-app)  [`GC-DONOR`]
-1. ✅ Benevity CSV import + parse → Transaction rows (blob retained) (#1280) — `packages/bulk-donation/src/lib/csv-parser.ts:261`, `packages/bulk-donation/src/services/uploadedFileService.ts:35`
+1. ✅ Benevity CSV import + parse → Transaction rows (blob retained) (#1280) — `packages/bulk-donation/src/lib/csv-parser.ts:362`, `packages/bulk-donation/src/services/uploadedFileService.ts:35`
 2. ✅ Owner + org-level assignment → **unassigned queue** (exception screen) (#1280) — `packages/bulk-donation/src/services/transactionService.ts:66`, `:79`, `:163`; `/donations/unassigned`
 3. ✅ Comment-rule engine (auto-classify by comment) (#1280) — `packages/bulk-donation/src/services/uploadedFileService.ts:90`, `packages/bulk-donation/src/services/transactionService.ts:117`
 4. ✅ **Disbursement holds + resubmit** (exception screen); GL AccountMap (#1281) — `packages/bulk-donation/src/services/disbursementService.ts:31`, `:49`; `packages/bulk-donation/src/services/accountMapService.ts:29`

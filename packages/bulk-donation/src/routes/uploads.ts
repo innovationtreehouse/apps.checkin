@@ -2,7 +2,7 @@
 import { httpError, mapServiceErrors, pageArgs, parseId, query } from "@checkin/component-kit";
 import { readCapped } from "@checkin/utils";
 import { db } from "../db";
-import { CsvValidationError, parseBenevityCsv } from "../lib/csv-parser";
+import { csvIssuesMessage, readBenevityCsv } from "../lib/csv-parser";
 import { uploadedFileService } from "../services/uploadedFileService";
 import { getOrgId } from "../runtime";
 import type { DonationFileRouteHandler, DonationRouteHandler } from "../contract";
@@ -38,17 +38,18 @@ export const upload: DonationRouteHandler = async ({ req }) => {
   }
   const buffer = Buffer.from(await file.arrayBuffer());
   const audit = await auditContext(req);
-  let rows;
+  let read;
   try {
-    rows = parseBenevityCsv(buffer);
+    read = readBenevityCsv(buffer);
   } catch (err) {
-    if (err instanceof CsvValidationError) throw httpError(400, err.message);
     console.error(`[bulk-donation] upload ${audit.correlationId} ("${file.name}") failed in the CSV parser`, err);
     throw httpError(
       500,
       `The import failed because of an error in the app, not a problem with the file. Nothing was imported. Reference: ${audit.correlationId}`,
     );
   }
+  if (!read.ok) throw httpError(400, csvIssuesMessage(read.issues));
+  const { rows } = read;
   const orgId = await getOrgId();
   const result = await mapServiceErrors(() =>
     uploadedFileService.processUpload(
