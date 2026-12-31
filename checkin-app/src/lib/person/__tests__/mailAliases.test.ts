@@ -1,45 +1,14 @@
-import fs from "fs";
-import path from "path";
+import { addsPersonToHousehold, sourceFiles, writesPersonColumn } from "@/test-helpers/personWriters";
 
 /**
  * Every source file that writes Person.email must call removeAliasesForSignInEmail, so a new
- * writer cannot leave an alias equal to someone's sign-in address.
+ * writer cannot leave an alias equal to someone's sign-in address. addPersonToHousehold makes the
+ * call for the files that add a person through it.
  */
 describe("sign-in email writers", () => {
-    const srcRoot = path.join(__dirname, "../../..");
-    const PERSON_WRITE = /\.person\.(create|createMany|createManyAndReturn|update|updateMany|upsert)\(|\bcreatePersonInHousehold(Selecting)?\(/g;
-
-    function sourceFiles(dir: string): string[] {
-        return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-            const full = path.join(dir, e.name);
-            if (e.isDirectory()) return ["__tests__", "generated", "dev"].includes(e.name) ? [] : sourceFiles(full);
-            return /\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name) ? [full] : [];
-        });
-    }
-
-    /** The source of the call opening just before `start`, by balancing parentheses. */
-    function callText(src: string, start: number): string {
-        let depth = 1;
-        let i = start;
-        while (i < src.length && depth > 0) {
-            if (src[i] === "(") depth++;
-            if (src[i] === ")") depth--;
-            i++;
-        }
-        return src.slice(start, i);
-    }
-
-    function writesEmail(src: string): boolean {
-        if (/\bupdateData\.email\s*=/.test(src)) return true;
-        return [...src.matchAll(PERSON_WRITE)].some((m) => {
-            const call = callText(src, m.index + m[0].length).replace(/(where|select):\s*\{[^}]*\}/g, "");
-            return /(^|[\s{,])email\s*[:,}]|\.\.\.data\b|,\s*data\)/.test(call);
-        });
-    }
-
-    const writers = sourceFiles(srcRoot)
-        .map((f) => ({ rel: path.relative(srcRoot, f), src: fs.readFileSync(f, "utf8") }))
-        .filter(({ src }) => writesEmail(src));
+    const writers = sourceFiles()
+        .map(({ rel, src }) => ({ rel, src, writesItself: writesPersonColumn(src, ["email"]) }))
+        .filter(({ src, writesItself }) => writesItself || addsPersonToHousehold(src));
 
     // The merge moves aliases itself (moveMailAliases). createInOwnHousehold's caller holds the call.
     const OWN_HANDLING = ["lib/person/merge/execute.ts", "lib/person/ownHousehold.ts"];
@@ -53,12 +22,20 @@ describe("sign-in email writers", () => {
             "lib/auth-options.ts",
             "lib/household/joinQuestion.ts",
             "lib/membership/intake.ts",
+            "lib/person/householdCommands.ts",
             "lib/person/merge/execute.ts",
             "lib/person/ownHousehold.ts",
         ]);
     });
 
-    it.each(writers.filter((w) => !OWN_HANDLING.includes(w.rel)).map((w) => [w.rel, w.src]))("%s calls removeAliasesForSignInEmail", (_rel, src) => {
+    it("leaves only the callers of addPersonToHousehold without a write of their own", () => {
+        expect(writers.filter((w) => !w.writesItself).map((w) => w.rel).sort()).toEqual([
+            "app/api/household/route.ts",
+            "lib/membership/intake.ts",
+        ]);
+    });
+
+    it.each(writers.filter((w) => w.writesItself && !OWN_HANDLING.includes(w.rel)).map((w) => [w.rel, w.src]))("%s calls removeAliasesForSignInEmail", (_rel, src) => {
         expect(src).toMatch(/\bremoveAliasesForSignInEmail\(/);
     });
 });
