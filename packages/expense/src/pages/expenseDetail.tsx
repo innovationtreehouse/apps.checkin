@@ -469,7 +469,7 @@ function MatchPicker({ base, currency, entity, onDecided, onRefused }: { base: s
         <Stack key={c.id} gap={4}>
           <Group>
             <Text size="sm">{c.txnDate} · {formatCents(c.totalCents, currency)}{c.vendorRef ? ` · ${c.vendorRef}` : ""} · entry #{c.id}</Text>
-            <Button size="compact-xs" onClick={async () => { if (await send(`${base}/qb-match`, "POST", { qbTxnId: c.id }, "Matched to the QuickBooks entry")) onDecided(); else onRefused(); }}>Pick</Button>
+            <Button size="compact-xs" onClick={async () => { if (await send(`${base}/qb-match`, "POST", { qbTxnId: c.id }, "Matched to the QuickBooks entry")) onDecided(); else { candidates.reload(); onRefused(); } }}>Pick</Button>
             <Button size="compact-xs" variant="subtle" onClick={() => { setExcluding(c.id); setWhy(""); }}>Exclude</Button>
           </Group>
           {excluding === c.id && (
