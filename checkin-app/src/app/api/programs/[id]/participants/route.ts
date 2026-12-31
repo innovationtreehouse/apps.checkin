@@ -7,9 +7,8 @@ import { apiError } from "@/lib/api-response";
 import { isComponentHttpError, parseId, ServiceError } from "@checkin/component-kit";
 import { isEnrollmentBasis } from "@/lib/programs/enrollByHand";
 import { ALREADY_ENROLLED, enrollParticipant, exitParticipant, PROGRAM_FULL, type Refusal } from "@/lib/programs/participantEnrollment";
+import { REMOVAL_REASON_MAX_LEN } from "@/lib/programs/rules/removalReason";
 import { parsePersonId, readObjectBody } from "@/app/api/programs/[id]/requestBody";
-
-const REMOVAL_REASON_MAX_LEN = 2000;
 
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === 'string');
 

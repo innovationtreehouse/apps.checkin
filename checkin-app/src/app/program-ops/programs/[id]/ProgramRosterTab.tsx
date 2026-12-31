@@ -12,6 +12,8 @@ import { EntityPicker } from '@/components/admin/EntityPicker';
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { formatPhone } from '@/lib/phone';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
+import { REMOVAL_REASON_MAX_LEN } from '@/lib/programs/rules/removalReason';
+import { LengthCount } from '@/components/ui/LengthCount';
 import type { EnrollmentLimit } from '@/lib/programs/participantEnrollment';
 import type { ProgramDetail, EligibleOption } from './page';
 import { CheckLapsedBadge, lapsedCheckIds } from './CheckLapsedBadge';
@@ -120,6 +122,9 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canMan
   // The remove dialog follows the roster's current row, which a reread can change while it is open.
   const pendingRemovePart = program.participants.find(p => p.personId === pendingRemovePersonId);
   const removeNeedsReason = pendingRemovePart?.status === 'ACTIVE' && isBoardMember;
+  const trimmedReason = removeReason.trim();
+  const reasonTooLong = trimmedReason.length > REMOVAL_REASON_MAX_LEN;
+  const removeBlocked = removeNeedsReason && (!trimmedReason || reasonTooLong);
   // A place that offers this viewer no Remove counts as gone.
   const closeRemoveIfGone = useCloseIfGone(
     (personId) => program.participants.some(p => p.personId === personId && mayRemove(p)),
@@ -273,8 +278,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canMan
   const confirmRemoveParticipant = async (mode: 'remove' | 'withdraw') => {
     if (pendingRemovePersonId === null) return;
     const personId = pendingRemovePersonId;
-    const reason = removeReason.trim();
-    const body = removeNeedsReason ? { personId, mode, reason } : { personId, mode };
+    const body = removeNeedsReason ? { personId, mode, reason: trimmedReason } : { personId, mode };
     setRemoving(mode);
     try {
       const result = await mutate(
@@ -512,19 +516,22 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canMan
       <Modal opened={pendingRemovePersonId !== null} onClose={cancelRemoveParticipant} title={<Text span fw={700} fz="lg">Remove Participant</Text>} centered>
         <Text mb="lg">Did this participant take part? A withdrawal keeps their enrollment as history; removing deletes it as if they never enrolled.</Text>
         {removeNeedsReason && (
-          <Textarea
-            mb="lg"
-            required
-            label="Reason"
-            description="A paid place needs the Board's written reason. It is kept in the audit log."
-            value={removeReason}
-            onChange={e => setRemoveReason(e.currentTarget.value)}
-          />
+          <Box mb="lg">
+            <Textarea
+              required
+              label="Reason"
+              description="A paid place needs the Board's written reason. It is kept in the audit log."
+              value={removeReason}
+              error={reasonTooLong && `The reason must be ${REMOVAL_REASON_MAX_LEN.toLocaleString()} characters or fewer.`}
+              onChange={e => setRemoveReason(e.currentTarget.value)}
+            />
+            <LengthCount value={trimmedReason} max={REMOVAL_REASON_MAX_LEN} />
+          </Box>
         )}
         <Group justify="flex-end">
           <Button variant="default" disabled={removing !== null} onClick={cancelRemoveParticipant}>Cancel</Button>
-          <Button color="red" variant={pendingRemovePart?.status === 'ACTIVE' ? 'light' : 'filled'} loading={removing === 'remove'} disabled={removing !== null || (removeNeedsReason && !removeReason.trim())} onClick={() => confirmRemoveParticipant('remove')}>Never took part: remove</Button>
-          <Button color="red" variant={pendingRemovePart?.status === 'ACTIVE' ? 'filled' : 'light'} loading={removing === 'withdraw'} disabled={removing !== null || (removeNeedsReason && !removeReason.trim())} onClick={() => confirmRemoveParticipant('withdraw')}>Withdrew: keep history</Button>
+          <Button color="red" variant={pendingRemovePart?.status === 'ACTIVE' ? 'light' : 'filled'} loading={removing === 'remove'} disabled={removing !== null || removeBlocked} onClick={() => confirmRemoveParticipant('remove')}>Never took part: remove</Button>
+          <Button color="red" variant={pendingRemovePart?.status === 'ACTIVE' ? 'filled' : 'light'} loading={removing === 'withdraw'} disabled={removing !== null || removeBlocked} onClick={() => confirmRemoveParticipant('withdraw')}>Withdrew: keep history</Button>
         </Group>
       </Modal>
     </Stack>
