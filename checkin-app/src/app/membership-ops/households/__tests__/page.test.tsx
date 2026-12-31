@@ -7,6 +7,7 @@ import { act, screen, fireEvent, waitFor, within } from "@testing-library/react"
 import { notifications, notificationsStore } from "@mantine/notifications";
 import { renderWithProviders, mockFetchJson, setSession, resetRtl, router } from "@/test-helpers/rtl";
 import { pinTimezone } from "@/test-helpers/tz";
+import { ORG_DOMAIN } from "@/lib/config";
 import AdminHouseholdsPage from "../page";
 
 beforeEach(() => resetRtl());
@@ -670,6 +671,18 @@ describe("membership-ops/households page", () => {
       expect(control("The Intakes")).toHaveAttribute("title", "The household's application is at INTAKE; it can be granted once it reaches payment.");
       expect(control("The Unconfirmed")).toBeDisabled();
       expect(control("The Unconfirmed")).toHaveAttribute("title", "The household's application is at PENDING_RENEWAL; it can be granted once it reaches payment.");
+    });
+
+    it("on a staff account's household, saying staff households can't be granted membership", async () => {
+      setSession({ id: 1, isBoardMember: true, householdId: 500 });
+      mockFetchJson({ "/api/membership-ops/households": { grantYears, households: [
+        { ...households.households[1], id: 8, name: "The Front Desk", householdMembers: [{ id: 80, name: "Front Desk", email: `front-desk@${ORG_DOMAIN}`, isBoardMember: false }] },
+      ] } });
+      renderWithProviders(<AdminHouseholdsPage />);
+      await screen.findByText("The Front Desk");
+
+      expect(control("The Front Desk")).toBeDisabled();
+      expect(control("The Front Desk")).toHaveAttribute("title", "Staff households can't be granted membership.");
     });
 
     it("on Open renewal while the live year has no store product, and only there", async () => {
