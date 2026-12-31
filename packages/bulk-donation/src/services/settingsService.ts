@@ -56,13 +56,16 @@ export function settingsChanges(
 
 export async function updateDonationSettings(orgId: string, patch: unknown, roles: DonationSettingsRoles, actor: AuditContext): Promise<DonationSettings> {
   return db.$transaction(async (tx) => {
+    // The row is created first so an org's first save has one to lock.
+    await tx.donationOrgSettings.createMany({ data: [{ orgId }], skipDuplicates: true });
+    await tx.$queryRaw`SELECT org_id FROM donation_org_settings WHERE org_id = ${orgId} FOR UPDATE`;
     const current = await readDonationSettings(tx, orgId);
     const result = settingsChanges(current, patch, roles);
     if (!result.ok) throw new ServiceError(result.status, result.message);
     const { changes } = result;
     const keys = Object.keys(changes) as (keyof DonationSettings)[];
     if (keys.length === 0) return current;
-    const next = await tx.donationOrgSettings.upsert({ where: { orgId }, create: { orgId, ...changes }, update: changes, select: SELECT });
+    const next = await tx.donationOrgSettings.update({ where: { orgId }, data: changes, select: SELECT });
     await recordEvent(tx, {
       orgId,
       entityType: "donation_org_settings",
