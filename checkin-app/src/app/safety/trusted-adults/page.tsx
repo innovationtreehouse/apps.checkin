@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Center, Loader, Stack, Text, Title } from "@mantine/core";
-import { errorMessage, HttpError, LoadError, showError, showSuccess } from "@checkin/component-ui";
+import { Center, Loader, SegmentedControl, Stack, Text, Title } from "@mantine/core";
+import { errorMessage, HttpError, LoadError, showError, showSuccess, useUrlChoice } from "@checkin/component-ui";
 import { api, useLoad } from "@/lib/api";
 import { useCloseIfGone } from "@/hooks/useCloseIfGone";
 import { useRequireRole } from "@/hooks/useRequireRole";
@@ -11,16 +11,21 @@ import { NotePromptModal } from "./NotePromptModal";
 import { TrustedAdultCard } from "./TrustedAdultCard";
 import { label, type NotePrompt, type TrustedAdult } from "./trustedAdults";
 
+const LISTS = ["queue", "decided"] as const;
+
 export default function AdminTrustedAdultsPage() {
     const { ready, loading: authLoading, user } = useRequireRole(TRUSTED_ADULTS_ROLES);
-    const { data, error, reload } = useLoad<{ trustedAdults: TrustedAdult[] }>(ready ? "/api/safety/trusted-adults" : null);
+    const [list, setList] = useUrlChoice("list", LISTS, "queue");
+    const showsDecided = list === "decided";
+    const query = showsDecided ? "?list=decided" : "";
+    const { data, error, reload } = useLoad<{ trustedAdults: TrustedAdult[] }>(ready ? `/api/safety/trusted-adults${query}` : null);
     const items = (!error && data?.trustedAdults) || [];
     // The server's conflict check against the viewer's own household, per link.
-    const checked = useLoad<{ conflicts: { trustedAdultId: number; conflict: boolean }[] }>(ready ? "/api/safety/trusted-adults/conflicts" : null);
+    const checked = useLoad<{ conflicts: { trustedAdultId: number; conflict: boolean }[] }>(ready ? `/api/safety/trusted-adults/conflicts${query}` : null);
     const conflictById = new Map((checked.data?.conflicts ?? []).map((c) => [c.trustedAdultId, c.conflict]));
     const conflictCheckFailed = checked.error != null;
-    // A link that joined the queue since the last check needs a fresh one, so both reload together.
-    const reloadQueue = async () => { await Promise.all([reload(), checked.reload()]); };
+    // A link that joined the list since the last check needs a fresh one, so both reload together.
+    const reloadList = async () => { await Promise.all([reload(), checked.reload()]); };
     const [busyId, setBusyId] = useState<number | null>(null);
     const [shared, setShared] = useState<Record<number, string>>({});
     // When a prior board note exists, force the board to pick "reuse" or "write new"
@@ -48,7 +53,7 @@ export default function AdminTrustedAdultsPage() {
         });
         // A 409 means the review moved on under the board; re-read so the card shows where it is now.
         if (e instanceof HttpError && e.status === 409) {
-            await reloadQueue();
+            await reloadList();
             closePromptIfGone(reviewId);
         }
     };
@@ -61,7 +66,7 @@ export default function AdminTrustedAdultsPage() {
                 body: JSON.stringify({ reviewId, decision, ...extra }),
             });
             showSuccess(`Recorded: ${label(body.status)}.`);
-            await reloadQueue();
+            await reloadList();
             return true;
         } catch (e) {
             await failed(reviewId, e);
@@ -78,8 +83,9 @@ export default function AdminTrustedAdultsPage() {
                 method: "POST",
                 body: JSON.stringify({ reviewId, action, ...extra }),
             });
-            // The re-read card shows the new status, so an override shows no success message.
-            await reloadQueue();
+            await reloadList();
+            // A queued card shows its new status after the re-read. A decided one leaves the list, so a message says where it went.
+            if (showsDecided) showSuccess(action === "reset" ? "Reset. It is back in the queue." : "Revoked.");
             return true;
         } catch (e) {
             await failed(reviewId, e);
@@ -89,7 +95,7 @@ export default function AdminTrustedAdultsPage() {
         }
     };
 
-    if (authLoading || (ready && !data && !error)) {
+    if (authLoading) {
         return (
             <Center h={200}>
                 <Loader />
@@ -105,14 +111,24 @@ export default function AdminTrustedAdultsPage() {
             <div>
                 <Title order={2}>Trusted Adults — Board Review</Title>
                 <Text c="dimmed" size="sm">
-                    Household-disclosed trusted adults (a.k.a. dual relationships) awaiting review, awaiting the family,
+                    {showsDecided
+                        ? "Trusted adults whose latest review the Board approved or denied."
+                        : `Household-disclosed trusted adults (a.k.a. dual relationships) awaiting review, awaiting the family,
                     or expired. A single board member settles each. Approving requires a shared note that front-desk
-                    keyholders and program leads will see.
+                    keyholders and program leads will see.`}
                 </Text>
             </div>
+            <SegmentedControl
+                aria-label="Trusted adults to show"
+                value={list}
+                onChange={setList}
+                data={[{ label: "Queue", value: "queue" }, { label: "Decided", value: "decided" }]}
+                style={{ alignSelf: "flex-start" }}
+            />
 
-            {error && <LoadError what="the trusted-adult queue" message={error} onRetry={reload} />}
-            {data && !error && items.length === 0 && <Text c="dimmed">Nothing in the queue.</Text>}
+            {!data && !error && <Center h={200}><Loader /></Center>}
+            {error && <LoadError what={showsDecided ? "the decided trusted adults" : "the trusted-adult queue"} message={error} onRetry={reload} />}
+            {data && !error && items.length === 0 && <Text c="dimmed">{showsDecided ? "Nothing decided." : "Nothing in the queue."}</Text>}
 
             {items.map((ta) => (
                 <TrustedAdultCard

@@ -24,6 +24,7 @@ import {
 import { earliestLiveReviewBy } from '@/lib/trusted-adult/filters';
 import { resolveDisplayTimezone } from '@/lib/appSettings';
 import prisma from '@/lib/prisma';
+import type { TrustedAdultReviewStatus } from '@/generated/prisma/client';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { GET as BOARD_QUEUE } from '@/app/api/safety/trusted-adults/route';
 import { getServerSession } from 'next-auth/next';
@@ -468,6 +469,53 @@ describe('Trusted Adults service', () => {
         const audit = await latestAudit(ta.id);
         expect(audit?.actorId).toBe(leadId);
         expect(normalizeAuditData(audit?.newData)).toMatchObject({ status: 'REVOKED' });
+    });
+
+    it('the Decided list holds an approved or denied latest review of a live household, and shares no link with the queue', async () => {
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        const idsIn = async (query: string) => {
+            const res = await BOARD_QUEUE(new Request(`http://localhost:4000/api/safety/trusted-adults${query}`) as never);
+            expect(res.status).toBe(200);
+            const body: { trustedAdults: Array<{ id: number }> } = await res.json();
+            return body.trustedAdults.map((t) => t.id);
+        };
+        const adultWith = async (hhId: number, ...statuses: TrustedAdultReviewStatus[]) => {
+            const ta = await fixtureClient.trustedAdult.create({
+                data: { householdId: hhId, trustedAdultName: 'Jane External', trustedAdultEmail: 'jane@example.com', familyContext: 'Our nanny.', disclosedById: leadId },
+            });
+            for (const status of statuses) {
+                await fixtureClient.trustedAdultReview.create({ data: { trustedAdultId: ta.id, householdId: hhId, kind: 'INITIAL', status } });
+            }
+            return ta.id;
+        };
+        const archivedHh = await fixtureClient.household.create({ data: { name: `Archived HH ${TAG}` } });
+        const archived = await adultWith(archivedHh.id, 'APPROVED');
+        const decided = [
+            await adultWith(householdId, 'APPROVED'),
+            await adultWith(householdId, 'DENIED'),
+            await adultWith(householdId, 'APPROVED', 'DENIED'),
+            await adultWith(householdId, 'SUPERSEDED', 'APPROVED'),
+        ];
+        const queued = [
+            await adultWith(householdId, 'PENDING_BOARD_REVIEW'),
+            await adultWith(householdId, 'PENDING_SUBJECT_ACTION'),
+            await adultWith(householdId, 'EXPIRED'),
+            await adultWith(householdId, 'APPROVED', 'PENDING_BOARD_REVIEW'),
+            await adultWith(householdId, 'EXPIRED', 'APPROVED'),
+        ];
+        const revoked = [await adultWith(householdId, 'REVOKED'), await adultWith(householdId, 'DENIED', 'REVOKED')];
+        const all = [archived, ...decided, ...queued, ...revoked];
+        const mine = (ids: number[]) => ids.filter((id) => all.includes(id)).sort((a, b) => a - b);
+        try {
+            expect(mine(await idsIn('?list=decided'))).toEqual([archived, ...decided]);
+            await prisma.household.update({ where: { id: archivedHh.id }, data: { archivedAt: new Date() } });
+            expect(mine(await idsIn('?list=decided'))).toEqual(decided);
+            expect(mine(await idsIn(''))).toEqual(queued);
+        } finally {
+            await prisma.trustedAdultReview.deleteMany({ where: { trustedAdultId: { in: all } } });
+            await prisma.trustedAdult.deleteMany({ where: { id: { in: all } } });
+            await prisma.household.deleteMany({ where: { id: archivedHh.id } });
+        }
     });
 
     // Withdraw revokes every review the adult has, the superseded approval included.
