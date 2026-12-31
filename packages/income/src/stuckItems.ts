@@ -39,7 +39,7 @@ export async function stuckItems(): Promise<StuckItem<IncomeStuckStep>[]> {
  */
 export async function retryStuckItem({ id, step }: { id: string; step: string }, by: { userId: number; username: string | null }): Promise<void> {
   const orgId = await getOrgId();
-  const kind = STEP_KIND[step];
+  const kind = Object.hasOwn(STEP_KIND, step) ? STEP_KIND[step] : undefined;
   const stuck = kind && (await db.payoutReconciliation.findFirst({ where: { id: Number(id) || -1, orgId, status: PayoutReconciliationStatus.OPEN, kind }, select: { id: true } }));
   if (!stuck) throw new ServiceError(404, `No ${step} stuck for payout ${id} in income`);
   const row = await reconciliationService.retry(orgId, stuck.id, { userId: by.userId, username: by.username ?? undefined });

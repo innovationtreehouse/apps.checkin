@@ -105,4 +105,10 @@ describe("retryStuckItem", () => {
     await expect(retryStuckItem({ id: "7", step: "intake" }, BY)).rejects.toMatchObject({ status: 404 });
     expect(state.retried).toEqual([]);
   });
+
+  it.each(["toString", "constructor"])("answers 404 for a step named %s, without looking for a payout", async (step) => {
+    await expect(retryStuckItem({ id: "7", step }, BY)).rejects.toMatchObject({ status: 404, message: `No ${step} stuck for payout 7 in income` });
+    expect(state.where).toEqual([]);
+    expect(state.retried).toEqual([]);
+  });
 });
