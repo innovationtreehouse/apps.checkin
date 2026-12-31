@@ -2,10 +2,20 @@
  * Unsaved edits to a receipt on its detail page, and the writes that save them. Amounts are kept
  * as the dollar strings a person typed; the routes take dollars as numbers.
  */
+import type { z } from "zod";
 import { centsToDecimalString, dollarsToCents } from "@checkin/money";
 import { disagreementText, lineTotalAfterEdit, receiptMath, type ReceiptMath, type StoredLine } from "../lib/lineMath";
 import { CURRENCY_CODE, DEFAULT_CURRENCY, MAX_LINE_QUANTITY } from "@checkin/receipt-types";
-import { MAX_LINE_DESCRIPTION, MAX_LINE_ITEMS, MAX_LINE_LABEL } from "../lib/schemas";
+import {
+  AddLineItemSchema,
+  EditLineItemSchema,
+  EditReceiptSchema,
+  LINE_COST_MESSAGE,
+  MAX_CENTS,
+  MAX_LINE_DESCRIPTION,
+  MAX_LINE_ITEMS,
+  MAX_LINE_LABEL,
+} from "../lib/schemas";
 
 export interface ServerLine {
   id: number;
@@ -203,6 +213,48 @@ export function canAddLine(r: ServerReceipt, draft: Draft): boolean {
   return r.lineItems.length + draft.added.length < MAX_LINE_ITEMS;
 }
 
+const HEADER_AMOUNTS: Record<string, string> = { shipping: "Shipping", tax: "Tax", tip: "Tip", fee: "Fee", discount: "Discount", receiptTotal: "Receipt total" };
+const LINE_AMOUNTS: Record<string, string> = { unitPrice: "unit price", totalPrice: "total" };
+const MAX_AMOUNT = (MAX_CENTS / 100).toLocaleString("en-US", { minimumFractionDigits: 2 });
+
+/** A schema's refusal of a receipt field, naming the field as the editor labels it. */
+function headerRefusal(issue: z.core.$ZodIssue): string {
+  const field = String(issue.path[0]);
+  if (HEADER_AMOUNTS[field]) return `${HEADER_AMOUNTS[field]} can be at most ${MAX_AMOUNT}.`;
+  if (field === "receiptDate") return "The date must be a real date, like 2026-10-01.";
+  if (field === "retailer" && issue.code === "too_big") return `The retailer holds at most ${issue.maximum} characters.`;
+  return "One of the receipt's details can't be saved as typed.";
+}
+
+/** A schema's refusal of a line field. `line` is the editor's name for the line, like "Line 2". */
+function lineRefusal(issue: z.core.$ZodIssue, line: string): string {
+  if (issue.message === LINE_COST_MESSAGE) return `${line}: ${LINE_COST_MESSAGE}.`;
+  const amount = LINE_AMOUNTS[String(issue.path[0])];
+  return amount ? `${line} ${amount} can be at most ${MAX_AMOUNT}.` : `${line} has a detail that can't be saved as typed.`;
+}
+
+/** The first of the draft's writes its route would refuse, in words; null when the routes accept them all. */
+function writeProblem(r: ServerReceipt, draft: Draft): string | null {
+  const keptPaths = r.lineItems.filter((l) => !draft.removed.includes(l.id)).map((l) => `/line-items/${l.id}`);
+  const totals = draftBalance(r, draft).lineTotalsCents;
+  for (const op of planSave(r, draft)) {
+    if (op.method === "DELETE") continue;
+    if (op.path === "") {
+      const parsed = EditReceiptSchema.safeParse(op.body);
+      if (!parsed.success) return headerRefusal(parsed.error.issues[0]);
+      continue;
+    }
+    const isAdded = op.addedKey !== undefined;
+    const position = isAdded ? keptPaths.length + draft.added.findIndex((a) => a.key === op.addedKey) : keptPaths.indexOf(op.path);
+    const line = `Line ${position + 1}`;
+    const parsed = (isAdded ? AddLineItemSchema : EditLineItemSchema).safeParse(op.body);
+    if (!parsed.success) return lineRefusal(parsed.error.issues[0], line);
+    // An edit may send only the quantity or the unit price, so the server checks the total it would store.
+    if ((totals[position] ?? 0) > MAX_CENTS) return `${line}: ${LINE_COST_MESSAGE}.`;
+  }
+  return null;
+}
+
 /** Why the draft cannot be saved, or null when it can. */
 export function draftProblem(r: ServerReceipt, draft: Draft): string | null {
   const header = draftHeader(r, draft);
@@ -224,7 +276,7 @@ export function draftProblem(r: ServerReceipt, draft: Draft): string | null {
   if (lines.some((l) => (parseQuantity(l.quantity) ?? 0) > MAX_LINE_QUANTITY)) return `A quantity can be at most ${MAX_LINE_QUANTITY.toLocaleString("en-US")}.`;
   if (lines.some((l) => parseCents(l.unitPrice) === null)) return "Every unit price must be a dollar amount.";
   if (lines.some((l) => l.total.trim() !== "" && parseCents(l.total) === null)) return "Every line total must be a dollar amount.";
-  return null;
+  return writeProblem(r, draft);
 }
 
 function changed<T extends object>(base: T, edits: Partial<T>): (keyof T)[] {
