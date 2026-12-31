@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Button, NumberInput, Paper, Stack, Text, Title } from "@mantine/core";
 import { LoadError, showError, showSuccess } from "@checkin/component-ui";
+import { centsToDollars } from "@checkin/money";
 import { api, refusalMessage, useIsBoard, useLoad } from "../components/api";
 
 interface Settings {
@@ -28,7 +29,7 @@ export default function IncomeSettingsPage() {
   const [busy, setBusy] = useState(false);
   const shown = (f: (typeof FIELDS)[number]): number | string => {
     const saved = settings.data?.[f.key];
-    return edits[f.key] ?? (saved === undefined ? "" : f.cents ? saved / 100 : saved);
+    return edits[f.key] ?? (saved === undefined ? "" : f.cents ? centsToDollars(saved) : saved);
   };
 
   async function save() {
@@ -70,7 +71,7 @@ export default function IncomeSettingsPage() {
                 decimalScale={f.cents ? 2 : 0}
                 allowDecimal={f.cents === true}
                 min={f.cents ? 0.01 : 1}
-                max={lowerOnly && saved !== undefined ? (f.cents ? saved / 100 : saved) : f.max}
+                max={lowerOnly && saved !== undefined ? (f.cents ? centsToDollars(saved) : saved) : f.max}
                 value={shown(f)}
                 onChange={(v) => setEdits({ ...edits, [f.key]: v })}
               />

@@ -2,11 +2,7 @@
 // wall-clock time from the zone the process happens to run in. lib/time.ts is
 // the one module that converts between moments and days; every rule here points
 // to it. See docs/conventions.md, "A day is not a moment".
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+import { baselineSchema, repoPath, withBaseline } from "./eslint-baseline.mjs";
 
 // What a message tells the reader to use. A library package can't import the app's
 // lib/time, so it takes the day and the zone from its host.
@@ -22,7 +18,6 @@ const PACKAGE_HELP = {
   parseDay: "give a day alone, as yyyy-mm-dd",
   print: "Pass the organization's zone as timeZone (useOrgTimeZone() from @checkin/component-ui on a page), or UTC for a calendar day",
 };
-const repoPath = (file) => path.relative(REPO, file).split(path.sep).join("/");
 
 const LOCAL_FIELDS = new Set([
   "getFullYear", "getYear", "getMonth", "getDate", "getDay", "getHours", "getMinutes",
@@ -95,42 +90,10 @@ function isLocalDateString(node) {
   return false;
 }
 
-/**
- * A ratchet for code that predates the rule: the `baseline` file (repo-relative) maps a
- * repo-relative path to the hits it may still have. A file within its allowance reports
- * nothing; a file over it reports every hit; a file under it reports once, so an
- * allowance only shrinks. TIME_BASELINE=off ignores the file, to list every hit.
- */
-function withBaseline(context, rule, report) {
-  const file = repoPath(context.filename);
-  const baselinePath = process.env.TIME_BASELINE === "off" ? null : context.options[0]?.baseline;
-  const allowed = baselinePath ? (loadBaseline(path.resolve(REPO, baselinePath))[rule]?.[file] ?? 0) : 0;
-  const hits = [];
-  return {
-    hit(node, message) {
-      hits.push({ node, message });
-    },
-    done(program) {
-      if (hits.length > allowed) {
-        for (const h of hits) report({ node: h.node, message: allowed ? `${h.message} (this file may have ${allowed}, it has ${hits.length})` : h.message });
-      } else if (hits.length < allowed) {
-        report({ node: program, message: `${rule}: this file now has ${hits.length} of its ${allowed} allowed; lower its entry in the baseline to ${hits.length}.` });
-      }
-    },
-  };
-}
-const baselines = new Map();
-function loadBaseline(p) {
-  if (!baselines.has(p)) baselines.set(p, JSON.parse(readFileSync(p, "utf8")));
-  return baselines.get(p);
-}
-
-const schema = [{ type: "object", properties: { baseline: { type: "string" } }, additionalProperties: false }];
-
 const noServerZone = {
-  meta: { type: "problem", schema, docs: { description: "Forbid Date use that reads or builds times in the process's zone" } },
+  meta: { type: "problem", schema: baselineSchema, docs: { description: "Forbid Date use that reads or builds times in the process's zone" } },
   create(context) {
-    const r = withBaseline(context, "no-server-zone", (d) => context.report(d));
+    const r = withBaseline(context, "no-server-zone", process.env.TIME_BASELINE === "off", (d) => context.report(d));
     const { sourceCode } = context;
     const help = repoPath(context.filename).startsWith("packages/") ? PACKAGE_HELP : APP_HELP;
     const checkFormatter = (node) => {

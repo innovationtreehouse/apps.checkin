@@ -4,6 +4,7 @@ import { useState, useCallback } from 'react';
 import { Alert, Box, Button, Card, Checkbox, Divider, Group, NumberInput, Select, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
 import { modals } from '@mantine/modals';
 import { errorMessage, showError, showSuccess, showWarning } from '@checkin/component-ui';
+import { centsToDollars } from '@checkin/money';
 import { shallowEqual } from '@/components/UnsavedChangesProvider';
 import { useSeedForm } from '@/hooks/useSeedForm';
 import { api } from '@/lib/api';
@@ -20,7 +21,7 @@ import { ProgramYearField, YearBoundaryError, formYearRefusal, formYearsTouched,
 import { ProgramShopifySection } from './ProgramShopifySection';
 import type { ProgramDetail, ParticipantOption } from './page';
 
-const priceText = (cents: number | null): string => (cents === null ? "" : String(cents / 100));
+const priceText = (cents: number | null): string => (cents === null ? "" : String(centsToDollars(cents)));
 
 function mentorLabel(name: string | null, email: string): string {
   const label = name || 'Unnamed';

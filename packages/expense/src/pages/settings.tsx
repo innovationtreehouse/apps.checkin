@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Alert, Button, NumberInput, Paper, Stack, Switch, Text, Title } from "@mantine/core";
-import { dollarsToCents, formatCents } from "@checkin/money";
+import { centsToDollars, dollarsToCents, formatCents } from "@checkin/money";
 import { send, useLoad, useRoles } from "../components/api";
 import { LoadError } from "@checkin/component-ui";
 import { financeCeilingCents } from "../lib/threshold-rules";
@@ -46,7 +46,7 @@ export default function SettingsPage() {
   const reviewOn = capitalOn ?? savedOn;
   const dollars = (key: Key): number | string => {
     const saved = settings.data?.[key];
-    return edits[key] ?? (saved == null ? "" : saved / 100);
+    return edits[key] ?? (saved == null ? "" : centsToDollars(saved));
   };
   const reach = (key: Key, min: number): Reach =>
     isBoard || !settings.data ? { readOnly: false } : reachOf(key, settings.data[key], dollarsToCents(min));
@@ -105,7 +105,7 @@ export default function SettingsPage() {
                 prefix="$"
                 decimalScale={2}
                 min={f.min}
-                max={r.ceilingCents === undefined ? undefined : r.ceilingCents / 100}
+                max={r.ceilingCents === undefined ? undefined : centsToDollars(r.ceilingCents)}
                 readOnly={r.readOnly}
                 disabled={off}
                 variant={r.readOnly ? "filled" : undefined}

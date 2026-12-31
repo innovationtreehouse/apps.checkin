@@ -4,7 +4,7 @@ import { useViewer } from "@checkin/component-ui";
 import { Alert, Anchor, Badge, Button, Checkbox, Group, NumberInput, Paper, Radio, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { act, api, useLoad, useWhen } from "../components/api";
 import { formatGtinDisplay } from "@checkin/gtin";
-import { dollarsToCents, formatCents } from "@checkin/money";
+import { centsToDollars, dollarsToCents, formatCents } from "@checkin/money";
 import type { InKindMatchState } from "../generated/prisma/enums";
 import { inKindStatesWhere } from "../lib/in-kind-match-states";
 import { bodyErrors, type BodyErrors } from "../components/bodyErrors";
@@ -109,7 +109,7 @@ function DecidePanel({ item, buckets, onDone }: { item: QueueItem; buckets: Buck
   const takesValue = (l: QueueLine) => !accepted && (item.source === "manual" || free[item.lines.indexOf(l)] === true);
   const [bucketId, setBucketId] = useState<string | null>(item.budgetOwnerId === null ? null : String(item.budgetOwnerId));
   const [values, setValues] = useState<Record<number, number | "">>(
-    Object.fromEntries(item.lines.map((l) => [l.id, item.source === "receipt" || (l.valueCents === null && l.suggestedValueCents === null) ? "" : (l.valueCents ?? l.suggestedValueCents ?? 0) / 100])),
+    Object.fromEntries(item.lines.map((l) => [l.id, item.source === "receipt" || (l.valueCents === null && l.suggestedValueCents === null) ? "" : centsToDollars(l.valueCents ?? l.suggestedValueCents ?? 0)])),
   );
   const [attested, setAttested] = useState(false);
   const [goodsConfirmed, setGoodsConfirmed] = useState(false);

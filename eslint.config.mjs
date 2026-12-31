@@ -1,6 +1,7 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
+import money from "./scripts/eslint-plugin-money.mjs";
 import time from "./scripts/eslint-plugin-time.mjs";
 
 // Bare error logs regress silently: console.error(err) and .catch(console.error)
@@ -219,6 +220,20 @@ const eslintConfig = defineConfig([
     ignores: ["**/__tests__/**", "**/*.test.{ts,tsx}", "checkin-app/src/lib/time.ts"],
     plugins: { time },
     rules: { "time/no-server-zone": ["error", { baseline: "scripts/time-baseline.json" }] },
+  },
+  {
+    // Only @checkin/money converts between dollars and cents. Hits that stay are counted in
+    // scripts/money-baseline.json, whose entries only shrink. See docs/conventions.md,
+    // "Money is converted in one place".
+    files: [
+      "checkin-app/src/**/*.{ts,tsx}",
+      "checkin-app/e2e/**/*.{ts,tsx}",
+      "packages/*/src/**/*.{ts,tsx}",
+      "packages/*/scripts/**/*.{ts,tsx,mjs}",
+    ],
+    ignores: ["packages/money/**", "**/__tests__/**", "**/*.test.{ts,tsx}"],
+    plugins: { money },
+    rules: { "money/no-hand-conversion": ["error", { baseline: "scripts/money-baseline.json" }] },
   },
   {
     // dangerouslySetInnerHTML skips React's escaping, so app and package code never render raw HTML.
