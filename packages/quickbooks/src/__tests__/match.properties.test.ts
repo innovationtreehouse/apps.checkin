@@ -4,7 +4,7 @@ import { qbKey } from "../client";
 import { findMatch, type MatchCandidate, type MatchRequest, type MatchResult } from "../match";
 
 // The fixed seed gives every run the same inputs.
-const RUNS = { seed: 20261230, numRuns: 1000 };
+const RUNS = { seed: 20261230, numRuns: 10_000 };
 
 const OWN = qbKey("payout", "1");
 const OTHER = qbKey("payout", "2");
@@ -90,10 +90,27 @@ describe("findMatch, for any candidates and request", () => {
   });
 
   it("is tried on inputs that reach every outcome", async () => {
-    const outcomes = (await fc.sample(scenario, RUNS)).map(({ candidates, req }) => {
+    const outcomes = (await fc.sample(scenario, RUNS)).flatMap(({ candidates, req }) => {
       const result = findMatch(candidates, req);
-      return result.kind === "found" ? `found by ${result.via}` : result.kind;
+      if (result.kind === "found") return [`found by ${result.via}`];
+      if (result.kind === "not-found") return [result.kind];
+
+      const reached: string[] = [result.kind];
+      const ifAllFree = findMatch(candidates, { ...req, claimedIds: new Set(), excludedIds: new Set() });
+      if (ifAllFree.kind === "found" && ifAllFree.via === "key") reached.push("own entry claimed or excluded");
+      const tied = candidates.filter((c) => result.ids.includes(c.id));
+      if (tied.every((c) => c.appKey === undefined)) reached.push("tie between hand entries");
+      return reached;
     });
-    expect(new Set(outcomes)).toEqual(new Set(["found by key", "found by amount", "ambiguous", "not-found"]));
+    expect(new Set(outcomes)).toEqual(
+      new Set([
+        "found by key",
+        "found by amount",
+        "ambiguous",
+        "own entry claimed or excluded",
+        "tie between hand entries",
+        "not-found",
+      ]),
+    );
   });
 });
