@@ -1,7 +1,7 @@
 import type { Person, PersonRoleKind, Prisma } from "@/generated/prisma/client";
 import type { AuthenticatedUser } from "@/types/auth";
 import { type AgeFacts, hasKnownAge } from "@/lib/programAge";
-import { KIND_TO_MIRROR, type MirrorFlag } from "@/lib/roles";
+import { KIND_TO_MIRROR, type MirrorFlags } from "@/lib/roles";
 import type { KeeperUpdate } from "@/lib/person/backgroundCheckCommands";
 import { bgSubjectKey, householdMembershipStatus, membershipMergeBlock, roleMergeBlock } from "./guard";
 import { HOUSEHOLD_LEAD_WITH_OTHERS_CODE } from "./mergeRefusalCodes";
@@ -135,7 +135,7 @@ export function mergeSnapshot(p: Person) {
  * (lib/roles.ts) dual-writes them. Derived from KIND_TO_MIRROR so a new mirrored
  * role is covered the day it exists.
  */
-export function roleMirrors(held: Set<PersonRoleKind>): Partial<Record<MirrorFlag, boolean>> {
+export function roleMirrors(held: Set<PersonRoleKind>): MirrorFlags {
     return Object.fromEntries(
         Object.entries(KIND_TO_MIRROR).map(([kind, flag]) => [flag, [...held].some(role => role === kind)]),
     );

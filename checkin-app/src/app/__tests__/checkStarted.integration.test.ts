@@ -15,7 +15,7 @@ import type { OrgMembershipProcessStatus } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { roleRows } from '@/lib/dev/fixtureRoles';
-import type { MirrorFlag } from '@/lib/roles';
+import type { MirrorFlags } from '@/lib/roles';
 import { markCheckStarted } from '@/lib/membership/checkStarted';
 import { advanceExternalIfComplete } from '@/lib/membership/external';
 import { attest, boardResetReview, dismissCheckStarted, undoOwnApproval } from '@/lib/membership/review';
@@ -42,7 +42,7 @@ let seq = 0;
 let restoreBoardSettings: () => Promise<void> = async () => {};
 let revA: number, revB: number, board: number, sysadmin: number;
 
-async function staff(label: string, roles: Partial<Record<MirrorFlag, boolean>>) {
+async function staff(label: string, roles: MirrorFlags) {
     return (await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: await householdWithLead(fixtureClient, { name: `${TAG} ${label} HH` }), ...roles, roles: roleRows(roles) } })).id;
 }
 

@@ -15,7 +15,7 @@ import prisma from '@/lib/prisma';
 import { reviewQueueCounts } from '@/lib/membership/review';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { roleRows } from '@/lib/dev/fixtureRoles';
-import type { MirrorFlag } from '@/lib/roles';
+import type { MirrorFlags } from '@/lib/roles';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
@@ -83,7 +83,7 @@ describe('Membership BG review API', () => {
     beforeAll(async () => {
         await wipe();
         restorePolicy = await setBgRecheckPolicy();
-        const mk = async (slug: string, role: Partial<Record<MirrorFlag, boolean>>, householdId?: number) => {
+        const mk = async (slug: string, role: MirrorFlags, householdId?: number) => {
             const data = householdId
                 ? { email: `${slug}-${TAG}@example.com`, name: slug, householdId, ...role, roles: roleRows(role) }
                 : { email: `${slug}-${TAG}@example.com`, name: slug, isHouseholdLead: true, household: { create: { name: `${slug} HH ${TAG}` } }, ...role, roles: roleRows(role) };
