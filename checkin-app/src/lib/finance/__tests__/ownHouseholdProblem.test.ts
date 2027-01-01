@@ -6,10 +6,18 @@
 const people = new Map<number, { id: number; householdId: number | null; email: string | null }>();
 const merges = new Map<number, number>();
 const auditCreate = jest.fn();
-const personFindUnique = jest.fn(async ({ where }: { where: { id: number } }) => people.get(where.id) ?? null);
-const personFindMany = jest.fn(async ({ where }: { where: { id?: { in: number[] }; householdId?: number } }) =>
-    [...people.values()].filter((p) => (where.id ? where.id.in.includes(p.id) : p.householdId === where.householdId)),
-);
+/** Prisma throws on an id past int4 instead of matching nothing. */
+const assertInt4 = (ids: number[]) => {
+    if (ids.some((id) => Math.abs(id) > 2147483647)) throw new Error("Unable to fit integer value into an INT4");
+};
+const personFindUnique = jest.fn(async ({ where }: { where: { id: number } }) => {
+    assertInt4([where.id]);
+    return people.get(where.id) ?? null;
+});
+const personFindMany = jest.fn(async ({ where }: { where: { id?: { in: number[] }; householdId?: number } }) => {
+    assertInt4(where.id?.in ?? []);
+    return [...people.values()].filter((p) => (where.id ? where.id.in.includes(p.id) : p.householdId === where.householdId));
+});
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
     default: {
@@ -69,6 +77,7 @@ describe("ownHouseholdCheck", () => {
         ["one of the people the order names is in the household", { personId: OUTSIDER, order: order("other@example.com", "20, 21") }],
         ["its person was merged into someone in the household", { personId: MERGED_INTO_SPOUSE }],
         ["the order names a person merged into someone in the household", { order: order(null, "30") }],
+        ["the order names a number too large for an id beside someone in the household", { order: order(null, "2147483648, 21") }],
         ["its person matches and the order can't be read", { personId: SPOUSE, order: "unreadable" }],
         ["its process matches and the order can't be read", { process: { orgMembership: { householdId: OWN_HOUSEHOLD }, subjectPersonId: null }, order: "unreadable" }],
     ])("is true when %s", async (_label, problem) => {
@@ -84,6 +93,7 @@ describe("ownHouseholdCheck", () => {
         ["the mirror doesn't hold its order and nothing else matches", { personId: OUTSIDER, order: null }],
         ["it is about nobody", {}],
         ["its person names no record and no merge", { personId: 99 }],
+        ["the order names only a number too large for an id", { personId: OUTSIDER, order: order("other@example.com", "2147483648") }],
     ])("is false when %s", async (_label, problem) => {
         expect(await ownHousehold(problem)).toBe(false);
     });

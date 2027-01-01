@@ -58,16 +58,18 @@ export async function ownHouseholdCheck(
     };
 }
 
-/** The people a problem names. It records one person; its order may name several children. */
+/**
+ * The people a problem names. It records one person; its order may name several children.
+ * An order's attribute can hold a number no id column takes: it names nobody, and a query on it throws.
+ */
 function problemPersonIds({ personId, process, order }: ProblemRecords): number[] {
     const named = order === null || order === "unreadable" ? [] : parseCheckinAccountIds(orderAttr(order, "CheckMeIn_Account_ID") ?? "");
-    return [...new Set([personId, process?.subjectPersonId ?? null, ...named].filter((id) => id !== null))];
+    return [...new Set([personId, process?.subjectPersonId ?? null, ...named].filter((id) => id !== null && Math.abs(id) <= MAX_INT4))];
 }
 
 /** The household of each id that has a Person row; a merged-away or unknown id is absent. */
 async function householdsOf(personIds: number[]): Promise<Map<number, number | null>> {
-    // An order's attribute can hold a number no id column takes, which would fail the whole query.
-    const ids = [...new Set(personIds)].filter((id) => Math.abs(id) <= MAX_INT4);
+    const ids = [...new Set(personIds)];
     if (ids.length === 0) return new Map();
     const people = await prisma.person.findMany({ where: { id: { in: ids } }, select: { id: true, householdId: true } });
     return new Map(people.map((p) => [p.id, p.householdId]));
