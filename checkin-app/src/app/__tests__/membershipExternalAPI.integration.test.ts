@@ -221,7 +221,9 @@ describe('Membership EXTERNAL phase API', () => {
             const res = await ZOHO_WEBHOOK(zohoReq({ requests: { request_id: 'zoho-C', request_status: 'completed' } }, SECRET));
             // Route bails before token verify when the secret is unconfigured.
             expect(res.status).toBe(500);
+            expect(await prisma.integrationErrorLog.count({ where: { source: 'zoho-webhook' } })).toBe(1);
         } finally {
+            await prisma.integrationErrorLog.deleteMany({ where: { source: 'zoho-webhook' } });
             process.env.ZOHO_WEBHOOK_SECRET = SECRET;
             process.env.CHECKIN_ENV = prevEnv;
         }

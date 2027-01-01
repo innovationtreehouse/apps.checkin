@@ -32,7 +32,8 @@ function sweep(now: number) {
 /**
  * Pure fixed-window check. Returns whether the call is allowed and, when not,
  * how many whole seconds until the window resets (for the Retry-After header).
- * Exported for the self-check; routes use {@link rateLimit} / {@link rateLimitEmail}.
+ * Routes use {@link rateLimit} / {@link rateLimitEmail}; withWebhook uses this to log a
+ * missing secret once a day.
  */
 export function checkRateLimit(
     key: string,

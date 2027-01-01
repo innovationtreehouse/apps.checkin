@@ -78,7 +78,9 @@ export async function importReceipts(rawBatch: unknown) {
       if (raced === fresh.length) return [];
       if (raced > 0) throw new ServiceError(409, "Import refused; nothing was imported. Another import loaded some of these rows at the same time; run this batch again.");
     }
-    throw new ServiceError(500, `Import refused; nothing was imported. ${err instanceof Error ? err.message : String(err)}`);
+    const fault = new ServiceError(500, `Import refused; nothing was imported. ${err instanceof Error ? err.message : String(err)}`);
+    fault.cause = err;
+    throw fault;
   });
 
   const imported = new Map([...resume, ...ids.map((id, i): [string, string] => [fresh[i].row.importSourceId, id])]);

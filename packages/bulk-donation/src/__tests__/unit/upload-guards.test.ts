@@ -47,11 +47,11 @@ function callUpload(req: Request) {
   return upload({ req, params: {} } as Parameters<typeof upload>[0]);
 }
 
-async function failure(p: Promise<unknown>): Promise<{ status?: number; message: string }> {
+async function failure(p: Promise<unknown>): Promise<{ status?: number; message: string; cause?: unknown }> {
   try {
     await p;
   } catch (err) {
-    return err as { status?: number; message: string };
+    return err as { status?: number; message: string; cause?: unknown };
   }
   throw new Error("expected the upload to fail");
 }
@@ -184,6 +184,7 @@ describe("upload parse failures", () => {
     expect(err.message).toMatch(/not a problem with the file/i);
     expect(err.message).not.toContain("Pat Example");
     expect(err.message).not.toContain("TypeError");
+    expect(err.cause).toBe(parseSpy.fail);
     expect(log).toHaveBeenCalledWith(expect.stringContaining("ref-123"), parseSpy.fail);
   });
 });

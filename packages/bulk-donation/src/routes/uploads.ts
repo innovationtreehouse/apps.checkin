@@ -43,10 +43,12 @@ export const upload: DonationRouteHandler = async ({ req }) => {
     read = readBenevityCsv(buffer);
   } catch (err) {
     console.error(`[bulk-donation] upload ${audit.correlationId} ("${file.name}") failed in the CSV parser`, err);
-    throw httpError(
+    const fault = httpError(
       500,
       `The import failed because of an error in the app, not a problem with the file. Nothing was imported. Reference: ${audit.correlationId}`,
     );
+    fault.cause = err;
+    throw fault;
   }
   if (!read.ok) throw httpError(400, csvIssuesMessage(read.issues));
   const { rows } = read;

@@ -5,9 +5,18 @@ import { ServiceError, httpError } from "@checkin/component-kit";
 import { z } from "zod";
 import { ApiResponseError, renderApiResponseError } from "@/security/handler";
 import { componentRoute } from "@/lib/components/route";
+import { logBackendError } from "@/lib/logger";
 import { ReviewError } from "@/lib/membership/review";
 
-const ctx = { req: new Request("http://localhost/api/catalog/items/1"), params: {} };
+jest.mock("@/lib/logger", () => ({
+  logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+  logBackendError: jest.fn(),
+}));
+const mockLog = jest.mocked(logBackendError);
+
+const ctx = { req: new Request("http://localhost/api/catalog/items/1?q=Pat%20Example"), params: {} };
+
+beforeEach(() => mockLog.mockClear());
 
 const failing = (err: unknown) =>
   componentRoute(async () => {
@@ -89,6 +98,33 @@ describe("componentRoute", () => {
     await expect(failing(boom)(ctx)).rejects.toBe(boom);
     const lookalike = Object.assign(new Error("odd"), { name: "ServiceError", status: 409 });
     await expect(failing(lookalike)(ctx)).rejects.toBe(lookalike);
+  });
+
+  describe("logging a library's own 500", () => {
+    const withCause = <E extends Error>(err: E, cause: unknown): E => Object.assign(err, { cause });
+    const saveFailed = Object.assign(new Error("Invalid value for Pat Example"), { name: "PrismaClientKnownRequestError", code: "P2002" });
+
+    it.each([
+      ["a ServiceError with a cause", withCause(new ServiceError(500, "Nothing was imported. Invalid value for Pat Example"), saveFailed), "PrismaClientKnownRequestError P2002"],
+      ["a ComponentHttpError with a cause", withCause(httpError(500, "The import failed"), new TypeError("Pat Example")), "TypeError"],
+      ["a callee's refusal", withCause(new ServiceError(500, "fault in our software"), new ServiceError(403, "Pat Example")), "ServiceError 403"],
+      ["a ServiceError with no cause", new ServiceError(500, "Pat Example"), "ServiceError 500"],
+      ["a cause that is not an error", withCause(new ServiceError(500, "x"), "Pat Example"), "a thrown value that is not an error"],
+    ])("writes one row for %s, with no message or query string, and keeps the response", async (_, thrown, summary) => {
+      const err = await failing(thrown)(ctx).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ApiResponseError);
+      expect(err).toMatchObject({ status: 500, message: thrown.message });
+      expect(mockLog.mock.calls).toEqual([[`The library answered 500: ${summary}`, "GET /api/catalog/items/1"]]);
+    });
+
+    it.each([
+      ["a refusal", new ServiceError(409, "taken")],
+      ["an outage", new ServiceError(503, "QuickBooks is not connected")],
+      ["an unexpected error, which the wrapper logs", new Error("db down")],
+    ])("writes no row for %s", async (_, thrown) => {
+      await expect(failing(thrown)(ctx)).rejects.toThrow(thrown.message);
+      expect(mockLog).not.toHaveBeenCalled();
+    });
   });
 
   it("returns the factory's bag on success", async () => {
