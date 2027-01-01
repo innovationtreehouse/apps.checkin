@@ -223,9 +223,31 @@ describe('PUT /api/settings/membership check yardstick', () => {
     });
 
     it('settles nothing when a save leaves both as they were', async () => {
-        tx.boardSettings.findUniqueOrThrow.mockResolvedValue({ id: 1, bgRecheckMonths: 0, orgMembershipYearBoundary: new Date(boundary) });
-        expect((await put({ bgRecheckMonths: 0, standardMembershipFeeCents: 5000 })).status).toBe(200);
+        tx.boardSettings.findUnique.mockResolvedValue({ bgRecheckMonths: 27, orgMembershipYearBoundary: boundary });
+        tx.boardSettings.findUniqueOrThrow.mockResolvedValue({ id: 1, bgRecheckMonths: 27, orgMembershipYearBoundary: new Date(boundary) });
+        expect((await put({ bgRecheckMonths: 27, standardMembershipFeeCents: 5000 })).status).toBe(200);
         expect(settleApplicationsAwaitingCheck).not.toHaveBeenCalled();
         expect(refreshAllCheckGates).not.toHaveBeenCalled();
+    });
+});
+
+describe('PUT /api/settings/membership bgRecheckMonths', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        tx.boardSettings.findUniqueOrThrow.mockResolvedValue({ id: 1 });
+        tx.membershipYearVariant.createMany.mockReset();
+        asUser({ isSysadmin: false, isBoardMember: true });
+    });
+
+    it.each(['abc', '', '-12', '0', '1.5', '36abc', -12, 0, 1.5, null])('refuses %j and saves nothing, not even the fee sent with it', async (bgRecheckMonths) => {
+        const res = await put({ bgRecheckMonths, standardMembershipFeeCents: 5000 });
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe('Enter a whole number of months above 0.');
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('stores 36', async () => {
+        expect((await put({ bgRecheckMonths: 36 })).status).toBe(200);
+        expect(tx.boardSettings.upsert).toHaveBeenCalledWith(expect.objectContaining({ update: { bgRecheckMonths: 36 } }));
     });
 });

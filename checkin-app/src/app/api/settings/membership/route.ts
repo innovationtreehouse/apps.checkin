@@ -14,6 +14,7 @@ import { parseDateOnly } from "@/lib/time";
 import { closeProgramStore, openProgramStore, storeSwitchRefusalMessage } from "@/lib/programs/storeSwitch";
 import { settleApplicationsAwaitingCheck } from "@/lib/membership/settleHouseholdBg";
 import { refreshAllCheckGates } from "@/lib/membership/checkGate";
+import { recheckMonthsError } from "@/lib/membership/bgRecheckPolicy";
 
 export const dynamic = "force-dynamic";
 
@@ -52,6 +53,7 @@ function parseYearVariants(raw: unknown, boundary: Date | null | undefined, toda
  * PUT /api/settings/membership — update board settings.
  * Body may include: standardMembershipFeeCents, volunteerMembershipFeeCents, orgMembershipYearBoundary (ISO|null),
  * volunteerFamilyDiscountCode (string|null),
+ * bgRecheckMonths (a whole number above 0; any other value is a 400 with nothing saved, so a set window can't be cleared),
  * perYearVariantClient (true — required; any other body is refused with nothing changed),
  * membershipYearVariants ([{ membershipYear, shopifyVariantId, productUrl }] — replaced by year; 409 when
  * another year already holds the variant, and nothing in the save is kept),
@@ -72,7 +74,7 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
         volunteerMembershipFeeCents?: number;
         orgMembershipYearBoundary?: string | null;
         volunteerFamilyDiscountCode?: string | null;
-        bgRecheckMonths?: number;
+        bgRecheckMonths?: unknown;
         devSigningTarget?: string | null;
         releasedLibraries?: unknown;
         releaseLibrary?: { library?: unknown; released?: unknown } | null;
@@ -113,7 +115,11 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
     if (body.volunteerFamilyDiscountCode !== undefined) {
         data.volunteerFamilyDiscountCode = body.volunteerFamilyDiscountCode?.trim() || null;
     }
-    if (body.bgRecheckMonths !== undefined) data.bgRecheckMonths = Math.max(0, Math.round(body.bgRecheckMonths));
+    if (body.bgRecheckMonths !== undefined) {
+        const monthsError = recheckMonthsError(body.bgRecheckMonths);
+        if (monthsError) return apiError(monthsError, 400);
+        data.bgRecheckMonths = Number(body.bgRecheckMonths);
+    }
     // Dev-instance-only knob (signing target radio). Off-dev the whole form still
     // POSTs it, so we IGNORE it rather than 400 — writing it never happens, so prod's
     // DB can never hold a value, and the read side (signingMockActive) fuses regardless.

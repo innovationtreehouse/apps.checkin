@@ -9,7 +9,7 @@ import { useSeedForm } from "@/hooks/useSeedForm";
 import { api, useLoad } from "@/lib/api";
 import { useUnsavedGuard, shallowEqual } from "@/components/UnsavedChangesProvider";
 import { useCheckinEnv, useDevMocks, useShopifyStoreDomain } from "@/components/EnvProvider";
-import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
+import { isRecheckPolicySet, recheckMonthsError } from "@/lib/membership/bgRecheckPolicy";
 import { useSession } from "next-auth/react";
 import { LibraryReleaseCard } from "@/components/admin/LibraryReleaseCard";
 import { AgreementVersionCards } from "@/components/admin/AgreementVersionCards";
@@ -85,7 +85,7 @@ export default function MembershipSettingsPage() {
   const [confirmOpenRenewalsOpened, { open: openConfirmOpenRenewals, close: closeConfirmOpenRenewals }] = useDisclosure(false);
 
   const [saving, setSaving] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<{ standardFee?: string; volunteerFee?: string }>({});
+  const [fieldErrors, setFieldErrors] = useState<{ standardFee?: string; volunteerFee?: string; bgRecheckMonths?: string }>({});
   const isBoardMember = !!useSession().data?.user?.isBoardMember;
   const { today: orgToday } = useOrgTime();
   const today = orgToday();
@@ -103,11 +103,14 @@ export default function MembershipSettingsPage() {
 
   const saveSettings = async () => {
     setFieldErrors({});
-    const fe: { standardFee?: string; volunteerFee?: string } = {};
+    const fe: typeof fieldErrors = {};
     const standardCents = typedDollarsToCents(standardFee);
     if (standardCents === null || standardCents < 0) fe.standardFee = "Enter a dollar amount.";
     const volunteerCents = typedDollarsToCents(volunteerFee);
     if (volunteerCents === null || volunteerCents < 0) fe.volunteerFee = "Enter a dollar amount.";
+    // Checked and sent only when changed, so the other settings save while the window is unset.
+    const recheckChanged = bgRecheckMonths !== initial?.bgRecheckMonths;
+    if (recheckChanged) fe.bgRecheckMonths = recheckMonthsError(bgRecheckMonths);
     const slotFe: Record<number, string> = {};
     slots.forEach((slot, i) => {
       const id = slot.variantId.trim();
@@ -115,7 +118,7 @@ export default function MembershipSettingsPage() {
       else if (id !== "" && !/^\d+$/.test(id)) slotFe[slot.year] = "Must be a numeric Shopify variant ID.";
     });
     setSlotErrors(slotFe);
-    if (fe.standardFee || fe.volunteerFee || Object.keys(slotFe).length) { setFieldErrors(fe); return; }
+    if (fe.standardFee || fe.volunteerFee || fe.bgRecheckMonths || Object.keys(slotFe).length) { setFieldErrors(fe); return; }
     const changedSlots = slots.filter((slot, i) =>
       slot.variantId.trim() !== "" &&
       (slot.variantId.trim() !== savedSlots[i]?.variantId || slot.productUrl.trim() !== savedSlots[i]?.productUrl));
@@ -135,7 +138,7 @@ export default function MembershipSettingsPage() {
             })),
           } : {}),
           volunteerFamilyDiscountCode: discountCode.trim() || null,
-          bgRecheckMonths: Math.round(parseInt(bgRecheckMonths || "0", 10)),
+          ...(recheckChanged ? { bgRecheckMonths: Number(bgRecheckMonths) } : {}),
           // Dev instances only — the API rejects it elsewhere.
           ...(isDev ? { devSigningTarget: signingTarget } : {}),
           // Send the boundary when the unlock is checked, or when it was never set (no
@@ -233,9 +236,9 @@ export default function MembershipSettingsPage() {
                 rightSectionWidth={36}
                 inputMode="numeric"
                 w={200}
-                error={!isRecheckPolicySet(parseInt(bgRecheckMonths, 10)) ? "Required — not configured." : undefined}
+                error={fieldErrors.bgRecheckMonths ?? (!isRecheckPolicySet(parseInt(bgRecheckMonths, 10)) ? "Required — not configured." : undefined)}
                 value={bgRecheckMonths}
-                onChange={(e) => setBgRecheckMonths(e.currentTarget.value)}
+                onChange={(e) => { setBgRecheckMonths(e.currentTarget.value); setFieldErrors((f) => ({ ...f, bgRecheckMonths: undefined })); }}
               />
             </Group>
 

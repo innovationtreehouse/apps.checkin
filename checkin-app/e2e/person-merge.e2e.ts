@@ -10,25 +10,16 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { api, loginAs } from "../flow-tests/helpers";
 import { applicationAtPayment, asViewer, checkReviewOf, REVIEWER, review, settledFamily } from "./support/families";
 import { persona } from "./support/kiosk";
-import { BOARD, send } from "./support/seedState";
+import { BOARD, recheckWindow, send, type Undo } from "./support/seedState";
 
 const STILL_REVIEWING = "Your background check is being reviewed in the background";
 const NEEDS_ATTENTION = "Your application needs attention.";
 /** A blocked application carries a red alert for the family, by design. */
 const BLOCKED_ALERT = /blocked|needs attention/i;
-const RECHECK_MONTHS = 24;
 /** Whether a Board reset refuses the merge itself is open, so either answer passes. */
 const MERGE_REFUSED = /merge/i;
 
-type Settings = { settings: { BoardSettings: { bgRecheckMonths: number } } };
 type Application = { id: number; status: string; bgClearedAt: string | null };
-
-let originalRecheckMonths = 0;
-
-const setRecheckMonths = async (months: number) => {
-  const saved = await send(await loginAs(BOARD), "PUT", "/api/settings/membership", { perYearVariantClient: true, bgRecheckMonths: months });
-  if (saved.status !== 200) throw new Error(`set re-check interval: ${saved.status}`);
-};
 
 const heading = (page: Page, name: string) => page.getByRole("heading", { name });
 const card = (page: Page, text: string): Locator => page.locator(".mantine-Card-root").filter({ hasText: text });
@@ -92,15 +83,9 @@ async function mergeInCheck(page: Page, keptEmail: string, mergedEmail: string):
 }
 
 test.describe("person merge carrying a background check", () => {
-  test.beforeAll(async () => {
-    const { json } = await api<Settings>(await loginAs(BOARD), "/api/settings/membership");
-    originalRecheckMonths = json.settings.BoardSettings.bgRecheckMonths;
-    await setRecheckMonths(RECHECK_MONTHS);
-  });
-
-  test.afterAll(async () => {
-    await setRecheckMonths(originalRecheckMonths);
-  });
+  let restoreWindow: Undo;
+  test.beforeAll(async () => { restoreWindow = await recheckWindow(); });
+  test.afterAll(async () => { await restoreWindow(); });
 
   test("P1: a merged-in check clears an application with approvals only", async ({ browser }) => {
     const source = await clearedFamily();
