@@ -42,3 +42,6 @@ export function writesPersonColumn(src: string, columns: readonly string[]): boo
 
 /** Whether `src` calls the shared step that adds a person to an existing household. */
 export const addsPersonToHousehold = (src: string): boolean => /\baddPersonToHousehold\(/.test(src);
+
+/** Whether `src` calls the shared step that changes a person's sign-in email. */
+export const changesSignInEmail = (src: string): boolean => /\bchangeSignInEmail\(/.test(src);

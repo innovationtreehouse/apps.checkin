@@ -11,13 +11,12 @@ import { acceptedAgeToCome, AGE_GROUP_BOARD_ONLY_REFUSAL, AGE_GROUP_CHOICE_REFUS
 import { OWN_HOUSEHOLD_EMAIL_CHANGE_REFUSAL, refuseSelfGrant } from "@/lib/membership/selfGrantGuard";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 import { EMAIL_CHANGE_IN_USE_REFUSAL, isBadEmailChange, isEmailInUseError } from "@/lib/household/emailInUse";
-import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
-import { readdressUnsentEmails } from "@/lib/emailOutbox";
+import { changeSignInEmail } from "@/lib/emailChange";
 import { personActor } from "@/lib/auditActor";
 import { isYouthPerson } from "@/lib/programAge";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
-import { HouseholdLeadEmailError, refuseLeavingNoLeadWithEmail } from "@/lib/household/leads";
-import { TreehouseSignInError, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
+import { HouseholdLeadEmailError } from "@/lib/household/leads";
+import { TreehouseSignInError } from "@/lib/household/treehouseAccount";
 import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { leaderEmailClearRefusal } from "@/lib/programs/leaderEligibility";
 
@@ -163,18 +162,19 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
                 if (refusal) throw new AgeGroupRefusedError(refusal);
                 priorAgeToCome = onFile.ageToCome;
             }
-            if (emailChanged) await refuseLeavingNoLeadWithEmail(tx, householdId, id, { email: updateData.email });
-            if (emailChanged && await refusesTreehouseSignIn(tx, { id, householdId }, updateData.email)) throw new TreehouseSignInError();
-            if (emailChanged && body.email) await removeAliasesForSignInEmail(tx, body.email, personActor(auth.user.id), "board_email_change");
-            const unlinked = emailChanged ? (await tx.account.deleteMany({ where: { userId: id } })).count : 0;
-            const updated = await tx.person.update({
-                where: { id },
-                data: updateData,
-                include: {
-                    household: true
-                }
+            let unlinked = 0;
+            const updated = await changeSignInEmail(tx, { id, householdId, email: prior.email }, emailChanged ? updateData.email : undefined, {
+                by: { actor: personActor(auth.user.id), cause: "board_email_change" },
+            }, async (emailColumns) => {
+                if (emailChanged) unlinked = (await tx.account.deleteMany({ where: { userId: id } })).count;
+                return tx.person.update({
+                    where: { id },
+                    data: { ...updateData, ...emailColumns },
+                    include: {
+                        household: true
+                    }
+                });
             });
-            if (emailChanged) await readdressUnsentEmails(tx, prior.email, updated.email);
             // The new name, phone or email may match an emergency contact, or stop matching one.
             await reconcileHouseholdConflicts(tx, updated.householdId);
             // The audit row names the age group a Board member picked and the one it replaces, null
