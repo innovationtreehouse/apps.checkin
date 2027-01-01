@@ -1,8 +1,8 @@
 import { NextRequest } from "next/server";
 import { authenticateRequest } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
-import { logBackendError } from "@/lib/logger";
 import { rateLimit } from "@/lib/rate-limit";
+import { recordedServerError } from "@/security/serverError";
 import type { AuthResult } from "@/types/auth";
 
 /** AuthResult minus the unauthenticated case — what the handler is guaranteed. */
@@ -25,7 +25,7 @@ export type SignedActor = Exclude<AuthResult, { type: "unauthenticated" }>;
  *   2. read raw body → authenticateRequest(req, rawBody);
  *   3. reject unauthenticated → 401;
  *   4. JSON parse (malformed → 400);
- *   5. top-level catch → logBackendError + 500, so a handler throw can't escape.
+ *   5. top-level catch → recordedServerError, so a handler throw can't escape.
  *
  *   export const POST = withKiosk(
  *       { rateLimit: { name: "scan", limit: 300 } },
@@ -60,10 +60,7 @@ export function withKiosk<T = unknown>(
 
             return await handler(req, body, auth);
         } catch (error) {
-            const route = `${req.method} ${new URL(req.url).pathname}`;
-            console.error(`Kiosk route error (${route}):`, error);
-            await logBackendError(error, route);
-            return apiError("Internal Server Error", 500);
+            return recordedServerError(`Kiosk route error (${req.method} ${new URL(req.url).pathname})`, error, req);
         }
     };
 }

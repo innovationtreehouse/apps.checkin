@@ -5,8 +5,8 @@ import { authOptions } from '@/lib/auth-options';
 import { getKioskPublicKeys, verifyKioskSignature } from './verify-kiosk';
 import { config, isStagingAccessAllowed } from './config';
 import { apiError } from './api-response';
-import { logBackendError } from './logger';
 import { isAcceptedSession } from './session/acceptedSession';
+import { recordedServerError } from '@/security/serverError';
 import type { AuthenticatedUser, AuthResult, NavRole } from '@/types/auth';
 
 /**
@@ -174,37 +174,34 @@ export function withAuth<Ctx = unknown>(...args: WithAuthArgs<Ctx>): WrappedRout
     // (a subtype) at runtime, and the inner handler keeps its NextRequest typing.
     return async (req: Request, ctx?: Ctx) => {
         const nreq = req as NextRequest;
-        const auth = await authenticateRequest(nreq);
+        try {
+            const auth = await authenticateRequest(nreq);
 
-        if (auth.type === 'unauthenticated') {
-            return apiError('Unauthorized', 401);
-        }
+            if (auth.type === 'unauthenticated') {
+                return apiError('Unauthorized', 401);
+            }
 
-        // The kiosk signature is checked here over an empty body, so it only
-        // authenticates a bodiless read: a kiosk write must verify its own body.
-        if (auth.type === 'kiosk' && (!kioskHandler || !['GET', 'HEAD'].includes(nreq.method))) {
-            return apiError('Forbidden', 403);
-        }
-
-        if (options.roles && auth.type === 'session') {
-            const user = auth.user;
-            const hasRole = options.roles.some(role => user[role] === true);
-            if (!hasRole) {
+            // The kiosk signature is checked here over an empty body, so it only
+            // authenticates a bodiless read: a kiosk write must verify its own body.
+            if (auth.type === 'kiosk' && (!kioskHandler || !['GET', 'HEAD'].includes(nreq.method))) {
                 return apiError('Forbidden', 403);
             }
-        }
 
-        try {
+            if (options.roles && auth.type === 'session') {
+                const user = auth.user;
+                const hasRole = options.roles.some(role => user[role] === true);
+                if (!hasRole) {
+                    return apiError('Forbidden', 403);
+                }
+            }
+
             if (auth.type === 'session') return await handler(nreq, auth, ctx as Ctx);
             if (kioskHandler) return await kioskHandler(nreq, auth, ctx as Ctx);
             return apiError('Forbidden', 403);
         } catch (error) {
             // Next's redirect()/notFound() and render bailouts are control flow, not failures.
             unstable_rethrow(error);
-            const route = `${nreq.method} ${new URL(nreq.url).pathname}`;
-            console.error(`Route error (${route}):`, error);
-            await logBackendError(error, route);
-            return apiError('Internal Server Error', 500);
+            return recordedServerError(`Route error (${nreq.method} ${new URL(nreq.url).pathname})`, error, nreq);
         }
     };
 }

@@ -339,6 +339,54 @@ describe('withAuth — handler throws', () => {
     });
 });
 
+describe('withAuth — sign-in throws', () => {
+    const boom = new Error('sign-in is down');
+    let consoleError: jest.SpyInstance;
+    beforeEach(() => {
+        consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    });
+    afterEach(() => consoleError.mockRestore());
+
+    it('records the failure once, answers the opaque 500 and never runs the handler', async () => {
+        mockSession.mockRejectedValue(boom);
+        const route = withAuth({ roles: ['isSysadmin'] }, handler);
+        const res = await route(new Request('http://localhost/api/whatever?email=x', { method: 'PATCH' }));
+
+        expect(res.status).toBe(500);
+        expect(await res.json()).toEqual({ error: 'Internal Server Error' });
+        expect(logBackendError).toHaveBeenCalledTimes(1);
+        expect(logBackendError).toHaveBeenCalledWith(boom, 'PATCH /api/whatever');
+        expect(handler).not.toHaveBeenCalled();
+    });
+
+    it('still answers the opaque 500 when the log write fails', async () => {
+        mockSession.mockRejectedValue(boom);
+        jest.mocked(logBackendError).mockRejectedValueOnce(new Error('log is down'));
+        const res = await withAuth({}, handler)(sessionReq());
+
+        expect(res.status).toBe(500);
+        expect(await res.json()).toEqual({ error: 'Internal Server Error' });
+        expect(handler).not.toHaveBeenCalled();
+    });
+
+    it("lets Next's control flow propagate", async () => {
+        mockSession.mockImplementation(async () => redirect('/elsewhere'));
+
+        await expect(withAuth({}, handler)(sessionReq())).rejects.toThrow('NEXT_REDIRECT');
+        expect(logBackendError).not.toHaveBeenCalled();
+        expect(handler).not.toHaveBeenCalled();
+    });
+
+    it('logs nothing for a 401 or a 403', async () => {
+        expect((await withAuth({}, handler)(sessionReq())).status).toBe(401);
+        mockSession.mockResolvedValue({ user: user() });
+        expect((await withAuth({ roles: ['isSysadmin'] }, handler)(sessionReq())).status).toBe(403);
+
+        expect(logBackendError).not.toHaveBeenCalled();
+        expect(consoleError).not.toHaveBeenCalled();
+    });
+});
+
 describe('withAuth — kiosk routes while no signing key is configured', () => {
     const ORIGINAL_ENV = process.env.CHECKIN_ENV;
     afterEach(() => {
