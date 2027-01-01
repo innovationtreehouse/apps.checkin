@@ -64,7 +64,7 @@ export async function ownHouseholdCheck(
  */
 function problemPersonIds({ personId, process, order }: ProblemRecords): number[] {
     const named = order === null || order === "unreadable" ? [] : parseCheckinAccountIds(orderAttr(order, "CheckMeIn_Account_ID") ?? "");
-    return [...new Set([personId, process?.subjectPersonId ?? null, ...named].filter((id) => id !== null && Math.abs(id) <= MAX_INT4))];
+    return [...new Set([personId, process?.subjectPersonId ?? null, ...named].filter((id) => id !== null).filter((id) => Math.abs(id) <= MAX_INT4))];
 }
 
 /** The household of each id that has a Person row; a merged-away or unknown id is absent. */
