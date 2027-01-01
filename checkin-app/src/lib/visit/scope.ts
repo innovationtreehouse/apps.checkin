@@ -3,6 +3,7 @@ import type { TxClient } from "@/lib/db-client";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { householdLeadship } from "@/lib/household/leads";
+import { OWN_HOUSEHOLD_VISIT_REFUSAL } from "@/lib/visitTimes";
 import { ServiceError } from "@checkin/component-kit";
 
 export type VisitSubject = { id: number; isKeyholder: boolean };
@@ -31,9 +32,6 @@ export async function visitSubject(actorId: number, subjectId: number): Promise<
     if (!lead?.isLead || lead.householdId !== subject.householdId) return null;
     return subject;
 }
-
-export const OWN_HOUSEHOLD_VISIT_REFUSAL =
-    "You cannot change visits for yourself or your own household here. Use My Visits: you can fix your own there, and a household lead can fix a household member's. Or ask a Board member outside your household.";
 
 /**
  * Refuses a staff change to a visit of someone in an archived household, or in the

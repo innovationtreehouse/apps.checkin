@@ -55,7 +55,7 @@ const VISIT_LOG_SELECT = {
     arrivedVia: true,
     departedVia: true,
     facilityCloseId: true,
-    person: { select: { email: true, name: true } },
+    person: { select: { email: true, name: true, householdId: true } },
     event: { select: { name: true } },
 } as const;
 

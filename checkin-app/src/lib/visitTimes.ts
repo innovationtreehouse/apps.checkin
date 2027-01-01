@@ -121,3 +121,7 @@ export function isUnchangedTime(submitted: Date, stored: Date | null): boolean {
 
 /** Why a reconciliation path refuses a visit still open: only the kiosk or the 11 PM close ends one. */
 export const OPEN_VISIT_REFUSAL = "This person is still checked in. They badge out at the kiosk, or the 11 PM close ends the visit.";
+
+/** Why staff may not add, correct, remove or restore a visit of their own or of someone in their household. */
+export const OWN_HOUSEHOLD_VISIT_REFUSAL =
+  "You cannot change visits for yourself or your own household here. Use My Visits: you can fix your own there, and a household lead can fix a household member's. Or ask a Board member outside your household.";

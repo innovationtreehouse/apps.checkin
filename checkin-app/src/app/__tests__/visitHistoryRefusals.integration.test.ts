@@ -37,7 +37,7 @@ beforeAll(async () => {
     prisma = (await import('@/lib/prisma')).default;
     const { fixtureClient } = await import('@/lib/dev/fixtureClient');
     ({ withArchivedHouseholds } = await import('@/lib/household/archived'));
-    ownHouseholdRefusal = (await import('@/lib/visit/scope')).OWN_HOUSEHOLD_VISIT_REFUSAL;
+    ownHouseholdRefusal = (await import('@/lib/visitTimes')).OWN_HOUSEHOLD_VISIT_REFUSAL;
     archivedRefusal = (await import('@/lib/household/archiveGuard')).ARCHIVED_HOUSEHOLD_REFUSAL;
     const { archiveHousehold } = await import('@/lib/household/archiveAction');
 
