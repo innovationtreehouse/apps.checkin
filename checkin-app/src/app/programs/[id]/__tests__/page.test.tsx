@@ -607,7 +607,7 @@ describe("ProgramEnrollmentPage", () => {
     const LEAD_ADDS_CONTACT = "A household lead must add an emergency contact before anyone can enroll.";
 
     /** Opens the picker for Sam Viewer, whose relative is Robin. A lead can enroll Robin; anyone else only themself. */
-    async function openPicker(isHouseholdLead: boolean, hasEmergencyContact: boolean, program: object) {
+    async function openPicker(isHouseholdLead: boolean, hasEmergencyContact: boolean, program: Record<string, unknown>) {
         setSession({ id: 101, ageBand: 'adult', householdLead: isHouseholdLead });
         mockFetchJson({
             "/api/household/intake": { hasEmergencyContact },
