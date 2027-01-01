@@ -233,9 +233,7 @@ function IgnoredFiles({ entries, onDone }: { entries: IgnoredFile[]; onDone: () 
   const { formatDate } = useOrgTimeFormat();
   if (entries.length === 0) return null;
   const remove = async (id: number) => {
-    const removed = await send(`/ignored-files/${id}`, "DELETE", undefined, "Removed from the ignore list", "Couldn't remove the file from the ignore list");
-    if (removed) onDone();
-    return removed;
+    if (await send(`/ignored-files/${id}`, "DELETE", undefined, "Removed from the ignore list", "Couldn't remove the file from the ignore list")) onDone();
   };
   return (
     <Stack mt="xl">
@@ -252,20 +250,7 @@ function IgnoredFiles({ entries, onDone }: { entries: IgnoredFile[]; onDone: () 
               <Table.Td><Text ff="monospace" size="sm" title={e.fileHash}>{e.fileHash.slice(0, 12)}</Text></Table.Td>
               <Table.Td>{formatDate(e.createdAt)}</Table.Td>
               <Table.Td>
-                <ConfirmButton
-                  size="compact-xs" variant="subtle"
-                  label="Remove"
-                  title="Remove this file from the ignore list?"
-                  loss={
-                    <>
-                      Mail intake will stop skipping file <strong>{e.fileHash.slice(0, 12)}</strong>, ignored
-                      for: <strong>{e.reason}</strong>. New mail with it can become a receipt or be held again. To ignore it
-                      again, choose &quot;Ignore this file from now on&quot; on a discarded or rejected receipt with the file, or
-                      discard and ignore it here when it is next held.
-                    </>
-                  }
-                  onConfirm={() => remove(e.id)}
-                />
+                <Button size="compact-xs" variant="subtle" color="red" onClick={() => void remove(e.id)}>Remove</Button>
               </Table.Td>
             </Table.Tr>
           ))}

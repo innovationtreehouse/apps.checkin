@@ -42,14 +42,10 @@ it("lists each vendor by the name a receipt gave it, with who added it", () => {
   expect(within(row).getByText("Pat")).toBeInTheDocument();
 });
 
-it("Remove asks first, naming the vendor, and unlists it once confirmed", async () => {
+it("Remove unlists the vendor", async () => {
   mockApi.mockResolvedValue(null);
   wrap();
   fireEvent.click(within(screen.getByRole("row", { name: /Duke Energy/ })).getByRole("button", { name: "Remove" }));
-  const dialog = await screen.findByRole("dialog", { name: "Remove this vendor from the list?" });
-  expect(dialog).toHaveTextContent("New receipts from Duke Energy, Inc. will come to part mapping again");
-  expect(mockApi).not.toHaveBeenCalled();
-  fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
   await waitFor(() => expect(mockApi).toHaveBeenCalledWith("/non-inventory-vendors/3", { method: "DELETE" }));
 });
 

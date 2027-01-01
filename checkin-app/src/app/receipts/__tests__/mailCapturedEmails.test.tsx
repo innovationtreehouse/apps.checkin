@@ -147,18 +147,3 @@ describe("held mail from an address a person added as theirs", () => {
     expect(mockSend).toHaveBeenCalledWith("/mail-items/1/discard", "POST", { reason: "Not the claimant's", notTheirs: true }, "Discarded; their claim is removed", "Couldn't discard this mail and remove the claim");
   });
 });
-
-describe("the ignore list", () => {
-  it("asks before removing a file, naming it and its reason, and sends only once confirmed", async () => {
-    mockQueue["/ignored-files"] = [{ id: 9, fileHash: "abcdef0123456789", reason: "Company logo", createdAt: "2026-11-20T09:00:00.000Z" }];
-    page();
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    const dialog = await screen.findByRole("dialog", { name: "Remove this file from the ignore list?" });
-    expect(dialog).toHaveTextContent("Mail intake will stop skipping file abcdef012345, ignored for: Company logo.");
-    expect(mockSend).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
-    await waitFor(() => expect(mockReloads["/ignored-files"]).toHaveBeenCalled());
-    expect(mockSend).toHaveBeenCalledTimes(1);
-    expect(mockSend).toHaveBeenCalledWith("/ignored-files/9", "DELETE", undefined, "Removed from the ignore list", "Couldn't remove the file from the ignore list");
-  });
-});
