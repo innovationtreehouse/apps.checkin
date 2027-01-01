@@ -2,7 +2,7 @@
 import type { DbClient } from "@/lib/db-client";
 import { bgStatus } from "@/lib/membership/bgStatus";
 import { checkStanding } from "@/lib/membership/checkStanding";
-import { positionCheckThreshold } from "@/lib/membership/positionCheck";
+import { lacksCurrentCheck } from "@/lib/membership/positionCheck";
 import { bgFreshThreshold, bgThresholdForYear, bgValidUntilBoundary } from "@/lib/membership/renewal";
 import { membershipYearOf, membershipYearStart } from "@/lib/programYear";
 import { isSupervisingAdult } from "@/lib/supervision";
@@ -20,8 +20,9 @@ const countsForMembership = (check: Date | null, { orgMembershipYearBoundary: bo
     checkStanding(check, [], bgThresholdForYear(boundary, bgRecheckMonths, boundary && membershipYearOf(boundary, today))) === "CLEARED";
 
 const passesPositionGate = async (check: Date, settings: Settings, today: Date) => {
-    const db = { boardSettings: { findUnique: async () => settings } } as unknown as DbClient;
-    return checkStanding(check, [], await positionCheckThreshold(db, today)) === "CLEARED";
+    const person = { dateOfBirth: null, isDeclaredAdult: true, ageToCome: null, lastBackgroundCheck: check };
+    const db = { boardSettings: { findUnique: async () => settings }, person: { findUnique: async () => person } } as unknown as DbClient;
+    return !(await lacksCurrentCheck(db, 1, today));
 };
 
 describe("the days a background check counts", () => {
