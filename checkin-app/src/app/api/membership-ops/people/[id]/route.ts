@@ -7,7 +7,8 @@ import { withAuth } from "@/lib/auth";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { nameWrite, nicknameWrite, isNicknameWrite } from "@/lib/person/name";
 import { apiError } from "@/lib/api-response";
-import { acceptedAgeToCome, AGE_GROUP_BOARD_ONLY_REFUSAL, AGE_GROUP_CHOICE_REFUSAL, AGE_REQUIRED_REFUSAL, ageGroupRefusal, changesAge, leavesAgeUnknown } from "@/lib/person/adultDob";
+import { acceptedAgeToCome, AGE_GROUP_BOARD_ONLY_REFUSAL, AGE_GROUP_CHOICE_REFUSAL, AGE_REQUIRED_REFUSAL, ageGroupRefusal } from "@/lib/person/adultDob";
+import { ageEditRefusal } from "@/lib/person/rules/ageEdit";
 import { OWN_HOUSEHOLD_EMAIL_CHANGE_REFUSAL, refuseSelfGrant } from "@/lib/membership/selfGrantGuard";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 import { EMAIL_CHANGE_IN_USE_REFUSAL, isBadEmailChange, isEmailInUseError } from "@/lib/household/emailInUse";
@@ -91,7 +92,7 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
         const { dateOfBirth: priorDob, householdId, ageToCome: _ageToCome, ...prior } = existing;
 
         const declaration = body.isDeclaredAdult === undefined ? {} : { isDeclaredAdult: Boolean(body.isDeclaredAdult) };
-        if (changesAge(declaration, existing) && leavesAgeUnknown(declaration, existing)) {
+        if (ageEditRefusal(declaration, existing, true)) {
             return apiError(AGE_REQUIRED_REFUSAL, 400);
         }
 

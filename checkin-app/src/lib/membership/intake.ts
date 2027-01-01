@@ -25,7 +25,8 @@ import { upsertPrimaryContact, reconcileAndWarn, type EmergencyContactWarning } 
 import { normalizeAddressInput, pickAddress, type StructuredAddress } from "@/lib/address";
 import { intakeRowProblem } from "@/lib/intake/rowProblem";
 import { INTAKE_PROFILES, missingRequiredFields } from "@/lib/intake/profiles";
-import { AGE_REQUIRED_REFUSAL, changesAge, leavesAgeUnknown, normalizeAdultDob, over25Refusal } from "@/lib/person/adultDob";
+import { AGE_REQUIRED_REFUSAL, leavesAgeUnknown, normalizeAdultDob, over25Refusal } from "@/lib/person/adultDob";
+import { ageEditRefusal } from "@/lib/person/rules/ageEdit";
 import { addPersonToHousehold } from "@/lib/person/householdCommands";
 import { nameWrite } from "@/lib/person/name";
 import type { TxClient } from "@/lib/db-client";
@@ -92,7 +93,7 @@ type AgeOnFile = { dateOfBirth: Date | null; isDeclaredAdult: boolean | null };
 
 /** The age write for an existing person, refused when it would leave someone who has an age on file without one. */
 function keepsAgeOnFile(age: ReturnType<typeof normalizeAdultDob>, onFile: AgeOnFile | undefined, field: string) {
-    if (changesAge(age, onFile) && leavesAgeUnknown(age, onFile)) {
+    if (ageEditRefusal(age, onFile, true)) {
         throw new IntakeError("age_required", AGE_REQUIRED_REFUSAL, [field]);
     }
     return age;

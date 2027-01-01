@@ -8,16 +8,16 @@ import { reconcileAndWarn } from "@/lib/emergencyContacts/service";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { HOUSEHOLD_PEER_SELECT } from "@/lib/household/participantProjection";
 import { householdLeadship, householdLeadsWhere, setsHouseholdAges } from "@/lib/household/leads";
-import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL, changesAge, InvalidDobError, leavesAgeUnknown, normalizeAdultDob, over25Refusal, YOUTH_READ_ONLY_REFUSAL } from "@/lib/person/adultDob";
+import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL, InvalidDobError, normalizeAdultDob, YOUTH_READ_ONLY_REFUSAL } from "@/lib/person/adultDob";
+import { ageEditRefusal } from "@/lib/person/rules/ageEdit";
+import { memberEmailEdit, recordEditRefusal } from "@/lib/person/rules/memberEdit";
 import { nameWrite, nicknameWrite, isNicknameWrite } from "@/lib/person/name";
-import { isYouthPerson } from "@/lib/programAge";
 import { apiError } from "@/lib/api-response";
 import { getEmailSenderIdentity } from "@/lib/emailIdentity";
 import { lockedEmailHelp } from "@/lib/person/signInEmail";
-import { EMAIL_LOCK_RELATIONS, holdsEmailGrant } from "@/lib/person/emailLock";
+import { EMAIL_LOCK_RELATIONS } from "@/lib/person/emailLock";
 import { isDesignatedEmail, designatedEmailRefusalForBoard } from "@/lib/membership/volunteerDesignation";
-import { canonicalizeEmail } from "@/lib/emailNormalize";
-import { EMAIL_IN_USE_REFUSAL, isBadEmailChange, isEmailInUseError } from "@/lib/household/emailInUse";
+import { EMAIL_IN_USE_REFUSAL, isEmailInUseError } from "@/lib/household/emailInUse";
 import { trustStatus } from "@/lib/roles";
 import { lockAndFindDeniedHousehold, raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { personActor } from "@/lib/auditActor";
@@ -88,42 +88,27 @@ export const PATCH = withAuth(
             }
 
             const today = await orgToday();
-            if (personId === userId && isYouthPerson(targetHouseholdMember, today)) {
-                return apiError(YOUTH_READ_ONLY_REFUSAL, 403);
-            }
-
-            const declarationRefusal = over25Refusal(dob, over25, targetHouseholdMember, today);
-            if (declarationRefusal) return apiError(declarationRefusal, 400);
+            const edit = { ownRecord: personId === userId, dob, over25 };
+            const recordRefusal = recordEditRefusal(edit, targetHouseholdMember, today);
+            if (recordRefusal?.reason === "youth_read_only") return apiError(YOUTH_READ_ONLY_REFUSAL, 403);
+            if (recordRefusal) return apiError(recordRefusal.message, 400);
 
             const age = normalizeAdultDob(dob, today, over25, targetHouseholdMember.dateOfBirth);
-            if (changesAge(age, targetHouseholdMember) && leavesAgeUnknown(age, targetHouseholdMember)) {
-                return apiError(AGE_REQUIRED_REFUSAL, 400);
-            }
-            if (changesAge(age, targetHouseholdMember) && !(await setsHouseholdAges(prisma, userId, householdId))) {
+            const ageRefusal = ageEditRefusal(age, targetHouseholdMember, false);
+            if (ageRefusal === "age_required") return apiError(AGE_REQUIRED_REFUSAL, 400);
+            if (ageRefusal === "lead_only" && !(await setsHouseholdAges(prisma, userId, householdId))) {
                 return apiError(AGE_LEAD_ONLY_REFUSAL, 403);
             }
 
-            // A linked sign-in's email is its sign-in address; only the board changes it.
-            if (email !== undefined && targetHouseholdMember._count.accounts > 0) {
+            const emailEdit = memberEmailEdit(email, targetHouseholdMember);
+            if (emailEdit === "bad_email") return apiError("Invalid email format", 400);
+            if (emailEdit === "sign_in_linked" || emailEdit === "grant_held") {
                 const { replyTo } = await getEmailSenderIdentity();
                 return apiError(lockedEmailHelp(replyTo?.[0]), 400);
             }
 
-            if (isBadEmailChange(email, targetHouseholdMember.email)) {
-                return apiError("Invalid email format", 400);
-            }
-
-            // The email is the sign-in key, so a member holding board-granted authority keeps
-            // the address the board granted it to. The form resends it on every save, so an
-            // equivalent address passes the check but is never written over the stored one.
-            const holdsGrant = holdsEmailGrant(targetHouseholdMember);
-            if (holdsGrant && email !== undefined && canonicalizeEmail(email ?? "") !== canonicalizeEmail(targetHouseholdMember.email ?? "")) {
-                const { replyTo } = await getEmailSenderIdentity();
-                return apiError(lockedEmailHelp(replyTo?.[0]), 400);
-            }
-
+            const { holdsGrant, emailChanged } = emailEdit;
             // The form resends an unchanged email on every save; only a change is refused.
-            const emailChanged = email && canonicalizeEmail(email) !== canonicalizeEmail(targetHouseholdMember.email ?? "");
             if (emailChanged && await isDesignatedEmail(prisma, email)) {
                 return apiError(await designatedEmailRefusalForBoard(), 400);
             }
@@ -140,14 +125,16 @@ export const PATCH = withAuth(
                 if (personId !== userId && !await tx.person.findFirst({ where: { id: userId, ...householdLeadsWhere(householdId) }, select: { id: true } })) {
                     throw new LeadRequiredError(EDIT_LEAD_ONLY_REFUSAL);
                 }
-                if (personId === userId && isYouthPerson(storedAge, today)) throw new YouthReadOnlyError();
-                const storedDeclarationRefusal = over25Refusal(dob, over25, storedAge, today);
-                if (storedDeclarationRefusal) throw new DeclarationRefusedError(storedDeclarationRefusal);
+                const storedRecordRefusal = recordEditRefusal(edit, storedAge, today);
+                if (storedRecordRefusal?.reason === "youth_read_only") throw new YouthReadOnlyError();
+                if (storedRecordRefusal) throw new DeclarationRefusedError(storedRecordRefusal.message);
                 const ageToWrite = normalizeAdultDob(dob, today, over25, storedAge.dateOfBirth);
-                if (changesAge(ageToWrite, storedAge) && leavesAgeUnknown(ageToWrite, storedAge)) throw new AgeRequiredError();
-                if (changesAge(ageToWrite, storedAge) && !(await setsHouseholdAges(tx, userId, householdId))) {
+                const storedAgeRefusal = ageEditRefusal(ageToWrite, storedAge, false);
+                if (storedAgeRefusal === "age_required") throw new AgeRequiredError();
+                if (storedAgeRefusal === "lead_only" && !(await setsHouseholdAges(tx, userId, householdId))) {
                     throw new LeadRequiredError(AGE_LEAD_ONLY_REFUSAL);
                 }
+                // A grant holder may resend an equivalent address, which is never written over the stored one.
                 const updatedHouseholdMember = await changeSignInEmail(tx, { id: personId, householdId, email: targetHouseholdMember.email }, holdsGrant ? undefined : email, {
                     by: { actor: personActor(userId), cause: "household_card_edit" },
                     sameInboxSkipsTreehouseCheck: true,

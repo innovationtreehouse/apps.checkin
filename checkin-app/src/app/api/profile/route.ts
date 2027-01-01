@@ -6,7 +6,8 @@ import { withAuth } from "@/lib/auth";
 import { handler, notFound, unauthorized } from "@/security/handler";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { isYouthPerson } from "@/lib/programAge";
-import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL, changesAge, InvalidDobError, leavesAgeUnknown, normalizeAdultDob, YOUTH_READ_ONLY_REFUSAL } from "@/lib/person/adultDob";
+import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL, InvalidDobError, normalizeAdultDob, YOUTH_READ_ONLY_REFUSAL } from "@/lib/person/adultDob";
+import { ageEditRefusal } from "@/lib/person/rules/ageEdit";
 import { setsHouseholdAges } from "@/lib/household/leads";
 import { nameWrite, nicknameWrite, isNicknameWrite } from "@/lib/person/name";
 import { NOTIFICATION_SETTINGS_REFUSAL, parseNotificationSettings } from "@/lib/person/notificationSettings";
@@ -82,10 +83,9 @@ export const PATCH = withAuth(
             // The profile form always submits both age fields, so either one
             // stands for both; notification-only PATCHes leave them unchanged.
             const age = dob !== undefined || over25 !== undefined ? normalizeAdultDob(dob || null, today, !!over25) : {};
-            if (changesAge(age, me) && leavesAgeUnknown(age, me)) {
-                return apiError(AGE_REQUIRED_REFUSAL, 400);
-            }
-            if (me?.householdId && changesAge(age, me) && !(await setsHouseholdAges(prisma, userId, me.householdId))) {
+            const ageRefusal = ageEditRefusal(age, me, !me?.householdId);
+            if (ageRefusal === "age_required") return apiError(AGE_REQUIRED_REFUSAL, 400);
+            if (ageRefusal === "lead_only" && me?.householdId && !(await setsHouseholdAges(prisma, userId, me.householdId))) {
                 return apiError(AGE_LEAD_ONLY_REFUSAL, 403);
             }
 
@@ -101,8 +101,9 @@ export const PATCH = withAuth(
                     });
                     storedDob = current?.dateOfBirth ?? null;
                     if (current && isYouthPerson(current, today) && !onlyNotificationSettings) throw new YouthReadOnlyError();
-                    if (changesAge(age, current) && leavesAgeUnknown(age, current)) throw new AgeRequiredError();
-                    if (current?.householdId && changesAge(age, current) && !(await setsHouseholdAges(tx, userId, current.householdId))) {
+                    const storedAgeRefusal = ageEditRefusal(age, current, !current?.householdId);
+                    if (storedAgeRefusal === "age_required") throw new AgeRequiredError();
+                    if (storedAgeRefusal === "lead_only" && current?.householdId && !(await setsHouseholdAges(tx, userId, current.householdId))) {
                         throw new AgeLeadRequiredError();
                     }
                 }
