@@ -1,5 +1,6 @@
 import { adminComp, auditOrders, enrollmentBucket, membershipBucket, newestCreates, programsByVariant } from "@/lib/finance/rules/matchAudit";
 import { MEMBERSHIP_BOUGHT_OUTSIDE_APP } from "@/lib/finance/reconcile/rules/membership";
+import { explain, type Cause } from "@/lib/finance/reconcile/reasons";
 import type { MirrorAuditOrder } from "@/lib/shopifyRead/client";
 
 const mirrored = { inMirror: new Set(["500", "501"]), reversedIds: new Set(["501"]), minReal: BigInt(100) };
@@ -72,5 +73,22 @@ describe("auditOrders", () => {
         expect(audit(order(), tracked(MEMBERSHIP_BOUGHT_OUTSIDE_APP))).toEqual({ bucket: "UNCLAIMED_PAID", expected: ["program: Robotics"] });
         expect(audit(order({ matchedVariantIds: ["m"] }), tracked(MEMBERSHIP_BOUGHT_OUTSIDE_APP)).bucket).toBe("TRACKED_EXCEPTION");
         expect(audit(order(), tracked(`${MEMBERSHIP_BOUGHT_OUTSIDE_APP} And the programs are unclear.`)).bucket).toBe("TRACKED_EXCEPTION");
+    });
+
+    const membershipCauses: Cause[] = [
+        { cause: "membership_attr_unreadable" },
+        { cause: "membership_process_missing", processId: 77 },
+        { cause: "membership_several_pending", processIds: [11, 12] },
+    ];
+    it.each(membershipCauses)("a $cause problem naming no application covers only the order's membership", async (cause) => {
+        const why = await explain(cause);
+        const tracked = (reason: string | null) => ({ trackedExceptions: [{ shopifyOrderId: "1", processId: null, programId: null, reason }] });
+        expect(audit(order(), tracked(why))).toEqual({ bucket: "UNCLAIMED_PAID", expected: ["program: Robotics"] });
+        expect(audit(order({ matchedVariantIds: ["m"] }), tracked(why)).bucket).toBe("TRACKED_EXCEPTION");
+        expect(audit(order(), tracked(`${why} And the programs are unclear.`)).bucket).toBe("TRACKED_EXCEPTION");
+    });
+
+    it.each([null, "tracked by hand"])("a problem naming nothing, with reason %p, still covers the whole order", (reason) => {
+        expect(audit(order(), { trackedExceptions: [{ shopifyOrderId: "1", processId: null, programId: null, reason }] }).bucket).toBe("TRACKED_EXCEPTION");
     });
 });

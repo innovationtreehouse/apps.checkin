@@ -190,6 +190,12 @@ describe('kind: order', () => {
         expect(recordPaymentExceptionMock).not.toHaveBeenCalled();
     });
 
+    it('looks for a claiming application by the match audit\'s rule, so a closed or blocked one does not refuse the click', async () => {
+        mirrorMock.ordersByLegacyIds.mockResolvedValue([paidOrder('902')]);
+        expect((await POST(req({ kind: 'order', shopifyOrderId: '902' }))).status).toBe(200);
+        expect(prismaMock.orgMembershipProcess.findFirst.mock.calls[0][0].where).toEqual({ shopifyOrderId: '902', status: { notIn: ['ARCHIVED', 'BLOCKED'] } });
+    });
+
     it('409 when a program enrollment has since claimed the order — not raised', async () => {
         mirrorMock.ordersByLegacyIds.mockResolvedValue([paidOrder('903')]);
         prismaMock.programParticipant.findFirst.mockResolvedValue({ programId: 7 });

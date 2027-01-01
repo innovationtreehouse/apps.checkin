@@ -8,7 +8,7 @@ import { recordPaymentException, type PaymentExceptionNotice } from "@/lib/finan
 import { enqueueBoardPaymentException } from "@/lib/membership/boardAlerts";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
-import { PAYMENT_BASIS_AUDITED_STATUSES } from "@/lib/membership/lifecycle";
+import { claimsItsOrderWhere, PAYMENT_BASIS_AUDITED_STATUSES } from "@/lib/membership/lifecycle";
 import { isPaid } from "@/lib/finance/reconcile/orderStatus";
 import { explain } from "@/lib/finance/reconcile/reasons";
 import type { TrackBody } from "@/types/matchAudit";
@@ -62,14 +62,14 @@ async function trackOrder(tx: TxClient, shopifyOrderId: string): Promise<Payment
     const [order] = await mirror.ordersByLegacyIds([shopifyOrderId]);
     if (!order) throw new ApiResponseError(409, "Order not found in the mirror");
     if (!isPaid(order)) throw new ApiResponseError(409, "Order is no longer paid — refunded or cancelled since the audit");
-    // Since-activated: a non-archived membership process or ANY enrollment now carries this order.
+    // Since-activated: a membership process that claims this order, or ANY enrollment, now carries it.
     // ponytail: skip the variant re-check here — the panel only surfaces variant-matched
     // orders and the caller is board-gated, so re-deriving the whole membership+program
     // variant set per click (a second sweep) buys only defense against a forged id, not
     // against the real "since-resolved" cases (activated / refunded), which the checks
     // here cover. Add the variant intersection if a non-board surface ever calls this.
     const claimedProc = await tx.orgMembershipProcess.findFirst({
-        where: { shopifyOrderId, status: { not: "ARCHIVED" } },
+        where: { shopifyOrderId, ...claimsItsOrderWhere },
         select: { id: true },
     });
     const claimedEnroll = await tx.programParticipant.findFirst({

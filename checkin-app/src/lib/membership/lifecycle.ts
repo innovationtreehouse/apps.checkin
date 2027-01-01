@@ -248,6 +248,13 @@ export const grantableApplicationWhere: Where = {
     status: "PENDING_PAYMENT",
 };
 
+/**
+ * An application whose recorded store order counts as claimed. An ARCHIVED one was
+ * abandoned, so its money is nobody's. A BLOCKED one took the money and granted no access,
+ * so a refund is owed.
+ */
+export const claimsItsOrderWhere: Where = { status: { notIn: ["ARCHIVED", "BLOCKED"] } };
+
 /** A filter on the recorded year. `appliesToYear: null` would match every row with no year. */
 const recordedYear = (year: number | null) => year ?? { in: [] as number[] };
 

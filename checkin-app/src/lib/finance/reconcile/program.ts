@@ -10,7 +10,7 @@ import { parseCheckinAccountIds } from "@/lib/shopify/accountIds";
 import { raisePaymentException } from "./exceptions";
 import { isPaid } from "./orderStatus";
 import { explain, type Cause } from "./reasons";
-import { MEMBERSHIP_BOUGHT_OUTSIDE_APP } from "./rules/membership";
+import { coversMembershipOnly, MEMBERSHIP_BOUGHT_OUTSIDE_APP } from "./rules/membership";
 
 /**
  * Program forward recovery: a paid order whose enrollments are still PENDING is a
@@ -156,7 +156,7 @@ async function raiseUnclaimedSeats(order: MirrorOrder, reasonFor: (seats: Unclai
     });
     const others = raised.filter((r) => !(r.kind === "UNCLAIMED_SEATS" && r.personId === null));
     // A problem naming no program covers the whole order, unless the membership pass raised it.
-    if (others.some((r) => r.programId === null && r.reason !== MEMBERSHIP_BOUGHT_OUTSIDE_APP) && !(await isMembershipUnmatched(order))) return true;
+    if (others.some((r) => r.programId === null && !coversMembershipOnly(r.reason)) && !(await isMembershipUnmatched(order))) return true;
     const uncovered = unclaimed.filter((u) => !others.some((r) => r.programId === u.programId));
     if (uncovered.length === 0) return true;
 
