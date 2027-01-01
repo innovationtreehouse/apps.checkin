@@ -5,7 +5,7 @@
  * Concurrency test for attest(): two reviewers attesting the same check review at
  * the same time must serialize on the FOR UPDATE lock so the review clears exactly
  * once (no double clearance / double background-date stamp), and a clearing approval
- * and a rejection never both land. Guards the check-then-act window in
+ * and a rejection never both land, and two rejections end the person's check date once. Guards the check-then-act window in
  * lib/membership/review.ts.
  */
 
@@ -181,6 +181,30 @@ describe('attest() concurrency', () => {
         ]);
         const { lastBackgroundCheck } = await prisma.person.findUniqueOrThrow({ where: { id: leadId } });
         expect(lastBackgroundCheck !== null).toBe(winner === 'APPROVE');
+    });
+
+    // Nothing is on record, so both decisions land and the order they commit in must not matter.
+    it.each([
+        ['two rejections', 'REJECT', 'REJECT', null],
+        ['a rejection, then an approval', 'REJECT', 'APPROVE', '2026-06-01'],
+        ['an approval, then a rejection', 'APPROVE', 'REJECT', '2026-06-01'],
+    ] as const)('%s at the same moment both land, with one clear result', async (_label, one, two, dateAfter) => {
+        const { processId, leadId } = await makePendingProcess();
+        await fixtureClient.person.update({ where: { id: leadId }, data: { lastBackgroundCheck: new Date('2026-06-01T00:00:00.000Z') } });
+
+        const landed = await decideInOrder(processId, () => attest(revB, processId, { result: one }), () => attest(revC, processId, { result: two }));
+        expect(landed.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+
+        const review = await prisma.orgMembershipProcess.findUniqueOrThrow({
+            where: { id: processId },
+            include: { attestations: { orderBy: { id: 'asc' }, select: { reviewerId: true, result: true } } },
+        });
+        expect(review.status).toBe('BLOCKED');
+        expect(review.attestations).toEqual([{ reviewerId: revB, result: one }, { reviewerId: revC, result: two }]);
+        const { lastBackgroundCheck } = await prisma.person.findUniqueOrThrow({ where: { id: leadId } });
+        expect(lastBackgroundCheck?.toISOString().slice(0, 10) ?? null).toBe(dateAfter);
+
+        await expect(attest(revA, processId, { result: 'REJECT' })).rejects.toMatchObject({ code: 'wrong_phase' });
     });
 
     it('a REJECT audit carries the rejecting reviewer\'s id, not another reviewer\'s', async () => {

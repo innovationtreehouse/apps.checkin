@@ -525,7 +525,8 @@ export const TRANSITIONS: readonly Transition<TState, string, ProcessKind>[] = [
     { from: "PENDING_PAYMENT", to: "PENDING_EXTERNAL_ACTION", event: "activate", actor: "shopify/board", guardSite: "payment.ts settle: process + OrgMembership FOR UPDATE, DENIED changes nothing (agreement unsigned)" },
     { from: "PENDING_PAYMENT", to: "ACTIVE", event: "grantMembership", actor: "board", guardSite: "grant.ts grantMembership → certifyPaymentPlan (COI) → activate" },
     // Check review (PERSON_BG): two approvals clear it, a rejection blocks it, a Board
-    // reset or the rejector's change to approve sends a blocked one back.
+    // reset or the rejector's change to approve sends a blocked one back. A second decision
+    // on a blocked review leaves its status: the decisions say whether it is split or decided.
     { from: "PENDING_BG_REVIEW", to: "ACTIVE", event: "clearBackgroundCheck", actor: "reviewer", guardSite: "review.ts attest → clearBackgroundCheck: process FOR UPDATE (2nd APPROVE)", kind: "PERSON_BG" },
     { from: "PENDING_BG_REVIEW", to: "BLOCKED", event: "attest REJECT", actor: "reviewer", guardSite: "review.ts attest REJECT: process FOR UPDATE", kind: "PERSON_BG" },
     { from: "BLOCKED", to: "PENDING_BG_REVIEW", event: "boardResetReview", actor: "board", guardSite: "review.ts boardResetReview: process FOR UPDATE + COI", kind: "PERSON_BG" },

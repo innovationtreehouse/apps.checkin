@@ -6,6 +6,7 @@ import { KVA_KIND, findSignedCurrentKva } from "@/lib/membership/keyVolunteerPro
 import { recallSigningRequests } from "@/lib/membership/keyVolunteer";
 import { copySigningToRequests, moveSigningRequestPeople } from "@/lib/membership/signingRequestCopy";
 import { disputingReviews, loadCheckReviews } from "@/lib/membership/checkStanding";
+import { rejectionState } from "@/lib/membership/rules/checkReview";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
@@ -22,7 +23,7 @@ import { isTreehouseHousehold, refusesTreehouseSignIn } from "@/lib/household/tr
 import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { applyKeeperUpdate, type KeeperUpdate } from "@/lib/person/backgroundCheckCommands";
 import { deletePerson } from "@/lib/person/householdCommands";
-import { bgSubjectKey, bringsOthersIntoKeeperHousehold, disputedCheckBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL, type CheckSide } from "./guard";
+import { bgSubjectKey, bringsOthersIntoKeeperHousehold, disputedCheckBlock, endedCheckBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL, type CheckSide } from "./guard";
 import { applicationMergeBlock } from "./applicationBlock";
 import { chosenAgeBlock, judgeLeads } from "./leadBlock";
 import { positionMergeBlock } from "./positionBlock";
@@ -220,8 +221,18 @@ async function disputedCheckRefusal(db: DbClient, keep: KeepSubject, merge: Merg
         const own = reviews.get(personId) ?? [];
         return { disputing: [...disputingReviews(own), ...(blocked.get(personId) ?? [])], openReviews: own.length };
     };
-    const error = disputedCheckBlock(side(keep.id), side(merge.id), "lastBackgroundCheck" in keeperUpdate);
+    const error = disputedCheckBlock(side(keep.id), side(merge.id), "lastBackgroundCheck" in keeperUpdate)
+        ?? endedCheckBlock(keep.lastBackgroundCheck !== null, await reviewDecidedAgainst(db, merge.id));
     return error ? { status: 409, error } : null;
+}
+
+/** The open check review of this person that two reviewers rejected, or null. */
+async function reviewDecidedAgainst(db: DbClient, personId: number): Promise<number | null> {
+    const reviews = await db.orgMembershipProcess.findMany({
+        where: { kind: "PERSON_BG", subjectPersonId: personId, ...personBgOpen.where, attestations: { some: { result: "REJECT" } } },
+        select: { id: true, attestations: { select: { result: true } } },
+    });
+    return reviews.find((r) => rejectionState(r.attestations) === "decided")?.id ?? null;
 }
 
 /**

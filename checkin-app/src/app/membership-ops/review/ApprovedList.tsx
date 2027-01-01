@@ -2,7 +2,7 @@
 
 import { Button, Card, Group, Stack, Text } from "@mantine/core";
 import { LoadError } from "@checkin/component-ui";
-import { applicantLabel, approvalsSoFar, type QueueItem } from "./reviewQueue";
+import { applicantLabel, decisionsSoFar, type QueueItem } from "./reviewQueue";
 
 export function ApprovedList({ mineAnswer, mineError, reloadMine, busyId, canReset, onUndo, onReset, onCloseWrongPerson }: {
   mineAnswer: { queue?: QueueItem[] } | null;
@@ -24,7 +24,7 @@ export function ApprovedList({ mineAnswer, mineError, reloadMine, busyId, canRes
         <Card key={item.id} withBorder radius="md" padding="lg" bg="var(--mantine-color-gray-0)">
           <Text fw={700}>{applicantLabel(item)}</Text>
           <Text size="xs" c="dimmed" mt={4}>
-            You approved this. {approvalsSoFar(item)}/2 approvals so far.
+            You approved this. {decisionsSoFar(item)} of 2 decisions so far.
           </Text>
           <Group mt="sm">
             <Button size="xs" variant="default" loading={busyId === item.id} onClick={() => onUndo(item)}>

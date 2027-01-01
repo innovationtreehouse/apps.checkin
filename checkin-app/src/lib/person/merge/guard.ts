@@ -189,6 +189,16 @@ export type CheckSide = {
 };
 
 /**
+ * Why this merge must be refused because the kept record holds a check date while two
+ * reviewers have rejected the merged-away record's check, or null: one person can't keep
+ * a date their own review ended.
+ */
+export function endedCheckBlock(keepHoldsDate: boolean, mergeDecidedReviewId: number | null): string | null {
+    if (!keepHoldsDate || mergeDecidedReviewId === null) return null;
+    return `Cannot merge: two reviewers rejected the merged-away record's background check (review #${mergeDecidedReviewId}), and the kept record still holds a background-check date. The Board resets that review first.`;
+}
+
+/**
  * Why this merge must be refused because it changes a disputed person's check facts,
  * or null. Either record disputed makes
  * the person disputed. The facts change when the keeper takes the merged-away date, or

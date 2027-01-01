@@ -656,16 +656,16 @@ describe('background check is non-blocking', () => {
             expect(proc?.bgClearedAt).toBeNull();
         });
 
-        it('is the rejector\'s alone: anyone else approving a blocked review is refused', async () => {
+        it('is the rejector\'s alone: anyone else approving splits the review, which waits for the Board', async () => {
             const { processId, leadId } = await makeApplicant('PENDING_EXTERNAL_ACTION');
             await markContractSigned(processId);
             await markLeadCheckStarted(processId);
             const reviewId = await reviewOf(processId);
             await attest(revA, reviewId, { result: 'REJECT', note: 'concern', subjectPersonIds: [leadId] });
 
-            await expect(attest(revB, reviewId, { result: 'APPROVE' })).rejects.toMatchObject({ code: 'wrong_phase' });
-            expect(await statusOf(processId)).toBe('BLOCKED');
-            expect(await prisma.backgroundCheckAttestation.count({ where: { processId: reviewId } })).toBe(1);
+            await expect(attest(revB, reviewId, { result: 'APPROVE' })).resolves.toEqual({ status: 'BLOCKED' });
+            expect(await statusOf(reviewId)).toBe('BLOCKED');
+            expect(await prisma.backgroundCheckAttestation.count({ where: { processId: reviewId } })).toBe(2);
         });
 
         it('keeps the named adult, and is refused on a denied household', async () => {

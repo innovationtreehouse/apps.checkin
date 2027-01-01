@@ -27,15 +27,14 @@ const REVIEW_QUEUE_SELECT = {
 /**
  * GET /api/membership/reviews — check reviews this reviewer may decide, with
  * `?mine=1` the ones they already approved that have not cleared, or with
- * `?rejected=1` the blocked ones they rejected (which they may change to approve).
+ * `?rejected=1` the undecided ones they rejected (which they may change to approve).
  * `?unmarked=1` lists people instead: everyone who needs a check nobody has marked
  * started (`peopleWithUnmarkedCheck`), by name and email only.
  *
  * Eligibility is computed in the service; the result is returned as model rows
  * so the security stripper governs field visibility (registry grants reviewers
- * pii + public only). The attestation _count is the approval count: a review in
- * the queue only ever holds approvals. Nothing about who decided is selected, so
- * reviewer B never learns that reviewer A signed off.
+ * pii + public only). The attestation _count is how many have decided. Who decided, and
+ * what, is never selected, so reviewer B judges without knowing reviewer A's answer.
  *
  * A review with a person selects that person (name + household context). A review a
  * household asked for also selects that household: its name and ONLY its leads'

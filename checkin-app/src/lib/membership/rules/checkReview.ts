@@ -3,19 +3,41 @@ import { sharesHousehold } from "@/lib/conflictOfInterest";
 import type { HouseholdStatus } from "@/lib/membership/householdStatus";
 import { awaitingBgReview, type ProcessKind, type ProcessStatus } from "@/lib/membership/lifecycle";
 
-const REQUIRED_APPROVALS = 2;
+/** Two reviewers who agree decide a check, either way. */
+const REQUIRED_DECISIONS = 2;
 
 /** A decision already on the review, with its reviewer's household as it stands now. */
 type Attestation = { reviewerId: number; result: AttestationResult; reviewer: { householdId: number | null } };
 
-type Review = { kind: ProcessKind; status: ProcessStatus; bgConsentAt: Date | null; bgClearedAt: Date | null; attestations: Attestation[] };
+type Review = { kind: ProcessKind; status: ProcessStatus; subjectPersonId: number | null; bgConsentAt: Date | null; bgClearedAt: Date | null; attestations: Attestation[] };
+
+/**
+ * What a review's decisions make of a rejection on it, or null when none carries one.
+ *
+ * - `waiting`: one rejection alone; a second reviewer may still decide.
+ * - `split`: one of each; only a Board reset moves it on.
+ * - `decided`: two rejections; the person's check date has ended, and only a Board reset changes it.
+ */
+export type RejectionState = "waiting" | "split" | "decided";
+
+export function rejectionState(attestations: readonly { result: AttestationResult }[]): RejectionState | null {
+    const rejections = attestations.filter((a) => a.result === "REJECT").length;
+    if (!rejections) return null;
+    if (rejections >= REQUIRED_DECISIONS) return "decided";
+    return attestations.length > rejections ? "split" : "waiting";
+}
 
 /** What a reviewer's decision does to this review: replaces their own rejection, is judged as a new decision, or is refused. */
 export function reviewStep(review: Review, reviewerId: number, result: AttestationResult) {
     const refuse = (message: string) => ({ step: "refuse" as const, code: "wrong_phase" as const, message });
     if (review.kind !== "PERSON_BG") return refuse("This application is decided by its people's check reviews, not reviewed itself.");
-    if (result === "APPROVE" && review.status === "BLOCKED" && review.attestations.some((a) => a.reviewerId === reviewerId && a.result === "REJECT")) {
-        return { step: "switch" as const };
+    if (review.status === "BLOCKED") {
+        const state = rejectionState(review.attestations);
+        if (state === "decided") return refuse("Two reviewers have rejected this background check. Only the Board can reset it.");
+        if (result === "APPROVE" && review.attestations.some((a) => a.reviewerId === reviewerId && a.result === "REJECT")) return { step: "switch" as const };
+        if (state === "split") return refuse("Reviewers disagree about this background check. It waits for the Board to reset it.");
+        if (state === null || review.subjectPersonId === null) return refuse("This background check waits for the Board to reset it.");
+        return { step: "decide" as const };
     }
     if (!awaitingBgReview.has({ kind: review.kind, status: review.status, bgConsentAt: !!review.bgConsentAt, bgClearedAt: !!review.bgClearedAt })) {
         return refuse("This background check is not awaiting review.");
@@ -44,22 +66,25 @@ export function attesterRefusal(reviewer: { id: number; householdId: number | nu
 
 /**
  * What a new decision brings the review to. `approvals` counts this one. An earlier
- * approver is re-checked against the person as they stand now: one who moved into the
- * person's household since approving no longer counts.
+ * reviewer who agrees is re-checked against the person as they stand now: one who moved
+ * into the person's household since deciding no longer counts.
  */
 export function attestOutcome(result: AttestationResult, subject: { id: number; householdId: number | null }, earlier: Attestation[]) {
-    if (result === "REJECT") return { outcome: "block" as const };
-    const approvers = earlier.filter((a) => a.result === "APPROVE");
-    const approvals = approvers.length + 1;
-    if (approvals < REQUIRED_APPROVALS) return { outcome: "wait" as const, approvals };
-    if (approvers.some((a) => a.reviewerId === subject.id || sharesHousehold(a.reviewer.householdId, subject.householdId))) {
+    const state = rejectionState([...earlier, { result }]);
+    if (state === "split") return { outcome: "split" as const };
+    if (state === "waiting") return { outcome: "block" as const };
+    const agreeing = earlier.filter((a) => a.result === result);
+    if (agreeing.length + 1 < REQUIRED_DECISIONS) return { outcome: "wait" as const, approvals: agreeing.length + 1 };
+    if (agreeing.some((a) => a.reviewerId === subject.id || sharesHousehold(a.reviewer.householdId, subject.householdId))) {
         return {
             outcome: "refuse" as const,
             code: "same_household_reviewer" as const,
-            message: "An earlier approver is now in this person's household, so this review cannot clear. Ask the board to reset it.",
+            message: result === "APPROVE"
+                ? "An earlier approver is now in this person's household, so this review cannot clear. Ask the board to reset it."
+                : "The reviewer who rejected this is now in this person's household, so a second rejection cannot decide it. Ask the board to reset it.",
         };
     }
-    return { outcome: "clear" as const };
+    return { outcome: state === "decided" ? "reject" as const : "clear" as const };
 }
 
 /**
