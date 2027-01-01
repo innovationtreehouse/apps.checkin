@@ -1,4 +1,5 @@
-import { holdsTreehouseAccount, isTreehouseHousehold, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
+import { ORG_DOMAIN } from "@/lib/config";
+import { holdsTreehouseAccount, isTreehouseHousehold, joinsWithTreehouseSignIn, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import type { DbClient } from "@/lib/db-client";
 
 function dbWith(emails: (string | null)[]): DbClient {
@@ -15,8 +16,20 @@ describe("holdsTreehouseAccount", () => {
         expect(holdsTreehouseAccount([])).toBe(false);
     });
 
+    it("ignores spaces around an address", () => {
+        expect(holdsTreehouseAccount([{ email: ` desk@${ORG_DOMAIN} ` }])).toBe(true);
+        expect(holdsTreehouseAccount([{ email: " lead@example.com " }])).toBe(false);
+    });
+
     it("does not count a lookalike domain", () => {
         expect(holdsTreehouseAccount([{ email: "someone@notinnovationtreehouse.org" }])).toBe(false);
+    });
+});
+
+describe("joinsWithTreehouseSignIn", () => {
+    it("ignores spaces around an address", () => {
+        expect(joinsWithTreehouseSignIn(` desk@${ORG_DOMAIN} `)).toBe(true);
+        expect(joinsWithTreehouseSignIn(" kid@example.com ")).toBe(false);
     });
 });
 
@@ -41,6 +54,11 @@ describe("refusesTreehouseSignIn", () => {
 
     it("refuses a Treehouse address for someone in a family's household", async () => {
         await expect(refusesTreehouseSignIn(db(["lead@example.com"], 2), person, ORG)).resolves.toBe(true);
+    });
+
+    it("ignores spaces around an address", async () => {
+        await expect(refusesTreehouseSignIn(db(["lead@example.com"], 2), person, ` desk@${ORG_DOMAIN} `)).resolves.toBe(true);
+        await expect(refusesTreehouseSignIn(db(["lead@example.com"], 2), person, " kid@example.com ")).resolves.toBe(false);
     });
 
     it("refuses one for someone alone in a household that isn't a Treehouse account's", async () => {
