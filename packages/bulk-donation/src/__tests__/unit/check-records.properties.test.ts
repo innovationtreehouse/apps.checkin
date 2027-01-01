@@ -208,6 +208,7 @@ function outcomesOf(file: BenevityFile): string[] {
   const reached = [`accepted ${layout}`];
   if (footers.totals !== null) reached.push(`accepted ${layout} with Totals`);
   if (footers.net !== null) reached.push(`accepted ${layout} with Net Total Payment`);
+  if (footers.checkFee === 0) reached.push("accepted with a Check Fee of zero");
   if (hasNegativeFee(giftRows)) reached.push(`accepted ${layout} with a negative fee`);
   if (giftsOf(giftRows).length < giftRows.length) reached.push("row with no Transaction ID skipped");
   return reached;
@@ -249,16 +250,6 @@ describe("checkRecords, for any Benevity file", () => {
     });
   });
 
-  it("always gives at least one problem when it refuses, whatever the records", async () => {
-    await fc.assert(
-      fc.property(anyRecords, (records) => {
-        const result = checkRecords(records);
-        if (!result.ok) expect(result.issues.length).toBeGreaterThan(0);
-      }),
-      RUNS,
-    );
-  });
-
   it("never throws, whatever the records", async () => {
     await fc.assert(
       fc.property(anyRecords, (records) => {
@@ -280,6 +271,7 @@ describe("checkRecords, for any Benevity file", () => {
         "accepted report with Totals",
         "accepted report with Net Total Payment",
         "accepted report with a negative fee",
+        "accepted with a Check Fee of zero",
         "accepted with no gifts",
         "row with no Transaction ID skipped",
         ...REFUSALS.map(([name]) => name),

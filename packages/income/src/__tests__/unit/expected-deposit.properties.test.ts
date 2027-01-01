@@ -54,11 +54,14 @@ const outcomeOf = (read: Reader, raw: ExpectedDeposit): Outcome => {
   }
 };
 
+const BAD_NET = "netCents must be a positive whole number";
+
 const REACHED_BY_BOTH = [
   "returned",
   "returned with a negative line",
   "txnDate must be YYYY-MM-DD",
-  "netCents must be a positive whole number",
+  BAD_NET,
+  "refused with lines that cancel out",
   'bankRole "NOPE" is not a books-map role',
   "an expected deposit needs at least one line",
   "a line names an account or a role, not both",
@@ -114,7 +117,11 @@ describe.each(readers)("$name, for any deposit", ({ read, reached }) => {
   it("is tried on deposits that reach every outcome", async () => {
     const outcomes = (await fc.sample(deposit, RUNS)).flatMap((raw) => {
       const outcome = outcomeOf(read, raw);
-      if (!outcome.returned) return [outcome.error instanceof ServiceError ? outcome.error.message.replace(/-?\d+/g, "N") : String(outcome.error)];
+      if (!outcome.returned) {
+        const message = outcome.error instanceof ServiceError ? outcome.error.message.replace(/-?\d+/g, "N") : String(outcome.error);
+        const cancelsOut = raw.lines.length > 0 && sumOf(raw.lines) === 0 && raw.netCents === 0;
+        return message === BAD_NET && cancelsOut ? [message, "refused with lines that cancel out"] : [message];
+      }
 
       const lines = outcome.deposit?.lines ?? [];
       const labels = ["returned"];
