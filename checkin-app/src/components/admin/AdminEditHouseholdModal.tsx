@@ -4,7 +4,7 @@ import { useId, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useOrgTime } from "@/components/TimezoneProvider";
 import { Alert, Button, Divider, Group, Loader, Modal, SimpleGrid, Stack, Switch, Text, TextInput } from "@mantine/core";
-import { ConfirmButton, errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
+import { errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { api, useLoad } from "@/lib/api";
 import { useFreshRead } from "@/hooks/useFreshRead";
 import { modals } from "@mantine/modals";
@@ -89,7 +89,6 @@ export function AdminEditHouseholdModal({
   const me = useSession().data?.user;
   const leadsRefusalId = useId();
   const volunteerRefusalId = useId();
-  const lastLeadId = useId();
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<FormState>(EMPTY);
   const [initial, setInitial] = useState<FormState>(EMPTY);
@@ -116,10 +115,6 @@ export function AdminEditHouseholdModal({
     ? "This household has been denied membership, so this can't change."
     : ownHousehold ? "You can't change this for your own household — someone outside your household must." : null;
 
-  // Mirrors the age rule the server holds a new lead to.
-  const isAdultMember = (m: NonNullable<AdminHousehold["householdMembers"]>[number]) =>
-    isKnownAdult({ dateOfBirth: m.dateOfBirth ?? null, isDeclaredAdult: m.isDeclaredAdult, ageToCome: m.ageToCome }, today);
-
   // Each opening and each fresh read of the household resets the form to it.
   const [formFor, setFormFor] = useState<AdminHousehold | null>(null);
   if (!opened && formFor) setFormFor(null);
@@ -130,17 +125,15 @@ export function AdminEditHouseholdModal({
     setInitial(loaded);
   }
 
-  const handleRemoveLead = async (personId: number): Promise<boolean> => {
-    if (leadIds.length <= 1) return false; // last-lead guard also enforced server-side
+  const handleRemoveLead = async (personId: number) => {
+    if (leadIds.length <= 1) return; // last-lead guard also enforced server-side
     setRemovingLead(personId);
     try {
       await api(`/api/household/lead`, { method: "DELETE", body: JSON.stringify({ personId }) });
       showSuccess("Lead removed.");
       await reload();
-      return true;
     } catch (e) {
       showError(errorMessage(e));
-      return false;
     } finally {
       setRemovingLead(null);
     }
@@ -324,36 +317,27 @@ export function AdminEditHouseholdModal({
                       <Text size="sm">{m.name || `#${m.id}`}</Text>
                       {m.email && <Text size="xs" c="dimmed">{m.email}</Text>}
                     </div>
-                    <span title={leadIds.length <= 1 ? "Can't remove the last lead" : undefined}>
-                      <ConfirmButton
-                        size="xs"
-                        variant="light"
-                        loading={removingLead === m.id}
-                        disabled={leadsRefusal !== null || leadIds.length <= 1}
-                        aria-describedby={leadsRefusal ? leadsRefusalId : leadIds.length <= 1 ? lastLeadId : undefined}
-                        label="Remove lead"
-                        title="Remove this lead?"
-                        loss={
-                          <>
-                            <strong>{m.name || `#${m.id}`}</strong> stays in <strong>{displayName}</strong> but can no longer manage
-                            it as a lead.{" "}
-                            {isAdultMember(m) && household.orgMembership?.status !== "DENIED"
-                              ? "You can make them a lead again here."
-                              : "They can't be made a lead again as things stand: a lead must be known to be an adult, in a household that hasn't been denied membership."}
-                          </>
-                        }
-                        onConfirm={() => handleRemoveLead(m.id)}
-                      />
-                    </span>
+                    <Button
+                      size="xs"
+                      variant="light"
+                      color="red"
+                      loading={removingLead === m.id}
+                      disabled={leadsRefusal !== null || leadIds.length <= 1}
+                      aria-describedby={leadsRefusal ? leadsRefusalId : undefined}
+                      title={leadIds.length <= 1 ? "Can't remove the last lead" : undefined}
+                      onClick={() => handleRemoveLead(m.id)}
+                    >
+                      Remove lead
+                    </Button>
                   </Group>
                 ))}
               {leadIds.length === 1 && (
-                <Text id={lastLeadId} size="xs" c="dimmed">A household must keep at least one lead.</Text>
+                <Text size="xs" c="dimmed">A household must keep at least one lead.</Text>
               )}
 
               {/* Promote a non-lead known adult; the server refuses anyone else. Cap of 2 hides the controls once full. */}
               {leadIds.length < MAX_HOUSEHOLD_LEADS && (() => {
-                const promotable = members.filter((m) => !leadIds.includes(m.id) && isAdultMember(m));
+                const promotable = members.filter((m) => !leadIds.includes(m.id) && isKnownAdult({ dateOfBirth: m.dateOfBirth ?? null, isDeclaredAdult: m.isDeclaredAdult, ageToCome: m.ageToCome }, today));
                 if (promotable.length === 0) return null;
                 return (
                   <>

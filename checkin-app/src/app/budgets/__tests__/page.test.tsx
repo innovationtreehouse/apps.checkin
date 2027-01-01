@@ -270,8 +270,6 @@ describe("budgets page write errors", () => {
     renderWithProviders(<BudgetsPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Approvers" }));
     fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
-    const dialog = await screen.findByRole("dialog", { name: "Remove this treasurer?" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
 
     await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({
       color: "red",
@@ -279,24 +277,7 @@ describe("budgets page write errors", () => {
       message: "You can't set a role or flag on yourself or anyone in your own household.",
       autoClose: false,
     })));
-    expect(dialog).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(2); // the row's own, and the open question's
-  });
-
-  it("asks before removing a treasurer, naming them and the bucket, and removes only once confirmed", async () => {
-    mockServer(async () => jsonResponse(200, []));
-    const deletes = () => (global.fetch as jest.Mock).mock.calls.filter(([, init]) => init?.method === "DELETE").map(([url]) => url);
-    renderWithProviders(<BudgetsPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Approvers" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
-    const dialog = await screen.findByRole("dialog", { name: "Remove this treasurer?" });
-    expect(dialog).toHaveTextContent("Tess Treasurer will no longer be a treasurer of Robotics");
-    expect(dialog).toHaveTextContent("You can add them again here.");
-    expect(deletes()).toEqual([]);
-
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
-    await waitFor(() => expect(deletes()).toEqual(["/api/budget-owners/7/treasurers/9"]));
-    expect(await screen.findByText("No treasurers.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
   });
 
   it("shows a failed approvers load in place of the list instead of spinning", async () => {
@@ -541,7 +522,6 @@ describe("budgets approvers owner", () => {
     mockServer(async () => jsonResponse(200, []), { approverOptions: people });
     const dialog = await pickOwner("Olive Owner");
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
-    fireEvent.click(within(await screen.findByRole("dialog", { name: "Remove this treasurer?" })).getByRole("button", { name: "Remove" }));
 
     await waitFor(() => expect(within(dialog).getByRole("textbox", { name: "Owner" })).toHaveValue(""));
     expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();

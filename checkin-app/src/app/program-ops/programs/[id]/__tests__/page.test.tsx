@@ -1527,29 +1527,6 @@ describe("the reservations tab", () => {
     expect(screen.getByText("Reserve a place")).toBeInTheDocument();
   });
 
-  it("asks before removing an administrator, naming them, and removes only once confirmed", async () => {
-    setSession({ id: 1, isBoardMember: true });
-    const fetchMock = routedFetch([
-      { url: "/api/programs/1/administrators", method: "DELETE", result: { ok: true, body: {} } },
-      { url: "/api/programs/1/administrators", result: { ok: true, body: { administrators: [{ personId: 401, person: { name: "Ada Admin" } }] } } },
-      { url: "/api/programs/1", method: "GET", result: { ok: true, body: { ...programData, participants: [], previousRunId: null, remindersSaved: false } } },
-    ]);
-    const deletes = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([url]) => url);
-    renderPage();
-    await screen.findByRole("heading", { name: "Robotics Club", level: 1 });
-    fireEvent.click(screen.getByRole("tab", { name: "Reservations" }));
-    await screen.findByText("Ada Admin");
-
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    const dialog = await screen.findByRole("dialog", { name: "Remove this administrator?" });
-    expect(dialog).toHaveTextContent("Ada Admin will no longer be able to reserve or unreserve places");
-    expect(dialog).toHaveTextContent("You can appoint them again here");
-    expect(deletes()).toEqual([]);
-
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
-    await waitFor(() => expect(deletes()).toEqual(["/api/programs/1/administrators?personId=401"]));
-  });
-
   it("gives the leader everything but the Board's switches", async () => {
     setSession({ id: 5 });
     routes();
