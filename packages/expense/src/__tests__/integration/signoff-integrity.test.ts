@@ -3,10 +3,10 @@
  * approval, seats tied to the payee, valid buckets, independent flag check-offs, serialized sign-offs, and the payee carried
  * into the outbox.
  */
-import { it, expect } from "vitest";
+import { beforeEach, it, expect } from "vitest";
 import { describeDb } from "../helpers/db";
 import { db } from "../../db";
-import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, signAllLines, ORG, seedSubmitterSeat } from "../helpers/seed";
+import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, signAllLines, seedOrgSettings, ORG, seedSubmitterSeat } from "../helpers/seed";
 import { setReimbursee, signaturesWaiting, signLine } from "../../services/signoffService";
 import { submitterConfirmations } from "../../services/submitterSeatService";
 import { approveLine, assignOwner, financeAssign, raiseException } from "../../services/approvalService";
@@ -118,6 +118,9 @@ describeDb("seats follow the payee", () => {
 });
 
 describeDb("whoever named the reimbursee and the Treasurer seat", () => {
+  // With capital review off, an approved expense goes straight to QuickBooks.
+  beforeEach(() => seedOrgSettings({ capitalReviewEnabled: false }));
+
   // Submitter 1 · bucket approver 2 · FINANCE 3, who names reimbursee 7 · FINANCE 4 · Board 5 and 6
   const PEOPLE = { approvers: { 100: [2] }, finance: [3, 4], board: [5, 6] };
   type People = Parameters<typeof directory>[0];
