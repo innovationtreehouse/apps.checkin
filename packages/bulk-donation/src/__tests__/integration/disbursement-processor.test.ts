@@ -1,6 +1,6 @@
 import { it, expect, beforeEach } from 'vitest';
 import { describeDb } from "../helpers/db";
-import { db } from '../../db';
+import { db, getPrisma } from '../../db';
 import { sendDisbursementEvent } from '../../workflows/disbursement.actor';
 import { accountMapService } from '../../services/accountMapService';
 import { makeFile, makeTransaction, makeAccountMapRule, makeEvent, TEST_ORG_ID } from '../helpers/factories';
@@ -11,7 +11,7 @@ let fileId: number;
 beforeEach(async () => {
   await db.disbursementEvent.deleteMany({});
   await db.disbursementHold.deleteMany({});
-  await db.disbursementSnapshot.deleteMany({});
+  await getPrisma().disbursementSnapshot.deleteMany({});
   await db.transaction.deleteMany({});
   await db.uploadedFile.deleteMany({});
   await db.accountMap.deleteMany({});
@@ -37,14 +37,14 @@ describeDb('completed disbursement idempotence', () => {
 // ── Guard blocks non-ready assignments ───────────────────────────────────────
 
 describeDb('guard: allOwnersReady', () => {
-  it('does not create a snapshot when allReady=false', async () => {
+  it('records it as awaiting ownership when allReady=false', async () => {
     await makeTransaction(orgId, fileId, { disbursementId: 'disb-partial' });
     await sendDisbursementEvent(orgId, 'disb-partial', { type: 'OWNER_ASSIGNED', allReady: false });
 
     const snap = await db.disbursementSnapshot.findFirst({
       where: { orgId, disbursementId: 'disb-partial' },
     });
-    expect(snap).toBeNull();
+    expect(snap).toMatchObject({ state: 'awaiting_ownership', version: 0 });
   });
 
   it('proceeds to processing when allReady=true', async () => {
@@ -134,7 +134,7 @@ describeDb('account unresolved handling', () => {
 // ── Successful processing ──────────────────────────────────────────────────────
 
 describeDb('successful processing', () => {
-  it('creates a disbursement event and deletes the snapshot on success', async () => {
+  it('creates a disbursement event and keeps the status row, completed, on success', async () => {
     const disbursementId = 'disb-success';
     await makeTransaction(orgId, fileId, {
       disbursementId,
@@ -168,7 +168,7 @@ describeDb('successful processing', () => {
     const snap = await db.disbursementSnapshot.findFirst({
       where: { orgId, disbursementId },
     });
-    expect(snap).toBeNull();
+    expect(snap?.state).toBe('completed');
   });
 
   it('excludes zero-amount line items from the payload', async () => {
@@ -238,7 +238,7 @@ describeDb('hold resubmit lifecycle', () => {
     const snap = await db.disbursementSnapshot.findFirst({
       where: { orgId, disbursementId },
     });
-    expect(snap).toBeNull();
+    expect(snap?.state).toBe('completed');
   });
 
   it('cycles hold→processing→hold and bumps snapshot version', async () => {
@@ -298,7 +298,7 @@ describeDb('changing or deleting an account rule', () => {
     }
     const stored = async () => ({
       finished: await db.disbursementEvent.findMany({ where: { orgId } }),
-      held: await db.disbursementSnapshot.findMany({ where: { orgId } }),
+      held: await db.disbursementSnapshot.findMany({ where: { orgId, state: 'on_hold' } }),
       holds: await db.disbursementHold.findMany({ where: { orgId } }),
     });
     const before = await stored();

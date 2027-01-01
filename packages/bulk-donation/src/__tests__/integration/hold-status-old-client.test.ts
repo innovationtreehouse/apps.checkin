@@ -5,7 +5,7 @@
  */
 import { it, expect, beforeEach } from "vitest";
 import { describeDb } from "../helpers/db";
-import { db } from "../../db";
+import { db, getPrisma } from "../../db";
 import { makeFile, makeTransaction, TEST_ORG_ID } from "../helpers/factories";
 
 const T = `"public"."disbursement_holds"`;
@@ -22,7 +22,7 @@ beforeEach(async () => {
   await db.workflowEvent.deleteMany({});
   await db.disbursementEvent.deleteMany({});
   await db.disbursementHold.deleteMany({});
-  await db.disbursementSnapshot.deleteMany({});
+  await getPrisma().disbursementSnapshot.deleteMany({});
   await db.transaction.deleteMany({});
   await db.uploadedFile.deleteMany({});
   const file = await makeFile(TEST_ORG_ID);

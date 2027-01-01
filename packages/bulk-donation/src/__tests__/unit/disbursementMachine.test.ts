@@ -1,150 +1,40 @@
-import { describe, it, expect } from 'vitest';
-import { createActor } from 'xstate';
-import { disbursementMachine, STATES } from '../../workflows/disbursement.machine';
-import { EVENTS } from '../../workflows/disbursement.events';
-import {
-  assertLegalTransition,
-  assertExpectedState,
-  isLegalTransition,
-  isTerminalState,
-} from '../../workflows/disbursement.invariants';
-import { WorkflowTransitionError } from '@checkin/workflows';
-import { NEUTRAL_CONTEXT } from '../../workflows/disbursement.guards';
+/** The disbursement machine's whole table: every state, trigger and determination result, and the state each lands in. */
+import { route } from "@checkin/lifecycle";
+import { describe, expect, it } from "vitest";
+import type { AccountDeterminationResult } from "../../lib/disbursement-processor";
+import type { DisbursementEvent } from "../../workflows/disbursement.events";
+import { DISBURSEMENT_STATES, TRIGGERS, accepts, disbursementMachine, type DisbursementState } from "../../workflows/disbursement.machine";
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+const SUCCEEDED: AccountDeterminationResult = {
+  type: "PROCESS_SUCCEEDED",
+  payload: { version: 1, orgId: "o", disbursementId: "d", disbursementDate: null, disbursementFrom: null, items: [] },
+};
+const UNRESOLVED: AccountDeterminationResult = { type: "ACCOUNT_UNRESOLVED", conflicts: [] };
 
-function transitionWith(fromState: string, event: Parameters<ReturnType<typeof createActor>['send']>[0]) {
-  const snapshot = disbursementMachine.resolveState({ value: fromState, context: NEUTRAL_CONTEXT });
-  const actor = createActor(disbursementMachine, { snapshot });
-  actor.start();
-  actor.send(event);
-  const next = String(actor.getSnapshot().value);
-  actor.stop();
-  return next;
+type Trigger = DisbursementEvent["type"];
+/** Where `trigger` lands a disbursement in `state`, or null when that state does not take it. */
+function lands(state: DisbursementState, trigger: Trigger, result: AccountDeterminationResult): DisbursementState | null {
+  return accepts(state, trigger) ? disbursementMachine.events[route(TRIGGERS[trigger], state, result)].to : null;
 }
 
-// ── Ownership pipeline ────────────────────────────────────────────────────────
-
-describe('ownership pipeline', () => {
-  it('advances to processing when OWNER_ASSIGNED with allReady=true', () => {
-    expect(
-      transitionWith(STATES.AWAITING_OWNERSHIP, { type: EVENTS.OWNER_ASSIGNED, allReady: true })
-    ).toBe(STATES.PROCESSING);
+describe("the disbursement machine", () => {
+  it.each<[DisbursementState, Trigger, DisbursementState | null, DisbursementState | null]>([
+    ["awaiting_ownership", "OWNER_ASSIGNED", "completed", "on_hold"],
+    ["awaiting_ownership", "HOLD_RESUBMITTED", null, null],
+    ["on_hold", "OWNER_ASSIGNED", null, null],
+    ["on_hold", "HOLD_RESUBMITTED", "completed", "on_hold"],
+    ["completed", "OWNER_ASSIGNED", null, null],
+    ["completed", "HOLD_RESUBMITTED", null, null],
+  ])("%s on %s: %s when every gift has an account, %s when one has none", (state, trigger, resolved, unresolved) => {
+    expect(lands(state, trigger, SUCCEEDED)).toBe(resolved);
+    expect(lands(state, trigger, UNRESOLVED)).toBe(unresolved);
   });
 
-  it('stays in awaiting_ownership when OWNER_ASSIGNED with allReady=false (guard blocks)', () => {
-    expect(
-      transitionWith(STATES.AWAITING_OWNERSHIP, { type: EVENTS.OWNER_ASSIGNED, allReady: false })
-    ).toBe(STATES.AWAITING_OWNERSHIP);
-  });
-});
-
-// ── Processing outcomes ───────────────────────────────────────────────────────
-
-describe('processing outcomes', () => {
-  it('completes the disbursement when account determination succeeds', () => {
-    expect(
-      transitionWith(STATES.PROCESSING, { type: EVENTS.PROCESS_SUCCEEDED })
-    ).toBe(STATES.COMPLETED);
+  it("takes no trigger it does not name", () => {
+    for (const state of DISBURSEMENT_STATES) expect(accepts(state, "ACCOUNT_UNRESOLVED")).toBe(false);
   });
 
-  it('puts the disbursement on hold when account determination is unresolved', () => {
-    expect(
-      transitionWith(STATES.PROCESSING, { type: EVENTS.ACCOUNT_UNRESOLVED })
-    ).toBe(STATES.ON_HOLD);
-  });
-});
-
-// ── Hold resolution ───────────────────────────────────────────────────────────
-
-describe('hold resolution', () => {
-  it('re-enters processing when finance resubmits a held disbursement', () => {
-    expect(
-      transitionWith(STATES.ON_HOLD, { type: EVENTS.HOLD_RESUBMITTED })
-    ).toBe(STATES.PROCESSING);
-  });
-
-  it('can cycle between on_hold and processing until account determination resolves', () => {
-    expect(transitionWith(STATES.ON_HOLD, { type: EVENTS.HOLD_RESUBMITTED })).toBe(STATES.PROCESSING);
-    expect(transitionWith(STATES.PROCESSING, { type: EVENTS.ACCOUNT_UNRESOLVED })).toBe(STATES.ON_HOLD);
-  });
-});
-
-// ── Terminal state ────────────────────────────────────────────────────────────
-
-describe('terminal states', () => {
-  it('completed is a terminal state', () => {
-    expect(isTerminalState(STATES.COMPLETED)).toBe(true);
-  });
-
-  it('completed rejects all events — no further transitions are possible', () => {
-    expect(isLegalTransition(STATES.COMPLETED, EVENTS.OWNER_ASSIGNED)).toBe(false);
-    expect(isLegalTransition(STATES.COMPLETED, EVENTS.PROCESS_SUCCEEDED)).toBe(false);
-    expect(isLegalTransition(STATES.COMPLETED, EVENTS.ACCOUNT_UNRESOLVED)).toBe(false);
-    expect(isLegalTransition(STATES.COMPLETED, EVENTS.HOLD_RESUBMITTED)).toBe(false);
-  });
-});
-
-// ── assertLegalTransition ─────────────────────────────────────────────────────
-
-describe('assertLegalTransition', () => {
-  it('awaiting_ownership accepts OWNER_ASSIGNED', () => {
-    expect(() =>
-      assertLegalTransition(STATES.AWAITING_OWNERSHIP, { type: EVENTS.OWNER_ASSIGNED, allReady: true })
-    ).not.toThrow();
-  });
-
-  it('throws WorkflowTransitionError for an event not defined in the current state', () => {
-    expect(() =>
-      assertLegalTransition(STATES.AWAITING_OWNERSHIP, { type: EVENTS.HOLD_RESUBMITTED })
-    ).toThrow(WorkflowTransitionError);
-  });
-
-  it('throws for any event on a terminal state', () => {
-    expect(() =>
-      assertLegalTransition(STATES.COMPLETED, { type: EVENTS.PROCESS_SUCCEEDED })
-    ).toThrow(WorkflowTransitionError);
-  });
-});
-
-// ── assertExpectedState ───────────────────────────────────────────────────────
-
-describe('assertExpectedState', () => {
-  it('does not throw when the machine agrees with the service-computed next state', () => {
-    expect(() =>
-      assertExpectedState(
-        STATES.AWAITING_OWNERSHIP,
-        { type: EVENTS.OWNER_ASSIGNED, allReady: true },
-        NEUTRAL_CONTEXT,
-        STATES.PROCESSING,
-      )
-    ).not.toThrow();
-  });
-
-  it('throws on state divergence between machine and service logic', () => {
-    expect(() =>
-      assertExpectedState(
-        STATES.AWAITING_OWNERSHIP,
-        { type: EVENTS.OWNER_ASSIGNED, allReady: true },
-        NEUTRAL_CONTEXT,
-        STATES.ON_HOLD,
-      )
-    ).toThrow('disbursement state divergence');
-  });
-});
-
-// ── isLegalTransition (topology only) ────────────────────────────────────────
-
-describe('isLegalTransition', () => {
-  it('returns true for an event defined in that state', () => {
-    expect(isLegalTransition(STATES.ON_HOLD, EVENTS.HOLD_RESUBMITTED)).toBe(true);
-  });
-
-  it('returns false for an event not defined in that state', () => {
-    expect(isLegalTransition(STATES.ON_HOLD, EVENTS.OWNER_ASSIGNED)).toBe(false);
-  });
-
-  it('returns false for an unknown state', () => {
-    expect(isLegalTransition('nonexistent_state', EVENTS.OWNER_ASSIGNED)).toBe(false);
+  it("leaves completed by no event", () => {
+    expect(Object.values(disbursementMachine.events).filter((e) => e.from.includes("completed"))).toEqual([]);
   });
 });

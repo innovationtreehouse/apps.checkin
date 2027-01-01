@@ -1,8 +1,15 @@
-import { createActor } from 'xstate';
+import { apply, create, route } from '@checkin/lifecycle';
 import { db as defaultDb, isUniqueConstraintError, type DbOrTx } from '../db';
-import { disbursementMachine } from './disbursement.machine';
-import { assertEventAccepted, isLegalTransition, isConsumedTriggerReplay } from './disbursement.invariants';
-import { runAccountDetermination, isAllOwnersReady, type AccountDeterminationResult, type ConflictRecord } from '../lib/disbursement-processor';
+import {
+  START_STATE,
+  TRIGGERS,
+  accepts,
+  disbursementMachine,
+  recordTransition,
+  type DisbursementKey,
+  type DisbursementMove,
+} from './disbursement.machine';
+import { runAccountDetermination, isAllOwnersReady, type ConflictRecord } from '../lib/disbursement-processor';
 import { recordEvent } from '../repositories/audit';
 import { handOverDeposit } from '../lib/deposit-handover';
 import type { DisbursementEvent } from './disbursement.events';
@@ -27,13 +34,21 @@ export async function lockDisbursementTx(tx: DbOrTx, orgId: string, disbursement
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(${DISBURSEMENT_LOCK_CLASS}::int, hashtext(${orgId} || ':' || ${disbursementId}))`;
 }
 
+/** A cycle lost the disbursement's status row to a concurrent write; a fresh transaction absorbs it. */
+class StatusConflictError extends Error {
+  constructor(disbursementId: string) {
+    super(`Disbursement ${disbursementId}: its status changed under this cycle`);
+    this.name = 'StatusConflictError';
+  }
+}
+
 /**
- * Run one workflow cycle for a disbursement INSIDE an existing transaction:
- * load snapshot, send the event, run account determination if it enters
- * processing, persist the resulting state, and append audit rows — all
- * atomically with whatever business mutation the caller already did in `tx`.
+ * Run one workflow cycle for a disbursement INSIDE an existing transaction: create its status row
+ * if it has none, determine its accounts once it is ready, move it to `completed` or `on_hold`, and
+ * append audit rows, all atomically with whatever business mutation the caller already did in `tx`.
  *
- * Idempotent: no-op once a disbursement_events row exists (completion proof).
+ * Idempotent: no-op once a disbursement_events row exists. That row, not the status row, proves
+ * completion: a disbursement can be completed with no status row.
  */
 export async function runDisbursementCycleTx(
   tx: DbOrTx,
@@ -42,145 +57,82 @@ export async function runDisbursementCycleTx(
   event: DisbursementEvent,
   audit: AuditContext = {},
 ): Promise<void> {
+  const key: DisbursementKey = { orgId, disbursementId };
   await lockDisbursementTx(tx, orgId, disbursementId);
-  const done = await tx.disbursementEvent.findFirst({
-    where: { orgId, disbursementId },
-    select: { id: true },
-  });
+  const done = await tx.disbursementEvent.findFirst({ where: key, select: { id: true } });
   if (done) return;
 
-  const row = await tx.disbursementSnapshot.findFirst({
-    where: { orgId, disbursementId },
-  });
+  const row = await tx.disbursementSnapshot.findFirst({ where: key });
+  const state = row?.state ?? START_STATE;
 
-  const oldVersion = row?.version ?? -1;
-  const previousState = row?.state ?? 'awaiting_ownership';
-
-  const actor = row
-    ? createActor(disbursementMachine, {
-        snapshot: disbursementMachine.resolveState({
-          value: row.state,
-          context: JSON.parse(row.context) as Record<string, never>,
-        }),
-      })
-    : createActor(disbursementMachine);
-
-  // The machine is the authority on whether this event may be applied here.
-  // When the current state has no handler for the event there are two cases:
-  //   • a duplicate/redelivered trigger for a disbursement that already advanced
-  //     past where it applied — a benign replay, absorbed as an idempotent no-op
-  //     so at-least-once delivery and retries stay safe; or
-  //   • a genuinely illegal/out-of-order event (e.g. HOLD_RESUBMITTED before the
-  //     disbursement was ever held) — surfaced as an error instead of being
-  //     silently dropped, so it can never quietly diverge the workflow.
-  if (!isLegalTransition(previousState, event.type)) {
-    if (isConsumedTriggerReplay(previousState, event.type)) return;
-    assertEventAccepted(previousState, event.type); // throws WorkflowTransitionError
+  if (!accepts(state, event.type)) {
+    // A trigger of the start state reaching a disbursement that has left it is a redelivery, absorbed
+    // so retries stay safe. Any other event is out of order, and is refused.
+    if (accepts(START_STATE, event.type)) return;
+    throw new Error(`[disbursement] Cannot apply '${event.type}' in state '${state}'`);
   }
 
-  actor.start();
-  actor.send(event);
+  if (!row) await create(tx, disbursementMachine, { ...key, context: JSON.stringify(key) });
+  if (event.type === 'OWNER_ASSIGNED' && !event.allReady) return;
 
-  let determinationResult: AccountDeterminationResult | null = null;
-  if (String(actor.getSnapshot().value) === 'processing') {
-    determinationResult = await runAccountDetermination(tx, orgId, disbursementId);
-    // The synthetic processing → completed/on_hold transition is governed by the
-    // machine too: the determination result must be an event processing accepts.
-    assertEventAccepted('processing', determinationResult.type);
-    actor.send({ type: determinationResult.type });
-  }
+  const result = await runAccountDetermination(tx, orgId, disbursementId);
+  const move = route(TRIGGERS[event.type], state, result);
+  if (state === 'on_hold') await resolvePendingHolds(tx, orgId, disbursementId, new Date(), audit);
 
-  const finalState = String(actor.getSnapshot().value);
-  actor.stop();
-
-  // Reaching here with no change means a guard legitimately held the machine in
-  // place (e.g. OWNER_ASSIGNED before all owners are ready) — a real no-op, not a
-  // rejected event, since the event was accepted above. Nothing to persist.
-  if (finalState === previousState && determinationResult === null) return;
-
-  await persistStateTx(tx, orgId, disbursementId, previousState, finalState, determinationResult, oldVersion, event, audit);
-}
-
-async function persistStateTx(
-  tx: DbOrTx,
-  orgId: string,
-  disbursementId: string,
-  previousState: string,
-  finalState: string,
-  determinationResult: AccountDeterminationResult | null,
-  oldVersion: number,
-  triggeringEvent: DisbursementEvent,
-  audit: AuditContext,
-): Promise<void> {
-  const now = new Date();
-  const context = JSON.stringify({ orgId, disbursementId });
-
-  const auditBase = {
-    orgId,
-    disbursementId,
-    entityType: 'disbursement' as const,
-    entityId: disbursementId,
-    actorUserId: audit.actorUserId ?? null,
-    actorUsername: audit.actorUsername ?? null,
-    correlationId: audit.correlationId ?? null,
-  };
-
-  if (finalState === 'completed') {
-    if (previousState === 'on_hold') {
-      await resolvePendingHolds(tx, orgId, disbursementId, now, auditBase);
-    }
-    const payload = (determinationResult as { type: 'PROCESS_SUCCEEDED'; payload: object }).payload;
-    let inserted = true;
-    try {
-      await tx.disbursementEvent.create({ data: { orgId, disbursementId, payload: JSON.stringify(payload) } });
-    } catch (err) {
-      if (!isUniqueConstraintError(err)) throw err;
-      inserted = false;
-    }
-    if (oldVersion >= 0) {
-      await tx.disbursementSnapshot.delete({ where: { orgId_disbursementId: { orgId, disbursementId } } });
-    }
-    if (inserted) {
-      await recordEvent(tx, { ...auditBase, eventType: 'STATE_TRANSITION', payload: { from: previousState, to: 'completed', triggeredBy: triggeringEvent.type } });
-      await recordEvent(tx, { ...auditBase, eventType: 'DISBURSEMENT_COMPLETED', payload });
-    }
+  if (result.type === 'ACCOUNT_UNRESOLVED') {
+    await createHolds(tx, key, result.conflicts, audit);
+    if (row?.state === 'on_hold') await holdAgain(tx, key, row.version, event, audit);
+    else await moveTo(tx, key, move, event, audit);
     return;
   }
 
-  if (finalState === 'on_hold') {
-    if (previousState === 'on_hold') {
-      await resolvePendingHolds(tx, orgId, disbursementId, now, auditBase);
-    }
-    const conflicts = (determinationResult as { type: 'ACCOUNT_UNRESOLVED'; conflicts: ConflictRecord[] }).conflicts;
-    for (const conflict of conflicts) {
-      await tx.disbursementHold.create({
-        data: {
-          orgId,
-          disbursementId,
-          transactionId: conflict.txId,
-          reason: conflict.reason,
-          matchedRows: JSON.stringify(conflict.matchedRows),
-          status: DisbursementHoldStatus.PENDING,
-        },
-      });
-      await recordEvent(tx, { ...auditBase, entityType: 'transaction', entityId: conflict.txId, eventType: 'HOLD_CREATED', payload: { reason: conflict.reason } });
-    }
+  await tx.disbursementEvent.create({ data: { ...key, payload: JSON.stringify(result.payload) } });
+  await moveTo(tx, key, move, event, audit);
+  await recordEvent(tx, {
+    ...key,
+    entityType: 'disbursement',
+    entityId: disbursementId,
+    eventType: 'DISBURSEMENT_COMPLETED',
+    ...audit,
+    payload: result.payload,
+  });
+}
 
-    const newVersion = oldVersion + 1;
-    if (oldVersion === -1) {
-      await tx.disbursementSnapshot.create({
-        data: { orgId, disbursementId, state: 'on_hold', context, version: 0 },
-      });
-    } else {
-      const result = await tx.disbursementSnapshot.updateMany({
-        where: { orgId, disbursementId, version: oldVersion },
-        data: { state: 'on_hold', context, version: newVersion },
-      });
-      if (result.count === 0) {
-        throw new Error(`Disbursement ${disbursementId}: snapshot version conflict (expected ${oldVersion})`);
-      }
-    }
-    await recordEvent(tx, { ...auditBase, eventType: 'STATE_TRANSITION', payload: { from: previousState, to: 'on_hold', triggeredBy: triggeringEvent.type } });
+async function moveTo(tx: DbOrTx, key: DisbursementKey, move: DisbursementMove, event: DisbursementEvent, audit: AuditContext): Promise<void> {
+  const moved = await apply(tx, disbursementMachine, key, move, { actor: audit, record: () => ({ ...key, triggeredBy: event.type }) });
+  if (!moved.applied) throw new StatusConflictError(key.disbursementId);
+}
+
+/** A resubmit that lands on hold again: the state stays, so the engine writes nothing; the version and the audit row record it. */
+async function holdAgain(tx: DbOrTx, key: DisbursementKey, version: number, event: DisbursementEvent, audit: AuditContext): Promise<void> {
+  const { count } = await tx.disbursementSnapshot.updateMany({
+    where: { ...key, state: 'on_hold', version },
+    data: { version: version + 1 },
+  });
+  if (count === 0) throw new StatusConflictError(key.disbursementId);
+  await recordTransition(tx, { ...key, triggeredBy: event.type }, 'on_hold', 'on_hold', audit);
+}
+
+/** One pending hold per gift whose accounts could not be determined. */
+async function createHolds(tx: DbOrTx, key: DisbursementKey, conflicts: ConflictRecord[], audit: AuditContext): Promise<void> {
+  for (const conflict of conflicts) {
+    await tx.disbursementHold.create({
+      data: {
+        ...key,
+        transactionId: conflict.txId,
+        reason: conflict.reason,
+        matchedRows: JSON.stringify(conflict.matchedRows),
+        status: DisbursementHoldStatus.PENDING,
+      },
+    });
+    await recordEvent(tx, {
+      ...key,
+      entityType: 'transaction',
+      entityId: conflict.txId,
+      eventType: 'HOLD_CREATED',
+      ...audit,
+      payload: { reason: conflict.reason },
+    });
   }
 }
 
@@ -189,7 +141,7 @@ async function resolvePendingHolds(
   orgId: string,
   disbursementId: string,
   now: Date,
-  auditBase: { orgId: string; disbursementId: string; actorUserId: number | null; actorUsername: string | null; correlationId: string | null },
+  audit: AuditContext,
 ): Promise<void> {
   const pendingHolds = await tx.disbursementHold.findMany({
     where: { orgId, disbursementId, status: DisbursementHoldStatus.PENDING },
@@ -205,7 +157,7 @@ async function resolvePendingHolds(
       orgId, disbursementId,
       entityType: 'transaction', entityId: h.transactionId,
       eventType: 'HOLD_RESOLVED',
-      actorUserId: auditBase.actorUserId, actorUsername: auditBase.actorUsername, correlationId: auditBase.correlationId,
+      ...audit,
     });
   }
 }
@@ -231,10 +183,8 @@ const MAX_TX_RETRIES = 5;
  * which a retry resolves once the winner has committed (the idempotency guards in
  * runDisbursementCycleTx then turn the loser's re-run into a clean no-op / version-checked
  * update):
- *   - P2002: two cycles both saw "no snapshot yet" and raced `disbursementSnapshot.create`
- *     on the (orgId, disbursementId) PK — one commits, the other hits a unique violation;
- *   - the optimistic version check (updateMany where version=oldVersion → count 0) throwing
- *     the explicit "snapshot version conflict" error;
+ *   - P2002: two cycles both saw no status row, or no completion, and raced its insert;
+ *   - StatusConflictError: the compare-and-set on the status row matched nothing;
  *   - a Serializable write-conflict / deadlock, which Prisma surfaces as P2034 (and which
  *     the raw driver may also report as Postgres 40001 / 40P01).
  *
@@ -244,7 +194,7 @@ function isRetryableTxConflict(err: unknown): boolean {
   if (isUniqueConstraintError(err)) return true;
   const code = (err as { code?: string } | null)?.code;
   if (code === 'P2034' || code === '40001' || code === '40P01') return true;
-  return err instanceof Error && /snapshot version conflict/.test(err.message);
+  return err instanceof StatusConflictError;
 }
 
 /**

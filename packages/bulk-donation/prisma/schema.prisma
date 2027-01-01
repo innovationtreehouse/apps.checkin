@@ -247,13 +247,15 @@ model DisbursementEvent {
   @@map("disbursement_events")
 }
 
+/// One status row per disbursement, from its first upload on and kept once completed. Its
+/// disbursement_events row, not this one, proves completion.
 model DisbursementSnapshot {
   /// @sensitivity:internal
   orgId          String   @map("org_id")
   /// @sensitivity:internal
   disbursementId String   @map("disbursement_id")
   /// @sensitivity:internal
-  state          String
+  state          DisbursementState
   /// @sensitivity:internal
   context        String
   /// @sensitivity:internal
@@ -263,6 +265,12 @@ model DisbursementSnapshot {
 
   @@id([orgId, disbursementId])
   @@map("disbursement_snapshots")
+}
+
+enum DisbursementState {
+  awaiting_ownership
+  on_hold
+  completed
 }
 
 model WorkflowEvent {

@@ -54,9 +54,7 @@ export { getNavCounts, type DonationNavCounts } from "./services/navCountsServic
 export { transactionService } from "./services/transactionService";
 export { uploadedFileService } from "./services/uploadedFileService";
 export { seedBulkDonation, type BulkDonationSeed } from "./seed";
-export { disbursementMachine, STATES } from "./workflows/disbursement.machine";
 export { sendDisbursementEvent, type AuditContext } from "./workflows/disbursement.actor";
-export { WorkflowTransitionError } from "@checkin/workflows";
 export * as routes from "./routes";
 
 export { retryStuckItem, stuckItems, type GiftStuckStep } from "./stuckItems";

@@ -8,7 +8,7 @@
  */
 import { it, expect, beforeEach } from "vitest";
 import { describeDb } from "../helpers/db";
-import { db } from "../../db";
+import { db, getPrisma } from "../../db";
 import { sendDisbursementEvent } from "../../workflows/disbursement.actor";
 import { makeFile, makeTransaction, makeAccountMapRule, TEST_ORG_ID } from "../helpers/factories";
 
@@ -28,7 +28,7 @@ async function processAndRead(disbursementId: string): Promise<Item[]> {
 beforeEach(async () => {
   await db.disbursementEvent.deleteMany({});
   await db.disbursementHold.deleteMany({});
-  await db.disbursementSnapshot.deleteMany({});
+  await getPrisma().disbursementSnapshot.deleteMany({});
   await db.transaction.deleteMany({});
   await db.uploadedFile.deleteMany({});
   await db.accountMap.deleteMany({});

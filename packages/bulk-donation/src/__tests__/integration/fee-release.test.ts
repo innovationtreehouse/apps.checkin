@@ -1,7 +1,7 @@
 /** A disbursement held by a fees-only row posts once finance releases the row, without that row's fee. */
 import { it, expect, beforeEach } from "vitest";
 import { describeDb } from "../helpers/db";
-import { db } from "../../db";
+import { db, getPrisma } from "../../db";
 import { sendDisbursementEvent } from "../../workflows/disbursement.actor";
 import { disbursementService } from "../../services/disbursementService";
 import { configureTestRuntime, makeAccountMapRule, makeFile, makeTransaction, TEST_ORG_ID } from "../helpers/factories";
@@ -15,7 +15,7 @@ beforeEach(async () => {
   await db.workflowEvent.deleteMany({});
   await db.disbursementEvent.deleteMany({});
   await db.disbursementHold.deleteMany({});
-  await db.disbursementSnapshot.deleteMany({});
+  await getPrisma().disbursementSnapshot.deleteMany({});
   await db.transaction.deleteMany({});
   await db.uploadedFile.deleteMany({});
   await db.accountMap.deleteMany({});

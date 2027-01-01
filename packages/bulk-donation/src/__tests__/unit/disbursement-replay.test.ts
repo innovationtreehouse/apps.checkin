@@ -29,7 +29,13 @@ describe("an event for a disbursement that has moved on", () => {
     await expect(send({ completed: true }, event)).resolves.toBeUndefined();
   });
 
+  it("refuses a resubmit of a disbursement still waiting for owners", async () => {
+    await expect(send({ state: "awaiting_ownership" }, { type: "HOLD_RESUBMITTED" })).rejects.toThrow(/Cannot apply 'HOLD_RESUBMITTED' in state 'awaiting_ownership'/);
+    await expect(send({}, { type: "HOLD_RESUBMITTED" })).rejects.toThrow(/Cannot apply 'HOLD_RESUBMITTED' in state 'awaiting_ownership'/);
+  });
+
   it("refuses any other event the held state cannot take", async () => {
-    await expect(send({ state: "on_hold" }, { type: "ACCOUNT_UNRESOLVED" })).rejects.toThrow(/Cannot apply 'ACCOUNT_UNRESOLVED' in state 'on_hold'/);
+    const unknown = { type: "ACCOUNT_UNRESOLVED" } as unknown as DisbursementEvent;
+    await expect(send({ state: "on_hold" }, unknown)).rejects.toThrow(/Cannot apply 'ACCOUNT_UNRESOLVED' in state 'on_hold'/);
   });
 });

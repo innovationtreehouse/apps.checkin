@@ -150,7 +150,10 @@ Disbursement differs from the rest. It stores its state in a
 an optimistic compare-and-set on that version, may take two moves in one cycle
 (into `processing`, then to `completed` or `on_hold` from the account
 determination), and deletes the snapshot when it completes, leaving an event row
-as proof. It already has the engine's guarantees in hand-written form.
+as proof. Of its four states only `on_hold` is ever saved, so a payout waiting for
+owners and a completed one have no snapshot row. An advisory lock, not the
+version, is what keeps two cycles on one disbursement apart. Step 5 gives every
+payout a saved status.
 
 ### What the code reading found
 
@@ -195,6 +198,7 @@ Today the engine is bound to the app in four places, and each needs a parameter:
    filters on it. A machine declares a `scope` column, and the engine adds it to
    each read and compare-and-set so a move cannot reach another organisation's
    row. It is added in step 1, with receipt as its first user. [Decision — owner]
+   Disbursement's key already contains `orgId`, so its machine declares no scope.
    The global catalog is the exception: a catalog manager reviews every
    organisation's proposals, so its services find a row by id alone and its
    machines declare no scope.
@@ -398,7 +402,7 @@ recorded zero divergence for the step it builds on.
 | 2 | Expense | Three routed choices, and the illegal-move gap (#4236) is the case `apply` refuses by construction. | The same exhaustive equivalence test over its context flags. |
 | 3 | Workflow-mapping | Small. `settleIfApplying` has two callers that move the receipt, to `resolved` and to `apply_failed`; each becomes `apply` with `where: { applyClaimedAt }`, which is the same compare-and-set. Its other use records a failure that leaves the receipt `applying`, so that stays an ordinary write. A retry from `applying` goes back to `applying`, for which the engine writes nothing, so `retryApply` keeps its own conditional write and audit row for it. Intake creates a receipt in `pending_review` or `applying`, so the machine declares two start states. | Claim-race tests already in the package pass unchanged. |
 | 4 | Global catalog (4) and local inventory (2) | Single-destination events, with no router; mostly mechanical. The status columns are already enums, so the step has no migration. Conflict resolution has no status column: a conflict is open until `resolvedAt` is set, and `resolution`, a `String`, then names the answer. It is a step machine over those two columns, the first in a package, and the step engine takes a model with no status column and a mapped table name for it. Superseding a part's other proposals was one bulk update; it is now one `apply` per proposal. The two uncalled repository writers are deleted, and the sealed client keeps them deleted. | Per-machine transition tests, rewritten against the transition table. |
-| 5 | Disbursement | Already has the guarantees in hand-written form, so the least to gain; and its snapshot-plus-delete shape needs the step-machine engine's `remove` or a design of its own. Decided late, once the earlier steps have landed (open question 3). | Its concurrency tests (serializable retries, version conflicts) pass unchanged. |
+| 5 | Disbursement | Last, because it already had the guarantees in hand-written form. Its state is one column, so it is an ordinary machine, not a step machine: every payout has one status row, created `awaiting_ownership` by its first upload, moved to `on_hold` or `completed`, and never deleted (open question 3). `processing` is not stored: each trigger determines the accounts and a router picks the one move. A resubmit that lands on hold again stays put, for which the engine writes nothing, so the cycle bumps the row's version and writes that audit row itself. The status column becomes an enum in place, in the machine's own release, and the same migration fills in a row for every existing payout (section 5). | Its concurrency tests pass, with one change: the status row is there after completion where it was absent. A rollout test runs the previous release's SQL against the migrated table and hands payouts between the two releases. |
 | 6 | Remove `xstate` | After the last machine moves. | `@checkin/workflows` and the `xstate` dependency are deleted; nothing imports them. |
 
 Alongside these, and in any order, the two app machines not yet on the engine
@@ -420,8 +424,8 @@ For one machine, in order:
    them. The old xstate definition and its tests are deleted in the same change.
 2. **A database constraint on the stage column**: a `CHECK` in the machine's own
    release, then an enum column over the next three (section 5). Workflow-mapping
-   converts its column to an enum in its own release instead, and the catalog and
-   inventory status columns already are enums.
+   and disbursement convert their columns to enums in their own releases instead,
+   and the catalog and inventory status columns already are enums.
 3. **Generated artifacts.** The package's machines are rendered into
    `docs/generated/lifecycle/` by the shared renderer, and a drift test in the
    package's own Vitest suite compares them. The package's database tier, which
@@ -473,7 +477,28 @@ and sets the default back, in one transaction. This is safe for three reasons:
 
 The rewrite holds an exclusive lock on the table, which is acceptable at this
 size. The decision covers workflow-mapping only: receipt and expense still finish
-the four releases below, and it changes nothing for disbursement.
+the four releases below.
+
+**Disbursement converts its column in place too, and fills in the missing rows in
+the same migration.** `on_hold` is the only value the old code ever saved, so the
+cast cannot fail on its rows. The migration then inserts a `completed` row for each
+payout with a `disbursement_events` row and an `awaiting_ownership` row for every
+other payout with gifts. The conversion runs first: its lock waits out every cycle
+in flight, so the two inserts see what each one committed. One release is safe,
+because both releases take the same advisory lock and both read the
+`disbursement_events` row, not the status, as proof of completion:
+
+| During the drain | What happens |
+|---|---|
+| Old code meets an `awaiting_ownership` row | It resumes from that state, which is the one it assumes when there is no row. It holds the payout by updating the row, or completes it by deleting the row. |
+| Old code meets a `completed` row | It checks `disbursement_events` first and stops there. |
+| Old code completes a payout and deletes its row | New code finds the `disbursement_events` row and stops. The payout has no status row. |
+| Old code uploads a payout and writes no row | New code creates the row at the payout's next owner assignment. |
+
+The last two leave payouts without a status row after the drain. Nothing acts on
+the gap, and the next release repeats the two inserts to close it. The `context`
+column is written for the old code only, which parses it as JSON; it can drop in a
+later minor release.
 
 **The catalog and inventory status columns were converted in place before their
 machines moved**, with the same old-client tests. #4521 converted the catalog's
@@ -484,7 +509,7 @@ therefore adds no `CHECK`, no `mirror` and no migration. Catalog conflict
 resolution has no status column, so its states are checked against the package's
 own list of resolutions, and the database does not constrain `resolution`.
 
-**Every other machine reaches the enum by expand and contract.** The enum is worth
+**Receipt and expense reach the enum by expand and contract.** The enum is worth
 having: `defineMachine` checks a machine's states against its enum at compile
 time, which is a stronger tie than a database-tier test reading a `CHECK` back.
 Each takes four releases, with a new enum column beside the text one. The text
@@ -620,23 +645,21 @@ its smallest features. The convergence costs more once and nothing after.
 1. **Enum, or `CHECK` only?** [Decision — owner] The enum, with no trial on dev
    first, by the multi-release sequence in section 5. A change that takes several
    releases to reach prod is already normal here. Workflow-mapping, the
-   catalog and inventory are the exceptions: their columns are converted in place,
-   in one release.
+   catalog, inventory and disbursement are the exceptions: their columns are
+   converted in place, in one release.
 2. **Should the behaviour replays become a test tier in the repo?** [Decision —
    owner] No. They stay outside the repo; the migration's coordinator runs them
    before and after each step, and no PR that depends on a proof starts until
    the coordinator has run it (section 3). The exhaustive equivalence tests in
    steps 1 and 2 are committed regardless.
-3. **Disbursement: step machine, or leave it?** Its snapshot table, two moves in
-   one cycle and delete-on-complete fit the step-machine engine's `applySteps` and
-   `remove`, but the fit is not exact, and it already has compare-and-set, audit
-   and retry in hand-written form. Options: move it last onto the step-machine
-   engine; or keep its actor code, replace only the xstate lookup with a router,
-   and accept one machine whose writes are scanned rather than sealed.
-   [Decision — owner] Deferred. The migration's coordinator raises it again as
-   the earlier steps near the end of their deployment, when how the engine and
-   the other machines landed is known. Either option removes `xstate`, so step 6
-   does not wait on the answer's shape, only on disbursement's step.
+3. **Disbursement: on the engine, or keep its code and replace only the xstate
+   lookup?** The second option would have kept a payout without a saved status
+   while it waits for owners and after it completes, and its writes scanned rather
+   than sealed.
+   [Decision — owner] The full version: every payout has one status record from
+   upload to completion, moved by the shared engine and sealed like the other
+   machines. It needs neither the step-machine engine nor `remove`, because its
+   state is one column and its row is kept.
 4. **Program sale.** It has no status column, so the engine cannot move it.
    Leave it with its two pinned writers and the scan, or give it a stored state
    column so it can join? I recommend leaving it: its two writers are already
