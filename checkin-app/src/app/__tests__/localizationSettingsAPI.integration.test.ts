@@ -113,6 +113,7 @@ describe('Localization settings API', () => {
         ['a request with no body', undefined, 'Invalid JSON'],
         ['a timezone that does not exist, beside a good locale', { timezone: 'Mars/Base', locale: 'en-GB' }, 'timezone must be a valid IANA timezone'],
         ['a malformed locale, beside a good timezone', { timezone: 'America/Chicago', locale: 'en_US' }, 'locale must be a valid BCP-47 locale'],
+        ['a non-canonical locale, beside a good timezone', { timezone: 'America/Chicago', locale: 'en-us' }, 'locale must be a valid BCP-47 locale'],
     ])('refuses %s and keeps the saved settings', async (_label, body, error) => {
         asAdmin(adminId);
         const saved = await prisma.appSettings.findUnique({ where: { id: 1 } });

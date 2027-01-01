@@ -81,6 +81,24 @@ describe("SReadDiagnosticsBox", () => {
     fireEvent.click(screen.getByRole("button", { name: /Run diagnostics/ }));
     expect(await screen.findByText(/Diagnostics failed to run/)).toBeInTheDocument();
   });
+
+  it.each([
+    ["the response isn't ok", () => { mockFetchJson({}); }],
+    ["the request fails", () => { global.fetch = jest.fn().mockRejectedValue(new TypeError("Failed to fetch")); }],
+  ])("replaces the last run's steps with the failure line when %s", async (_case, breakFetch) => {
+    mockFetchJson({ "/api/finance-ops/s-read/diagnose": { steps: [{ id: "env", ok: true, detail: "Env resolved." }] } });
+    renderWithProviders(<SReadDiagnosticsBox />);
+    const button = screen.getByRole("button", { name: /Run diagnostics/ });
+    fireEvent.click(button);
+    expect(await screen.findByText("Env resolved.")).toBeInTheDocument();
+    await waitFor(() => expect(button).toBeEnabled());
+
+    breakFetch();
+    fireEvent.click(button);
+    expect(await screen.findByText(/Diagnostics failed to run/)).toBeInTheDocument();
+    expect(screen.queryByText("Env resolved.")).not.toBeInTheDocument();
+    await waitFor(() => expect(button).toBeEnabled());
+  });
 });
 
 /**

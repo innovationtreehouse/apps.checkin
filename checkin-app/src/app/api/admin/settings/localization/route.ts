@@ -41,9 +41,13 @@ export const PUT = withAuth({ roles: ["isSysadmin"] }, async (req, auth) => {
     }
     if (body.locale !== undefined) {
         const loc = body.locale.trim();
+        let canonical: string | undefined;
         try {
-            if (Intl.getCanonicalLocales(loc)[0] !== loc) throw new Error();
+            canonical = Intl.getCanonicalLocales(loc)[0];
         } catch {
+            // A malformed locale throws and has no canonical form.
+        }
+        if (canonical !== loc) {
             return apiError("locale must be a valid BCP-47 locale", 400);
         }
         data.locale = loc;
