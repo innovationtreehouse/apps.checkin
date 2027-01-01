@@ -2,18 +2,26 @@
  * @jest-environment node
  *
  * Each opaque 500 the two wrappers answer writes one ErrorLog row, keyed by method and
- * path with no query string, and a failed write leaves the response as it was.
+ * path with no query string, and a failed write leaves the response as it was. A throw at
+ * any step of the wrapper answers one, and no data leaves with it.
  */
 import type { NextRequest as NextRequestType } from 'next/server';
+import { redirect } from 'next/navigation';
 import type { AuthResult } from '@/types/auth';
 import { defineFileRoute, defineRoute } from '@/security/core';
-import { handler, notFound } from '@/security/handler';
+import { forbidden, handler, notFound } from '@/security/handler';
 import { fileHandler, type FileHandlerFn, type FileResult } from '@/security/fileHandler';
+import * as accessResolvers from '@/security/access-resolvers';
 import { authenticateRequest } from '@/lib/auth';
 import { logBackendError } from '@/lib/logger';
 import { recordFinanceViewCall } from '@/lib/finance/financeViewLog';
 
 jest.mock('@/lib/auth', () => ({ authenticateRequest: jest.fn() }));
+// A plain copy of the module, so a test can spy on one step of the wrapper.
+jest.mock('@/security/access-resolvers', () => ({
+    ...jest.requireActual('@/security/access-resolvers'),
+    __esModule: true,
+}));
 jest.mock('@/lib/logger', () => ({ logBackendError: jest.fn() }));
 jest.mock('@/lib/finance/financeViewLog', () => ({
     ...jest.requireActual('@/lib/finance/financeViewLog'),
@@ -56,9 +64,11 @@ defineFileRoute({
 const request = () => new NextRequest('http://localhost/api/__test__/sel/receipts/r1?q=Jane%20Donor');
 const ctx = { params: Promise.resolve({ id: 'r1' }) };
 
+const receipt = { id: 'r1', uploadedByUserId: 4, receiptTotalCents: 98765 };
+
 const getFile = (fn: FileHandlerFn, endpoint = FILE_ENDPOINT) => fileHandler(endpoint, fn)(request(), ctx);
 const getJson = (endpoint = JSON_ENDPOINT) =>
-    handler(endpoint, async () => ({ ReceiptView: [{ id: 'r1', uploadedByUserId: 4, receiptTotalCents: 98765 }] }))(request(), ctx);
+    handler(endpoint, async () => ({ ReceiptView: [receipt] }))(request(), ctx);
 
 const someoneElsesFile = (over: Partial<FileResult> = {}): FileResult => ({
     row: { id: 'r1', uploadedByUserId: 4, fileBlob: new Uint8Array([0x68, 0x69]) },
@@ -150,4 +160,63 @@ it.each([
     const endpoint = 'GET /api/__test__/sel/unregistered';
     await expectOpaque500(await get(endpoint));
     expectOneRow(new Error(`${message} ${endpoint}`));
+});
+
+describe.each([
+    ['handler', fn => handler(JSON_ENDPOINT, async () => { fn(); return { ReceiptView: [receipt] }; })(request(), ctx)],
+    ['fileHandler', fn => getFile(async () => { fn(); return someoneElsesFile(); })],
+] as [string, (fn: () => void) => Promise<Response>][])('a throw outside the route function, through %s', (_, get) => {
+    const fn = jest.fn();
+    beforeEach(() => fn.mockReset());
+
+    it.each<[string, (err: Error) => void]>([
+        ['sign-in', err => { mockAuth.mockRejectedValue(err); }],
+        ['the caller context', err => { jest.spyOn(accessResolvers, 'buildCallerContext').mockRejectedValue(err); }],
+        ['the admission gate', err => { jest.spyOn(accessResolvers, 'resolveAccess').mockRejectedValue(err); }],
+        ['the view choice', err => { jest.spyOn(accessResolvers, 'callerHoldsRole').mockImplementation(() => { throw err; }); }],
+    ])('is recorded once from %s, and the route function never runs', async (_step, fail) => {
+        const boom = new Error('db down: secret detail');
+        fail(boom);
+        await expectOpaque500(await get(fn));
+        expectOneRow(boom);
+        expect(fn).not.toHaveBeenCalled();
+    });
+
+    it('is recorded once from the row scope check, and the row stays in', async () => {
+        const boom = new Error('bad binding');
+        jest.spyOn(accessResolvers, 'scopesHeld').mockImplementation(() => { throw boom; });
+        await expectOpaque500(await get(fn));
+        expectOneRow(boom);
+        expect(fn).toHaveBeenCalledTimes(1);
+        expect(mockRecord).not.toHaveBeenCalled();
+    });
+
+    it('still answers the opaque 500 when recording the error throws', async () => {
+        mockAuth.mockRejectedValue(new Error('db down'));
+        mockLog.mockRejectedValue(new Error('error log unavailable'));
+        await expectOpaque500(await get(fn));
+    });
+
+    it('keeps the status of an ApiResponseError and records nothing', async () => {
+        jest.spyOn(accessResolvers, 'resolveAccess').mockRejectedValue(forbidden());
+        expect((await get(fn)).status).toBe(403);
+        expect(mockLog).not.toHaveBeenCalled();
+    });
+
+    it("lets Next's control-flow errors through and records nothing", async () => {
+        mockAuth.mockImplementation(async () => redirect('/elsewhere'));
+        await expect(get(fn)).rejects.toThrow('NEXT_REDIRECT');
+        expect(mockLog).not.toHaveBeenCalled();
+        expect(fn).not.toHaveBeenCalled();
+    });
+
+    it('records nothing for a 401 or a 403', async () => {
+        const gate = jest.spyOn(accessResolvers, 'resolveAccess').mockResolvedValue({ allowed: false });
+        expect((await get(fn)).status).toBe(403);
+        gate.mockRestore();
+        mockAuth.mockResolvedValue({ type: 'unauthenticated' });
+        expect((await get(fn)).status).toBe(401);
+        expect(mockLog).not.toHaveBeenCalled();
+        expect(fn).not.toHaveBeenCalled();
+    });
 });

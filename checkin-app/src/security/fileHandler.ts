@@ -18,9 +18,9 @@
  *   8. Emit row[field] (bytes) with the headers fixed for its content type. No
  *      bytes, or a type outside the allowlist, is a recorded opaque 500.
  *
- * Errors thrown from the user fn: `ApiResponseError` → its status, message,
- * optional code and field names; anything else → opaque 500 and an ErrorLog row
- * (./serverError).
+ * Errors thrown at any step: Next's own control-flow errors are rethrown;
+ * `ApiResponseError` → its status, message, optional code and field names;
+ * anything else → opaque 500 and an ErrorLog row (./serverError).
  *
  * IMPORTANT: This file is CODEOWNERS-gated.
  */
@@ -38,7 +38,7 @@ import {
     type Token,
 } from './core';
 import { buildCallerContext, callerHoldsRole, resolveAccess, scopesHeld } from './access-resolvers';
-import { ApiResponseError, renderApiResponseError, type HandlerContext } from './handler';
+import { answerThrown, type HandlerContext } from './handler';
 import { fileRecords, recordView } from './financeView';
 import { recordedServerError } from './serverError';
 // Side-effect import to register routes before fileHandler() is invoked.
@@ -87,7 +87,7 @@ export function fileHandler<P extends Record<string, string> = Record<string, st
     endpoint: string,
     fn: FileHandlerFn<P>,
 ) {
-    return async (
+    const respond = async (
         req: NextRequest,
         ctx?: { params?: Promise<P> },
     ): Promise<Response> => {
@@ -116,13 +116,7 @@ export function fileHandler<P extends Record<string, string> = Record<string, st
             }
         }
 
-        let result: FileResult;
-        try {
-            result = await fn({ req, auth, params, role });
-        } catch (err) {
-            if (err instanceof ApiResponseError) return renderApiResponseError(err);
-            return recordedServerError(`[${endpoint}] file handler error`, err, req);
-        }
+        const result = await fn({ req, auth, params, role });
 
         const { model, field } = spec.file;
         const tier = (classifications[model] as Record<string, Tier>)[field];
@@ -155,5 +149,13 @@ export function fileHandler<P extends Record<string, string> = Record<string, st
         if (delivery.sandbox) headers['Content-Security-Policy'] = 'sandbox';
         // Copied into an ArrayBuffer-backed view, which is what BodyInit accepts.
         return new Response(new Uint8Array(bytes), { status: 200, headers });
+    };
+
+    return async (req: NextRequest, ctx?: { params?: Promise<P> }): Promise<Response> => {
+        try {
+            return await respond(req, ctx);
+        } catch (err) {
+            return answerThrown(endpoint, err, req);
+        }
     };
 }
