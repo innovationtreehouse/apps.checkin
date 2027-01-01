@@ -153,8 +153,34 @@ describe("ProgramEnrollmentPage", () => {
         await waitFor(() => expect(cta).toBeEnabled());
         expect(screen.queryByText(askLead)).not.toBeInTheDocument();
         expect(screen.queryByText("A parent or other adult needs to sign up and add you before your household can apply.")).not.toBeInTheDocument();
+        // Only a lead can save the household form, so this person gives their age on their profile.
         fireEvent.click(cta);
-        expect(await screen.findByText("Finish setting up your household")).toBeInTheDocument();
+        expect(router.push).toHaveBeenCalledWith("/profile");
+        expect(screen.queryByText("Finish setting up your household")).not.toBeInTheDocument();
+    });
+
+    it("sends that viewer to their profile once a failed household load is retried", async () => {
+        setSession({ id: 101, ageBand: 'unknown', householdLead: false });
+        let failing = true;
+        global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+            const url = String(input);
+            if (url.includes("/api/household/intake")) return res(intakeWithContact);
+            if (url.includes("/api/household")) return failing ? res({ error: "Household unavailable" }, 400)
+                : res({ household: { householdMembers: [{ id: 101, name: "New Adult", dateOfBirth: null }] } });
+            return res(baseProgram({ viewerHasAdultLead: false }));
+        });
+        renderPage();
+
+        const cta = await screen.findByRole("button", { name: "Add your date of birth to continue" });
+        await waitFor(() => expect(cta).toBeEnabled());
+        fireEvent.click(cta);
+        await screen.findByText("Couldn't load your household");
+
+        failing = false;
+        fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Add your date of birth to continue" }));
+        expect(router.push).toHaveBeenCalledWith("/profile");
+        expect(screen.queryByRole("button", { name: "Finish setting up your household to enroll" })).not.toBeInTheDocument();
     });
 
     describe("a viewer with no age on file who doesn't lead their household", () => {

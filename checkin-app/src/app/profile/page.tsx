@@ -32,7 +32,7 @@ const UNDER_18_DOB_ERROR =
 
 export default function ProfilePage() {
   const today = useOrgTime().today();
-  const { data: session, status } = useSession();
+  const { data: session, status, update: updateSession } = useSession();
   const router = useRouter();
 
   const signedIn = status === "authenticated";
@@ -89,6 +89,8 @@ export default function ProfilePage() {
         })
       });
       showSuccess("Profile updated successfully!");
+      // Other pages ask for a missing age by the session's age band, which a save here may have just settled.
+      if (!agesLocked && session?.user.ageBand === 'unknown') await updateSession();
     } catch (err) {
       showError(errorMessage(err));
     } finally {

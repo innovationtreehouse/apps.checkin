@@ -18,7 +18,7 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
   const { id } = use(params);
   const router = useRouter();
   const {
-    session, status, program, memberPlaceFree, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown, checkingAgeSetter, leadMustAddAge, leadMustPay, actsForRelatives, picker,
+    session, status, program, memberPlaceFree, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown, checkingAgeSetter, leadMustAddAge, addsAgeOnProfile, leadMustPay, actsForRelatives, picker,
   } = useProgramEnrollment(id);
 
   if ((!program && (programLoad.loading || programLoad.retrying)) || status === "loading") {
@@ -150,7 +150,7 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
         {successMessage && <Alert mb="lg">{successMessage}</Alert>}
 
         <Center mt="xl">
-          {!showEnrollmentSelection ? (
+          {!showEnrollmentSelection || addsAgeOnProfile ? (
             <Group justify="center" wrap="wrap">
               {session && program.viewerHasAdultLead === false && !ageUnknown ? (
                 <Text c="dimmed" ta="center">{NO_ADULT_LEAD_REFUSAL}</Text>

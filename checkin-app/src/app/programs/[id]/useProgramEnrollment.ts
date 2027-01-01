@@ -118,6 +118,8 @@ export function useProgramEnrollment(id: string) {
   const intakeLoad = useLoad<IntakeAnswer>(showEnrollmentSelection ? '/api/household/intake' : null);
 
   const viewerIsLead = householdLoad.data?.household?.householdMembers?.some((m) => m.id === session?.user.id && m.isHouseholdLead) ?? false;
+  // The intake save refuses a non-lead, so one who may set their own age does it on their profile.
+  const addsAgeOnProfile = ageUnknown && !!householdLoad.data && !leadMustAddAge && !viewerIsLead;
   /** Whether checkout would refuse the viewer this member's unpaid place. */
   const leadMustPayFor = (personId: number) => personId === session?.user.id ? leadMustPay === true : !viewerIsLead;
 
@@ -189,6 +191,10 @@ export function useProgramEnrollment(id: string) {
   const startEnrollmentProcess = () => {
     if (!session) {
       signInToProgram();
+      return;
+    }
+    if (addsAgeOnProfile) {
+      router.push('/profile');
       return;
     }
     // Nobody is pre-checked: enrolling creates a PENDING row and a payment
@@ -469,7 +475,7 @@ export function useProgramEnrollment(id: string) {
   };
 
   return {
-    session, status, program, memberPlaceFree, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown, checkingAgeSetter, leadMustAddAge, leadMustPay, actsForRelatives,
+    session, status, program, memberPlaceFree, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown, checkingAgeSetter, leadMustAddAge, addsAgeOnProfile, leadMustPay, actsForRelatives,
     picker: {
       showIntake, setShowIntake, handleIntakeSaved, loadingHousehold, householdError, householdErrorWhat, reloadHousehold, householdMembers, enrollBlock, needsSetup, leadMustAddContact, leadMustPay, payBlocked,
       selectedParticipantIds, setSelectedParticipantIds, enrolling, handleEnroll, repeatPayments, setRepeatPayments,

@@ -275,18 +275,23 @@ async function memberCounts(user: AuthenticatedUser): Promise<TodoCounts["member
             where: { orgMembership: { householdId }, status: { in: MEMBER_ACTIONABLE_MEMBERSHIP }, NOT: { status: "PENDING_PAYMENT", isPaymentPlanRequested: true } },
             select: { id: true, status: true },
         }),
-        prisma.trustedAdultReview.count({
-            where: { householdId, status: "PENDING_SUBJECT_ACTION" },
-        }),
+        // Only a lead can open the trusted adults page or answer, renew or withdraw there.
+        isLead
+            ? prisma.trustedAdultReview.count({
+                  where: { householdId, status: "PENDING_SUBJECT_ACTION" },
+              })
+            : Promise.resolve(0),
         // ALL of the household's approvals, not just the ones in the window:
         // expiringApprovals collapses each adult to their current authorization
         // (latest reviewBy) so an adult renewed early — a live renewal outliving a
         // stale in-window row — isn't nagged to renew someone they already renewed.
-        prisma.trustedAdultReview.findMany({
-            where: { householdId, status: { in: APPROVED_STATUSES }, reviewBy: { not: null } },
-            select: { trustedAdultId: true, reviewBy: true, id: true },
-            orderBy: { id: "asc" },
-        }),
+        isLead
+            ? prisma.trustedAdultReview.findMany({
+                  where: { householdId, status: { in: APPROVED_STATUSES }, reviewBy: { not: null } },
+                  select: { trustedAdultId: true, reviewBy: true, id: true },
+                  orderBy: { id: "asc" },
+              })
+            : Promise.resolve([]),
         // Only the places this person may pay for: a household lead's household, or their own place.
         paymentViewer?.paysOwnPlace
             ? prisma.programParticipant.findMany({

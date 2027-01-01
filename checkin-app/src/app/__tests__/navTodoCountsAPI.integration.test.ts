@@ -222,6 +222,15 @@ describe('Nav todo-counts API', () => {
         expect(data.member.programsAwaitingFinance).toBe(0);
     });
 
+    it('gives a non-lead member no trusted-adult items, which only a lead can act on', async () => {
+        const trusted = async (id: number) => {
+            const data = await (await callAs({ id, householdId: householdAId })).json();
+            return data.member.household.filter((t: { href: string }) => t.href === '/trusted-adults');
+        };
+        expect(await trusted(leadId)).toHaveLength(2);
+        expect(await trusted(secondMemberId)).toHaveLength(0);
+    });
+
     it('gives a youth household member no payment items', async () => {
         const youth = await fixtureClient.person.create({
             data: { email: `youth-${TAG}@example.com`, name: 'Youth A3', dateOfBirth: new Date('2014-01-01'), householdId: householdAId },
