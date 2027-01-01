@@ -13,6 +13,7 @@ import { signedIn } from '@/test-helpers/signedIn';
 import { getServerSession } from 'next-auth/next';
 import { classifications } from '@/security/generated/classifications';
 import { ORG_DOMAIN } from '@/lib/config';
+import { clearStaleCache } from '@/lib/staleCache';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
@@ -181,6 +182,46 @@ describe('Programs API Integration Tests', () => {
                  expect(await listsDraft()).toBe(true);
              } finally {
                  await administerNothing();
+             }
+        });
+
+        it('lists a members-only or ended program to its leader and administrator while it is in planning, and by the usual rules after', async () => {
+             const MEMBERS_ONLY = 'Own Members Only API Test Program';
+             const ENDED = 'Own Ended API Test Program';
+             await prisma.program.createMany({
+                 data: [
+                     { ...fixtureProgramName(MEMBERS_ONLY), leadMentorId: leadId, appliesToYear: 2099, startAt: new Date('2099-01-01'), endAt: new Date('2099-12-31'), phase: 'PLANNING', orgMemberOnly: true },
+                     { ...fixtureProgramName(ENDED), leadMentorId: leadId, appliesToYear: 2020, startAt: new Date('2020-01-01'), endAt: new Date('2020-12-31'), phase: 'PLANNING', orgMemberOnly: false },
+                 ]
+             });
+             const own = await prisma.program.findMany({ where: { name: { in: [MEMBERS_ONLY, ENDED] } }, select: { id: true } });
+             const ids = own.map((p) => p.id);
+             const listed = async (personId: number | null, query: string) => {
+                 (getServerSession as jest.Mock).mockResolvedValue(personId === null ? null : { user: { id: personId } });
+                 clearStaleCache();
+                 const res = await GET(new Request(`http://localhost:4000/api/programs${query}`) as unknown as import("next/server").NextRequest);
+                 const programs: { name: string }[] = await res.json();
+                 return programs.map((p) => p.name).filter((name) => name === MEMBERS_ONLY || name === ENDED).sort();
+             };
+
+             try {
+                 for (const query of ['?active=true', '']) {
+                     expect(await listed(leadId, query)).toEqual([ENDED, MEMBERS_ONLY]);
+                     expect(await listed(commonId, query)).toEqual([]);
+                     expect(await listed(null, query)).toEqual([]);
+                 }
+
+                 await prisma.programAdministrator.createMany({ data: ids.map((programId) => ({ programId, personId: commonId })) });
+                 for (const query of ['?active=true', '']) expect(await listed(commonId, query)).toEqual([ENDED, MEMBERS_ONLY]);
+
+                 await prisma.program.updateMany({ where: { id: { in: ids } }, data: { phase: 'RUNNING' } });
+                 for (const viewer of [leadId, commonId, null]) {
+                     expect(await listed(viewer, '?active=true')).toEqual([]);
+                     expect(await listed(viewer, '')).toEqual([ENDED]);
+                 }
+             } finally {
+                 await prisma.programAdministrator.deleteMany({ where: { programId: { in: ids } } });
+                 await prisma.program.deleteMany({ where: { id: { in: ids } } });
              }
         });
 

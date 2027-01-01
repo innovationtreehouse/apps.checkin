@@ -168,23 +168,38 @@ describe("GET /api/programs", () => {
         expect(isMembershipFeeSettled).toHaveBeenCalledWith(5);
     });
 
-    const NOT_PLANNING_UNLESS_LED_OR_ADMINISTERED = { OR: [{ phase: { not: "PLANNING" } }, { leadMentorId: 5 }, { administrators: { some: { personId: 5 } } }] };
+    const NOT_PLANNING = { phase: { not: "PLANNING" } };
+    const OWN_IN_PLANNING = { phase: "PLANNING", OR: [{ leadMentorId: 5 }, { administrators: { some: { personId: 5 } } }] };
     const OPEN_TO_ALL_OR_SHOWN = { OR: [{ orgMemberOnly: false }, { publiclyVisible: true }] };
 
     it("holds back from an operations volunteer planning programs they neither lead nor administer, and unshown members-only programs", async () => {
         await catalog({ id: 5, isOperations: true });
-        expect(whereOf(0)).toEqual({ AND: [OPEN_TO_ALL_OR_SHOWN, NOT_PLANNING_UNLESS_LED_OR_ADMINISTERED] });
+        expect(whereOf(0)).toEqual({ AND: [{ OR: [OWN_IN_PLANNING, { AND: [OPEN_TO_ALL_OR_SHOWN, NOT_PLANNING] }] }] });
     });
 
     it("shows an operations volunteer members-only programs once their household's fee is settled", async () => {
         jest.mocked(isMembershipFeeSettled).mockResolvedValue(true);
         await catalog({ id: 5, isOperations: true });
-        expect(whereOf(0)).toEqual({ AND: [NOT_PLANNING_UNLESS_LED_OR_ADMINISTERED] });
+        expect(whereOf(0)).toEqual({ AND: [{ OR: [OWN_IN_PLANNING, { AND: [NOT_PLANNING] }] }] });
     });
 
     it("holds nothing back from an operations volunteer on the Board", async () => {
         await catalog({ id: 5, isOperations: true, isBoardMember: true });
         expect(whereOf(0)).toBeUndefined();
+    });
+
+    it("exempts only a signed-in viewer's own programs in planning from the active list's conditions", async () => {
+        const notEnded = { endAt: { gte: new Date("2026-06-01T00:00:00Z") } };
+        await catalog({ id: 5 }, "?active=true");
+        expect(whereOf(0)).toEqual({ AND: [{ OR: [OWN_IN_PLANNING, { AND: [notEnded, OPEN_TO_ALL_OR_SHOWN, NOT_PLANNING] }] }] });
+        findMany.mockClear();
+
+        await catalog({ id: 5, isBoardMember: true }, "?active=true");
+        expect(whereOf(0)).toEqual({ AND: [{ OR: [OWN_IN_PLANNING, { AND: [notEnded] }] }] });
+        findMany.mockClear();
+
+        await catalog(null, "?active=true");
+        expect(whereOf(0)).toEqual({ AND: [notEnded, OPEN_TO_ALL_OR_SHOWN, NOT_PLANNING] });
     });
 
     it.each([
@@ -198,7 +213,8 @@ describe("GET /api/programs", () => {
             jest.mocked(orgToday).mockImplementationOnce(async () => calendarDayIn(new Date(), "America/Chicago"));
             const { status } = await catalog(user, "?active=true");
             expect(status).toBe(200);
-            expect(whereOf(0)).toEqual({ AND: expect.arrayContaining([{ endAt: { gte: lastDay } }]) });
+            const conditions = { AND: expect.arrayContaining([{ endAt: { gte: lastDay } }]) };
+            expect(whereOf(0)).toEqual(user ? { AND: [{ OR: [OWN_IN_PLANNING, conditions] }] } : conditions);
         } finally {
             jest.useRealTimers();
         }
@@ -262,13 +278,12 @@ describe("GET /api/programs", () => {
     });
 
     it("drops ended programs only when asked for active ones", async () => {
-        const stillRunning = expect.objectContaining({ endAt: { gte: expect.any(Date) } });
         await catalog({ id: 5 });
-        expect(whereOf(0)).not.toEqual({ AND: expect.arrayContaining([stillRunning]) });
+        expect(JSON.stringify(whereOf(0))).not.toContain("endAt");
         findMany.mockClear();
 
-        await GET(new NextRequest("http://localhost/api/programs?active=true"));
-        expect(whereOf(0)).toEqual({ AND: expect.arrayContaining([stillRunning]) });
+        await catalog({ id: 5 }, "?active=true");
+        expect(JSON.stringify(whereOf(0))).toContain("endAt");
     });
 
     it("answers a failed read with its own message", async () => {

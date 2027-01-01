@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import type { Prisma, Program } from "@/generated/prisma/client";
+import type { Program } from "@/generated/prisma/client";
 import { withAuth } from "@/lib/auth";
 import { ApiResponseError, handler } from "@/security/handler";
 import type { AuthenticatedUser } from "@/types/auth";
@@ -93,14 +93,10 @@ async function catalogRows(req: NextRequest, user: AuthenticatedUser | undefined
     const activeOnly = searchParams.get("active") === "true";
 
     const today = await orgToday();
-    const andClauses: Prisma.ProgramWhereInput[] = [];
-
-    if (activeOnly) {
-        andClauses.push({ endAt: { gte: today } });
-    }
-
-    andClauses.push(...await visibleProgramClauses(user && { id: user.id, seesAll: hasAnyRole(user, SYSADMIN_OR_BOARD) }));
-
+    const andClauses = await visibleProgramClauses(
+        user && { id: user.id, seesAll: hasAnyRole(user, SYSADMIN_OR_BOARD) },
+        activeOnly ? today : undefined,
+    );
     const where = andClauses.length > 0 ? { AND: andClauses } : undefined;
 
     // ANONYMOUS-ONLY cache (lib/staleCache): a signed-out caller's where-clause
