@@ -182,7 +182,7 @@ describe('Membership BG review API', () => {
         expect(membership?.isVolunteerFamily).toBe(false);
     });
 
-    it('a single REJECT, naming the lead, blocks the review and the application', async () => {
+    it('a single REJECT, naming the lead, blocks the review and leaves the application where it is', async () => {
         const proc = await makeApplicantProcess('Reject');
         as(rev1, { isBackgroundCheckReviewer: true });
         const res = await ATTEST(req({ processId: proc.processId, result: 'REJECT', note: 'Check came back with a concerning record', subjectPersonIds: [proc.leadId] }) as never);
@@ -190,7 +190,7 @@ describe('Membership BG review API', () => {
         const updated = await prisma.orgMembershipProcess.findUnique({ where: { id: proc.processId } });
         expect(updated?.status).toBe('BLOCKED');
         expect(updated?.subjectPersonId).toBe(proc.leadId);
-        expect((await prisma.orgMembershipProcess.findUnique({ where: { id: proc.appId } }))?.status).toBe('BLOCKED');
+        expect((await prisma.orgMembershipProcess.findUnique({ where: { id: proc.appId } }))?.status).not.toBe('BLOCKED');
 
         // The BLOCKED audit records the rejecting reviewer.
         const audit = await prisma.auditLog.findFirst({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: proc.processId }, orderBy: { id: 'desc' } });

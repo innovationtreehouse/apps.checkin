@@ -66,14 +66,16 @@ describe("checkFailureReasons", () => {
         expect(checkFailureReasons({ members, awaitingNaming })).toEqual(expected);
     });
 
-    it("gives a reason to exactly the households that do not qualify", () => {
+    it("gives a reason to every household that does not qualify, and to one that does only for a dispute", () => {
         const people = [true, false].flatMap((isLead) =>
             [VALID, CHECK, null].flatMap((checked) => [[], [REJECTED], [OPEN]].map((reviews) => member(isLead, checked, reviews))));
         const households = [[], ...people.map((p) => [p]), ...people.flatMap((a) => people.map((b) => [a, b]))];
         for (const members of households) {
             for (const awaitingNaming of [true, false]) {
                 const household = { members, awaitingNaming };
-                expect(checkFailureReasons(household).length > 0).toBe(!householdQualifies(household));
+                const reasons = checkFailureReasons(household);
+                if (householdQualifies(household)) expect(reasons).toEqual(members.some((m) => m.standing === "DISPUTED") ? ["BG_DISPUTED"] : []);
+                else expect(reasons).not.toEqual([]);
             }
         }
     });

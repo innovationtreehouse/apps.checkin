@@ -190,8 +190,10 @@ Application and person:
 
 | State | Meaning | Code | Words |
 |---|---|---|---|
-| **Held by a rejected background check** | a reviewer rejected an adult's check, so the application stops where it is. The household can't start another; only a Board reset (which then needs two new approvals) or a Board override moves it on | `OrgMembershipProcessStatus` `BLOCKED` | "held by a rejected background check" |
-| **Disputed** | a person whose check carries a rejection that still counts: their review is held by it, or the rejection was reset by the Board or changed to approve and the check hasn't cleared since. It outweighs an older clearance, and the household's check doesn't clear while it stands | `CheckStanding` `DISPUTED` | "disputed" |
+| **Held by a rejected background check** | an application stopped when a reviewer rejected an adult's check. No application enters this state now; the ones already in it stay until the Board acts on that review. The household can't start another | `OrgMembershipProcessStatus` `BLOCKED` | "held by a rejected background check" |
+| **Undecided rejection** | one reviewer rejected a person's check. The review waits for a second reviewer, or for a Board reset when the other decision is an approval. Only the Board and the background-check reviewers are told; the person's check date still counts and nothing changes for the household | a `PERSON_BG` review at `BLOCKED`; `rejectionState()` `waiting` or `split` | "waiting for a second reviewer"; "split, needs a reset" |
+| **Rejected** | two reviewers rejected a person's check. Their check date ends; a Board reset gives it back | `rejectionState()` `decided` | "rejected by two reviewers" |
+| **Disputed** | a person whose check carries a rejection that still counts: their review is held by it, or the rejection was reset by the Board or changed to approve and the check hasn't cleared since. A reading for the Board's pages and the merge refusal; whether a household qualifies is read from check dates | `CheckStanding` `DISPUTED` | "disputed" |
 
 Rules:
 1. **Never a bare "blocked".** A reader takes it for a payment block. Always name

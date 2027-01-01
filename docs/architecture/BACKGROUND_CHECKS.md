@@ -47,9 +47,13 @@ has `newData.action` "second rejection" with both decisions, and the ended date 
 removing one of the two decisions. The review stays open, so no sweep opens a new
 one for that person. A merge is refused when it would leave them a check date.
 
-**A household application qualifies on its people's checks.** An `INITIAL` or
-`RENEWAL` application clears when its people's check dates already qualify; this
-is how a renewal clears on a still-valid prior check. The household settle in
+**A household application qualifies on its leads' check dates.** An `INITIAL` or
+`RENEWAL` application clears when one lead's check date is valid for its year and no
+review the household asked for still names nobody; this is how a renewal clears on a
+still-valid prior check. A rejection moves no application and ends no payment-plan
+request. Two rejections end the person's date, and the household then waits for a
+check like any other. An application already `BLOCKED` by a check review stays there
+until every review its audit row names is no longer `BLOCKED`, then resumes. The household settle in
 `checkin-app/src/lib/membership/settleHouseholdBg.ts` stamps `bgClearedAt` on the
 application and writes nothing on any `Person`. Its audit row is on the
 application too (`tableName` `OrgMembershipProcess`, `affectedEntityId` the

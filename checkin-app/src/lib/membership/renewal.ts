@@ -216,8 +216,8 @@ export async function runRenewalSweep(now: Date) {
  * Member begins renewal: PENDING_RENEWAL -> PENDING_EXTERNAL_ACTION, always — a
  * fresh membership agreement is signed every cycle. The household is then settled
  * on its people's checks: one that qualifies is pre-cleared so only the signature
- * is left, one with a disputed adult is blocked, and otherwise the member also
- * requests a new background check, same flow as INITIAL. Only acts from
+ * is left, and otherwise the member also requests a new background check, same
+ * flow as INITIAL. Only acts from
  * PENDING_RENEWAL. Refused for a DENIED household (raised to the board) or one
  * with a BLOCKED application; the status read and the CAS share a lock on the
  * Membership row, so a concurrent deny serializes against it.

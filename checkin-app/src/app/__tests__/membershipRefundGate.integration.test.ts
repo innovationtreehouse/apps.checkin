@@ -25,6 +25,7 @@ import { Client } from 'pg';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { holdApplication } from '@/test-helpers/heldApplication';
 // The won dispute's balance records live in the Shopify mirror, which this tier does not run.
 jest.mock('@/lib/shopifyRead/client', () => ({
     ...jest.requireActual('@/lib/shopifyRead/client'),
@@ -248,6 +249,25 @@ describe('a refunded order never activates', () => {
             expect(await membershipStatusOf(paid.orgMembershipId)).toBe('NONE');
         });
 
+        it('holds a paid application on a refunded order, its lead dated and another adult rejected', async () => {
+            const oid = orderId('rejected-refunded');
+            const hh = await prisma.household.create({ data: { name: `Rejected ${TAG} ${Math.random()}` } });
+            await fixtureClient.person.create({ data: { email: `lead-${Math.random()}-${TAG}@example.com`, name: 'Lead', householdId: hh.id, isHouseholdLead: true, lastBackgroundCheck: new Date() } });
+            const adult = await fixtureClient.person.create({ data: { email: `adult-${Math.random()}-${TAG}@example.com`, name: 'Adult', householdId: hh.id } });
+            const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
+            const now = new Date();
+            const proc = await fixtureClient.orgMembershipProcess.create({
+                data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_BG_CLEARANCE'), contractSignedAt: now, bgConsentAt: now, paidAt: now, shopifyOrderId: oid },
+            });
+            await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: adult.id, requestedForHouseholdId: hh.id, ...applicationTracks('PERSON_BG', 'BLOCKED'), bgConsentAt: now } });
+            shopifyAnswers(refundedOrder);
+
+            await settleHouseholdBg(hh.id);
+
+            expect((await processOf(proc.id))?.status).toBe('PENDING_BG_CLEARANCE');
+            expect(await membershipStatusOf(m.id)).toBe('NONE');
+        });
+
         describe('on a paid application blocked by a rejection, then lifted after the refund', () => {
             /** A cleared lead and an adult whose review blocks the paid application. */
             async function blockPaid(oid: string) {
@@ -263,7 +283,7 @@ describe('a refunded order never activates', () => {
                     data: { kind: 'PERSON_BG', subjectPersonId: adult.id, requestedForHouseholdId: hh.id, ...applicationTracks('PERSON_BG', 'BLOCKED'), bgConsentAt: now },
                 });
                 shopifyAnswers(unrefundedOrder);
-                expect(await settleHouseholdBg(hh.id)).toEqual(['blocked', 'paidReject']);
+                await holdApplication(fixtureClient, proc.id, [review.id]);
                 return { processId: proc.id, orgMembershipId: m.id, householdId: hh.id, adultId: adult.id, reviewId: review.id };
             }
             /** The blocked application, then the rejected adult leaves and the review is reset, lifting the block. */
@@ -311,7 +331,7 @@ describe('a refunded order never activates', () => {
                 expect(global.fetch).not.toHaveBeenCalled();
             });
 
-            it('decides afresh when a new rejection lands while the order is read', async () => {
+            it('activates when a new rejection lands while the order is read', async () => {
                 const { processId, orgMembershipId, householdId } = await blockThenLift(orderId('lifted-reblocked'));
                 const adult = await fixtureClient.person.create({ data: { email: `late-${Math.random()}-${TAG}@example.com`, name: 'Late', householdId } });
                 resetTokenCache();
@@ -321,10 +341,10 @@ describe('a refunded order never activates', () => {
                     return unrefundedOrder();
                 }) as typeof fetch;
 
-                expect(await settleHouseholdBg(householdId)).toEqual([]);
+                expect(await settleHouseholdBg(householdId)).toEqual(['resumed', 'cleared']);
 
-                expect((await processOf(processId))?.status).toBe('BLOCKED');
-                expect(await membershipStatusOf(orgMembershipId)).toBe('NONE');
+                expect((await processOf(processId))?.status).toBe('ACTIVE');
+                expect(await membershipStatusOf(orgMembershipId)).toBe('ACTIVE');
             });
 
             it('leaves it blocked when Shopify cannot answer', async () => {

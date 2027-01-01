@@ -112,20 +112,18 @@ describe('payment-plan request ends when the application moves on', () => {
         await expectNoOpenRequest(processId);
     });
 
-    it('rejection, then Board reset: no request returns', async () => {
+    it.each(['the Board resets it', 'the rejector changes to approve'] as const)('a rejection leaves the request open, and so does the next step: %s', async (next) => {
         const { processId, householdId, adultId } = await requestedProcess();
         const reviewId = await reviewOf(householdId);
+        const expectOpenRequest = async () => {
+            expect(await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId } })).toMatchObject({ status: 'PENDING_PAYMENT', isPaymentPlanRequested: true });
+            expect(await queueIds()).toContain(processId);
+        };
         await attest(boardId, reviewId, { result: 'REJECT', note: 'concerning', subjectPersonIds: [adultId] });
-        await boardResetReview(reviewId, boardId, { reason: 'second look' });
-        await expectNoOpenRequest(processId);
-    });
-
-    it('rejection, then the rejector changes to approve: no request returns', async () => {
-        const { processId, householdId, adultId } = await requestedProcess();
-        const reviewId = await reviewOf(householdId);
-        await attest(boardId, reviewId, { result: 'REJECT', note: 'concerning', subjectPersonIds: [adultId] });
-        await attest(boardId, reviewId, { result: 'APPROVE' });
-        await expectNoOpenRequest(processId);
+        await expectOpenRequest();
+        if (next === 'the Board resets it') await boardResetReview(reviewId, boardId, { reason: 'second look' });
+        else await attest(boardId, reviewId, { result: 'APPROVE' });
+        await expectOpenRequest();
     });
 
     it('close, then reopen: no request returns', async () => {

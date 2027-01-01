@@ -105,16 +105,16 @@ type SettledStep = "ACTIVE" | "PENDING_EXTERNAL_ACTION" | "PENDING_BG_CLEARANCE"
 
 /**
  * Where a payment takes an application that awaits it. It activates only once its
- * agreement is signed and its check cleared with nobody disputed; else it is held at
+ * agreement is signed and its check cleared and not lapsed since; else it is held at
  * the step still missing, the agreement first.
  */
-export function settledStep(process: { bgClearedAt: Date | null; contractSignedAt: Date | null }, disputed: boolean): SettledStep {
+export function settledStep(process: { bgClearedAt: Date | null; contractSignedAt: Date | null }, lapsed: boolean): SettledStep {
     if (!process.contractSignedAt) return "PENDING_EXTERNAL_ACTION";
-    return process.bgClearedAt && !disputed ? "ACTIVE" : "PENDING_BG_CLEARANCE";
+    return process.bgClearedAt && !lapsed ? "ACTIVE" : "PENDING_BG_CLEARANCE";
 }
 
-/** What the audit row records of a settled payment. A grant's `reason` comes last, so it wins over a dispute's. */
-export function settledAudit(status: SettledStep, disputed: boolean, opts: SettleOpts, year: PaidYear) {
+/** What the audit row records of a settled payment. A grant's `reason` comes last, so it wins over a lapse's. */
+export function settledAudit(status: SettledStep, lapsed: boolean, opts: SettleOpts, year: PaidYear) {
     const certificationNote = certificationNoteOf(opts);
     const manual = opts.via === "manual";
     return {
@@ -122,7 +122,7 @@ export function settledAudit(status: SettledStep, disputed: boolean, opts: Settl
         via: opts.via,
         ...(status !== "ACTIVE" ? { paid: true } : {}),
         ...(status === "PENDING_EXTERNAL_ACTION" ? { contractSigned: false } : {}),
-        ...(disputed ? { bgCleared: false, reason: "a person in the household has a disputed background check" } : {}),
+        ...(lapsed ? { bgCleared: false, reason: "no lead's background check is valid any more" } : {}),
         ...(certificationNote ? { certificationNote } : {}),
         ...(manual && opts.requireRequested === true ? { paymentPlanApproved: true, isPaymentPlanRequested: false } : {}),
         ...(manual && opts.grantedYear !== undefined ? { grantedYear: opts.grantedYear, reason: opts.reason ?? null } : {}),

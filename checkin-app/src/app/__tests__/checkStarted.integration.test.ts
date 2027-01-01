@@ -26,6 +26,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { holdApplication } from '@/test-helpers/heldApplication';
 import { householdWithLead } from '@/test-helpers/householdLead';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
@@ -148,7 +149,7 @@ describe('settle', () => {
             if (!started) await dismissCheckStarted(leadReview, revB, 'opened by mistake');
             const adultReview = (await markCheckStarted(f.adultId, f.leadId)).processId!;
             await attest(revA, adultReview, { result: 'REJECT', note: 'concern' });
-            expect((await row(f.appId)).status).toBe('BLOCKED');
+            await holdApplication(fixtureClient, f.appId, [adultReview]);
             await boardResetReview(adultReview, board, { reason: 'recheck' });
             expect((await row(f.appId)).status).toBe(started ? 'PENDING_PAYMENT' : 'PENDING_EXTERNAL_ACTION');
         }

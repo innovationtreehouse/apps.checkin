@@ -117,7 +117,7 @@ it("keeps a certify's note as typed, and none when blank or for a store order", 
     expect(certificationNoteOf({ via: "payment", reason: "Board vote" })).toBeUndefined();
 });
 
-it("activates only a signed application with a clear, undisputed check", () => {
+it("activates only a signed application with a clear check that has not lapsed", () => {
     const ready = { bgClearedAt: today, contractSignedAt: today };
     expect(settledStep(ready, false)).toBe("ACTIVE");
     expect(settledStep(ready, true)).toBe("PENDING_BG_CLEARANCE");
@@ -133,7 +133,7 @@ describe("settledAudit", () => {
             status: "PENDING_BG_CLEARANCE", via: "manual", paid: true, bgCleared: false, certificationNote: "Board vote", grantedYear: 2100, reason: "Board vote", appliesToYear: 2100, membershipYear: 2099, acknowledgeYearMismatch: true,
         });
         expect(settledAudit("PENDING_BG_CLEARANCE", true, { ...manual, grantedYear: 2100 }, year)).toMatchObject({ reason: null });
-        expect(settledAudit("PENDING_BG_CLEARANCE", true, manual, year)).toMatchObject({ reason: "a person in the household has a disputed background check" });
+        expect(settledAudit("PENDING_BG_CLEARANCE", true, manual, year)).toMatchObject({ reason: "no lead's background check is valid any more" });
     });
 
     it("records a store order with no certify keys", () => {

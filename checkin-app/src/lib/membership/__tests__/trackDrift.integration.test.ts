@@ -184,11 +184,11 @@ describe('application-track drift report', () => {
         });
     });
 
-    it('accepted-blocked-before-submit: unsubmitted, the household holding a rejected review', async () => {
+    it('accepted-blocked-before-submit: unsubmitted, its stored gate blocked', async () => {
         const f = await family();
         await seed({ kind: 'PERSON_BG', status: 'BLOCKED', subjectPersonId: f.adultId, blockedAt: T });
         const id = await seed({ kind: 'INITIAL', status: 'INTAKE', orgMembershipId: f.orgMembershipId, membershipYear: TEST_MEMBERSHIP_YEAR, checkGate: 'BLOCKED' });
-        expect(await classesOf(id)).toEqual(['accepted-blocked-before-submit']);
+        expect(await classesOf(id)).toEqual(['track-check-gate', 'accepted-blocked-before-submit']);
     });
 
     describe('a submitted application that is blocked', () => {

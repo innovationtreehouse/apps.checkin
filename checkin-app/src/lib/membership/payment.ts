@@ -18,7 +18,7 @@ import { recordUnreportedReversal } from "@/lib/finance/reconcile/liveOrder";
 import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
 import { membershipYearEnded, membershipYearLabel } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
-import { householdHasDisputedCheck } from "@/lib/membership/checkStanding";
+import { householdCheckLapsed } from "@/lib/membership/checkStanding";
 import { lockProcessRows } from "@/lib/lockOrder";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
 import type { DbClient, TxClient } from "@/lib/db-client";
@@ -237,7 +237,7 @@ export type ActivateOutcome =
 async function settle(
     processId: number,
     opts: SettleOpts,
-): Promise<{ outcome: ActivateOutcome; householdId?: number; disputed?: boolean }> {
+): Promise<{ outcome: ActivateOutcome; householdId?: number; lapsed?: boolean }> {
     if (opts.shopifyOrderId) await recordUnreportedReversal(opts.shopifyOrderId);
     // An application's membership is fixed at its creation, so this unlocked read stays true.
     const ref = await prisma.orgMembershipProcess.findUnique({ where: { id: processId }, select: { orgMembershipId: true } });
@@ -325,10 +325,10 @@ async function settle(
         // The gate is judged against the year this payment records, before the status is written.
         await refreshCheckGates(tx, [membership.householdId], { processId, appliesToYear: paidYear });
 
-        // Every adult's standing is re-read under the locks: a rejection since the check
-        // was stamped holds the payment unactivated, and settle then blocks it.
-        const disputed = !!process.bgClearedAt && (await householdHasDisputedCheck(tx, membership.householdId));
-        const status = settledStep(process, disputed);
+        // The leads' check dates are re-read under the locks: a date that ended since the
+        // check was stamped holds the payment until the household has a valid check again.
+        const lapsed = !!process.bgClearedAt && (await householdCheckLapsed(tx, membership.householdId, process));
+        const status = settledStep(process, lapsed);
         const activating = status === "ACTIVE";
         if (activating) {
             const converged = await apply(tx, HOUSEHOLD, { id: process.orgMembershipId }, "converge", {
@@ -341,7 +341,7 @@ async function settle(
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...fromWhere("PENDING_PAYMENT"), paidAt: null, ...(closesRequest ? { isPaymentPlanRequested: true } : {}) },
             // Leaving PENDING_PAYMENT ends any payment-plan request, approved or not.
-            data: { paidAt: now, paymentReversedAt, stageEnteredAt: now, appliesToYear: paidYear, ...payMeta, status, ...(activating ? { activatedAt: now } : {}), isPaymentPlanRequested: false, ...(disputed ? { bgClearedAt: null } : {}) },
+            data: { paidAt: now, paymentReversedAt, stageEnteredAt: now, appliesToYear: paidYear, ...payMeta, status, ...(activating ? { activatedAt: now } : {}), isPaymentPlanRequested: false, ...(lapsed ? { bgClearedAt: null } : {}) },
         });
         // Under the row lock the status can't have moved; if it did, roll the household write back.
         if (count === 0) throw new PaymentError("wrong_phase", "This application is not awaiting payment.");
@@ -359,7 +359,7 @@ async function settle(
                 affectedEntityId: processId,
                 ...(payingRow.kind === "BOARD_GRANT" ? { secondaryAffectedEntity: membership.householdId } : {}),
                 oldData: { status: process.status },
-                newData: settledAudit(status, disputed, opts, year),
+                newData: settledAudit(status, lapsed, opts, year),
             },
         });
         // A joining application's activation makes the household a member again, which takes back a "won't renew" note.
@@ -369,7 +369,7 @@ async function settle(
         if (activating) emails.push(...await enqueueCongrats(tx, membership.householdId, process.kind === "INITIAL"));
         return activating
             ? { outcome: "active" as const, householdId: membership.householdId, isInitial: process.kind === "INITIAL" }
-            : { outcome: "held" as const, ...(disputed ? { householdId: membership.householdId, disputed } : {}) };
+            : { outcome: "held" as const, ...(lapsed ? { householdId: membership.householdId, lapsed } : {}) };
     });
 
     // Side effects outside the transaction: a slow/failed send must not roll back
@@ -394,7 +394,7 @@ async function settle(
             what: `Shopify membership payment (order ${opts.shopifyOrderId || "?"}) on application #${processId}`,
         });
     }
-    if ("disputed" in result && result.disputed && result.householdId !== undefined) {
+    if ("lapsed" in result && result.lapsed && result.householdId !== undefined) {
         const { householdId } = result;
         await (await settleModule()).settleAfterEvent(householdId, "payment", {}, { processId });
     }

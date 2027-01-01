@@ -14,8 +14,6 @@ import { BOARD, send } from "./support/seedState";
 
 const STILL_REVIEWING = "Your background check is being reviewed in the background";
 const NEEDS_ATTENTION = "Your application needs attention.";
-/** A blocked application carries a red alert for the family, by design. */
-const BLOCKED_ALERT = /blocked|needs attention/i;
 const RECHECK_MONTHS = 24;
 /** Whether a Board reset refuses the merge itself is open, so either answer passes. */
 const MERGE_REFUSED = /merge/i;
@@ -137,10 +135,12 @@ test.describe("person merge carrying a background check", () => {
     expect([await persona(email), await persona(source)]).toEqual([kept, merged]);
     await asViewer(browser, email, async (page) => {
       await membership(page);
-      await expect(page.getByText(NEEDS_ATTENTION)).toBeVisible();
-    }, BLOCKED_ALERT);
+      await expect(heading(page, "Membership fee")).toBeVisible();
+      await expect(page.getByText(STILL_REVIEWING)).toBeVisible();
+      await expect(page.getByText(NEEDS_ATTENTION)).toHaveCount(0);
+    });
     const after = await application(processId);
-    expect(after.status).toBe("BLOCKED");
+    expect(after.status).toBe("PENDING_PAYMENT");
     expect(after.bgClearedAt).toBeNull();
   });
 

@@ -58,6 +58,7 @@ const ALLOWLIST: Entry[] = [
     { file: 'lib/membership/settleHouseholdBg.ts', table: 'OrgMembershipProcess', count: 1, reason: 'flag-only bgClearedAt stamp on a waiting step' },
     { file: 'lib/membership/trackHeal.ts', table: 'OrgMembershipProcess', count: 1, reason: 'the track heal: one track column from a typed helper, never a machine column' },
     { file: 'lib/shopify/stock.ts', table: 'Program', count: 2, reason: 'stock bookkeeping passed as data; no sale column' },
+    { file: 'test-helpers/heldApplication.ts', table: 'OrgMembershipProcess', count: 1, reason: 'test fixture: an application held by check reviews, a state no app code writes' },
 ];
 
 const CALL = /\b(orgMembershipProcess|program)\.(update|updateMany|upsert|create|createMany)\s*\(/g;

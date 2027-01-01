@@ -23,6 +23,7 @@ import { Client } from 'pg';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { holdApplication } from '@/test-helpers/heldApplication';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
@@ -231,14 +232,14 @@ describe('settleHouseholdBg — clearing', () => {
         expect((await row(id)).bgClearedAt).toBeNull();
     });
 
-    it('holds the clearance while an adult\'s review is reset and waiting, without blocking', async () => {
+    it('clears on the lead\'s date while another adult\'s review is reset and waiting', async () => {
         const f = await family();
         await checkReview(f.otherId, 'BLOCKED', 'board reset');
         const id = await application(f.orgMembershipId, 'PENDING_PAYMENT');
-        expect(await settleHouseholdBg(f.householdId)).toEqual([]);
+        expect(await settleHouseholdBg(f.householdId)).toEqual(['cleared']);
         const p = await row(id);
         expect(p.status).toBe('PENDING_PAYMENT');
-        expect(p.bgClearedAt).toBeNull();
+        expect(p.bgClearedAt).not.toBeNull();
     });
 
     it('clears when an adult\'s review was reset from an approval, not a rejection', async () => {
@@ -313,97 +314,83 @@ describe('settleHouseholdBg — clearing', () => {
         expect((await row(id)).bgClearedAt).toBeNull();
     });
 
-    it('holds the clearance after a change to approve was undone', async () => {
+    it('clears on the lead\'s own date after a change to approve was undone', async () => {
         const f = await family();
         await checkReview(f.leadId, 'BLOCKED', 'rejector changed to approve');
         const id = await application(f.orgMembershipId, 'PENDING_PAYMENT');
-        expect(await settleHouseholdBg(f.householdId)).toEqual([]);
-        expect((await row(id)).bgClearedAt).toBeNull();
+        expect(await settleHouseholdBg(f.householdId)).toEqual(['cleared']);
+        expect((await row(id)).bgClearedAt).not.toBeNull();
     });
 });
 
-describe('settleHouseholdBg — blocking and resuming', () => {
-    it('blocks an open application when a non-lead adult\'s review is rejected, naming the review', async () => {
+describe('settleHouseholdBg — a rejected check review', () => {
+    it.each(['leadId', 'otherId'] as const)('activates a paid application on a valid lead date while the review of %s is rejected', async (who) => {
         const f = await family();
-        const reviewId = await checkReview(f.otherId, 'BLOCKED');
+        const reviewId = await checkReview(f[who], 'BLOCKED');
         const id = await application(f.orgMembershipId, 'PENDING_BG_CLEARANCE', { paidAt: new Date() });
-        expect(await settleHouseholdBg(f.householdId)).toEqual(['blocked', 'paidReject']);
-        expect((await row(id)).status).toBe('BLOCKED');
-        const audit = await prisma.auditLog.findFirstOrThrow({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: id }, orderBy: { id: 'desc' } });
-        expect(audit.newData).toMatchObject({ status: 'BLOCKED', blockingReviewIds: [reviewId] });
-        expect(notifyBoardPaidReject).toHaveBeenCalledWith(expect.anything(), id);
-    });
-
-    it('drops an earlier clearance when a blocked application resumes, so payment cannot activate it', async () => {
-        const f = await family();
-        const id = await application(f.orgMembershipId, 'PENDING_PAYMENT');
         expect(await settleHouseholdBg(f.householdId)).toEqual(['cleared']);
-        expect((await row(id)).bgClearedAt).not.toBeNull();
-
-        const reviewId = await checkReview(f.otherId, 'BLOCKED');
-        expect(await settleHouseholdBg(f.householdId)).toEqual(['blocked']);
-        await sendBack(reviewId, 'board reset');
-        expect(await settleHouseholdBg(f.householdId)).toEqual(['resumed']);
-        const p = await row(id);
-        expect(p.status).toBe('PENDING_EXTERNAL_ACTION');
-        expect(p.bgClearedAt).toBeNull();
+        expect((await row(id)).status).toBe('ACTIVE');
+        expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: f.orgMembershipId } })).status).toBe('ACTIVE');
+        expect((await row(reviewId)).status).toBe('BLOCKED');
+        expect(notifyBoardPaidReject).not.toHaveBeenCalled();
     });
 
-    it('resumes and clears in one pass once the rejected adult has left and a lead is cleared', async () => {
-        const f = await family();
+    it.each(['PENDING_EXTERNAL_ACTION', 'PENDING_PAYMENT', 'PENDING_BG_CLEARANCE'] as const)('leaves an application at %s waiting, as any household with no valid lead date waits', async (status) => {
+        const f = await family({ leadCheck: null });
+        await checkReview(f.leadId, 'BLOCKED');
+        const id = await application(f.orgMembershipId, status, status === 'PENDING_BG_CLEARANCE' ? { paidAt: new Date() } : {});
+        expect(await settleHouseholdBg(f.householdId)).toEqual([]);
+        expect(await row(id)).toMatchObject({ status, bgClearedAt: null });
+    });
+});
+
+describe('settleHouseholdBg — an application already held by a rejection', () => {
+    /** A household whose application is held by its other adult's rejected review. */
+    async function held(opts: Parameters<typeof family>[0] = {}) {
+        const f = await family(opts);
         const reviewId = await checkReview(f.otherId, 'BLOCKED');
         const id = await application(f.orgMembershipId, 'PENDING_PAYMENT');
-        await settleHouseholdBg(f.householdId);
-        const elsewhere = await prisma.household.create({ data: { name: `${TAG} elsewhere ${seq++}` } });
-        await fixtureClient.person.update({ where: { id: f.otherId }, data: { householdId: elsewhere.id, isHouseholdLead: true } });
-        await sendBack(reviewId, 'board reset');
-        expect(await settleHouseholdBg(f.householdId)).toEqual(['resumed', 'cleared']);
-        expect((await row(id)).bgClearedAt).not.toBeNull();
+        await holdApplication(fixtureClient, id, [reviewId]);
+        return { ...f, id, reviewId };
+    }
+
+    it('stays held while that review is rejected, whatever the dates say', async () => {
+        const h = await held();
+        expect(await settleHouseholdBg(h.householdId)).toEqual([]);
+        expect((await row(h.id)).status).toBe('BLOCKED');
     });
 
-    it('resumes once the rejection is reset, and clears only when the person clears', async () => {
-        const f = await family();
-        const reviewId = await checkReview(f.otherId, 'BLOCKED');
-        const id = await application(f.orgMembershipId, 'PENDING_PAYMENT');
-        expect(await settleHouseholdBg(f.householdId)).toEqual(['blocked']);
-
-        await sendBack(reviewId, 'board reset');
-        expect(await settleHouseholdBg(f.householdId)).toEqual(['resumed']);
-        let p = await row(id);
-        expect(p.status).toBe('PENDING_EXTERNAL_ACTION');
-        expect(p.bgClearedAt).toBeNull();
-
-        await fixtureClient.orgMembershipProcess.update({ where: { id: reviewId }, data: { ...applicationTracks('PERSON_BG', 'ACTIVE'), bgClearedAt: new Date() } });
-        await fixtureClient.person.update({ where: { id: f.otherId }, data: { lastBackgroundCheck: new Date() } });
-        expect(await settleHouseholdBg(f.householdId)).toEqual(['cleared']);
-        p = await row(id);
+    it('resumes and clears on a valid lead date once the review is reset', async () => {
+        const h = await held();
+        await sendBack(h.reviewId, 'board reset');
+        expect(await settleHouseholdBg(h.householdId)).toEqual(['resumed', 'cleared']);
+        const p = await row(h.id);
+        expect(p.status).toBe('PENDING_PAYMENT');
         expect(p.bgClearedAt).not.toBeNull();
     });
 
-    it('stays blocked when the rejected adult leaves the household', async () => {
-        const f = await family();
-        await checkReview(f.otherId, 'BLOCKED');
-        const id = await application(f.orgMembershipId, 'PENDING_PAYMENT');
-        await settleHouseholdBg(f.householdId);
-        const elsewhere = await prisma.household.create({ data: { name: `${TAG} elsewhere ${seq++}` } });
-        await fixtureClient.person.update({ where: { id: f.otherId }, data: { householdId: elsewhere.id, isHouseholdLead: true } });
-        expect(await settleHouseholdBg(f.householdId)).toEqual([]);
-        expect((await row(id)).status).toBe('BLOCKED');
+    it('drops an earlier clearance when it resumes with no valid lead date', async () => {
+        const h = await held({ leadCheck: EXPIRED });
+        await prisma.orgMembershipProcess.update({ where: { id: h.id }, data: { bgClearedAt: new Date() } });
+        await sendBack(h.reviewId, 'board reset');
+        expect(await settleHouseholdBg(h.householdId)).toEqual(['resumed']);
+        expect(await row(h.id)).toMatchObject({ status: 'PENDING_EXTERNAL_ACTION', bgClearedAt: null });
     });
 
-    it('keeps a second rejection that arrives while blocked, even after that adult leaves', async () => {
-        const f = await family();
-        const first = await checkReview(f.leadId, 'BLOCKED');
-        const id = await application(f.orgMembershipId, 'PENDING_PAYMENT');
-        await settleHouseholdBg(f.householdId);
-        await checkReview(f.otherId, 'BLOCKED');
-        expect(await settleHouseholdBg(f.householdId)).toEqual([]);
-
+    it('stays held when the rejected adult leaves the household', async () => {
+        const h = await held();
         const elsewhere = await prisma.household.create({ data: { name: `${TAG} elsewhere ${seq++}` } });
-        await fixtureClient.person.update({ where: { id: f.otherId }, data: { householdId: elsewhere.id, isHouseholdLead: true } });
-        await sendBack(first, 'board reset');
-        expect(await settleHouseholdBg(f.householdId)).toEqual([]);
-        expect((await row(id)).status).toBe('BLOCKED');
+        await fixtureClient.person.update({ where: { id: h.otherId }, data: { householdId: elsewhere.id, isHouseholdLead: true } });
+        expect(await settleHouseholdBg(h.householdId)).toEqual([]);
+        expect((await row(h.id)).status).toBe('BLOCKED');
+    });
+
+    it('is not held longer by a rejection that arrives later', async () => {
+        const h = await held();
+        await checkReview(h.leadId, 'BLOCKED');
+        expect(await settleHouseholdBg(h.householdId)).toEqual([]);
+        await sendBack(h.reviewId, 'board reset');
+        expect(await settleHouseholdBg(h.householdId)).toEqual(['resumed', 'cleared']);
     });
 
     it('leaves an application blocked by a household attestation alone', async () => {
@@ -434,7 +421,7 @@ describe('releaseDepartedRejection', () => {
         const f = await family();
         const reviewId = await checkReview(f.otherId, 'BLOCKED');
         const id = await application(f.orgMembershipId, 'PENDING_PAYMENT');
-        expect(await settleHouseholdBg(f.householdId)).toEqual(['blocked']);
+        await holdApplication(fixtureClient, id, [reviewId]);
         const elsewhere = await prisma.household.create({ data: { name: `${TAG} elsewhere ${seq++}` } });
         await fixtureClient.person.update({ where: { id: f.otherId }, data: { householdId: elsewhere.id, isHouseholdLead: true } });
         const board = await family();
@@ -459,7 +446,7 @@ describe('releaseDepartedRejection', () => {
         const f = await family();
         const reviewId = await checkReview(f.otherId, 'BLOCKED');
         const id = await application(f.orgMembershipId, 'PENDING_BG_CLEARANCE', { paidAt: new Date() });
-        expect(await settleHouseholdBg(f.householdId)).toEqual(['blocked', 'paidReject']);
+        await holdApplication(fixtureClient, id, [reviewId]);
         const elsewhere = await prisma.household.create({ data: { name: `${TAG} elsewhere ${seq++}` } });
         await fixtureClient.person.update({ where: { id: f.otherId }, data: { householdId: elsewhere.id, isHouseholdLead: true } });
         const board = await family();
@@ -477,16 +464,16 @@ describe('releaseDepartedRejection', () => {
 
     it('returns an application blocked before review to the step it was blocked from', async () => {
         const f = await family();
-        await checkReview(f.otherId, 'BLOCKED');
+        const reviewId = await checkReview(f.otherId, 'BLOCKED');
         const id = await application(f.orgMembershipId, 'INTAKE');
-        await settleHouseholdBg(f.householdId);
+        await holdApplication(fixtureClient, id, [reviewId]);
         const elsewhere = await prisma.household.create({ data: { name: `${TAG} elsewhere ${seq++}` } });
         await fixtureClient.person.update({ where: { id: f.otherId }, data: { householdId: elsewhere.id, isHouseholdLead: true } });
         const board = await family();
         expect((await releaseDepartedRejection(id, board.leadId, 'moved out')).status).toBe('INTAKE');
     });
 
-    it('is not undone by a later settle, and blocks again when the person rejoins', async () => {
+    it('is not undone by a later settle, nor by the person rejoining', async () => {
         const d = await departed();
         await releaseDepartedRejection(d.id, d.actorId, 'moved out');
         await prisma.orgMembershipProcess.update({ where: { id: d.id }, data: { bgClearedAt: null } });
@@ -494,24 +481,24 @@ describe('releaseDepartedRejection', () => {
         expect((await row(d.id)).status).toBe('PENDING_PAYMENT');
 
         await fixtureClient.person.update({ where: { id: d.otherId }, data: { householdId: d.householdId, isHouseholdLead: false } });
-        expect(await settleHouseholdBg(d.householdId)).toEqual(['blocked']);
-        expect((await row(d.id)).status).toBe('BLOCKED');
+        expect(await settleHouseholdBg(d.householdId)).toEqual([]);
+        expect((await row(d.id)).status).toBe('PENDING_PAYMENT');
     });
 
-    it('still blocks the household the person is in now', async () => {
+    it('moves nothing for the household the person is in now', async () => {
         const d = await departed();
         const newMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: d.elsewhereId, status: 'NONE' } });
         const theirs = await application(newMembership.id, 'PENDING_PAYMENT');
         await releaseDepartedRejection(d.id, d.actorId, 'moved out');
-        expect(await settleHouseholdBg(d.elsewhereId)).toEqual(['blocked']);
-        expect((await row(theirs)).status).toBe('BLOCKED');
+        expect(await settleHouseholdBg(d.elsewhereId)).toEqual([]);
+        expect((await row(theirs)).status).toBe('PENDING_PAYMENT');
     });
 
     it('is refused while the rejected person is still in the household', async () => {
         const f = await family();
-        await checkReview(f.otherId, 'BLOCKED');
+        const reviewId = await checkReview(f.otherId, 'BLOCKED');
         const id = await application(f.orgMembershipId, 'PENDING_PAYMENT');
-        await settleHouseholdBg(f.householdId);
+        await holdApplication(fixtureClient, id, [reviewId]);
         const board = await family();
         await expect(releaseDepartedRejection(id, board.leadId, 'moved out')).rejects.toMatchObject({ code: 'wrong_phase' });
         expect((await row(id)).status).toBe('BLOCKED');
@@ -582,7 +569,7 @@ describe('a blocked application closed and reopened', () => {
         const f = await family();
         const reviewId = await checkReview(f.otherId, 'BLOCKED');
         const id = await application(f.orgMembershipId, from);
-        expect(await settleHouseholdBg(f.householdId)).toEqual(['blocked']);
+        await holdApplication(fixtureClient, id, [reviewId]);
         await closeAndReopen(id);
         return { ...f, reviewId, id };
     }
@@ -601,7 +588,7 @@ describe('a blocked application closed and reopened', () => {
         expect((await row(r.id)).status).toBe('INTAKE');
     });
 
-    it("needs the Board's release after the person leaves, which still bars their current household", async () => {
+    it("needs the Board's release after the person leaves, which their current household cannot make", async () => {
         const r = await reopened();
         const elsewhere = await prisma.household.create({ data: { name: `${TAG} elsewhere ${seq++}` } });
         await fixtureClient.person.update({ where: { id: r.otherId }, data: { householdId: elsewhere.id, isHouseholdLead: true } });

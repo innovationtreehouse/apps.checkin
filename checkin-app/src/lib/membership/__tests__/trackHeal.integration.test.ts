@@ -266,14 +266,14 @@ describe('what the track heal leaves alone', () => {
             kind: 'INITIAL', status: 'INTAKE', orgMembershipId: f.orgMembershipId, membershipYear: TEST_MEMBERSHIP_YEAR,
             checkGate: 'BLOCKED', paidAt: T, shopifyOrderId, archivedReason: 'BOARD',
         });
-        expect(await classesOf(id)).toEqual(['track-archived-reason', 'track-payment-reversed-at', 'accepted-blocked-before-submit']);
+        expect(await classesOf(id)).toEqual(['track-archived-reason', 'track-check-gate', 'track-payment-reversed-at', 'accepted-blocked-before-submit']);
         const before = await row(id);
 
         await runLifecycleReconcile();
 
         expect(await row(id)).toEqual({ ...before, paymentReversedAt: T2 });
         expect((await healAudits(id)).map((a) => a.newData)).toEqual([{ paymentReversedAt: T2.toISOString(), healed: ['track-payment-reversed-at'] }]);
-        expect(await classesOf(id)).toEqual(['track-archived-reason', 'accepted-blocked-before-submit']);
+        expect(await classesOf(id)).toEqual(['track-archived-reason', 'track-check-gate', 'accepted-blocked-before-submit']);
     });
 
     it('writes nothing to an accepted row with no other finding', async () => {

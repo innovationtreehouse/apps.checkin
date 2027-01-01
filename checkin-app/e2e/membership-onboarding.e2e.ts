@@ -185,7 +185,7 @@ test.describe("membership onboarding in the browser", () => {
 
     await asViewer(browser, BOARD, async (page) => {
       await page.goto("/membership-ops/applications");
-      // The reset goes to the person's check review; the family's application resumes from it.
+      // The reset goes to the person's check review; the family's application stays at payment.
       await card(page, name).filter({ hasText: "Background check ·" }).getByRole("button", { name: "Reset for re-review" }).click();
       await dialog(page).getByLabel("Reason").fill("The rejection was a misread.");
       await dialog(page).getByRole("button", { name: "Start over" }).click();
