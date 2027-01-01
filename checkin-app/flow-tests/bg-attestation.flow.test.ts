@@ -59,7 +59,7 @@ describe("flow: background-check attestation (CUJS B5)", () => {
         return adult;
     }
 
-    it("an adult starts their check, a rejection blocks it, the rejecter reopens it and two approvals clear it", async () => {
+    it("an adult starts their check, a split review waits, the rejecter reopens it and two approvals clear it", async () => {
         const subject = await mintedAdult();
         const reviewer = await loginAs("bg.reviewer@example.com");
         const outsider = await loginAs("keyholder1@example.com");
@@ -127,7 +127,7 @@ describe("flow: background-check attestation (CUJS B5)", () => {
         expect(twice.json.code).toBe("already_attested");
         expect((await queue(board, "?mine=1")).map((q) => q.id)).toContain(processId);
 
-        // The second reviewer sees one approval, never whose.
+        // The second reviewer sees one decision, never whose or what.
         const pending = (await queue(reviewer)).find((q) => q.id === processId);
         expect(pending?._count.attestations).toBe(1);
         expect(Object.keys(pending!).sort()).toEqual(QUEUE_KEYS);
@@ -153,7 +153,7 @@ describe("flow: background-check attestation (CUJS B5)", () => {
         expect(await disputed()).toBe(true);
         expect(await history(processId)).toEqual([[board.personaId, "APPROVE"], [reviewer.personaId, "REJECT"]].sort());
 
-        // Only the rejecter may reopen a blocked review.
+        // One of each is split: neither side decides it again, and the rejecter may still change theirs.
         const boardReopen = await decide(board, processId, "APPROVE");
         expect(boardReopen.status).toBe(409);
         expect(boardReopen.json.code).toBe("wrong_phase");

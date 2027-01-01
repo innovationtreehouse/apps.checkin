@@ -159,7 +159,7 @@ test.describe("person merge carrying a background check", () => {
     const lead = await persona(email);
     await asViewer(browser, REVIEWER, async (page) => {
       await page.goto("/membership-ops/review");
-      await expect(card(page, `Background check for ${lead.name}`)).toContainText("1/2 approvals so far.");
+      await expect(card(page, `Background check for ${lead.name}`)).toContainText("1 of 2 decisions so far.");
     });
 
     await asViewer(browser, email, async (page) => {

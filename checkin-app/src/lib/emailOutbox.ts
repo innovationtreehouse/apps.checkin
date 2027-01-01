@@ -49,6 +49,8 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
     "board.paidReject": "Paid-application-blocked email",
     "board.bgSettleStuck": "Stuck-background-check-step email",
     "board.checkRejected": "Check-rejected email",
+    "board.checkSplit": "Check-reviewers-disagree email",
+    "board.checkRejectedTwice": "Check-rejected-twice email",
     "board.paymentException": "Payment-problem email",
     "board.pendingDigest": "Unpaid-enrollment digest",
     "board.unpaidClaims": "Unpaid-claims email",

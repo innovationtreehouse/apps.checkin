@@ -43,7 +43,7 @@ describe("membership-ops/review page", () => {
     expect(await screen.findByText("The Smiths")).toBeInTheDocument();
     expect(screen.getByText("Pat Smith <pat@example.com>", { exact: false })).toBeInTheDocument();
     expect(screen.getByText("Whose check did you review?")).toBeInTheDocument();
-    expect(screen.getByText("0/2 approvals so far.")).toBeInTheDocument();
+    expect(screen.getByText("0 of 2 decisions so far.")).toBeInTheDocument();
     expect(screen.getByText("This is a volunteer only family (no students)")).toBeInTheDocument();
   });
 
@@ -55,7 +55,7 @@ describe("membership-ops/review page", () => {
     expect(await screen.findByText("Pat Smith")).toBeInTheDocument();
     expect(screen.getByText("Background check for Pat Smith · Household: The Smiths")).toBeInTheDocument();
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
-    expect(screen.getByText("1/2 approvals so far.")).toBeInTheDocument();
+    expect(screen.getByText("1 of 2 decisions so far.")).toBeInTheDocument();
   });
 
   it("cannot approve or reject a review with no person without naming whose check was reviewed", async () => {
@@ -93,6 +93,19 @@ describe("membership-ops/review page", () => {
       ),
     );
     await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Attestation recorded — thank you." })));
+  });
+
+  it("tells a second reviewer what each case does, without the first decision", async () => {
+    setSession({ id: 1, isBackgroundCheckReviewer: true });
+    mockFetchJson({ "/api/membership/reviews": { queue: [named] } });
+    renderPage();
+    await screen.findByText("Pat Smith");
+
+    fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "Record is concerning." } });
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/If the first also rejected it, the check is decided/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/The family is not told/)).toBeInTheDocument();
   });
 
   it("cancelling the confirmation posts nothing", async () => {
@@ -329,7 +342,7 @@ describe("membership-ops/review page", () => {
     });
     renderPage();
     await screen.findByText("Nothing awaiting your review right now.");
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show blocked reviews I rejected" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show undecided reviews I rejected" }));
 
     fireEvent.click(await screen.findByRole("button", { name: "Change to approve" }));
     const dialog = await screen.findByRole("dialog");
@@ -378,7 +391,7 @@ describe("failed load", () => {
 describe("failed load of a side list", () => {
   it.each([
     ["Show incomplete reviews I've already approved", "?mine=1", "Couldn't load the reviews you approved", "None — every review you approved has cleared."],
-    ["Show blocked reviews I rejected", "?rejected=1", "Couldn't load the reviews you rejected", "None — no blocked review carries your rejection."],
+    ["Show undecided reviews I rejected", "?rejected=1", "Couldn't load the reviews you rejected", "None — no undecided review carries your rejection."],
   ])("%s shows an error, never the empty text", async (label, query, errorTitle, emptyText) => {
     setSession({ id: 1 });
     global.fetch = jest.fn(async (input: RequestInfo | URL) => {

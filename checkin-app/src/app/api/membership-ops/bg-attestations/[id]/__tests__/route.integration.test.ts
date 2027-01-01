@@ -134,6 +134,29 @@ describe('DELETE /api/membership-ops/bg-attestations/[id]', () => {
         expect(await prisma.person.findUnique({ where: { id: subject.id } })).toMatchObject({ lastBackgroundCheck: clearedOn });
     });
 
+    it("refuses removing a rejection of someone in the caller's own household, and removes nothing", async () => {
+        await prisma.backgroundCheckAttestation.update({ where: { id: attestationId }, data: { result: 'REJECT', subjectPersonId: reviewerId } });
+        const res = await DELETE(delReq(attestationId, { reason: 'duplicate identity' }), ctx(attestationId));
+        expect(res.status).toBe(403);
+        expect(await prisma.backgroundCheckAttestation.findUnique({ where: { id: attestationId } })).not.toBeNull();
+    });
+
+    it('gives back the check date two rejections ended when one of them is removed', async () => {
+        const checkedOn = new Date('2026-06-01T00:00:00.000Z');
+        const subject = await fixtureClient.person.create({ data: { name: `Subject ${TAG}`, isHouseholdLead: true, householdId: extraHouseholdIds[0], lastBackgroundCheck: null } });
+        extraPersonIds.push(subject.id);
+        await fixtureClient.orgMembershipProcess.update({ where: { id: processId }, data: { subjectPersonId: subject.id, ...applicationTracks('PERSON_BG', 'BLOCKED') } });
+        await prisma.backgroundCheckAttestation.update({ where: { id: attestationId }, data: { result: 'REJECT', subjectPersonId: subject.id } });
+        await prisma.backgroundCheckAttestation.create({ data: { processId, reviewerId: boardId, result: 'REJECT', subjectPersonId: subject.id } });
+        await prisma.auditLog.create({ data: { actorId: boardId, action: 'EDIT', tableName: 'OrgMembershipProcess', affectedEntityId: processId, oldData: { lastBackgroundCheck: '2026-06-01' }, newData: { lastBackgroundCheck: null, action: 'second rejection' } } });
+
+        const res = await DELETE(delReq(attestationId, { reason: 'duplicate identity' }), ctx(attestationId));
+
+        expect(res.status).toBe(200);
+        expect(await prisma.person.findUnique({ where: { id: subject.id } })).toMatchObject({ lastBackgroundCheck: checkedOn });
+        expect(await prisma.orgMembershipProcess.findUnique({ where: { id: processId } })).toMatchObject({ status: 'BLOCKED' });
+    });
+
     // The scenario this endpoint exists for: the merge route
     // refuses when both merge subjects attested the same background check, and
     // deleting one of the two duplicate rows is what turns the refusal into a
