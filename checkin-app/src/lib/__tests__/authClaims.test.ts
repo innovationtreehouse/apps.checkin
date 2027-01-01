@@ -124,13 +124,13 @@ describe('assignParticipantClaims — age band', () => {
 describe('assignParticipantClaims — age step', () => {
     it('asks for an age while someone who created a household has none on file', () => {
         const token = {} as JWT;
-        assignParticipantClaims(token, participant({ ageStepPending: true, dateOfBirth: null, isDeclaredAdult: false }), today);
+        assignParticipantClaims(token, participant({ ageStepPending: true, isHouseholdLead: true, householdLeadIds: [7], dateOfBirth: null, isDeclaredAdult: false }), today);
         expect(token.ageStepPending).toBe(true);
     });
 
     it('stops asking once an age is on file', () => {
         const token = {} as JWT;
-        assignParticipantClaims(token, participant({ ageStepPending: true, dateOfBirth: null, isDeclaredAdult: true }), today);
+        assignParticipantClaims(token, participant({ ageStepPending: true, householdLeadIds: [], dateOfBirth: null, isDeclaredAdult: true }), today);
         expect(token.ageStepPending).toBe(false);
     });
 
@@ -146,9 +146,21 @@ describe('assignParticipantClaims — age step', () => {
         expect(token.ageStepPending).toBe(false);
     });
 
+    it('never asks a non-lead who left sign-up at the age step and now has a lead', () => {
+        const token = {} as JWT;
+        assignParticipantClaims(token, participant({ ageStepPending: true, householdLeadIds: [8], dateOfBirth: null, isDeclaredAdult: false }), today);
+        expect(token.ageStepPending).toBe(false);
+    });
+
+    it('asks a non-lead who left sign-up at the age step while their household has no lead', () => {
+        const token = {} as JWT;
+        assignParticipantClaims(token, participant({ ageStepPending: true, householdLeadIds: [], dateOfBirth: null, isDeclaredAdult: false }), today);
+        expect(token.ageStepPending).toBe(true);
+    });
+
     it('waits for an open household question first', () => {
         const token = {} as JWT;
-        assignParticipantClaims(token, participant({ ageStepPending: true, householdJoinPending: true, dateOfBirth: null, isDeclaredAdult: false }), today);
+        assignParticipantClaims(token, participant({ ageStepPending: true, householdLeadIds: [], householdJoinPending: true, dateOfBirth: null, isDeclaredAdult: false }), today);
         expect(token.ageStepPending).toBe(false);
     });
 });

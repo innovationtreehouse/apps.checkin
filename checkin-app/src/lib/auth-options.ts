@@ -13,11 +13,11 @@ import { config, ORG_DOMAIN } from "@/lib/config";
 import { evaluateMint, type MintMode } from "@/lib/impersonation";
 import { recordLedger } from "@/lib/dev/ledger";
 import { assignParticipantClaims } from "@/lib/authClaims";
-import { NO_AGE_ON_FILE } from "@/lib/programAge";
+import { hasKnownAge, NO_AGE_ON_FILE } from "@/lib/programAge";
 import { ROLE_FLAGS, setRoleFlag, trustStatus } from "@/lib/roles";
 import { enqueueRoleChanges } from "@/lib/changeNotices";
 import { deliverOutbox } from "@/lib/emailOutbox";
-import { addFoundingHouseholdLead } from "@/lib/household/leads";
+import { addFoundingHouseholdLead, householdLeadIds } from "@/lib/household/leads";
 import { householdWithMembership } from "@/lib/household/archived";
 import { unarchiveOnSignIn } from "@/lib/household/archiveAction";
 import { withAuroraResumeRetry } from "@/lib/auroraResumeRetry";
@@ -224,6 +224,13 @@ async function isBootstrapOpen(personId: number): Promise<boolean> {
         positionRefusalFor(prisma, personId),
     ]);
     return sysadmins === 0 && revocations === 0 && refusal === null;
+}
+
+/** The household's lead ids for the age step, read only for a non-lead whose sign-up still owes an age. */
+async function ageStepLeadIds(p: {
+    ageStepPending: boolean; isHouseholdLead: boolean; householdId: number; dateOfBirth: Date | null; isDeclaredAdult: boolean;
+}): Promise<number[] | undefined> {
+    return p.ageStepPending && !p.isHouseholdLead && !hasKnownAge(p) ? householdLeadIds(prisma, p.householdId) : undefined;
 }
 
 /** Absolute session lifetime from sign-in; the 15-minute refresh never extends past it. */
@@ -492,7 +499,7 @@ export const authOptions: NextAuthOptions = {
                     dbParticipant.household ??= { ...await householdWithMembership(dbParticipant.householdId), householdMembers: [] };
                     // Stamp authority claims, applying the household login gate (a board
                     // "Deny Membership" forces denied=true and strips every role flag).
-                    assignParticipantClaims(token, dbParticipant, await orgToday());
+                    assignParticipantClaims(token, { ...dbParticipant, householdLeadIds: await ageStepLeadIds(dbParticipant) }, await orgToday());
                 }
             } else if (token.id) {
                 // On every subsequent request (no `user` present), re-sync authority
@@ -537,7 +544,7 @@ export const authOptions: NextAuthOptions = {
                 // within the token's refresh window (updateAge), not only at next sign-in.
                 // assignParticipantClaims forces denied=true and clears all roles when DENIED.
                 dbParticipant.household ??= { ...await householdWithMembership(dbParticipant.householdId), householdMembers: [] };
-                assignParticipantClaims(token, dbParticipant, await orgToday());
+                assignParticipantClaims(token, { ...dbParticipant, householdLeadIds: await ageStepLeadIds(dbParticipant) }, await orgToday());
             }
             return token;
         },

@@ -1,6 +1,7 @@
 import type { JWT } from "next-auth/jwt";
 import type { AgeToCome, OrgMembershipStatus, PersonRoleKind } from "@/generated/prisma/client";
 import { orgMembershipStatusBlocksLogin, personRecordIsActiveOrgMember } from "@/lib/orgMembership";
+import { mayDeclareAges } from "@/lib/person/adultDob";
 import { ageBand, type PersonOwingAge } from "@/lib/programAge";
 import { ROLE_FLAGS, rolesToFlags, type RoleFlag } from "@/lib/roles";
 import { KEYHOLDER_VOID_STATUSES } from "@/lib/visit/filters";
@@ -11,8 +12,10 @@ export type ClaimSourceParticipant = {
     name?: string | null;
     // Their first sign-in's household question is open (lib/household/joinQuestion.ts).
     householdJoinPending?: boolean;
-    // They created a new household at sign-in; the age step shows while no age is on file.
+    // They created a new household at sign-in; the age step shows while no age is on file and they may give it.
     ageStepPending?: boolean;
+    // Their household's leads, who decide whether a non-lead may give their own age. Left out, a non-lead isn't asked.
+    householdLeadIds?: readonly number[];
     // Source of truth for the five authority booleans (see lib/roles.ts rolesToFlags).
     roles: { role: PersonRoleKind }[];
     householdId: number;
@@ -69,6 +72,7 @@ export function participantClaims(p: ClaimSourceParticipant, today: Date, curren
     // Derived band, never the DOB itself. Not a role, so DENIED doesn't clear
     // it — age is a fact about the person, not an authority grant.
     const band = pending ? "unknown" : ageBand(p, today);
+    const owesAgeFromSignUp = p.ageStepPending === true && p.householdLeadIds !== undefined && mayDeclareAges(p.id, p.householdLeadIds);
     return {
         id: p.id,
         denied,
@@ -78,8 +82,8 @@ export function participantClaims(p: ClaimSourceParticipant, today: Date, curren
         householdId: pending ? null : p.householdId,
         householdLead: locked ? false : p.isHouseholdLead,
         ageBand: band,
-        // Only a lead may set ages, so a non-lead is never asked for their own; their lead's notice covers them.
-        ageStepPending: !pending && band === "unknown" && (p.ageStepPending === true || p.isHouseholdLead),
+        // Nobody is asked for an age the server would refuse from them; a household's leads get a notice instead.
+        ageStepPending: !pending && band === "unknown" && (p.isHouseholdLead || owesAgeFromSignUp),
         householdAgeMissing: owing.some((m) => m.ageToCome === null),
         agesToCome: owing.flatMap(({ id, name, ageToCome }) => ageToCome ? [{ id, name, ageToCome }] : []),
         // A copy, so the token never shares the participant's array.

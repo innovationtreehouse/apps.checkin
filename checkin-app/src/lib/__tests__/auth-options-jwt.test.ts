@@ -17,7 +17,7 @@
 
 import prisma from '@/lib/prisma';
 import { config, ORG_DOMAIN } from '@/lib/config';
-import { addFoundingHouseholdLead } from '@/lib/household/leads';
+import { addFoundingHouseholdLead, householdLeadIds } from '@/lib/household/leads';
 
 // Real ORG_DOMAIN/evaluateMint; settable env predicates so auth-options constructs cleanly
 // (GoogleProvider reads the client env at module load).
@@ -54,7 +54,7 @@ jest.mock('@/lib/prisma', () => ({
     },
 }));
 
-jest.mock('@/lib/household/leads', () => ({ addFoundingHouseholdLead: jest.fn() }));
+jest.mock('@/lib/household/leads', () => ({ addFoundingHouseholdLead: jest.fn(), householdLeadIds: jest.fn() }));
 jest.mock('@/lib/household/archiveAction', () => ({ unarchiveOnSignIn: jest.fn() }));
 jest.mock('@/lib/household/archived', () => ({
     ...jest.requireActual('@/lib/household/archived'),
@@ -299,6 +299,37 @@ describe('jwt() callback — absolute session lifetime', () => {
 
         expect(result.id).toBe(7);
         expect(result.signedInAt).toBeGreaterThanOrEqual(before);
+    });
+});
+
+describe('jwt() callback — age step', () => {
+    const owesAge = { ageStepPending: true, isHouseholdLead: false, dateOfBirth: null, isDeclaredAdult: false, ageToCome: null };
+    const signIn = () => jwt({
+        token: {},
+        user: { email: 'p@example.com' },
+        account: { provider: 'google' },
+        profile: { email_verified: true },
+    } as unknown as Parameters<JwtCallback>[0]);
+
+    it.each([
+        ['sign-in', signIn],
+        ['refresh', () => callRefresh({ id: 7 })],
+    ])('on %s, asks a non-lead who left sign-up at the age step only while their household has no lead', async (_branch, run) => {
+        mockFindUnique.mockResolvedValue(dbParticipant(owesAge));
+
+        jest.mocked(householdLeadIds).mockResolvedValueOnce([8]);
+        expect(await run()).toMatchObject({ id: 7, ageStepPending: false });
+        expect(householdLeadIds).toHaveBeenCalledWith(prisma, 99);
+
+        jest.mocked(householdLeadIds).mockResolvedValueOnce([]);
+        expect(await run()).toMatchObject({ id: 7, ageStepPending: true });
+    });
+
+    it('asks a lead with no age on file without reading who leads', async () => {
+        mockFindUnique.mockResolvedValue(dbParticipant({ ...owesAge, isHouseholdLead: true }));
+
+        expect(await callRefresh({ id: 7 })).toMatchObject({ ageStepPending: true });
+        expect(householdLeadIds).not.toHaveBeenCalled();
     });
 });
 
