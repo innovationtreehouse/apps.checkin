@@ -71,9 +71,9 @@ const result = await esbuild.build({
   bundle: true,
   platform: "node",
   format: "cjs",
-  // node22: the externalized Prisma WASM query compiler is shipped as .mjs, so the CJS
-  // bundle require()s an ESM file — unflagged from Node 22. Deploy on nodejs22.x.
-  target: "node22",
+  // node24: the externalized Prisma WASM query compiler is shipped as .mjs, so the CJS
+  // bundle require()s an ESM file — unflagged from Node 22. Deploy on nodejs24.x.
+  target: "node24",
   minify: true,
   sourcemap: "external",
   legalComments: "none",

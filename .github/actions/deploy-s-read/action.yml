@@ -42,7 +42,7 @@ runs:
 
     - name: Pull base image
       shell: bash
-      run: bash scripts/ci-pull-image.sh public.ecr.aws/docker/library/node:22-slim
+      run: bash scripts/ci-pull-image.sh public.ecr.aws/docker/library/node:24-slim
 
     - name: Configure AWS credentials (OIDC)
       uses: aws-actions/configure-aws-credentials@v6
