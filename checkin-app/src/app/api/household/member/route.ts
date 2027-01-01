@@ -3,7 +3,7 @@ import { orgToday } from "@/lib/appSettings";
 import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
-import { addHouseholdLead, removeHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError, HouseholdLeadEmailError, refuseLeavingNoLeadWithEmail } from "@/lib/household/leads";
+import { addHouseholdLead, removeHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError, HouseholdLeadEmailError } from "@/lib/household/leads";
 import { reconcileAndWarn } from "@/lib/emergencyContacts/service";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { HOUSEHOLD_PEER_SELECT } from "@/lib/household/participantProjection";
@@ -17,17 +17,15 @@ import { lockedEmailHelp } from "@/lib/person/signInEmail";
 import { EMAIL_LOCK_RELATIONS, holdsEmailGrant } from "@/lib/person/emailLock";
 import { isDesignatedEmail, designatedEmailRefusalForBoard } from "@/lib/membership/volunteerDesignation";
 import { canonicalizeEmail } from "@/lib/emailNormalize";
-import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 import { EMAIL_IN_USE_REFUSAL, isBadEmailChange, isEmailInUseError } from "@/lib/household/emailInUse";
 import { trustStatus } from "@/lib/roles";
 import { lockAndFindDeniedHousehold, raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
-import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor } from "@/lib/auditActor";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
-import { deliverOutbox, readdressUnsentEmails } from "@/lib/emailOutbox";
-import { clearFlagOnNewAddress } from "@/lib/emailUndeliverable";
+import { deliverOutbox } from "@/lib/emailOutbox";
+import { changeSignInEmail } from "@/lib/emailChange";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
-import { TreehouseSignInError, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
+import { TreehouseSignInError } from "@/lib/household/treehouseAccount";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 
 class BecameTrustedError extends Error {}
@@ -150,31 +148,27 @@ export const PATCH = withAuth(
                 if (changesAge(ageToWrite, storedAge) && !(await setsHouseholdAges(tx, userId, householdId))) {
                     throw new LeadRequiredError(AGE_LEAD_ONLY_REFUSAL);
                 }
-                if (email !== undefined && !holdsGrant) await refuseLeavingNoLeadWithEmail(tx, householdId, personId, { email });
-                if (emailChanged && await refusesTreehouseSignIn(tx, { id: personId, householdId }, email)) throw new TreehouseSignInError();
-                if (email && !holdsGrant && email.toLowerCase() !== targetHouseholdMember.email?.toLowerCase()) {
-                    await removeAliasesForSignInEmail(tx, email, personActor(userId), "household_card_edit");
-                }
-                const updatedHouseholdMember = await tx.person.update({
+                const updatedHouseholdMember = await changeSignInEmail(tx, { id: personId, householdId, email: targetHouseholdMember.email }, holdsGrant ? undefined : email, {
+                    by: { actor: personActor(userId), cause: "household_card_edit" },
+                    sameInboxSkipsTreehouseCheck: true,
+                }, (emailColumns) => tx.person.update({
                     where: { id: personId },
                     data: {
                         name: nameWrite(name),
                         nickname: nicknameWrite(nickname),
-                        email: email !== undefined && !holdsGrant ? (email === "" ? null : normalizeEmail(email)) : undefined,
-                        ...(email !== undefined && !holdsGrant && clearFlagOnNewAddress(targetHouseholdMember.email, email)),
+                        ...emailColumns,
                         phone: phone !== undefined ? (phone === "" ? null : formatPhone(phone)) : undefined,
                         ...ageToWrite,
                         allergies: allergies !== undefined ? (allergies === "" ? null : allergies) : undefined,
                     },
                     select: HOUSEHOLD_PEER_SELECT,
-                });
+                }));
 
                 // Read after the write and roll back: a grant this misses commits after
                 // the edit, so it lands on the new address rather than being changed under.
                 if (email !== undefined && !holdsGrant && (await trustStatus(tx, personId)).isTrusted) {
                     throw new BecameTrustedError();
                 }
-                if (email !== undefined && !holdsGrant) await readdressUnsentEmails(tx, targetHouseholdMember.email, email);
 
                 // Set when the field edits saved but the requested promotion to lead
                 // was refused (lead cap, youth, no age, or denied household). Reported back
