@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Anchor, Button, FileInput, Group, Paper, Table, Text, Title } from "@mantine/core";
 import { act, api, paged, useCanWrite, useLoad, useWhen } from "../components/api";
-import { LoadError, Pager, useUrlPage } from "@checkin/component-ui";
+import { ConfirmButton, LoadError, Pager, useUrlPage } from "@checkin/component-ui";
 
 interface FileRow {
   id: number;
@@ -68,10 +68,19 @@ export default function UploadsPage() {
               <Table.Td>{f.duplicateRowCount}</Table.Td>
               <Table.Td>
                 {canWrite && f.allDuplicate && !f.blobDeleted && (
-                  <Button size="xs" variant="light" color="red"
-                    onClick={() => act(() => api(`/uploaded-files/${f.id}/blob`, { method: "DELETE" }), "Stored file deleted", files.reload)}>
-                    Delete stored file
-                  </Button>
+                  <ConfirmButton
+                    size="xs" variant="light"
+                    label="Delete stored file"
+                    title="Delete this stored file?"
+                    loss={
+                      <>
+                        This deletes the stored copy of <strong>{f.originalFilename}</strong>, uploaded {when(f.uploadedAt)},
+                        so it can no longer be downloaded here. Its gifts were all imported already, so none are lost, and
+                        the upload stays in this list.
+                      </>
+                    }
+                    onConfirm={() => act(() => api(`/uploaded-files/${f.id}/blob`, { method: "DELETE" }), "Stored file deleted", files.reload)}
+                  />
                 )}
               </Table.Td>
             </Table.Tr>

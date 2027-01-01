@@ -13,7 +13,7 @@ import {
 } from "../lib/in-kind-schemas";
 import { freeLines } from "../lib/in-kind-value";
 import { LINE_ACCOUNT_TYPES, QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
-import { HttpError, InactivePickWarning, LoadError, QuickBooksListsRefresh, showError, showSuccess, showWarning } from "@checkin/component-ui";
+import { ConfirmButton, HttpError, InactivePickWarning, LoadError, QuickBooksListsRefresh, showError, showSuccess, showWarning } from "@checkin/component-ui";
 import { IN_KIND_STATE as STATE, type InKindSource, type WaitingOn } from "../components/inKindState";
 
 interface QueueLine {
@@ -432,9 +432,19 @@ export default function InKindQueuePage() {
                     )}
                     {decidable(q) && q.callerConflicted && <Text size="xs" c="dimmed">You are conflicted on this gift</Text>}
                     {q.state === "replay" && isFinance && (
-                      <Button size="xs" variant="light" color="red" onClick={() => act(() => api(`/in-kind/receipt/${q.id}/settle`, { method: "POST", body: JSON.stringify({ kind: "replay" }) }), "Settled", queue.reload)}>
-                        Keep first values
-                      </Button>
+                      <ConfirmButton
+                        size="xs" variant="light"
+                        label="Keep first values"
+                        title="Keep the first values?"
+                        loss={
+                          <>
+                            Receipt <strong>{q.receiptId}</strong> was resent with different values. This keeps the gift on the
+                            first ones, a receipt total of <strong>{formatCents(q.receiptTotalCents)}</strong>, and clears the
+                            warning. The gift can&apos;t be switched to the resent values afterwards.
+                          </>
+                        }
+                        onConfirm={() => act(() => api(`/in-kind/receipt/${q.id}/settle`, { method: "POST", body: JSON.stringify({ kind: "replay" }) }), "Settled", queue.reload)}
+                      />
                     )}
                     {isFinance && (isHeld(q) || isDrifted(q) || q.qbNote) && (
                       <Button size="xs" variant="light" onClick={() => setQbOpen(qbOpen === key ? null : key)}>QuickBooks</Button>
