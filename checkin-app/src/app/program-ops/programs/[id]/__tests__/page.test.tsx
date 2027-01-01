@@ -112,7 +112,8 @@ describe("ProgramDetailsPage", () => {
     renderPage();
 
     expect(await screen.findByRole("heading", { name: "Robotics Club", level: 1 })).toBeInTheDocument();
-    expect(screen.getByText("Running")).toBeInTheDocument();
+    expect(screen.getByText("Running", { selector: ".mantine-Badge-label" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Running", hidden: true })).toBeInTheDocument();
     expect(screen.getByText("2 / 20")).toBeInTheDocument();
     expect(screen.getByText("Mandy Mentor (mandy@example.com)")).toBeInTheDocument();
   });

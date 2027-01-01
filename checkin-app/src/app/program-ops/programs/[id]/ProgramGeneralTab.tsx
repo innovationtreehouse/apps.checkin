@@ -14,6 +14,7 @@ import { membershipYearLabel } from '@/lib/programYear';
 import { fullPriceToShow } from '@/lib/programCheckout';
 import { isFreeProgram } from '@/lib/programs/freePlace';
 import { judgePriceEdit } from '@/lib/programs/priceEdit';
+import { PHASE_BADGE } from '@/lib/programs/phaseBadge';
 import { judgePhase } from '@/lib/programs/rules/programEdit';
 import { parsePrice } from '@/lib/programs/rules/programPrice';
 import type { EnrollmentStatus, ProgramPhase } from '@/generated/prisma/client';
@@ -336,10 +337,10 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
         <SimpleGrid cols={{ base: 1, sm: 2 }}>
           <Select label="Program Phase" value={phase} onChange={v => setPhase((v ?? 'PLANNING') as ProgramPhase)} allowDeselect={false} error={phaseRefusal}
             data={[
-              { value: 'PLANNING', label: 'Planning (Draft)' },
-              { value: 'UPCOMING', label: 'Upcoming (Published)' },
-              { value: 'RUNNING', label: 'Currently Running' },
-              { value: 'FINISHED', label: 'Finished' },
+              { value: 'PLANNING', label: `${PHASE_BADGE.PLANNING.label} (Draft)` },
+              { value: 'UPCOMING', label: `${PHASE_BADGE.UPCOMING.label} (Published)` },
+              { value: 'RUNNING', label: PHASE_BADGE.RUNNING.label },
+              { value: 'FINISHED', label: PHASE_BADGE.FINISHED.label },
             ]} />
           <Select label="Enrollment Status" value={enrollmentStatus} onChange={v => setEnrollmentStatus((v ?? 'CLOSED') as EnrollmentStatus)} allowDeselect={false} error={enrollmentRefusal}
             data={[
