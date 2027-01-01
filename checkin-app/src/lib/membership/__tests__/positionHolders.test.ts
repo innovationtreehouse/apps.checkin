@@ -49,12 +49,40 @@ describe('positionHolders', () => {
     } as unknown as DbClient;
 
     it('lists no age on file as NO_AGE, administrators too, a declared or known adult as current, and leaves a known youth out', async () => {
-        const rows = await positionHolders(db, boundary, 27, today);
+        const rows = await positionHolders(db, boundary, 27, today, false);
         expect(rows.map((r) => [r.name, r.standing])).toEqual([
             ['No Age', 'NO_AGE'],
             ['Declared', 'CURRENT'],
             ['Adult', 'CURRENT'],
             ['Ageless Admin', 'NO_AGE'],
         ]);
+    });
+
+    describe('with an undecided rejection', () => {
+        const review = (id: number, subjectPersonId: number, status: string) => ({ id, subjectPersonId, status, bgConsentAt: check });
+        const reviews = [review(11, 1, 'BLOCKED'), review(12, 2, 'PENDING_BG_REVIEW'), review(13, 3, 'PENDING_BG_REVIEW'), review(14, 4, 'BLOCKED')];
+        const findReviews = jest.fn(async () => reviews);
+        const disputedDb = {
+            ...db,
+            orgMembershipProcess: { findMany: findReviews },
+            auditLog: { findMany: async () => [{ affectedEntityId: 12, oldData: { status: 'BLOCKED' }, newData: { action: 'board reset' } }] },
+        } as unknown as DbClient;
+        beforeEach(() => findReviews.mockClear());
+
+        it('tells a viewer who reviews checks, over a current check or no age, blocked or sent back, in one read', async () => {
+            const rows = await positionHolders(disputedDb, boundary, 27, today, true);
+            expect(rows.map((r) => [r.name, r.standing])).toEqual([
+                ['No Age', 'BOARD_DECISION_NEEDED'],
+                ['Declared', 'BOARD_DECISION_NEEDED'],
+                ['Adult', 'CURRENT'],
+                ['Ageless Admin', 'NO_AGE'],
+            ]);
+            expect(findReviews).toHaveBeenCalledTimes(1);
+        });
+
+        it('gives any other viewer exactly the rows they would get with no rejection', async () => {
+            expect(await positionHolders(disputedDb, boundary, 27, today, false)).toEqual(await positionHolders(db, boundary, 27, today, false));
+            expect(findReviews).not.toHaveBeenCalled();
+        });
     });
 });

@@ -100,7 +100,7 @@ describe("peopleOwingCheck — an age to come", () => {
 });
 
 describe("complianceReport", () => {
-    const report = (db: FakeDb) => complianceReport(asClient(db), { today: TODAY, bgClearedSince: null });
+    const report = (db: FakeDb, viewerReviewsChecks = true) => complianceReport(asClient(db), { today: TODAY, bgClearedSince: null, viewerReviewsChecks });
     const obligatedQuery = (db: FakeDb) => db.person.findMany.mock.calls.find(([args]) => args.select.programParticipants);
 
     it("runs none of the policy-gated queries when the policy is unset", async () => {
@@ -116,7 +116,13 @@ describe("complianceReport", () => {
         await report(db);
         expect(db.orgMembership.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { status: "ACTIVE" } }));
         expect(obligatedQuery(db)).toBeDefined();
-        expect(positionHolders).toHaveBeenCalledWith(db, BOUNDARY, 24, TODAY);
+        expect(positionHolders).toHaveBeenCalledWith(db, BOUNDARY, 24, TODAY, true);
+    });
+
+    it("tells the position holders when the viewer does not review checks", async () => {
+        const db = fakeDb({ orgMembershipYearBoundary: BOUNDARY, bgRecheckMonths: 24 });
+        await report(db, false);
+        expect(positionHolders).toHaveBeenCalledWith(db, BOUNDARY, 24, TODAY, false);
     });
 
     it("skips the household query when no household has a reason", async () => {

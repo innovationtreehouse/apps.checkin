@@ -20,6 +20,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { toolNameFields } from '@/lib/shop/toolName';
 import { householdWithLead } from '@/test-helpers/householdLead';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -54,8 +55,19 @@ describe('compliance report: positionHolders', () => {
         await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
         await prisma.budgetOwnerTreasurer.deleteMany({ where: { budgetOwner: { name: { contains: TAG } } } });
         await prisma.budgetOwner.deleteMany({ where: { name: { contains: TAG } } });
+        const reviews = { kind: 'PERSON_BG' as const, subjectPersonId: { in: (await prisma.person.findMany({ where: people.person, select: { id: true } })).map((p) => p.id) } };
+        const reviewIds = (await prisma.orgMembershipProcess.findMany({ where: reviews, select: { id: true } })).map((r) => r.id);
+        await prisma.auditLog.deleteMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: reviewIds } } });
+        await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: reviewIds } } });
         await prisma.person.deleteMany({ where: { householdId: { in: hhs.map((h) => h.id) } } });
         await prisma.household.deleteMany({ where: { id: { in: hhs.map((h) => h.id) } } });
+    };
+
+    /** A check review of `slug`'s that a reviewer rejected: still blocked, or sent back by a Board reset. */
+    const rejectedReview = async (slug: string, status: 'BLOCKED' | 'PENDING_BG_REVIEW') => {
+        const review = await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: ids[slug], ...applicationTracks('PERSON_BG', status), bgConsentAt: new Date() } });
+        if (status === 'BLOCKED') return;
+        await prisma.auditLog.create({ data: { actorId: 0, action: 'EDIT', tableName: 'OrgMembershipProcess', affectedEntityId: review.id, oldData: { status: 'BLOCKED' }, newData: { status, action: 'board reset' } } });
     };
 
     const person = async (slug: string, data: { lastBackgroundCheck?: Date; dateOfBirth?: Date; isDeclaredAdult?: boolean } = {}) => {
@@ -116,6 +128,11 @@ describe('compliance report: positionHolders', () => {
 
         await prisma.personRole.create({ data: { personId: await person('noAge', { lastBackgroundCheck: validFrom, isDeclaredAdult: false }), role: 'KEYHOLDER' } });
         await prisma.personRole.create({ data: { personId: await person('dayBefore', { lastBackgroundCheck: new Date(validFrom.getTime() - DAY) }), role: 'KEYHOLDER' } });
+
+        await prisma.personRole.create({ data: { personId: await person('blocked', { lastBackgroundCheck: validFrom }), role: 'KEYHOLDER' } });
+        await prisma.personRole.create({ data: { personId: await person('sentBack', { lastBackgroundCheck: validFrom }), role: 'KEYHOLDER' } });
+        await rejectedReview('blocked', 'BLOCKED');
+        await rejectedReview('sentBack', 'PENDING_BG_REVIEW');
     });
 
     afterAll(async () => {
@@ -127,12 +144,12 @@ describe('compliance report: positionHolders', () => {
         new Map(positionHolders.filter((r) => r.householdId === householdId).map((r) => [r.personId, r]));
 
     const rows = async () => {
-        const report = await complianceReport(prisma, { today: await orgToday(new Date()), bgClearedSince: null });
+        const report = await complianceReport(prisma, { today: await orgToday(new Date()), bgClearedSince: null, viewerReviewsChecks: true });
         return ours(report.positionHolders);
     };
 
-    const routeRows = async () => {
-        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+    const routeRows = async (flags: Record<string, unknown> = { isBoardMember: true }) => {
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, ...flags } });
         const res = await get();
         expect(res.status).toBe(200);
         const { positionHolders } = (await res.json()) as { positionHolders: PositionHolderRow[] };
@@ -142,6 +159,18 @@ describe('compliance report: positionHolders', () => {
     it('lists every position kind through the route', async () => {
         const kinds = new Set([...(await routeRows()).values()].flatMap((r) => r.positions.map((p) => p.kind)));
         expect([...kinds].sort()).toEqual(['VOLUNTEER', 'CORE_VOLUNTEER', 'PROGRAM_LEADER', 'PROGRAM_ADMINISTRATOR', 'RUN_LEADER', 'BUCKET_OWNER', 'BUCKET_TREASURER', 'TOOL_CERTIFIER', ...ROLES].sort());
+    });
+
+    it.each([
+        ['the Board', { isBoardMember: true }, 'BOARD_DECISION_NEEDED'],
+        ['a sysadmin on the Board', { isSysadmin: true, isBoardMember: true }, 'BOARD_DECISION_NEEDED'],
+        ['a sysadmin who reviews checks', { isSysadmin: true, isBackgroundCheckReviewer: true }, 'BOARD_DECISION_NEEDED'],
+        ['a sysadmin who does neither', { isSysadmin: true }, 'CURRENT'],
+    ])('answers %s about a rejection still undecided, blocked or sent back', async (_who, flags, standing) => {
+        const byId = await routeRows(flags);
+        expect(byId.get(ids.blocked)?.standing).toBe(standing);
+        expect(byId.get(ids.sentBack)?.standing).toBe(standing);
+        expect(byId.get(ids.owner)?.standing).toBe('CURRENT');
     });
 
     it('gives a person holding several positions one row listing them all', async () => {
@@ -157,7 +186,7 @@ describe('compliance report: positionHolders', () => {
     });
 
     it('gives a certifier on two tools one row naming both, and leaves out a lower tool level', async () => {
-        const report = await complianceReport(prisma, { today: await orgToday(new Date()), bgClearedSince: null });
+        const report = await complianceReport(prisma, { today: await orgToday(new Date()), bgClearedSince: null, viewerReviewsChecks: true });
         const lapsed = report.positionHolders.filter((r) => r.personId === ids.lapsedCertifier);
         expect(lapsed).toHaveLength(1);
         expect(lapsed[0]).toMatchObject({ year: liveYear, standing: 'NOT_CURRENT' });
@@ -172,7 +201,7 @@ describe('compliance report: positionHolders', () => {
     });
 
     it('lists a certifier whose check has lapsed as needing one, and neither a current certifier nor a lower tool level', async () => {
-        const { peopleNeedingBgCheck } = await complianceReport(prisma, { today: await orgToday(new Date()), bgClearedSince: null });
+        const { peopleNeedingBgCheck } = await complianceReport(prisma, { today: await orgToday(new Date()), bgClearedSince: null, viewerReviewsChecks: true });
         const needing = peopleNeedingBgCheck.map((p) => p.personId);
         expect(needing.filter((id) => id === ids.lapsedCertifier)).toHaveLength(1);
         expect(needing).not.toContain(ids.currentCertifier);

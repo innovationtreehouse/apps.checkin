@@ -3,6 +3,7 @@
  *
  * The compliance GET through handler(): sysadmin and board receive every field the
  * compliance page reads, a caller outside the gate is refused before the report runs,
+ * only a caller who reviews background checks is marked as one to the report,
  * a failed report is logged, and `bgClearedSince` reaches the report as
  * the moment that day begins in the org's zone, or null.
  */
@@ -79,7 +80,7 @@ const mockReport = jest.mocked(complianceReport);
 
 const get = (query = "") => GET(new Request(`http://localhost/api/membership-audit/compliance${query}`) as unknown as NextRequest);
 /** The one report call: on the prisma client, with these inputs. */
-function expectReportFor(input: { today: Date; bgClearedSince: Date | null }) {
+function expectReportFor(input: { today: Date; bgClearedSince: Date | null; viewerReviewsChecks: boolean }) {
     expect(mockReport).toHaveBeenCalledTimes(1);
     const [db, args] = mockReport.mock.calls[0];
     expect(db).toBe(prisma);
@@ -94,15 +95,17 @@ beforeEach(() => {
 });
 
 describe.each([
-    ["a sysadmin", { isSysadmin: true }],
-    ["BOARD", { isBoardMember: true }],
-])("GET /api/membership-audit/compliance for %s", (_who, claims) => {
+    ["a sysadmin", { isSysadmin: true }, false],
+    ["BOARD", { isBoardMember: true }, true],
+    ["a sysadmin on the Board", { isSysadmin: true, isBoardMember: true }, true],
+    ["a sysadmin who is a background-check reviewer", { isSysadmin: true, isBackgroundCheckReviewer: true }, true],
+])("GET /api/membership-audit/compliance for %s", (_who, claims, viewerReviewsChecks) => {
     it("returns the report with every field the compliance page reads", async () => {
         signIn(claims);
         const res = await get();
         expect(res.status).toBe(200);
         expect(await res.json()).toEqual(REPORT);
-        expectReportFor({ today: TODAY, bgClearedSince: null });
+        expectReportFor({ today: TODAY, bgClearedSince: null, viewerReviewsChecks });
     });
 });
 
@@ -117,7 +120,7 @@ describe("GET /api/membership-audit/compliance bgClearedSince", () => {
     ])("reaches the report from %s", async (_case, query, expected) => {
         signIn({ isBoardMember: true });
         expect((await get(query)).status).toBe(200);
-        expectReportFor({ today: TODAY, bgClearedSince: expected });
+        expectReportFor({ today: TODAY, bgClearedSince: expected, viewerReviewsChecks: true });
     });
 });
 

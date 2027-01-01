@@ -1,5 +1,6 @@
 import type { PersonRoleKind, Prisma } from "@/generated/prisma/client";
 import type { DbClient } from "@/lib/db-client";
+import { disputingReviews, loadCheckReviews, type CheckReviewFacts } from "@/lib/membership/checkStanding";
 import { bgFreshThreshold } from "@/lib/membership/personBgCheck";
 import { hasKnownAge } from "@/lib/programAge";
 import { liveMembershipYear } from "@/lib/programYear";
@@ -14,8 +15,10 @@ export type Position = { kind: PositionKind; label: string; year: number };
  * CURRENT: the check is valid at the start of the year served. NOT_CURRENT: it is older.
  * NO_CHECK: none on record. NO_AGE: no birth date or over-25 declaration, so the holder
  * cannot be shown to be an adult whose check covers them, whatever its date.
+ * BOARD_DECISION_NEEDED: a reviewer rejected a check of theirs and that is not settled;
+ * it outweighs every other value, and only a viewer who reviews checks is given it.
  */
-export type PositionCheckStanding = "CURRENT" | "NOT_CURRENT" | "NO_CHECK" | "NO_AGE";
+export type PositionCheckStanding = "CURRENT" | "NOT_CURRENT" | "NO_CHECK" | "NO_AGE" | "BOARD_DECISION_NEEDED";
 
 export type PositionHolderRow = {
     personId: number;
@@ -59,10 +62,11 @@ export function checkValidFromForYear(boundary: Date, recheckMonths: number, yea
     return bgFreshThreshold(yearStart(boundary, year), recheckMonths);
 }
 
+/** The standing the age on file and the check date alone give. */
 export function positionCheckStanding(
     person: { dateOfBirth: Date | null; isDeclaredAdult: boolean; lastBackgroundCheck: Date | null },
     validFrom: Date,
-): PositionCheckStanding {
+): Exclude<PositionCheckStanding, "BOARD_DECISION_NEEDED"> {
     if (!hasKnownAge(person)) return "NO_AGE";
     const { lastBackgroundCheck } = person;
     if (!lastBackgroundCheck) return "NO_CHECK";
@@ -76,8 +80,10 @@ export function positionCheckStanding(
  * membership year. A person known to be under 18 at the start of that year is left
  * out, since a minor is never checked; one with no age on file stays listed as NO_AGE.
  * `today` is the org's calendar day that picks the live year and judges a program's end.
+ * Without `viewerReviewsChecks` every row carries the date-only standing, so an undecided
+ * rejection never shows.
  */
-export async function positionHolders(db: DbClient, boundary: Date, recheckMonths: number, today: Date): Promise<PositionHolderRow[]> {
+export async function positionHolders(db: DbClient, boundary: Date, recheckMonths: number, today: Date, viewerReviewsChecks: boolean): Promise<PositionHolderRow[]> {
     const liveYear = liveMembershipYear(boundary, today)!;
     const runningProgram = runningProgramWhere(today);
     const [volunteers, programs, administrators, runs, buckets, treasurers, certifiers, roles] = await Promise.all([
@@ -113,6 +119,7 @@ export async function positionHolders(db: DbClient, boundary: Date, recheckMonth
         select: { id: true, name: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true, lastBackgroundCheck: true },
         orderBy: { name: "asc" },
     });
+    const reviews: ReadonlyMap<number, CheckReviewFacts[]> = viewerReviewsChecks ? await loadCheckReviews(db, people.map((p) => p.id)) : new Map();
     return people.flatMap((p) => {
         const positions = held.get(p.id)!;
         const year = Math.max(...positions.map((x) => x.year));
@@ -124,7 +131,9 @@ export async function positionHolders(db: DbClient, boundary: Date, recheckMonth
             positions,
             year,
             lastBackgroundCheck: p.lastBackgroundCheck?.toISOString() ?? null,
-            standing: positionCheckStanding(p, checkValidFromForYear(boundary, recheckMonths, year)),
+            standing: disputingReviews(reviews.get(p.id) ?? []).length
+                ? "BOARD_DECISION_NEEDED"
+                : positionCheckStanding(p, checkValidFromForYear(boundary, recheckMonths, year)),
         }];
     });
 }
