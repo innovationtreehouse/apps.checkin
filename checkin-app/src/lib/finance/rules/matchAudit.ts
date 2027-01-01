@@ -1,5 +1,6 @@
 import { normalizeAuditData } from "@/lib/auditPayload";
 import { isPaid } from "@/lib/finance/reconcile/orderStatus";
+import { MEMBERSHIP_BOUGHT_OUTSIDE_APP } from "@/lib/finance/reconcile/rules/membership";
 import { programVariantIds } from "@/lib/programs/variants";
 import type { MirrorAuditOrder } from "@/lib/shopifyRead/client";
 
@@ -94,8 +95,8 @@ export function auditOrders(
     { claimedProcs, claimedEnrolls, trackedExceptions }: {
         claimedProcs: readonly { shopifyOrderId: string | null }[];
         claimedEnrolls: readonly { shopifyOrderId: string | null; programId: number }[];
-        /** Unresolved payment problems on these orders. */
-        trackedExceptions: readonly { shopifyOrderId: string | null; processId: number | null; programId: number | null }[];
+        /** Payment problems on these orders that count as tracking them. */
+        trackedExceptions: readonly { shopifyOrderId: string | null; processId: number | null; programId: number | null; reason?: string | null }[];
     },
 ): AuditOrderRow[] {
     const membershipClaimed = new Set(claimedProcs.map((r) => r.shopifyOrderId));
@@ -108,15 +109,17 @@ export function auditOrders(
     }
     // Tracking is per-kind too: an exception carrying processId covers the
     // MEMBERSHIP half, programId covers THAT program, and an order-level
-    // exception (neither set, e.g. UNMATCHED_ORDER) covers the whole order.
+    // exception (neither set, e.g. UNMATCHED_ORDER) covers the whole order, unless
+    // its reason says it is only about a membership no application claims.
     // Without this, one tracked half hides the other half's untracked gap.
     const trackedOrderLevel = new Set<string>();
     const trackedMembership = new Set<string>();
     const trackedPrograms = new Map<string, Set<number>>();
     for (const r of trackedExceptions) {
         if (!r.shopifyOrderId) continue;
-        if (r.processId == null && r.programId == null) trackedOrderLevel.add(r.shopifyOrderId);
-        if (r.processId != null) trackedMembership.add(r.shopifyOrderId);
+        const membershipOnly = r.reason === MEMBERSHIP_BOUGHT_OUTSIDE_APP;
+        if (r.processId == null && r.programId == null && !membershipOnly) trackedOrderLevel.add(r.shopifyOrderId);
+        if (r.processId != null || membershipOnly) trackedMembership.add(r.shopifyOrderId);
         if (r.programId != null) {
             const set = trackedPrograms.get(r.shopifyOrderId) ?? new Set<number>();
             set.add(r.programId);

@@ -15,10 +15,11 @@ import { lockProcessRows } from "@/lib/lockOrder";
 import { recordNonPayingRow } from "@/lib/membership/paymentRows";
 import { householdYear } from "@/lib/membership/lifecycle";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
+import { auditOrders } from "@/lib/finance/rules/matchAudit";
 import { isPaid } from "./orderStatus";
 import { explain, type Cause } from "./reasons";
 import {
-    DUPLICATE_MEMBERSHIP_EVIDENCE, DUPLICATE_MEMBERSHIP_WORDING, findMembershipLine, judgeMembershipOrder, NO_MEMBERSHIP_ITEM,
+    DUPLICATE_MEMBERSHIP_EVIDENCE, DUPLICATE_MEMBERSHIP_WORDING, findMembershipLine, judgeMembershipOrder, MEMBERSHIP_BOUGHT_OUTSIDE_APP, NO_MEMBERSHIP_ITEM,
     REVERSED_BEFORE_MEMBERSHIP, settledByFrom, usesVolunteerCodeUnentitled, VOLUNTEER_CODE_UNENTITLED, type SettledBy,
 } from "./rules/membership";
 
@@ -196,8 +197,8 @@ export async function resolveMembershipProcess(order: Pick<MirrorOrder, "noteAtt
     return { ...pending[0], awaiting: true };
 }
 
-/** The Board recorded a refund of this order on this process (refund.ts writes the audit row). */
-async function refundRecordedOn(processId: number, orderLegacyId: string): Promise<boolean> {
+/** The Board recorded a refund of this order on this process, or on any when none is given (refund.ts writes the audit row). */
+async function refundRecordedOn(processId: number | undefined, orderLegacyId: string): Promise<boolean> {
     const row = await prisma.auditLog.findFirst({
         where: {
             tableName: "OrgMembershipProcess",
@@ -211,9 +212,40 @@ async function refundRecordedOn(processId: number, orderLegacyId: string): Promi
 }
 
 /**
+ * Raise a paid membership order that is recorded on no application and resolves to none,
+ * judged by the match audit's own rule. A problem already raised for its membership, open
+ * or resolved, or a refund the Board recorded accounts for it. Returns false when it
+ * raises nothing.
+ */
+async function raiseUnclaimedMembership(order: MirrorOrder): Promise<boolean> {
+    if (!isPaid(order)) return false;
+    const bought = (await mirror.orderLines(order.orderGid)).filter((l) => l.currentQuantity > 0).map((l) => l.variantId);
+    if (bought.length === 0) return false;
+    const membershipVariants = new Set((await membershipVariantYears(null, order.processedAt ?? new Date())).keys());
+    const matchedVariantIds = bought.filter((v) => membershipVariants.has(v));
+    if (matchedVariantIds.length === 0) return false;
+
+    const orderId = order.legacyId || order.orderGid;
+    const trackedExceptions = await prisma.paymentException.findMany({
+        where: { shopifyOrderId: orderId, OR: [{ processId: { not: null } }, { kind: "UNMATCHED_ORDER" }] },
+        select: { shopifyOrderId: true, processId: true, programId: true, reason: true },
+    });
+    const [{ bucket }] = auditOrders(
+        [{ ...order, legacyId: orderId, matchedVariantIds }],
+        { membershipVariants, programByVariant: new Map() },
+        { claimedProcs: [], claimedEnrolls: [], trackedExceptions },
+    );
+    if (bucket !== "UNCLAIMED_PAID" || (await refundRecordedOn(undefined, orderId))) return false;
+
+    logger.warn(`[reconcile] paid membership order ${orderId} matches no application`);
+    await raisePaymentException("UNMATCHED_ORDER", { shopifyOrderId: orderId, reason: MEMBERSHIP_BOUGHT_OUTSIDE_APP });
+    return true;
+}
+
+/**
  * Try to attribute one mirror order to a membership process and act on it. Returns
- * true if the order was claimed (recovered or raised), false if it is not a
- * membership order (so a program pass may still claim it).
+ * true if the order was claimed (recovered or raised), false if its membership half
+ * needs nothing. The program pass runs on the order either way.
  */
 export async function reconcileForwardMembership(order: MirrorOrder): Promise<boolean> {
     // Already recorded on a process? Then it is not a missed payment.
@@ -223,7 +255,7 @@ export async function reconcileForwardMembership(order: MirrorOrder): Promise<bo
     }
 
     const proc = await resolveMembershipProcess(order);
-    if (proc === "none") return false; // not a membership order — a program pass may claim it.
+    if (proc === "none") return raiseUnclaimedMembership(order);
     if ("unmatched" in proc) {
         await raisePaymentException("UNMATCHED_ORDER", { shopifyOrderId: order.legacyId, reason: await explain(proc.unmatched) });
         return true;

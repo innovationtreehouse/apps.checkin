@@ -10,6 +10,7 @@ import { parseCheckinAccountIds } from "@/lib/shopify/accountIds";
 import { raisePaymentException } from "./exceptions";
 import { isPaid } from "./orderStatus";
 import { explain, type Cause } from "./reasons";
+import { MEMBERSHIP_BOUGHT_OUTSIDE_APP } from "./rules/membership";
 
 /**
  * Program forward recovery: a paid order whose enrollments are still PENDING is a
@@ -48,7 +49,7 @@ export async function reconcileForwardProgram(order: MirrorOrder): Promise<boole
         const programId = parseInt(programRaw, 10);
         const ids = parseCheckinAccountIds(accountRaw);
         if (isNaN(programId) || ids.length === 0) {
-            if (isPaid(order)) await raisePaymentException("UNMATCHED_ORDER", { shopifyOrderId: order.legacyId, reason: await explain({ cause: "program_attrs_unreadable" }) });
+            if (isPaid(order)) await raiseUnmatchedOrder(order, { cause: "program_attrs_unreadable" });
             return true;
         }
         return activateProgramFromOrder(order, programId, ids);
@@ -63,10 +64,24 @@ export async function reconcileForwardProgram(order: MirrorOrder): Promise<boole
     const fallback = await fallbackProgramMatch(order);
     if (!fallback) return raiseUnclaimedSeats(order, boughtOutsideApp);
     if ("unmatched" in fallback) {
-        await raisePaymentException("UNMATCHED_ORDER", { shopifyOrderId: order.legacyId, reason: await explain(fallback.unmatched) });
+        await raiseUnmatchedOrder(order, fallback.unmatched);
         return true;
     }
     return activateProgramFromOrder(order, fallback.programId, fallback.personIds);
+}
+
+/**
+ * Raise a program cause on the order as a whole. An order holds one such problem, so one
+ * already raised for its unclaimed membership keeps saying so beside this cause.
+ */
+async function raiseUnmatchedOrder(order: MirrorOrder, cause: Cause): Promise<void> {
+    const orderId = order.legacyId || order.orderGid;
+    const why = await explain(cause);
+    const membershipToo = await prisma.paymentException.findFirst({
+        where: { kind: "UNMATCHED_ORDER", shopifyOrderId: orderId, personId: null, reason: { startsWith: MEMBERSHIP_BOUGHT_OUTSIDE_APP } },
+        select: { id: true },
+    });
+    await raisePaymentException("UNMATCHED_ORDER", { shopifyOrderId: orderId, reason: membershipToo ? `${MEMBERSHIP_BOUGHT_OUTSIDE_APP} ${why}` : why });
 }
 
 type UnclaimedSeats = { programName: string; count: number };
@@ -137,11 +152,11 @@ async function raiseUnclaimedSeats(order: MirrorOrder, reasonFor: (seats: Unclai
 
     const raised = await prisma.paymentException.findMany({
         where: { shopifyOrderId: orderId, OR: [{ programId: { not: null } }, { kind: "UNMATCHED_ORDER", processId: null }] },
-        select: { kind: true, programId: true, personId: true },
+        select: { kind: true, programId: true, personId: true, reason: true },
     });
     const others = raised.filter((r) => !(r.kind === "UNCLAIMED_SEATS" && r.personId === null));
     // A problem naming no program covers the whole order, unless the membership pass raised it.
-    if (others.some((r) => r.programId === null) && !(await isMembershipUnmatched(order))) return true;
+    if (others.some((r) => r.programId === null && r.reason !== MEMBERSHIP_BOUGHT_OUTSIDE_APP) && !(await isMembershipUnmatched(order))) return true;
     const uncovered = unclaimed.filter((u) => !others.some((r) => r.programId === u.programId));
     if (uncovered.length === 0) return true;
 

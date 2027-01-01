@@ -5,6 +5,13 @@ import { isPaid, isReversed } from "../orderStatus";
 export const NO_MEMBERSHIP_ITEM = "The order is tied to a membership application but carries no membership product.";
 export const REVERSED_BEFORE_MEMBERSHIP = "The order was refunded, cancelled or disputed before the membership activated.";
 
+/**
+ * What the Board reads on a paid membership order no application claims. A problem whose
+ * reason is exactly this covers only the order's membership, never its program seats.
+ */
+export const MEMBERSHIP_BOUGHT_OUTSIDE_APP =
+    "The order bought a membership, but it names no application, and the app found none awaiting payment for the buyer's email. Nobody was activated. If you know the family, have them apply in the app if they haven't, then grant them the year on the Households page with this order as the reason. Otherwise refund the membership in the store.";
+
 /** How an application's membership year was already settled when another payment arrived. */
 export type SettledBy = "store" | "certified" | "granted";
 

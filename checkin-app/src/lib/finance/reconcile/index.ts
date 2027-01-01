@@ -56,8 +56,10 @@ import { reconcileReversals } from "./reversals";
  * unentitledMemberCodeUse).
  *
  * A paid order carrying a program's item that no checkout and no waiting place accounts
- * for (bought straight from the store) raises UNCLAIMED_SEATS and seats nobody. The
- * cursor never goes back, so orders it has already passed show only in the match audit.
+ * for (bought straight from the store) raises UNCLAIMED_SEATS and seats nobody. One
+ * carrying a membership item that no application accounts for raises UNMATCHED_ORDER and
+ * activates nobody. The cursor never goes back, so orders it has already passed show only
+ * in the match audit.
  */
 
 export interface ReconcileResult {

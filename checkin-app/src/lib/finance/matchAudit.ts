@@ -18,12 +18,11 @@ export type {
  * daily reconciler deliberately is not.
  *
  * The reconciler (reconcile/) is a cursor-driven recovery loop: it raises each paid
- * program order nobody claimed once, as its cursor passes, but passes over a
- * membership order it cannot attribute, and its reversal pass only inspects
- * activations that already carry an order id. That leaves four populations
- * nothing else lists in full:
+ * program or membership order nobody claimed once, as its cursor passes, and its
+ * reversal pass only inspects activations that already carry an order id. That
+ * leaves four populations nothing else lists in full:
  *   - paid membership/program orders claimed by nothing (money in, no access),
- *     including program orders the cursor had already passed,
+ *     including orders the cursor had already passed,
  *   - activations whose order id isn't in the mirror (recorded, unverifiable),
  *   - activations with NO payment basis at all (access, no money) — the
  *     ACTIVE_WITHOUT_PAYMENT case, which only this audit computes,
@@ -106,7 +105,7 @@ export async function runMatchAudit(): Promise<MatchAuditResult> {
         prisma.programParticipant.findMany({ where: { shopifyOrderId: { in: orderIds } }, select: { shopifyOrderId: true, programId: true } }),
         prisma.paymentException.findMany({
             where: { shopifyOrderId: { in: orderIds }, status: { not: "RESOLVED" } },
-            select: { shopifyOrderId: true, processId: true, programId: true },
+            select: { shopifyOrderId: true, processId: true, programId: true, reason: true },
         }),
     ]);
     const orderRows = auditOrders(orders, { membershipVariants, programByVariant }, { claimedProcs, claimedEnrolls, trackedExceptions });

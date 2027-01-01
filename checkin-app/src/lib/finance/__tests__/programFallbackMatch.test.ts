@@ -17,6 +17,7 @@ jest.mock("@/lib/prisma", () => ({
         person: { findMany: jest.fn() },
         program: { findMany: jest.fn() },
         programParticipant: { findFirst: jest.fn(), findMany: jest.fn() },
+        paymentException: { findFirst: jest.fn() },
     },
 }));
 jest.mock("../reconcile/exceptions", () => ({ raisePaymentException: jest.fn() }));
