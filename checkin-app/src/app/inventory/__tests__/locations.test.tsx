@@ -1,4 +1,5 @@
 import { HttpError } from "@checkin/component-ui";
+import { MantineProvider } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import LocationsPage from "@checkin/local-inventory/pages/locations";
@@ -23,7 +24,8 @@ beforeEach(() => {
 });
 
 async function addLocation(name: string) {
-  renderWithProviders(<LocationsPage />);
+  // env="test" turns the fade off, so a closed dialog leaves the page at once.
+  renderWithProviders(<MantineProvider env="test"><LocationsPage /></MantineProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
   const dialog = within(await screen.findByRole("dialog"));
   fireEvent.change(dialog.getByRole("textbox", { name: /^Name/ }), { target: { value: name } });
