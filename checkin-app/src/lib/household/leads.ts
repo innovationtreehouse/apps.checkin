@@ -59,7 +59,8 @@ export const leadMembersWhere = () => ({ isHouseholdLead: true }) as const;
 export const householdLeadsWhere = (householdId: number) =>
     ({ householdId, ...leadMembersWhere() }) as const;
 
-const LEAD_AGE_SELECT = { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } as const;
+/** The columns {@link hasAdultLead} reads of a lead. */
+export const LEAD_AGE_SELECT = { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } as const;
 
 /** Whether this household has a lead known to be 18 or over ({@link hasAdultLead}). */
 export async function householdHasAdultLead(db: DbClient, householdId: number, today: Date): Promise<boolean> {
@@ -254,17 +255,19 @@ const hasEmail = (email: unknown): boolean => typeof email === "string" && email
  * Whether changing `personId` to `after` leaves `householdId` with no lead who has an email,
  * when it has one now. A household with none already is left alone: it is either grandfathered
  * or a name-only household that never had an address. An archived household is left alone too. `after.email` undefined keeps the stored
- * address; `after.isLead` false drops them as a lead. Call it under the household's lock.
+ * address; `after.isLead` false drops them as a lead. `leavingId` is another lead who goes in the
+ * same change. Call it under the household's lock.
  */
 export async function leavesNoLeadWithEmail(
     db: DbClient,
     householdId: number,
     personId: number,
     after: { email?: unknown; isLead?: boolean },
+    leavingId?: number,
 ): Promise<boolean> {
     const leads = await db.person.findMany({ where: { ...householdLeadsWhere(householdId), household: { archivedAt: null } }, select: { id: true, email: true } });
     if (!leads.some((l) => hasEmail(l.email))) return false;
-    return !leads.some((l) => l.id !== personId
+    return !leads.filter((l) => l.id !== leavingId).some((l) => l.id !== personId
         ? hasEmail(l.email)
         : after.isLead !== false && hasEmail(after.email === undefined ? l.email : after.email));
 }

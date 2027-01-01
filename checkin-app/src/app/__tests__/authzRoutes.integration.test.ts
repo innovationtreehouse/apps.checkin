@@ -206,7 +206,7 @@ describe('Sensitive route authorization', () => {
             expect(hit.household.householdMembers[0].lastBackgroundCheck).toBeUndefined();
             expect(hit.household.householdMembers[0].googleId).toBeUndefined();
             // ...but isHouseholdLead (@sensitivity:public) MUST survive the select — the
-            // participant-merge page reads it off these rows for its isLeadWithOthers guard
+            // participant-merge page reads it off these rows for its household preview
             // and [Lead] marker. The merge page's own tests mock the response, so this is the
             // only place that pins the contract; dropping it from the select must fail here.
             // Present for ops too (opsOnly strips only orgMembership on the household).

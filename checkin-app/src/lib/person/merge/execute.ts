@@ -24,6 +24,7 @@ import { applyKeeperUpdate, type KeeperUpdate } from "@/lib/person/backgroundChe
 import { deletePerson } from "@/lib/person/householdCommands";
 import { bgSubjectKey, bringsOthersIntoKeeperHousehold, disputedCheckBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL, type CheckSide } from "./guard";
 import { applicationMergeBlock } from "./applicationBlock";
+import { chosenAgeBlock, judgeLeads } from "./leadBlock";
 import { positionMergeBlock } from "./positionBlock";
 import {
     KEEP_INCLUDE,
@@ -134,7 +135,7 @@ export async function prepareMerge(
         return { refused: OWN_HOUSEHOLD };
     }
 
-    const subjectBlock = subjectRefusal(keep, merge, actor) ?? await openApplicationRefusal(prisma, keep, merge) ?? await treehouseMergeRefusal(prisma, keep, merge);
+    const subjectBlock = await subjectsRefusal(prisma, keep, merge, actor);
     if (subjectBlock) return { refused: subjectBlock };
 
     const collisionBlock = await collisionRefusal(prisma, keep, merge);
@@ -145,6 +146,9 @@ export async function prepareMerge(
 
     const keeperUpdate = planKeeperUpdate(keep, merge, parsed.choices);
     if ('error' in keeperUpdate) return { refused: { status: 400, error: keeperUpdate.error } };
+
+    const ageBlock = await chosenAgeBlock(prisma, keep, merge, parsed.choices.dateOfBirth);
+    if (ageBlock) return { refused: { status: 400, error: ageBlock } };
 
     const signInBlock = await treehouseSignInMergeRefusal(prisma, keep, keeperUpdate.data);
     if (signInBlock) return { refused: signInBlock };
@@ -165,6 +169,15 @@ export async function prepareMerge(
     return { plan: { keep, merge, choices: parsed.choices, emailChangeReason: reason } };
 }
 
+/** Every refusal that turns on the two households and who leads them, or null. */
+async function subjectsRefusal(db: DbClient, keep: KeepSubject, merge: MergeSubject, actor: AuthenticatedUser): Promise<MergeRefusal | null> {
+    const leads = await judgeLeads(db, keep, merge);
+    const refusal = subjectRefusal(keep, merge, actor, leads);
+    if (refusal) return refusal;
+    const application = await applicationMergeBlock(db, keep.householdId, merge, leads.keepGap);
+    return application ? { status: 409, error: application } : await treehouseMergeRefusal(db, keep, merge);
+}
+
 /** The self-grant refusal for either subject, or null. Writes nothing. */
 async function ownHouseholdRefusal(db: DbClient, actor: AuthenticatedUser, keep: KeepSubject, merge: MergeSubject): Promise<SelfGrantRefusal | null> {
     const attempt = { table: "Person" as const, attempted: { keepId: keep.id, mergeId: merge.id } };
@@ -182,14 +195,8 @@ async function leaderEmailMergeRefusal(db: DbClient, keep: KeepSubject, merge: M
     if (!isBlankEmail(finalEmail ?? null)) return null;
     if (!isBlankEmail(keep.email) && await leadsUnfinishedProgram(db, [keep.id])) return { status: 409, error: LEADER_EMAIL_REQUIRED };
     if (await leadsUnfinishedProgram(db, [merge.id])) return { status: 409, error: LEADER_NEEDS_EMAIL };
-    if (keep.isHouseholdLead && await leavesNoLeadWithEmail(db, keep.householdId, keep.id, { email: null })) return { status: 409, error: LEAD_WITH_EMAIL_REQUIRED };
+    if (keep.isHouseholdLead && await leavesNoLeadWithEmail(db, keep.householdId, keep.id, { email: null }, merge.id)) return { status: 409, error: LEAD_WITH_EMAIL_REQUIRED };
     return null;
-}
-
-/** A merge that empties a household whose application is still open, as a refusal, or null. */
-async function openApplicationRefusal(db: DbClient, keep: KeepSubject, merge: MergeSubject): Promise<MergeRefusal | null> {
-    const error = await applicationMergeBlock(db, keep.householdId, merge);
-    return error ? { status: 409, error } : null;
 }
 
 /** A merge that brings someone into a Treehouse account's household, as a refusal, or null. */
@@ -309,9 +316,9 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser): P
         await moveMailAliases(tx, keepId, mergeId, moved);
         refuseLeftRows(moved);
 
-        // 6. The household lead guard ran pre-tx. The merged-away record's
-        // household loses a member with the delete below; a household left with
-        // nobody in it stays, as one whose last member was removed does.
+        // 6. The merged-away record's household loses a member with the delete below,
+        // and recheckSubjects has settled that whoever is left has the lead they need.
+        // A household left with nobody in it stays, as one whose last member was removed does.
 
         const archiveId = await archiveMerge(tx, keepId, live.merge);
         await deleteMergedPerson(tx, mergeId);
@@ -393,11 +400,13 @@ async function recheckSubjects(tx: TxClient, plan: MergePlan, actor: Authenticat
     // The actor's household is re-read under the Household locks, so an actor who joined either household since the plan is refused.
     const selfGrant = await ownHouseholdRefusal(tx, actor, keep, merge);
     if (selfGrant) throw new SelfGrantMergeRefusedError(selfGrant);
-    const refusal = subjectRefusal(keep, merge, actor) ?? await openApplicationRefusal(tx, keep, merge) ?? await treehouseMergeRefusal(tx, keep, merge) ?? await collisionRefusal(tx, keep, merge);
+    const refusal = await subjectsRefusal(tx, keep, merge, actor) ?? await collisionRefusal(tx, keep, merge);
     if (refusal) throw new MergeRefusedError(refusal);
     const parsed = parseFieldChoices(keep, merge, plan.choices);
     const keeperUpdate = 'error' in parsed ? parsed : planKeeperUpdate(keep, merge, parsed.choices);
     if ('error' in keeperUpdate) throw new MergeRefusedError(CHANGED_WHILE_MERGING);
+    const ageBlock = await chosenAgeBlock(tx, keep, merge, plan.choices.dateOfBirth);
+    if (ageBlock) throw new MergeRefusedError({ status: 400, error: ageBlock });
     const signInBlock = await treehouseSignInMergeRefusal(tx, keep, keeperUpdate.data);
     if (signInBlock) throw new MergeRefusedError(signInBlock);
     const disputedBlock = await disputedCheckRefusal(tx, keep, merge, keeperUpdate.data);

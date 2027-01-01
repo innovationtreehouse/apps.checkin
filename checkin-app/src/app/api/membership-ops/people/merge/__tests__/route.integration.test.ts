@@ -12,7 +12,7 @@ import { POST } from "../route";
 import { POST as moveParticipant } from "../../[id]/household/route";
 import { POST as archiveHouseholdPOST } from "../../../households/[id]/archive/route";
 import { POST as householdStatusPOST } from "../../../households/route";
-import { DELETE as removeLeadDELETE } from "@/app/api/household/lead/route";
+import { POST as addLeadPOST } from "@/app/api/household/lead/route";
 import { GET as analyzeGET } from "../analyze/route";
 import prisma from "@/lib/prisma";
 import type { TxClient } from "@/lib/db-client";
@@ -58,6 +58,7 @@ import { signedIn } from "@/test-helpers/signedIn";
 import { toolNameFields } from "@/lib/shop/toolName";
 import { TEST_MEMBERSHIP_YEAR, testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { LEAD_WITH_EMAIL_REQUIRED } from '@/lib/household/leads';
 import { HOUSEHOLD_LEAD_WITH_OTHERS_CODE } from '@/lib/person/merge/mergeRefusalCodes';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
@@ -127,7 +128,7 @@ describe("Merge Participants API", () => {
         createdBucketIds = [];
         createdProcessIds = [];
 
-        // Neither merge subject is the lead: the route refuses merging away a lead who leaves others behind.
+        // Neither merge subject is a lead: the route refuses merging away a lead whose household needs one.
         householdId = await householdWithLead(fixtureClient, { name: "Merge Test Household" });
 
         // The actor lives OUTSIDE the merge subjects' household: the route refuses any
@@ -946,14 +947,117 @@ describe("Merge Participants API", () => {
         expect((await prisma.rSVP.findUnique({ where: { eventId_personId: { eventId: event.id, personId: pKeepId } } }))?.status).toBe("MAYBE");
     });
 
-    it("should fail to merge if merged user is the lead of a household with other members", async () => {
-        await prisma.person.update({ where: { id: pMergeId }, data: { isHouseholdLead: true } });
+    describe("when the merged-away record leads a household with other members", () => {
+        const adult = { isDeclaredAdult: true };
+        const mergedAwayLeads = (data: object = {}) => fixtureClient.person.update({ where: { id: pMergeId }, data: { isHouseholdLead: true, ...adult, ...data } });
+        const demoteFixtureLead = () => prisma.person.updateMany({ where: { householdId, name: HOUSEHOLD_LEAD_NAME }, data: { isHouseholdLead: false } });
 
-        const res = await POST(mergeReq(pKeepId, pMergeId));
-        expect(res.status).toBe(400);
-        const data = await res.json();
-        expect(data.error).toContain("lead of a household with other members");
-        expect(data.code).toBe(HOUSEHOLD_LEAD_WITH_OTHERS_CODE);
+        async function addMember(toHouseholdId: number, data: object) {
+            const { id } = await fixtureClient.person.create({ data: { name: "Other Member", householdId: toHouseholdId, ...data } });
+            extraPersonIds.push(id);
+            return id;
+        }
+
+        /** The merged-away record leads another household, with a child in it and maybe a second lead. */
+        async function leadsAnotherHousehold(secondLead?: object) {
+            const otherHh = await makeHousehold("Merged-Away Lead Household", "ACTIVE");
+            await mergedAwayLeads({ householdId: otherHh });
+            await addMember(otherHh, { name: "Child", ageToCome: "CHILD" });
+            const spouseId = secondLead ? await addMember(otherHh, { name: "Spouse", isHouseholdLead: true, email: "spouse@example.com", ...adult, ...secondLead }) : null;
+            return { otherHh, spouseId };
+        }
+
+        async function expectRefused(status: number, error: string) {
+            const res = await POST(mergeReq(pKeepId, pMergeId));
+            expect(res.status).toBe(status);
+            const body = await res.json();
+            expect(body.error).toContain(error);
+            await expectNotMerged(pMergeId);
+            return body;
+        }
+
+        it.each([["one way", false], ["the other way", true]])("merges two leads of the same household, %s", async (_label, swapped) => {
+            await mergedAwayLeads();
+            await fixtureClient.person.update({ where: { id: pKeepId }, data: { isHouseholdLead: true, ...adult } });
+            await demoteFixtureLead();
+            const [keepId, mergeId] = swapped ? [pMergeId, pKeepId] : [pKeepId, pMergeId];
+
+            expect((await POST(mergeReq(keepId, mergeId))).status).toBe(200);
+            await expectMergedAway(mergeId, keepId);
+            expect(await prisma.person.findUniqueOrThrow({ where: { id: keepId } })).toMatchObject({ householdId, isHouseholdLead: true });
+        });
+
+        it("merges when a spouse still leads the other household, which keeps its membership and members", async () => {
+            const { otherHh, spouseId } = await leadsAnotherHousehold({});
+
+            expect((await POST(mergeReq(pKeepId, pMergeId))).status).toBe(200);
+            await expectMergedAway(pMergeId, pKeepId);
+            expect((await prisma.person.findUniqueOrThrow({ where: { id: pKeepId } })).householdId).toBe(householdId);
+            expect((await prisma.person.findMany({ where: { householdId: otherHh, isHouseholdLead: true } })).map((p) => p.id)).toEqual([spouseId]);
+            expect((await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: otherHh } })).status).toBe("ACTIVE");
+        });
+
+        it("refuses when nobody else leads the other household, analyze says the same in that direction only, and the swap it offers works", async () => {
+            await leadsAnotherHousehold();
+            const { error, code } = await expectRefused(400, "would leave them with no adult lead. Make another adult a lead of that household from the People page first. Or swap which record is kept");
+            expect(code).toBe(HOUSEHOLD_LEAD_WITH_OTHERS_CODE);
+
+            const { membershipBlock } = await (await analyzeGET(analyzeReq(pKeepId, pMergeId))).json();
+            expect(membershipBlock).toEqual({ aAsKeeper: error, bAsKeeper: null });
+            expect((await POST(mergeReq(pMergeId, pKeepId))).status).toBe(200);
+        });
+
+        it.each([
+            ["is a youth", { isDeclaredAdult: false, ageToCome: "CHILD" }],
+            ["has no age on file", { isDeclaredAdult: false }],
+        ])("refuses when the remaining lead %s", async (_label, secondLead) => {
+            await leadsAnotherHousehold(secondLead);
+            await expectRefused(400, "Put an adult's age on file for the other lead of that household");
+        });
+
+        it("refuses when the remaining adult lead has no email", async () => {
+            await leadsAnotherHousehold({ email: null });
+            await expectRefused(409, LEAD_WITH_EMAIL_REQUIRED);
+        });
+
+        it("refuses when only the merged-away record leads the household both are in", async () => {
+            await mergedAwayLeads();
+            await demoteFixtureLead();
+            await expectRefused(400, "would leave them with no adult lead");
+        });
+
+        it("refuses when a merged-away non-lead's date of birth makes the only adult lead a youth, and analyze says the same", async () => {
+            await fixtureClient.person.update({ where: { id: pKeepId }, data: { isHouseholdLead: true, ...adult } });
+            await fixtureClient.person.update({ where: { id: pMergeId }, data: { dateOfBirth: new Date(Date.UTC(new Date().getUTCFullYear() - 10, 0, 1)) } });
+            await demoteFixtureLead();
+            await addMember(householdId, { name: "Child", ageToCome: "CHILD" });
+            const { error } = await expectRefused(400, "would leave the kept record with an age under 18");
+            const { membershipBlock } = await (await analyzeGET(analyzeReq(pKeepId, pMergeId))).json();
+            expect(membershipBlock.aAsKeeper).toBe(error);
+        });
+
+        it("refuses a choice of sign-in that leaves the shared household no lead with an email", async () => {
+            await mergedAwayLeads();
+            await fixtureClient.person.update({ where: { id: pKeepId }, data: { isHouseholdLead: true, ...adult, email: null, googleId: "merge-test-no-email" } });
+            await demoteFixtureLead();
+            await expectRefused(409, LEAD_WITH_EMAIL_REQUIRED);
+            expect((await POST(mergeReq(pKeepId, pMergeId, { name: "keep", identity: "merge" }))).status).toBe(200);
+        });
+
+        it("refuses when the remaining lead is removed between the pre-check and the transaction", async () => {
+            const { spouseId } = await leadsAnotherHousehold({});
+            const realTransaction = prisma.$transaction.bind(prisma) as (fn: unknown) => Promise<unknown>;
+            const spy = jest.spyOn(prisma, "$transaction").mockImplementation((async (fn: unknown) => {
+                await prisma.person.update({ where: { id: spouseId! }, data: { isHouseholdLead: false } });
+                return realTransaction(fn);
+            }) as unknown as typeof prisma.$transaction);
+            try {
+                await expectRefused(400, "would leave them with no adult lead");
+                expect(spy).toHaveBeenCalled();
+            } finally {
+                spy.mockRestore();
+            }
+        });
     });
 
     describe("archiving the household a merge empties, after the merge", () => {
@@ -989,8 +1093,7 @@ describe("Merge Participants API", () => {
     // harms depend on which side is merged away, so the guard is asymmetric.
     describe("household membership guard", () => {
         it("400s when the merged-away record is the last live member of an ACTIVE household (value stranded)", async () => {
-            // Sole live member AND lead — the existing lead guard (lead + others > 0)
-            // cannot see this shape.
+            // Sole live member AND lead: nobody is left behind, so the lead rule doesn't refuse it.
             const memberHh = await makeHousehold("Paid Member Household", "ACTIVE");
             await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: memberHh, isHouseholdLead: true } });
 
@@ -1027,28 +1130,27 @@ describe("Merge Participants API", () => {
                 return { keepHh, memberHh };
             }
 
-            async function addToHousehold(id: number, isHouseholdLead: boolean) {
-                const person = await fixtureClient.person.create({ data: { name: "Other Member", email: "other-member@example.com", isHouseholdLead, householdId: id } });
+            async function addToHousehold(id: number) {
+                const person = await fixtureClient.person.create({ data: { name: "Other Member", email: "other-member@example.com", isDeclaredAdult: true, householdId: id } });
                 extraPersonIds.push(person.id);
                 return person.id;
             }
 
             it.each<[string, OrgMembershipStatus]>([
                 ["the other members are assigned to the merged-away record's household", "NONE"],
-                ["another lead takes over", "NONE"],
-                ["another lead takes over", "ACTIVE"],
+                ["another adult is made a lead", "NONE"],
+                ["another adult is made a lead", "ACTIVE"],
             ])("goes through swapped once %s, from a kept household that is %s", async (way, keepStatus) => {
                 const { keepHh, memberHh } = await twoLeads(keepStatus);
-                const byLead = way === "another lead takes over";
-                const otherId = await addToHousehold(keepHh, byLead);
+                const otherId = await addToHousehold(keepHh);
 
                 const res = await POST(mergeReq(pKeepId, pMergeId));
                 expect(res.status).toBe(400);
-                expect((await res.json()).error).toContain("The kept record leads a household with other members");
+                expect((await res.json()).error).toContain("The kept record can't be merged away either, because its household's other members would have no adult lead");
                 expect((await POST(mergeReq(pMergeId, pKeepId))).status).toBe(400);
 
-                const settled = byLead
-                    ? await removeLeadDELETE(request("/api/household/lead", "DELETE", { personId: pKeepId }))
+                const settled = way === "another adult is made a lead"
+                    ? await addLeadPOST(request("/api/household/lead", "POST", { personId: otherId }))
                     : await assign(otherId, memberHh);
                 expect(settled.status).toBe(200);
 
@@ -1058,7 +1160,7 @@ describe("Merge Participants API", () => {
 
             it.each([["both are alone in ACTIVE households", false], ["the kept record leads others in an ACTIVE household", true]] as const)("goes through once the Board settles the memberships, when %s", async (_label, withOthers) => {
                 const { keepHh, memberHh } = await twoLeads("ACTIVE");
-                if (withOthers) await addToHousehold(keepHh, false);
+                if (withOthers) await addToHousehold(keepHh);
 
                 const res = await POST(mergeReq(pKeepId, pMergeId));
                 expect(res.status).toBe(400);
@@ -1188,7 +1290,7 @@ describe("Merge Participants API", () => {
 
         describe("following the advice about a restricted household until the merge goes through", () => {
             type Req = import("next/server").NextRequest;
-            type Step = "deny kept" | "deny merged-away" | "restore kept" | "restore merged-away" | "revoke merged-away" | "hand over lead" | "swap" | "assign";
+            type Step = "deny kept" | "deny merged-away" | "restore kept" | "restore merged-away" | "revoke merged-away" | "add lead" | "swap" | "assign";
             const request = (path: string, method: string, body: object) =>
                 new Request(`http://localhost${path}`, { method, body: JSON.stringify(body) }) as unknown as Req;
 
@@ -1199,7 +1301,7 @@ describe("Merge Participants API", () => {
                 { keep: "DENIED", merge: "NONE", advice: "restore the kept record's household, then merge", steps: ["restore kept"] },
                 { keep: "DENIED", merge: "ACTIVE", advice: "deny the merged-away record's household too", steps: ["deny merged-away"] },
                 { keep: "DENIED", merge: "ACTIVE", advice: "restore the kept record's household, swap which record is kept", steps: ["restore kept", "swap"] },
-                { keep: "DENIED", merge: "ACTIVE", keepLeadsOthers: true, advice: "restore the kept record's household, make someone else the lead", steps: ["restore kept", "hand over lead", "swap"] },
+                { keep: "DENIED", merge: "ACTIVE", keepLeadsOthers: true, advice: "restore the kept record's household, make another adult a lead", steps: ["restore kept", "add lead", "swap"] },
                 { keep: "REVOKED", merge: "DENIED", advice: "restore the merged-away record's household, then, if this person belongs in the kept record's household, assign", steps: ["restore merged-away", "assign"] },
                 { keep: "REVOKED", merge: "DENIED", advice: "If not, swap which record is kept", steps: ["restore merged-away", "swap", "assign"] },
                 { keep: "DENIED", merge: "REVOKED", advice: "restore the kept record's household, then, if this person belongs in the kept record's household, assign", steps: ["restore kept", "assign"] },
@@ -1209,15 +1311,16 @@ describe("Merge Participants API", () => {
                 { keep: "REVOKED", merge: "NONE", advice: "belongs in the kept record's household (REVOKED), assign", steps: ["assign"] },
                 { keep: "REVOKED", merge: "ACTIVE", advice: "To keep REVOKED, revoke the merged-away record's household", steps: ["revoke merged-away"] },
                 { keep: "REVOKED", merge: "ACTIVE", advice: "To keep ACTIVE, swap which record is kept, assign", steps: ["swap", "assign"] },
-                { keep: "REVOKED", merge: "ACTIVE", keepLeadsOthers: true, advice: "To keep ACTIVE, make someone else the lead", steps: ["hand over lead", "swap", "assign"] },
+                { keep: "REVOKED", merge: "ACTIVE", keepLeadsOthers: true, advice: "To keep ACTIVE, make another adult a lead", steps: ["add lead", "swap", "assign"] },
             ])("$keep kept, $merge merged away: $steps", async ({ keep, merge, keepLeadsOthers, advice, steps }) => {
                 const keepHh = await makeHousehold("Kept Side Household", keep);
                 const mergeHh = await makeHousehold("Merged-Away Side Household", merge);
                 await fixtureClient.person.update({ where: { id: pKeepId }, data: { householdId: keepHh, isHouseholdLead: true } });
                 await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: mergeHh, isHouseholdLead: true } });
+                let otherId = 0;
                 if (keepLeadsOthers) {
-                    const coLead = await fixtureClient.person.create({ data: { name: "Co-Lead", email: "co-lead@example.com", isHouseholdLead: true, householdId: keepHh } });
-                    extraPersonIds.push(coLead.id);
+                    otherId = (await fixtureClient.person.create({ data: { name: "Other Adult", email: "other-adult@example.com", isDeclaredAdult: true, householdId: keepHh } })).id;
+                    extraPersonIds.push(otherId);
                 }
 
                 const refused = await POST(mergeReq(pKeepId, pMergeId));
@@ -1234,7 +1337,7 @@ describe("Merge Participants API", () => {
                     "restore kept": () => setStatus(keepHh, { deny: false }),
                     "restore merged-away": () => setStatus(mergeHh, { deny: false }),
                     "revoke merged-away": () => setStatus(mergeHh, { active: false }),
-                    "hand over lead": () => removeLeadDELETE(request("/api/household/lead", "DELETE", { personId: pKeepId })),
+                    "add lead": () => addLeadPOST(request("/api/household/lead", "POST", { personId: otherId })),
                     "assign": () => moveParticipant(
                         request(`/api/membership-ops/people/${mergedAway.id}/household`, "POST", { householdId: kept.householdId }),
                         { params: Promise.resolve({ id: String(mergedAway.id) }) },

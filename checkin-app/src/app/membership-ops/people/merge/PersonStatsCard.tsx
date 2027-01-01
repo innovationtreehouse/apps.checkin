@@ -3,10 +3,10 @@ import { formatPhone } from "@/lib/phone";
 import type { PersonMergeView } from "./mergeView";
 import { householdLabel } from "@/lib/household/label";
 
-export function PersonStatsCard({ p, isKept, isLeadWithOthers }: {
+export function PersonStatsCard({ p, isKept, leavesOthers }: {
   p: PersonMergeView;
   isKept: boolean;
-  isLeadWithOthers: boolean;
+  leavesOthers: boolean;
 }) {
   return (
     <Card withBorder radius="md" padding="lg" style={{ borderColor: isKept ? "var(--mantine-color-green-6)" : "var(--mantine-color-red-6)", borderWidth: 2 }}>
@@ -43,14 +43,7 @@ export function PersonStatsCard({ p, isKept, isLeadWithOthers }: {
         )}
       </Stack>
 
-      {!isKept && isLeadWithOthers && (
-        <Alert color="red" variant="light" mt="md" fw={700}>
-          Error: This person is the lead of a household with other household members. You cannot merge
-          them away. Change the household lead first.
-        </Alert>
-      )}
-
-      {!isKept && p.household && p.household.householdMembers && !isLeadWithOthers && p.household.householdMembers.length > 1 && (
+      {!isKept && leavesOthers && (
         <Alert color="yellow" variant="light" mt="md" fw={700}>
           Warning: This person is in a household with others. They will be removed from that
           household during deletion.

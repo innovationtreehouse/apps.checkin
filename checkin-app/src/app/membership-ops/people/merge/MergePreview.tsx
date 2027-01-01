@@ -1,6 +1,21 @@
 import { Alert, Button, Card, Group, List, Text, TextInput, Title } from "@mantine/core";
 import { formatDateOnly } from "@/lib/time";
-import type { BgNotice, PersonMergeView } from "./mergeView";
+import { householdLabel } from "@/lib/household/label";
+import { isLead, type BgNotice, type PersonMergeView } from "./mergeView";
+
+/** Which household the person ends up in, the one they leave, and whether they stop leading it. */
+function HouseholdOutcome({ keep, merge }: { keep: PersonMergeView; merge: PersonMergeView }) {
+  if (!keep.household) return null;
+  const ends = <strong>{householdLabel(keep.household)}</strong>;
+  if (!merge.household || merge.household.id === keep.household.id) {
+    return <List.Item>This person stays in {ends}.{isLead(merge) && !isLead(keep) && " They will no longer be its lead, because the kept record isn't one."}</List.Item>;
+  }
+  return (
+    <List.Item>
+      This person ends up in {ends} and leaves <strong>{householdLabel(merge.household)}</strong>{isLead(merge) && ", which they will no longer lead"}.
+    </List.Item>
+  );
+}
 
 export function MergePreview({ mergeParticipant, keepParticipant, bgNotice, emailChangeReason, setEmailChangeReason, merging, onCancel, onConfirm }: {
   mergeParticipant: PersonMergeView;
@@ -19,6 +34,7 @@ export function MergePreview({ mergeParticipant, keepParticipant, bgNotice, emai
 
       <List spacing="xs" my="lg">
         <List.Item><strong>{mergeParticipant.name || mergeParticipant.email || `ID ${mergeParticipant.id}`}</strong> will be deleted, and an archive of the record will name the kept participant.</List.Item>
+        <HouseholdOutcome keep={keepParticipant} merge={mergeParticipant} />
         <List.Item>All visits, program enrollments, and RSVPs will be transferred to <strong>{keepParticipant.name || keepParticipant.email || `ID ${keepParticipant.id}`}</strong>. Membership payments stay with their application: the merged participant&apos;s own application moves with them, and a household&apos;s application stays with that household.</List.Item>
         <List.Item>Missing personal info on the kept participant will be filled in from the merged participant.</List.Item>
         <List.Item>Raw badge scans will move to the kept participant.</List.Item>

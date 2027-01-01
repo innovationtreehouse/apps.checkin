@@ -1,9 +1,10 @@
 import { membershipMergeBlock, type MergeKeeperMembership, type MergeSubjectMembership } from "../guard";
 
 type Status = MergeSubjectMembership["status"];
-const lone = (status: Status): MergeKeeperMembership => ({ status, liveOthers: 0, isHouseholdLead: true });
-const leadOfOthers = (status: Status): MergeKeeperMembership => ({ status, liveOthers: 2, isHouseholdLead: true });
-const HAND_OVER = "make someone else the lead of the kept record's household and remove the kept record as its lead from the People page, ";
+const lone = (status: Status): MergeKeeperMembership => ({ status, liveOthers: 0, leadGap: null });
+const onlyLeadOfOthers = (status: Status): MergeKeeperMembership => ({ status, liveOthers: 2, leadGap: "NO_OTHER_LEAD" });
+const oneOfTwoLeads = (status: Status): MergeKeeperMembership => ({ status, liveOthers: 2, leadGap: null });
+const HAND_OVER = "make another adult a lead of the kept record's household from the People page, ";
 const ASSIGN = "assign the merged-away record to the kept record's household from the People page, then merge.";
 const ASSIGN_OR_SWAP = `${ASSIGN} If not, swap which record is kept to see how to merge the other way.`;
 
@@ -21,7 +22,8 @@ describe("membershipMergeBlock advice when one household is restricted", () => {
         ["a denied kept side", lone("DENIED"), lone("NONE"), boardSettles("merged-away", "kept record's household, then merge.")],
         ["a denied kept side, others left in the ACTIVE one", lone("DENIED"), { status: "ACTIVE", liveOthers: 1 }, boardSettles("merged-away", "kept record's household, then merge.")],
         ["a denied kept side, nobody else in the ACTIVE one", lone("DENIED"), lone("ACTIVE"), boardSettles("merged-away", "kept record's household, swap which record is kept, then merge.")],
-        ["a denied kept side leading others, nobody else in the ACTIVE one", leadOfOthers("DENIED"), lone("ACTIVE"), boardSettles("merged-away", `kept record's household, ${HAND_OVER}swap which record is kept, then merge.`)],
+        ["a denied kept side with another adult lead, nobody else in the ACTIVE one", oneOfTwoLeads("DENIED"), lone("ACTIVE"), boardSettles("merged-away", "kept record's household, swap which record is kept, then merge.")],
+        ["a denied kept side leading others alone, nobody else in the ACTIVE one", onlyLeadOfOthers("DENIED"), lone("ACTIVE"), boardSettles("merged-away", `kept record's household, ${HAND_OVER}swap which record is kept, then merge.`)],
         ["a revoked kept side and a denied merged-away one", lone("REVOKED"), lone("DENIED"), boardSettles("kept", `merged-away record's household, then, if this person belongs in the kept record's household, ${ASSIGN_OR_SWAP}`)],
         ["a denied kept side and a revoked merged-away one", lone("DENIED"), lone("REVOKED"), boardSettles("merged-away", `kept record's household, then, if this person belongs in the kept record's household, ${ASSIGN_OR_SWAP}`)],
     ])("sends %s to the Board", (_label, keep, merge, advice) => {
@@ -30,7 +32,7 @@ describe("membershipMergeBlock advice when one household is restricted", () => {
 
     it.each<[MergeKeeperMembership, MergeSubjectMembership]>([
         [lone("NONE"), lone("REVOKED")],
-        [leadOfOthers("ACTIVE"), lone("REVOKED")],
+        [onlyLeadOfOthers("ACTIVE"), lone("REVOKED")],
         [lone("REVOKED"), lone("NONE")],
         [lone("REVOKED"), { status: "ACTIVE", liveOthers: 1 }],
     ])("says to assign the merged-away record when it can move: %j, %j", (keep, merge) => {
@@ -39,7 +41,8 @@ describe("membershipMergeBlock advice when one household is restricted", () => {
 
     it.each<[string, MergeKeeperMembership, string]>([
         ["", lone("REVOKED"), ""],
-        [", handing over the lead first", leadOfOthers("REVOKED"), HAND_OVER],
+        [", with another adult lead on the kept side", oneOfTwoLeads("REVOKED"), ""],
+        [", naming another lead first", onlyLeadOfOthers("REVOKED"), HAND_OVER],
     ])("asks the Board which status to keep when the merged-away record is alone in an ACTIVE household%s", (_label, keep, handOver) => {
         expect(adviceFor(keep, lone("ACTIVE"))).toBe(`The Board must decide which status this person keeps. To keep REVOKED, revoke the merged-away record's household's membership on the Households page, then merge. To keep ACTIVE, ${handOver}swap which record is kept, assign the record now being merged away to the kept record's household from the People page, then merge.`);
     });

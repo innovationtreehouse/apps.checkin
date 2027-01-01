@@ -24,7 +24,7 @@ export interface Collision {
   attestationIds?: number[];
 }
 
-// The membership block and background-check notice turn on which record is merged
+// The household block and background-check notice turn on which record is merged
 // away, so each comes per direction (see lib/person/merge/guard.ts).
 export interface MergeAnalysis {
   participants: [PersonMergeView, PersonMergeView];
@@ -33,10 +33,14 @@ export interface MergeAnalysis {
   collisions?: Collision[];
 }
 
-/** Whether this record leads a household with other members, so the server refuses to merge it away. */
-export function leadsOthers(p: PersonMergeView): boolean {
-  const members = p.household?.householdMembers ?? [];
-  return members.some((m) => m.id === p.id && m.isHouseholdLead) && members.some((m) => m.id !== p.id);
+/** Whether this record is a lead of its household. */
+export function isLead(p: PersonMergeView): boolean {
+  return !!p.household?.householdMembers.some((m) => m.id === p.id && m.isHouseholdLead);
+}
+
+/** Whether the merge takes this record out of a household where other people stay. */
+export function leavesOthers(keep: PersonMergeView, merge: PersonMergeView): boolean {
+  return !!merge.household && merge.household.id !== keep.household?.id && merge.household.householdMembers.some((m) => m.id !== merge.id);
 }
 
 /** The merged-away record's household when the merge leaves nobody in it, else null. */

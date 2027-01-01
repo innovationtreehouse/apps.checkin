@@ -9,9 +9,11 @@
 import type { NextRequest } from 'next/server';
 import { GET } from '../route';
 import prisma from '@/lib/prisma';
+import { judgeLeads } from '@/lib/person/merge/leadBlock';
 import { positionMergeBlock } from '@/lib/person/merge/positionBlock';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
+jest.mock('@/lib/person/merge/leadBlock', () => ({ judgeLeads: jest.fn().mockResolvedValue({ block: null, keepGap: null }) }));
 jest.mock('@/lib/person/merge/positionBlock', () => ({ positionMergeBlock: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
@@ -187,6 +189,16 @@ describe('GET merge/analyze Treehouse account household', () => {
         const { membershipBlock } = await analyze();
         expect(membershipBlock).toEqual({ aAsKeeper: null, bAsKeeper: null });
         expect(db.person.findMany).not.toHaveBeenCalled();
+    });
+});
+
+describe('GET merge/analyze household leads', () => {
+    it('reports the refusal in the direction it applies to', async () => {
+        mockPeople({ 1: { lastBackgroundCheck: null }, 2: { lastBackgroundCheck: null } });
+        jest.mocked(judgeLeads).mockImplementation(async (_db, keep) => ({ block: keep.id === 1 ? { status: 400, error: 'no adult lead' } : null, keepGap: null }));
+        const { membershipBlock } = await analyze();
+        expect(membershipBlock).toEqual({ aAsKeeper: 'no adult lead', bAsKeeper: null });
+        jest.mocked(judgeLeads).mockResolvedValue({ block: null, keepGap: null });
     });
 });
 

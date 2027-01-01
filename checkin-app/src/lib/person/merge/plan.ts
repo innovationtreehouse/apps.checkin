@@ -3,8 +3,8 @@ import type { AuthenticatedUser } from "@/types/auth";
 import { type AgeFacts, hasKnownAge } from "@/lib/programAge";
 import { KIND_TO_MIRROR, type MirrorFlags } from "@/lib/roles";
 import type { KeeperUpdate } from "@/lib/person/backgroundCheckCommands";
-import { bgSubjectKey, householdMembershipStatus, membershipMergeBlock, roleMergeBlock } from "./guard";
-import { HOUSEHOLD_LEAD_WITH_OTHERS_CODE } from "./mergeRefusalCodes";
+import { bgSubjectKey, householdMembershipStatus, membershipMergeBlock, membershipSide, roleMergeBlock } from "./guard";
+import type { LeadJudgement } from "./leadBlock";
 
 // Fields eligible for a per-field conflict radio: both sides non-null and different.
 // `image` auto-backfills only (never a radio) so it's a separate list below.
@@ -24,7 +24,8 @@ const VALID_CHOICE_KEYS: readonly string[] = [...CONFLICT_FIELDS, IDENTITY_CHOIC
 /** The Person fields the keeper-update decisions read. */
 export type MergeFields = Pick<Person, "name" | "phone" | "dateOfBirth" | "isDeclaredAdult" | "ageToCome" | "image" | "email" | "googleId" | "emailVerified" | "lastBackgroundCheck" | "lastWaiverSign">
     & Partial<Pick<Person, "emailUndeliverableAt">>;
-export type FieldChoices = Partial<Record<string, 'keep' | 'merge'>>;
+export type Side = 'keep' | 'merge';
+export type FieldChoices = Partial<Record<string, Side>>;
 export type Collision = { type: string; message: string };
 export type MergeRefusal = { status: 400 | 403 | 404 | 409; error: string; code?: string; collisions?: Collision[] };
 
@@ -142,6 +143,18 @@ export function roleMirrors(held: Set<PersonRoleKind>): MirrorFlags {
 }
 
 /**
+ * The age facts the kept record ends with. A date of birth outranks the over-25 mark, and a
+ * person never holds both. An age on file is the age that was owed; with none, the recorded
+ * age group carries over.
+ */
+export function keeperAge(keep: AgeFacts, merge: AgeFacts, dobChoice: Side = 'keep') {
+    const dateOfBirth = dobChoice === 'merge' ? merge.dateOfBirth ?? keep.dateOfBirth : keep.dateOfBirth ?? merge.dateOfBirth;
+    const isDeclaredAdult = !dateOfBirth && !!(keep.isDeclaredAdult || merge.isDeclaredAdult);
+    const ageToCome = dateOfBirth || isDeclaredAdult ? null : (keep.ageToCome ?? merge.ageToCome ?? null);
+    return { dateOfBirth, isDeclaredAdult, ageToCome };
+}
+
+/**
  * Build the keeper's `person.update` data from: single-sided auto-backfill,
  * radio-resolved true conflicts (name/phone/dateOfBirth), the over-25 mark or age to come that
  * stands in for a missing date of birth, the login identity
@@ -166,12 +179,8 @@ export function resolveKeeperUpdate(keep: MergeFields, merge: MergeFields, choic
         }
     }
 
-    // A date of birth outranks the over-25 mark, and a person never holds both.
-    const hasDob = !isEmpty(data.dateOfBirth ?? keep.dateOfBirth);
-    const over25 = !hasDob && (keep.isDeclaredAdult || merge.isDeclaredAdult);
-    if (over25 !== keep.isDeclaredAdult) data.isDeclaredAdult = over25;
-    // An age on file is the age that was owed; with none, the recorded age group carries over.
-    const ageToCome = hasDob || over25 ? null : (keep.ageToCome ?? merge.ageToCome);
+    const { isDeclaredAdult, ageToCome } = keeperAge(keep, merge, choices.dateOfBirth);
+    if (isDeclaredAdult !== keep.isDeclaredAdult) data.isDeclaredAdult = isDeclaredAdult;
     if (ageToCome !== keep.ageToCome) data.ageToCome = ageToCome;
 
     // Login identity — email/googleId/emailVerified are minted together at
@@ -213,26 +222,14 @@ export function carriedComplianceDate(keepVal: Date | null, mergeVal: Date | nul
 }
 
 /** The household-lead, membership and role refusals, in that order, or null. */
-export function subjectRefusal(keep: KeepSubject, merge: MergeSubject, actor: AuthenticatedUser): MergeRefusal | null {
+export function subjectRefusal(keep: KeepSubject, merge: MergeSubject, actor: AuthenticatedUser, leads: LeadJudgement): MergeRefusal | null {
     // Row security returns an archived household as null, which would read as no membership and no lead.
     if (!keep.household || !merge.household) {
         return { status: 400, error: "Cannot merge: a participant's household is archived. Unarchive it first." };
     }
-    const householdOthersCount = merge.household?.householdMembers.filter(p => p.id !== merge.id).length || 0;
+    if (leads.block) return leads.block;
 
-    if (merge.isHouseholdLead && householdOthersCount > 0) {
-        return { status: 400, error: "Cannot merge: the to-be-deleted participant is the lead of a household with other members.", code: HOUSEHOLD_LEAD_WITH_OTHERS_CODE };
-    }
-
-    // The count of people who would still be left to use the household's membership.
-    const membershipBlock = membershipMergeBlock(
-        {
-            status: householdMembershipStatus(keep.household),
-            liveOthers: keep.household.householdMembers.filter(p => p.id !== keep.id).length,
-            isHouseholdLead: keep.isHouseholdLead,
-        },
-        { status: householdMembershipStatus(merge.household), liveOthers: householdOthersCount },
-    );
+    const membershipBlock = membershipMergeBlock({ ...membershipSide(keep), leadGap: leads.keepGap }, membershipSide(merge));
     if (membershipBlock) return { status: 400, error: membershipBlock };
 
     return roleMergeBlock(
