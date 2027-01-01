@@ -11,7 +11,6 @@ describe("writers of what an emergency contact is matched on", () => {
 
     const NO_RECHECK: Record<string, string> = {
         "lib/auth-options.ts": "a first sign-in founds a household, which has no contacts yet; updateUser saves the name the sign-in provider sends",
-        "lib/household/joinQuestion.ts": "answering no clears the address of the record left behind, and founds a household for the account",
         "lib/person/householdCommands.ts": "each caller rechecks after its last write",
         "lib/person/ownHousehold.ts": "founds a household, which has no contacts yet",
     };

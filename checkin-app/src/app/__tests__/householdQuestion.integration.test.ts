@@ -193,6 +193,28 @@ describe('a no', () => {
         expect(audit.newData).toEqual({ householdQuestion: 'no', accountMovedTo: fresh.id });
         expect(audit.secondaryAffectedEntity).toBe(householdId);
     });
+
+    it('makes a contact flagged only for the cleared email valid again, and keeps one that matches the name or phone flagged', async () => {
+        const { householdId, added } = await addedAdult();
+        await prisma.person.update({ where: { id: added.id }, data: { name: 'Robin Added', phone: '555-555-0100' } });
+        const flaggedContact = (name: string, phone: string) => prisma.emergencyContact.create({
+            data: {
+                householdId, name, phone, phoneDigits: phone.replace(/\D/g, ''), email: added.email, emailNorm: added.email,
+                conflictParticipantId: added.id, conflictedAt: new Date(),
+            },
+        });
+        const emailOnly = await flaggedContact('Contact One', '555-555-0101');
+        const sameName = await flaggedContact('Robin Added', '555-555-0102');
+        const samePhone = await flaggedContact('Contact Three', '555-555-0100');
+        signedInAs(added.id, { householdJoinPending: true });
+
+        expect((await answer(false)).status).toBe(200);
+
+        const contact = (id: number) => prisma.emergencyContact.findUniqueOrThrow({ where: { id } });
+        expect(await contact(emailOnly.id)).toMatchObject({ conflictParticipantId: null, conflictedAt: null });
+        expect((await contact(sameName.id)).conflictParticipantId).toBe(added.id);
+        expect((await contact(samePhone.id)).conflictParticipantId).toBe(added.id);
+    });
 });
 
 describe('refusals', () => {
