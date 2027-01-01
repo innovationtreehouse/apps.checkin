@@ -161,18 +161,25 @@ describe('saveIntake when the caller is under 18 once the household is locked', 
         expect(addHouseholdLead).not.toHaveBeenCalled();
     });
 
-    it.each<[string, Member]>([
-        ['unchanged since the save began', youth],
-        ['changed since the save began', { ...youth, name: 'Old Name', allergies: null }],
-    ])('reports nothing when the form sends the details on file, %s', async (_when, before) => {
-        members([before], [youth]);
+    const onFile = { name: 'Caller', dob: childDob.toISOString().slice(0, 10), allergies: 'nuts' };
+    const sections: [string, IntakeSaveInput][] = [
+        ['the primary parent', { primaryParent: { ...onFile, over25: false } }],
+        ['the second parent', { secondaryParent: { id: CALLER, ...onFile, over25: false } }],
+        ['a child', { children: [{ id: CALLER, ...onFile }] }],
+    ];
 
-        const { rejections } = await saveIntake(CALLER, {
-            primaryParent: { name: 'Caller', dob: childDob.toISOString().slice(0, 10), over25: false, allergies: 'nuts' },
+    describe.each(sections)('named as %s', (_section, input) => {
+        it.each<[string, Member]>([
+            ['unchanged since the save began', youth],
+            ['changed since the save began', { ...youth, name: 'Old Name', allergies: null }],
+        ])('reports nothing when the form sends the details on file, %s', async (_when, before) => {
+            members([before], [youth]);
+
+            const { rejections } = await saveIntake(CALLER, input);
+
+            expect(rejections).toEqual([]);
+            expect(mockPerson.update).not.toHaveBeenCalled();
         });
-
-        expect(rejections).toEqual([]);
-        expect(mockPerson.update).not.toHaveBeenCalled();
     });
 });
 
