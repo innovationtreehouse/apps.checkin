@@ -5,7 +5,7 @@
 import type { Equal, Expect, SealedModels, SealedWriteArgs, WrittenOnlyByItsMachine } from "@checkin/lifecycle";
 import { describe, expect, it } from "vitest";
 import type { Client, Governed, Tx } from "../../db";
-import type { Expense, Prisma, PrismaClient } from "../../generated/prisma/client";
+import type { Prisma, PrismaClient } from "../../generated/prisma/client";
 import type { expenseMachine } from "../../workflows/expense.machine";
 
 type TM = Prisma.TypeMap;
@@ -16,10 +16,6 @@ type ExpenseArgs = SealedWriteArgs<TM, "Expense", Governed>;
 // Every column the expense machine writes is sealed.
 type MachineColumns = NonNullable<(typeof expenseMachine)["column"] | (typeof expenseMachine)["mirror"]>;
 export type _MachineColumnsGoverned = Expect<Equal<MachineColumns, Governed["Expense"]>>;
-
-// The text column is out of the client: no write takes it and no read returns it.
-type TextColumn<Row> = "stateText" extends keyof Row ? true : false;
-export type _TextColumnHidden = Expect<Equal<[TextColumn<Prisma.ExpenseUncheckedCreateInput>, TextColumn<Prisma.ExpenseUncheckedUpdateInput>, TextColumn<Expense>], [false, false, false]>>;
 
 export type _ModelSealed = Expect<Equal<Assignable<"Expense", SealedModels<TM, Governed>>, true>>;
 

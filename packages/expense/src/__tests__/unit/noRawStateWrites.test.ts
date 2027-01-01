@@ -1,7 +1,7 @@
 /**
  * The sealed client refuses an expense's state through Prisma's model methods; raw
  * SQL is the one path it leaves open. No source file writes `expenses` with raw SQL
- * that names the enum column `stage` or the unused text column `state`: an expense moves only through its machine.
+ * that names `stage`, the column that holds the state: an expense moves only through its machine.
  *
  * ponytail: a regex scan of each raw statement, not a SQL parser. Upgrade if a statement
  * builds its column list at runtime.
@@ -22,7 +22,7 @@ function sources(dir: string): string[] {
 
 /** Each raw statement in `text`: the template or string a `$executeRaw`/`$queryRaw` call is given. */
 const RAW = /\$(?:execute|query)Raw(?:Unsafe)?\s*(?:<[^>]*>)?\s*(?:`([^`]*)`|\(\s*(?:`([^`]*)`|"([^"]*)"))/g;
-const WRITES_STATE = /(?:update\s+"?expenses"?[\s\S]*\bset\b[\s\S]*\b(?:state|stage)\b|insert\s+into\s+"?expenses"?)/i;
+const WRITES_STATE = /(?:update\s+"?expenses"?[\s\S]*\bset\b[\s\S]*\bstage\b|insert\s+into\s+"?expenses"?)/i;
 
 function rawStateWrites(text: string): string[] {
   return [...text.matchAll(RAW)].map((m) => m[1] ?? m[2] ?? m[3]).filter((sql) => WRITES_STATE.test(sql));
@@ -30,7 +30,7 @@ function rawStateWrites(text: string): string[] {
 
 describe("raw SQL never writes an expense's state", () => {
   it("finds a raw write of the state, and passes a lock", () => {
-    expect(rawStateWrites("tx.$executeRaw`UPDATE expenses SET state = ${s} WHERE id = ${id}`")).toHaveLength(1);
+    expect(rawStateWrites("tx.$executeRaw`UPDATE expenses SET stage = ${s} WHERE id = ${id}`")).toHaveLength(1);
     expect(rawStateWrites('db.$executeRawUnsafe("update expenses set stage = $1", s)')).toHaveLength(1);
     expect(rawStateWrites("tx.$queryRaw`SELECT id FROM expenses WHERE id = ${id} FOR UPDATE`")).toEqual([]);
   });
