@@ -775,7 +775,7 @@ export async function boardResetReview(processId: number, actorId: number, opts:
 
 /**
  * The households a Board act on a review touches, refusing an actor in any of them:
- * else they could wipe their family's failed background check, the very thing
+ * else they could wipe a rejection of their own family's check, the very thing
  * attest()'s same-household gate forbids.
  */
 async function boardReviewHouseholds(process: ReviewTarget, actorId: number, override: BoardOverride): Promise<number[]> {

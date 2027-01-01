@@ -191,8 +191,9 @@ Application and person:
 | **Disputed** | a person whose check carries a rejection that still counts: their review is held by it, or the rejection was reset by the Board or changed to approve and the check hasn't cleared since. It outweighs an older clearance, and the household's check doesn't clear while it stands | `CheckStanding` `DISPUTED` | "disputed" |
 
 Rules:
-1. **Never a bare "blocked".** A reader takes it for a payment block. Always name
-   the cause: "held by a rejected background check". The `BLOCKED` enum, and
+1. **Never a bare "blocked".** A reader takes it for a payment block. To the Board
+   and background-check reviewers, always name the cause: "held by a rejected
+   background check". To anyone else, don't name it (rule 4). The `BLOCKED` enum, and
    names built on it such as `PAID_WHILE_BLOCKED`, stay as they are: like
    `PENDING_BG_REVIEW`, a known name that a rename would carry through the
    schema, a migration and the applicant-facing wire.
@@ -202,6 +203,13 @@ Rules:
 3. **Archived is not left.** Archiving hides an idle family from the Board's
    lists. It says nothing about whether the family left, and it ends neither the
    membership nor sign-in.
+4. **An undecided rejection is for the Board and background-check reviewers only.**
+   One reviewer's rejection is a signal for the Board, not a decision. Nobody else
+   may learn of it, directly or by working it out; the answer they are given is the
+   one the check date alone gives. Whether a sysadmin counts among those who may
+   know is undecided.
+   `checkStanding` returns `DISPUTED` before `CLEARED`, so code that shows an
+   answer to anyone else must read the check date, not the standing.
 
 ## Attendance / check-in
 

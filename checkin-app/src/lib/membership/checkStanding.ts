@@ -14,8 +14,9 @@ export { jsonField };
  * (PERSON_BG rows naming them) and their `lastBackgroundCheck`.
  *
  * - DISPUTED: a review is BLOCKED, or its rejection was Board-reset or changed to
- *   approve and it has not cleared since. It beats CLEARED: an old clearance never
- *   outweighs a new rejection.
+ *   approve and it has not cleared since. It is returned ahead of CLEARED, so an
+ *   answer shown to anyone but the Board and background-check reviewers must use the
+ *   check date alone.
  * - CLEARED: `lastBackgroundCheck` inside the window, nothing disputed.
  * - PENDING: a review naming them is open with the check started, nothing disputed.
  * - NONE: none of the above.
@@ -156,7 +157,7 @@ export async function loadCheckReviews(db: DbClient, personIds: readonly number[
 }
 
 export type HouseholdCheckStandings = {
-    /** `dateValid`: their check date is inside the window, even when a dispute outweighs it. */
+    /** `dateValid`: their check date is inside the window, whatever their standing. */
     members: { personId: number; isHouseholdLead: boolean; standing: CheckStanding; dateValid: boolean; disputing: CheckReviewFacts[] }[];
     awaitingNaming: boolean;
 };
