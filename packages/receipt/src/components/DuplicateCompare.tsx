@@ -2,7 +2,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Alert, Anchor, Badge, Button, Group, Paper, SimpleGrid, Stack, Table, Text, TextInput, Title } from "@mantine/core";
-import { useOrgTimeFormat } from "@checkin/component-ui";
+import { ConfirmButton, useOrgTimeFormat } from "@checkin/component-ui";
 import { BASE, receiptStateLabel } from "./api";
 import { type CurrencyCode, formatCents } from "@checkin/money";
 import ReceiptFile from "./ReceiptFile";
@@ -181,9 +181,9 @@ interface Props {
   onNotThisOne: (otherId: string) => void;
   onUndo: (otherId: string) => void;
   onDifferentPurchases: () => void;
-  onKeepThisOne: () => void;
+  onKeepThisOne: () => Promise<boolean>;
   onRejectMatch: (otherId: string, reason: string) => void;
-  onRejectAsCopy: (reason: string) => void;
+  onRejectAsCopy: (reason: string) => Promise<boolean>;
   /** This receipt's rotation as the page holds it, shared with the page's own view of the file. */
   turn?: [number, (by: number) => void];
 }
@@ -209,6 +209,11 @@ export default function DuplicateCompare({ receipt, group, loaded, loadErrors, o
   const finalized = live.find((m) => m.state === "receipt_finalized");
   const finalizedReceipt = finalized && loaded.get(finalized.id);
   const columns = Math.min(others.length + 1, 3);
+  const nameOf = (r: CompareReceipt, m: DuplicateMember | undefined) => `${describeShort(r)}${m?.uploaderName ? `, uploaded by ${m.uploaderName}` : ""}`;
+  const toReject = others.flatMap((m) => {
+    const o = loaded.get(m.id);
+    return o && !TERMINAL.has(m.state) ? [`${titleOf(m)} (${nameOf(o, m)})`] : [];
+  });
 
   return (
     <Paper withBorder p="sm">
@@ -235,14 +240,18 @@ export default function DuplicateCompare({ receipt, group, loaded, loadErrors, o
           <Alert color="yellow">
             <Group justify="space-between">
               <Text size="sm">A finalized copy exists: keep it and reject this one as a copy?</Text>
-              <Button
-                size="xs"
-                color="red"
-                variant="light"
-                onClick={() => onRejectAsCopy(`Copy of ${describeKept(finalizedReceipt.id)}`)}
-              >
-                Reject as a copy
-              </Button>
+              <ConfirmButton
+                size="xs" variant="light"
+                label="Reject as a copy"
+                title="Reject this receipt as a copy?"
+                loss={
+                  <>
+                    This rejects <strong>{nameOf(receipt, viewed)}</strong>, the receipt you are viewing. The finalized copy stays as it is.
+                    A rejected receipt can&apos;t be reopened: it would have to be submitted again.
+                  </>
+                }
+                onConfirm={() => onRejectAsCopy(`Copy of ${describeKept(finalizedReceipt.id)}`)}
+              />
             </Group>
           </Alert>
         )}
@@ -370,7 +379,20 @@ export default function DuplicateCompare({ receipt, group, loaded, loadErrors, o
           allLoaded && (
             <Group gap="xs">
               <Button size="xs" onClick={onDifferentPurchases}>Different purchases</Button>
-              {!finalized && <Button size="xs" variant="light" onClick={onKeepThisOne}>Keep this one</Button>}
+              {!finalized && (
+                <ConfirmButton
+                  size="xs" variant="light"
+                  label="Keep this one"
+                  title="Keep this receipt and reject its copies?"
+                  loss={toReject.length > 0 ? (
+                    <>
+                      This rejects <strong>{toReject.join("; ")}</strong> as {toReject.length === 1 ? "a copy" : "copies"} of this receipt.
+                      A rejected receipt can&apos;t be reopened: it would have to be submitted again.
+                    </>
+                  ) : "The other copies are already rejected. This records them as copies of this receipt, which can't be undone."}
+                  onConfirm={onKeepThisOne}
+                />
+              )}
             </Group>
           )
         )}

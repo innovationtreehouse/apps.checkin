@@ -96,6 +96,14 @@ function row(label: string): HTMLElement {
   return found;
 }
 
+/** Presses a button that asks first, and returns the question. */
+async function ask(button: string, title: string): Promise<HTMLElement> {
+  fireEvent.click(screen.getByRole("button", { name: button }));
+  const dialog = await screen.findByRole("dialog", { name: title });
+  expect(mockSend).not.toHaveBeenCalled();
+  return dialog;
+}
+
 describe("the N-way compare", () => {
   it("turns both copies of this receipt's image together", async () => {
     await wrap();
@@ -174,20 +182,39 @@ describe("the N-way compare", () => {
     expect(mockSend).toHaveBeenCalledWith("/r1/different-purchases", "POST", { shownIds: ["r1", "r2"] }, "Recorded as different purchases", "Couldn't record different purchases");
   });
 
-  it("keeps this receipt and returns to the queue", async () => {
+  it("asks before keeping this receipt, naming each copy it rejects, then returns to the queue", async () => {
     await wrap();
-    fireEvent.click(screen.getByRole("button", { name: "Keep this one" }));
+    const dialog = await ask("Keep this one", "Keep this receipt and reject its copies?");
+    expect(dialog).toHaveTextContent("This rejects match 1 (Acme, 1 Oct, uploaded by Pat Doe); match 2 (Acme, 1 Oct, uploaded by Lee Poe) as copies of this receipt.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep this one" }));
     await waitFor(() => expect(mockPush).toHaveBeenCalled());
     expect(mockSend).toHaveBeenCalledWith("/r1/keep-this-one", "POST", { shownIds: ["r0", "r1", "r2"] }, "Kept; the other copies are rejected", "Couldn't keep this receipt");
   });
 
-  it("beside a finalized copy offers one-click reject with the reason filled in, and no Keep this one", async () => {
+  it("names only the copies still open when keeping this receipt", async () => {
+    mockLoads["/r0"] = { ...earlier, state: "rejected" };
+    mockLoads["/r1/duplicate-group"] = group([{ ...r0, state: "rejected", label: "Rejected" }, r1, r2]);
+    await wrap();
+    const dialog = await ask("Keep this one", "Keep this receipt and reject its copies?");
+    expect(dialog).toHaveTextContent("This rejects match 2 (Acme, 1 Oct, uploaded by Lee Poe) as a copy of this receipt.");
+  });
+
+  it("says nothing more is rejected when every other copy already is", async () => {
+    mockLoads["/r0"] = { ...earlier, state: "rejected" };
+    mockLoads["/r1/duplicate-group"] = group([{ ...r0, state: "rejected", label: "Rejected" }, r1]);
+    await wrap();
+    expect(await ask("Keep this one", "Keep this receipt and reject its copies?")).toHaveTextContent("The other copies are already rejected.");
+  });
+
+  it("beside a finalized copy offers a reject with the reason filled in, which asks first, and no Keep this one", async () => {
     mockLoads["/r0"] = { ...earlier, state: "receipt_finalized" };
     mockLoads["/r1/duplicate-group"] = group([{ ...r0, state: "receipt_finalized", label: "Finalized" }, r1]);
     await wrap();
     expect(screen.getByText("A finalized copy exists: keep it and reject this one as a copy?")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Keep this one" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Reject as a copy" }));
+    const dialog = await ask("Reject as a copy", "Reject this receipt as a copy?");
+    expect(dialog).toHaveTextContent("This rejects Acme, 1 Oct, uploaded by Sam Roe, the receipt you are viewing.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Reject as a copy" }));
     await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/r1/reject", "POST", { reason: "Copy of receipt r0" }, "Rejected", "Couldn't reject this receipt"));
   });
 

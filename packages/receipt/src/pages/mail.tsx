@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Alert, Button, Group, Modal, Paper, Stack, Table, Text, TextInput, Title } from "@mantine/core";
-import { HttpError, showError, showSuccess, showWarning, useOrgTimeFormat } from "@checkin/component-ui";
+import { ConfirmButton, HttpError, showError, showSuccess, showWarning, useOrgTimeFormat } from "@checkin/component-ui";
 import MailCatchUp from "../components/MailCatchUp";
 import ReceiptFile from "../components/ReceiptFile";
 import { api, BASE, errorMessage, send, useLoad } from "../components/api";
@@ -119,8 +119,9 @@ function ReleaseAllButton({ ids, label, onDone }: { ids: number[]; label: string
   );
 }
 
-/** Who claimed a held item's sender address: one press approves it from this mail, or says it is not theirs. */
-function ClaimActions({ item, claim, act }: { item: MailItem; claim: Claim; act: (verb: string, body: unknown, success: string, failed: string) => Promise<void> }) {
+/** Who claimed a held item's sender address: one press approves it from this mail; saying it is not theirs asks first. */
+function ClaimActions({ item, claim, act }: { item: MailItem; claim: Claim; act: (verb: string, body: unknown, success: string, failed: string) => Promise<boolean> }) {
+  const { formatDate } = useOrgTimeFormat();
   const passed = item.dmarcVerdict === "pass";
   return (
     <Alert color="blue" title={`${claim.person.name} added this address as theirs`}>
@@ -134,9 +135,19 @@ function ClaimActions({ item, claim, act }: { item: MailItem; claim: Claim; act:
           {passed && (
             <Button onClick={() => act("assign", { claimed: true }, `Receipt created; this address is now ${claim.person.name}'s`, "Couldn't approve this address")}>Approve</Button>
           )}
-          <Button color="red" variant="light" onClick={() => act("discard", { reason: "Not the claimant's", notTheirs: true }, "Discarded; their claim is removed", "Couldn't discard this mail and remove the claim")}>
-            Not theirs
-          </Button>
+          <ConfirmButton
+            variant="light"
+            label="Not theirs"
+            title="Discard this mail and remove the claim?"
+            loss={
+              <>
+                This discards the mail from <strong>{item.senderAddress}</strong> received {formatDate(item.receivedAt)}, and
+                removes <strong>{claim.person.name}</strong>&apos;s claim to that address. To get the claim back, they would have
+                to add the address again and finance would have to approve it. {MAILBOX_KEEPS_ORIGINAL}
+              </>
+            }
+            onConfirm={() => act("discard", { reason: "Not the claimant's", notTheirs: true }, "Discarded; their claim is removed", "Couldn't discard this mail and remove the claim")}
+          />
         </Group>
       </Stack>
     </Alert>
@@ -150,7 +161,9 @@ function MailItemCard({ item, claim, onDone }: { item: MailItem; claim: Claim | 
   const tooLong = reasonError(reason, MAX_REASON);
   const path = `/mail-items/${item.id}`;
   const act = async (verb: string, body: unknown, success: string, failed: string) => {
-    if (await send(`${path}/${verb}`, "POST", body, success, failed)) onDone();
+    const sent = await send(`${path}/${verb}`, "POST", body, success, failed);
+    if (sent) onDone();
+    return sent;
   };
   return (
     <Paper withBorder p="md">
@@ -220,7 +233,9 @@ function IgnoredFiles({ entries, onDone }: { entries: IgnoredFile[]; onDone: () 
   const { formatDate } = useOrgTimeFormat();
   if (entries.length === 0) return null;
   const remove = async (id: number) => {
-    if (await send(`/ignored-files/${id}`, "DELETE", undefined, "Removed from the ignore list", "Couldn't remove the file from the ignore list")) onDone();
+    const removed = await send(`/ignored-files/${id}`, "DELETE", undefined, "Removed from the ignore list", "Couldn't remove the file from the ignore list");
+    if (removed) onDone();
+    return removed;
   };
   return (
     <Stack mt="xl">
@@ -237,7 +252,20 @@ function IgnoredFiles({ entries, onDone }: { entries: IgnoredFile[]; onDone: () 
               <Table.Td><Text ff="monospace" size="sm" title={e.fileHash}>{e.fileHash.slice(0, 12)}</Text></Table.Td>
               <Table.Td>{formatDate(e.createdAt)}</Table.Td>
               <Table.Td>
-                <Button size="compact-xs" variant="subtle" color="red" onClick={() => void remove(e.id)}>Remove</Button>
+                <ConfirmButton
+                  size="compact-xs" variant="subtle"
+                  label="Remove"
+                  title="Remove this file from the ignore list?"
+                  loss={
+                    <>
+                      Mail intake will stop skipping file <strong>{e.fileHash.slice(0, 12)}</strong>, ignored
+                      for: <strong>{e.reason}</strong>. New mail with it can become a receipt or be held again. To ignore it
+                      again, choose &quot;Ignore this file from now on&quot; on a discarded or rejected receipt with the file, or
+                      discard and ignore it here when it is next held.
+                    </>
+                  }
+                  onConfirm={() => remove(e.id)}
+                />
               </Table.Td>
             </Table.Tr>
           ))}

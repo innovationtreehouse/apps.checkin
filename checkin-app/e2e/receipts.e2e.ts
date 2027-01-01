@@ -109,6 +109,7 @@ test.describe("receipts in the browser", () => {
 
     await page.goto(`/receipts/${encodeURIComponent(receipt.id)}`);
     await page.getByRole("button", { name: "Discard", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Discard", exact: true }).click();
     // The success chip also reads "Discarded", so read the page's own badge.
     const badge = page.getByRole("main").getByText("Discarded", { exact: true });
     await expect(badge).toBeVisible();

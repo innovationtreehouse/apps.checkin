@@ -3,7 +3,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Alert, Anchor, Badge, Button, Group, SegmentedControl, Table, Text, Title } from "@mantine/core";
-import { invalidateLoads, showError, showSuccess, showWarning, useOrgTimeFormat } from "@checkin/component-ui";
+import { ConfirmButton, invalidateLoads, showError, showSuccess, showWarning, useOrgTimeFormat } from "@checkin/component-ui";
 import { api, stateColor, stateLabel, errorMessage, useCanManage, useLoad } from "../components/api";
 import { type CurrencyCode, formatCents } from "@checkin/money";
 import { isUnreadableReceiptNote } from "../lib/unreadable-receipt";
@@ -177,17 +177,16 @@ function NonInventoryVendors() {
   const { formatDate } = useOrgTimeFormat();
   const vendors = useLoad<VendorRow[]>("/non-inventory-vendors");
   const canManage = useCanManage();
-  const [removing, setRemoving] = useState<number | null>(null);
 
-  async function remove(v: VendorRow) {
-    setRemoving(v.id);
+  async function remove(v: VendorRow): Promise<boolean> {
     try {
       await api(`/non-inventory-vendors/${v.id}`, { method: "DELETE" });
       showSuccess(`${v.vendorName ?? "Vendor"} removed; its next receipts come to part mapping again`);
+      return true;
     } catch (err) {
       showError(errorMessage(err), { title: "Couldn't remove the vendor" });
+      return false;
     } finally {
-      setRemoving(null);
       vendors.reload();
     }
   }
@@ -220,9 +219,19 @@ function NonInventoryVendors() {
                   <Table.Td>{formatDate(v.createdAt)}</Table.Td>
                   {canManage && (
                     <Table.Td>
-                      <Button size="xs" variant="subtle" color="red" loading={removing === v.id} onClick={() => void remove(v)}>
-                        Remove
-                      </Button>
+                      <ConfirmButton
+                        size="xs" variant="subtle"
+                        label="Remove"
+                        title="Remove this vendor from the list?"
+                        loss={
+                          <>
+                            New receipts from <strong>{v.vendorName ?? "this vendor"}</strong> will come to part mapping again
+                            instead of going straight to finance. Lines already marked non-inventory stay marked. To list it
+                            again, choose &quot;This vendor is non-inventory&quot; on one of its receipts that needs mapping.
+                          </>
+                        }
+                        onConfirm={() => remove(v)}
+                      />
                     </Table.Td>
                   )}
                 </Table.Tr>

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { showError, showSuccess, showWarning, useOrgTimeFormat, useOrgTimeZone, useViewer } from "@checkin/component-ui";
+import { ConfirmButton, showError, showSuccess, showWarning, useOrgTimeFormat, useOrgTimeZone, useViewer } from "@checkin/component-ui";
 import { Alert, Anchor, Badge, Button, Group, Mark, Modal, Paper, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
 import DonationFields, { donorInput, NO_DONATION } from "../components/DonationFields";
 import DuplicateCompare, { type CompareReceipt } from "../components/DuplicateCompare";
@@ -17,7 +17,7 @@ import { returnQueue, reviewDetailHref, reviewHref } from "../components/reviewQ
 import { useReceipts } from "../components/useReceipts";
 import { RECEIPT_CONFIRM_NAV } from "../nav";
 import { isReadingAction, type ReceiptAuditAction } from "../lib/auditActions";
-import { day, REJECTED_AS_COPY } from "../lib/describeReceipt";
+import { day, describeShort, REJECTED_AS_COPY } from "../lib/describeReceipt";
 import type { DuplicateGroup } from "../lib/duplicateGroup";
 import { missingDetails } from "../lib/missingDetails";
 import { MAX_REASON, MAX_REJECT_REASON, reasonError } from "../lib/reasonLimits";
@@ -261,12 +261,12 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
   const mayEdit = own || decides;
   const isAdult = viewer?.ageBand === "adult";
   // `movesOn` marks an action that moves the receipt out of the queue it was opened from; `runsFlow` one that runs the intake flow.
-  const act = async (path: string, method: string, body: unknown, success: string, failed: string, movesOn = false, runsFlow = false) => {
-    const sent = runsFlow ? send(`/${id}${path}`, method, body, success, failed, { runsFlow }) : send(`/${id}${path}`, method, body, success, failed);
-    if (await sent) {
+  const act = async (path: string, method: string, body: unknown, success: string, failed: string, movesOn = false, runsFlow = false): Promise<boolean> => {
+    const sent = await (runsFlow ? send(`/${id}${path}`, method, body, success, failed, { runsFlow }) : send(`/${id}${path}`, method, body, success, failed));
+    if (sent) {
       if (movesOn && fromReview) {
         router.push(back.href);
-        return;
+        return true;
       }
       setNote("");
       setRejectReason("");
@@ -275,6 +275,12 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
     }
     // A refusal reloads too: the receipt may have changed since it was shown.
     receipt.reload();
+    return sent;
+  };
+  const actThenRedraw = async (...args: Parameters<typeof act>) => {
+    const sent = await act(...args);
+    redrawCompare();
+    return sent;
   };
   const rejectMatch = async (otherId: string, reason: string) => {
     if (await send(`/${otherId}/reject`, "POST", { reason }, "That copy is rejected", "Couldn't reject that copy")) {
@@ -400,7 +406,7 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
       }
     });
   /** Runs a state change after saving any unsaved edits, so the change acts on what the screen shows. */
-  const afterSave = (run: () => Promise<void>) =>
+  const afterSave = (run: () => Promise<unknown>) =>
     exclusive(async () => {
       if (dirty && !(await saveDraft())) return;
       await run();
@@ -460,10 +466,10 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
           paysViewer={paysViewer}
           onNotThisOne={(otherId) => void notThisOne(otherId)}
           onUndo={(otherId) => void undoNotThisOne(otherId)}
-          onDifferentPurchases={() => void act("/different-purchases", "POST", { shownIds: liveIds }, "Recorded as different purchases", "Couldn't record different purchases", true).then(redrawCompare)}
-          onKeepThisOne={() => void act("/keep-this-one", "POST", { shownIds: liveIds }, "Kept; the other copies are rejected", "Couldn't keep this receipt", true).then(redrawCompare)}
+          onDifferentPurchases={() => void actThenRedraw("/different-purchases", "POST", { shownIds: liveIds }, "Recorded as different purchases", "Couldn't record different purchases", true)}
+          onKeepThisOne={() => actThenRedraw("/keep-this-one", "POST", { shownIds: liveIds }, "Kept; the other copies are rejected", "Couldn't keep this receipt", true)}
           onRejectMatch={(otherId, reason) => void rejectMatch(otherId, reason)}
-          onRejectAsCopy={(reason) => void act("/reject", "POST", { reason }, "Rejected", "Couldn't reject this receipt", true).then(redrawCompare)}
+          onRejectAsCopy={(reason) => actThenRedraw("/reject", "POST", { reason }, "Rejected", "Couldn't reject this receipt", true)}
           turn={turn}
         />
       )}
@@ -541,7 +547,19 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
             )}
             {(isFinance || isBoard) && allowanceUsedUp && <AllowanceReset personId={r.uploadedByUserId} />}
             {own && !TERMINAL.has(r.state) && (
-              <Button size="xs" variant="subtle" color="red" disabled={saving} onClick={() => void act("/discard", "POST", {}, "Discarded", "Couldn't discard this receipt", true)}>Discard</Button>
+              <ConfirmButton
+                size="xs" variant="subtle" disabled={saving}
+                label="Discard"
+                title="Discard this receipt?"
+                loss={
+                  <>
+                    This withdraws <strong>{r.retailer ? describeShort(r) : `the receipt uploaded on ${day(new Date(r.uploadedAt), timeZone)}`}</strong>.
+                    Finance won&apos;t review it{r.needsReimbursement ? ", and its reimbursement won't be paid" : r.isInKind ? ", and the gift on it won't be recorded" : ""}.
+                    A discarded receipt can&apos;t be reopened: it would have to be submitted again.
+                  </>
+                }
+                onConfirm={() => act("/discard", "POST", {}, "Discarded", "Couldn't discard this receipt", true)}
+              />
             )}
           </Group>
 
