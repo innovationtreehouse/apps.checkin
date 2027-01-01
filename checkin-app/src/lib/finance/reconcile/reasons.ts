@@ -1,7 +1,7 @@
 import prisma from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import * as mirror from "@/lib/shopifyRead/client";
-import { MEMBERSHIP_ATTR_UNREADABLE, membershipProcessMissing, membershipSeveralPending } from "./rules/membership";
+import { MEMBERSHIP_ATTR_UNREADABLE, membershipProcessMissing, membershipSeveralPending } from "./rules/exceptions";
 
 /** An order's seats on one program: how many it carries, how many are spent, and how many people still wait to pay. */
 export interface SeatFacts {

@@ -1,6 +1,7 @@
 import type { MembershipLine } from "@/lib/membership/payment";
 import type { MirrorOrder } from "@/lib/shopifyRead/client";
 import { isPaid, isReversed } from "../orderStatus";
+import { MEMBERSHIP_ATTR_UNREADABLE, membershipProcessMissing, membershipSeveralPending } from "./exceptions";
 
 export const NO_MEMBERSHIP_ITEM = "The order is tied to a membership application but carries no membership product.";
 export const REVERSED_BEFORE_MEMBERSHIP = "The order was refunded, cancelled or disputed before the membership activated.";
@@ -8,11 +9,6 @@ export const REVERSED_BEFORE_MEMBERSHIP = "The order was refunded, cancelled or 
 /** What the Board reads on a paid membership order no application claims. */
 export const MEMBERSHIP_BOUGHT_OUTSIDE_APP =
     "The order bought a membership, but it names no application, and the app found none awaiting payment for the buyer's email. Nobody was activated. If you know the family, have them apply in the app if they haven't, then grant them the year on the Households page with this order as the reason. Otherwise refund the membership in the store.";
-
-export const MEMBERSHIP_ATTR_UNREADABLE = "The order's Membership_Process_ID attribute is not a number, so it names no application.";
-export const membershipProcessMissing = (processId: number) => `The order names application #${processId}, which does not exist.`;
-export const membershipSeveralPending = (processIds: number[]) =>
-    `The order came without checkout link attributes, and the buyer's household has ${processIds.length} applications awaiting payment (${processIds.map((id) => `#${id}`).join(", ")}). Which one it pays for is unknown.`;
 
 /**
  * True when a problem's reason is exactly one the membership pass writes on an order it can
