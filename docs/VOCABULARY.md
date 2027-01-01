@@ -187,8 +187,8 @@ Application and person:
 
 | State | Meaning | Code | Words |
 |---|---|---|---|
-| **Held by a rejected background check** | a reviewer rejected an adult's check, so the application waits where it is while the Board assesses. It is a hold, not a decision about the person or the household. The household can't start another application meanwhile. A Board reset of the review, the Board closing it as opened for the wrong person, or the rejecting reviewer changing to approve lets the application move again; after a reset or a change, the check still needs two approvals to clear | `OrgMembershipProcessStatus` `BLOCKED` | "held by a rejected background check" |
-| **Disputed** | a person whose check review carries an unsettled rejection: the review is held by it, or the rejection was reset by the Board or changed to approve and the check hasn't cleared since. A rejection is one reviewer's signal for the Board to assess, not a decision, and it doesn't cancel an earlier clearance. While the person is disputed, the household's application doesn't clear; that is a hold, not a finding about the person. Rule 4 says who may know | `CheckStanding` `DISPUTED` | "disputed" |
+| **Held by a rejected background check** | a reviewer rejected an adult's check, so the application stops where it is. The household can't start another; only a Board reset (which then needs two new approvals) or a Board override moves it on | `OrgMembershipProcessStatus` `BLOCKED` | "held by a rejected background check" |
+| **Disputed** | a person whose check carries a rejection that still counts: their review is held by it, or the rejection was reset by the Board or changed to approve and the check hasn't cleared since. It outweighs an older clearance, and the household's check doesn't clear while it stands | `CheckStanding` `DISPUTED` | "disputed" |
 
 Rules:
 1. **Never a bare "blocked".** A reader takes it for a payment block. To the Board
@@ -203,10 +203,11 @@ Rules:
 3. **Archived is not left.** Archiving hides an idle family from the Board's
    lists. It says nothing about whether the family left, and it ends neither the
    membership nor sign-in.
-4. **A dispute is for the Board and background-check reviewers only.** Nobody else
-   may learn of a rejection, directly or by working it out; the answer they are
-   given is the one the check date alone gives. Whether a sysadmin counts among
-   those who may know is undecided.
+4. **An undecided rejection is for the Board and background-check reviewers only.**
+   One reviewer's rejection is a signal for the Board, not a decision. Nobody else
+   may learn of it, directly or by working it out; the answer they are given is the
+   one the check date alone gives. Whether a sysadmin counts among those who may
+   know is undecided.
    `checkStanding` returns `DISPUTED` before `CLEARED`, so code that shows an
    answer to anyone else must read the check date, not the standing.
 

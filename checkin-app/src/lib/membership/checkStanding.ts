@@ -14,9 +14,9 @@ export { jsonField };
  * (PERSON_BG rows naming them) and their `lastBackgroundCheck`.
  *
  * - DISPUTED: a review is BLOCKED, or its rejection was Board-reset or changed to
- *   approve and it has not cleared since. It is a hold while the Board assesses, not a
- *   finding about the person. It is returned ahead of CLEARED, so an answer shown to
- *   anyone but the Board and background-check reviewers must use the check date alone.
+ *   approve and it has not cleared since. It is returned ahead of CLEARED, so an
+ *   answer shown to anyone but the Board and background-check reviewers must use the
+ *   check date alone.
  * - CLEARED: `lastBackgroundCheck` inside the window, nothing disputed.
  * - PENDING: a review naming them is open with the check started, nothing disputed.
  * - NONE: none of the above.
