@@ -4,6 +4,7 @@ import { handler } from "@/security/handler";
 import { openProcess } from "@/lib/membership/lifecycle";
 import { recordedBlockFrom } from "@/lib/membership/checkGate";
 import { rejectionHistory } from "@/lib/membership/checkStanding";
+import { ownHouseholdProcesses } from "@/lib/membership/ownHouseholdReviews";
 import { isNotRenewingRenewal } from "@/lib/membership/notRenewing";
 import { lastWrongPersonClose } from "@/lib/membership/rules/checkReviewReset";
 
@@ -62,6 +63,8 @@ function auditFacts(p: ProcessFacts, oldestFirst: readonly AuditRow[]) {
  * is keyed by the model name so the stripper can classify it; the 'processes'
  * envelope preserves the response shape consumers expect.
  *
+ * The check reviews of the viewer's own household are left out (ownHouseholdProcesses).
+ *
  * ?archived=1 flips to the board's recovery view: only ARCHIVED rows, so a
  * wrongly-archived application can be found and restored (unarchive route).
  *
@@ -70,10 +73,11 @@ function auditFacts(p: ProcessFacts, oldestFirst: readonly AuditRow[]) {
  * when the Board recorded its signature by hand. Three more come from its audit
  * history: `closedAsWrongPerson`, `blockedByCheckReview` and `holdsRejection`.
  */
-export const GET = handler("GET /api/membership-ops/applications", async ({ req }) => {
+export const GET = handler("GET /api/membership-ops/applications", async ({ req, auth }) => {
     const archived = new URL(req.url).searchParams.get("archived") === "1";
+    const own = await ownHouseholdProcesses(prisma, auth.type === "session" ? auth.user.id : null);
     const processes = await prisma.orgMembershipProcess.findMany({
-        where: archived ? { status: "ARCHIVED" } : openProcess.where,
+        where: { AND: [archived ? { status: "ARCHIVED" } : openProcess.where, { id: { notIn: own.reviews } }] },
         orderBy: { createdAt: "desc" },
         select: {
             id: true,

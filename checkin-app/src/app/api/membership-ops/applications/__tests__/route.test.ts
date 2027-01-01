@@ -16,6 +16,7 @@ jest.mock('@/lib/prisma', () => ({
     default: {
         orgMembershipProcess: { findMany: jest.fn() },
         orgMembership: { findMany: jest.fn().mockResolvedValue([]) },
+        person: { findUnique: jest.fn().mockResolvedValue({ householdId: 7 }) },
         auditLog: { findMany: jest.fn().mockResolvedValue([]) },
     },
 }));
@@ -106,4 +107,14 @@ describe('the facts read from audit history', () => {
         expect(row).toMatchObject({ closedAsWrongPerson: false, blockedByCheckReview: false, holdsRejection: false });
         expect(auditRows).not.toHaveBeenCalled();
     });
+});
+
+it.each(['', '?archived=1'])("leaves out the check reviews of the viewer's own household, and keeps its applications (%s)", async (query) => {
+    (getServerSession as jest.Mock).mockResolvedValue({ user: { id: 1, isBoardMember: true } });
+    const findMany = prisma.orgMembershipProcess.findMany as jest.Mock;
+    findMany.mockReset().mockResolvedValueOnce([{ id: 31, kind: 'PERSON_BG' }, { id: 32, kind: 'INITIAL' }]).mockResolvedValueOnce([]);
+
+    expect((await GET(new Request(`http://localhost:4000/api/membership-ops/applications${query}`) as unknown as NextRequest)).status).toBe(200);
+
+    expect(findMany.mock.calls[1][0].where.AND[1]).toEqual({ id: { notIn: [31] } });
 });
