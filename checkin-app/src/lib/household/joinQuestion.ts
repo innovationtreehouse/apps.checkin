@@ -11,6 +11,7 @@ import { isYouthPerson } from "@/lib/programAge";
 import { lockHouseholdRows, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { leadsUnfinishedProgram } from "@/lib/programs/leaderEligibility";
 import { leavesNoLeadWithEmail } from "@/lib/household/leads";
+import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 
 export type JoinRefusal = "not_pending" | "youth" | "denied" | "leads_program" | "lead_email";
 
@@ -109,6 +110,8 @@ export async function answerHouseholdQuestion(personId: number, join: boolean): 
         // Cleared first: Person.email is unique and the new person takes it.
         await close({ email: null, emailVerified: null, googleId: null, image: null });
         await removeAliasesForSignInEmail(tx, person.email, personActor(personId), "household_question_no");
+        // A contact flagged only for sharing the cleared address is valid again.
+        await reconcileHouseholdConflicts(tx, person.householdId);
         const fresh = await createInOwnHousehold(tx, {
             email: person.email,
             ageStepPending: true,
