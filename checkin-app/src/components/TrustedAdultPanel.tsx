@@ -302,9 +302,19 @@ export default function TrustedAdultPanel() {
                                     </>
                                 )}
                                 {changePending ? (
-                                    <Button size="xs" fz={15} variant="subtle" color="red" onClick={() => act(ta.id, "withdraw", "Change request cancelled.", { scope: "change" })}>
-                                        Cancel change request
-                                    </Button>
+                                    <ConfirmButton
+                                        size="xs" fz={15} variant="subtle"
+                                        label="Cancel change request"
+                                        title="Cancel this change request?"
+                                        loss={
+                                            <>
+                                                This withdraws your pending request about <strong>{ta.trustedAdultName || "this trusted adult"}</strong> before
+                                                the Board decides. Their current approval stays as it is. To make the change later, you&apos;d
+                                                have to send it to the Board again.
+                                            </>
+                                        }
+                                        onConfirm={() => act(ta.id, "withdraw", "Change request cancelled.", { scope: "change" })}
+                                    />
                                 ) : (liveApproval || latestPending) ? (
                                     <ConfirmButton
                                         size="xs" fz={15} variant="subtle"

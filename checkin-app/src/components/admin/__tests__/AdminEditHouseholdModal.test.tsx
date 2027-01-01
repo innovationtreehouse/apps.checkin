@@ -3,7 +3,7 @@ jest.mock("next-auth/react", () => jest.requireActual<Rtl>("@/test-helpers/rtl")
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 jest.mock("@mantine/modals", () => ({ modals: { openConfirmModal: jest.fn() } }));
 
-import { screen, fireEvent, waitFor } from "@testing-library/react";
+import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { notifications } from "@mantine/notifications";
 import { modals } from "@mantine/modals";
 import { renderWithProviders, mockFetchJson, resetRtl, setSession } from "@/test-helpers/rtl";
@@ -266,6 +266,11 @@ describe("AdminEditHouseholdModal", () => {
       "/api/membership-ops/households?id=55": { household: reduced },
     });
     fireEvent.click(removeButtons[0]);
+    const dialog = await screen.findByRole("dialog", { name: "Remove this lead?" });
+    expect(dialog).toHaveTextContent("Kid A stays in Smith Family but can no longer manage it as a lead.");
+    expect(dialog).toHaveTextContent("They can't be made a lead again as things stand");
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: "DELETE" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove lead" }));
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
@@ -278,8 +283,31 @@ describe("AdminEditHouseholdModal", () => {
     // Now down to a single lead: the last remaining Remove-lead button is disabled
     // and the "must keep at least one lead" copy shows.
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Remove lead" })).toHaveLength(1));
-    expect(screen.getByRole("button", { name: "Remove lead" })).toBeDisabled();
-    expect(screen.getByText("A household must keep at least one lead.")).toBeInTheDocument();
+    const last = screen.getByRole("button", { name: "Remove lead" });
+    expect(last).toBeDisabled();
+    expect(last).toHaveAccessibleDescription("A household must keep at least one lead.");
+    expect(screen.getByTitle("Can't remove the last lead")).toContainElement(last);
+  });
+
+  it.each([
+    ["ACTIVE", "You can make them a lead again here."],
+    ["DENIED", "They can't be made a lead again as things stand"],
+  ])("says whether an adult lead of a household with %s membership can be put back", async (status, text) => {
+    mockFetchJson({ "/api/membership-ops/households?id=55": { household: {
+      ...household,
+      orgMembership: { status, memberSince: null },
+      householdMembers: [
+        { id: 1, name: "Lead Adult", email: "lead@example.com", dateOfBirth: "1985-01-01" },
+        { id: 2, name: "Other Adult", email: "adult@example.com", dateOfBirth: "1990-01-01" },
+      ],
+    } } });
+    renderWithProviders(<AdminEditHouseholdModal householdId={55} opened={true} onClose={jest.fn()} />);
+    await screen.findByDisplayValue("Smith Family");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove lead" })[0]);
+    const dialog = await screen.findByRole("dialog", { name: "Remove this lead?" });
+    expect(dialog).toHaveTextContent("Lead Adult stays in Smith Family");
+    expect(dialog).toHaveTextContent(text);
   });
 
   it("promotes a non-lead adult to lead, excluding youth and existing leads", async () => {
@@ -352,10 +380,13 @@ describe("AdminEditHouseholdModal", () => {
 
     global.fetch = jest.fn(async () => ({ ok: false, status: 400, text: async () => JSON.stringify({ error: "Cannot remove." }) })) as unknown as typeof fetch;
     fireEvent.click(screen.getAllByRole("button", { name: "Remove lead" })[0]);
+    const confirm = within(await screen.findByRole("dialog", { name: "Remove this lead?" })).getByRole("button", { name: "Remove lead" });
+    fireEvent.click(confirm);
     await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Cannot remove.", autoClose: false })));
+    await waitFor(() => expect(confirm).toBeEnabled());
 
     global.fetch = jest.fn(() => Promise.reject(new Error("net"))) as unknown as typeof fetch;
-    fireEvent.click(screen.getAllByRole("button", { name: "Remove lead" })[0]);
+    fireEvent.click(confirm);
     await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Couldn't reach the server. Check your connection and try again.", autoClose: false })));
   });
 

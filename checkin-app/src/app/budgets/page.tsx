@@ -4,7 +4,7 @@ import { useState } from "react";
 import {
   Badge, Button, Card, Center, Checkbox, Group, Loader, Modal, Select, Stack, Table, Text, TextInput, Title,
 } from "@mantine/core";
-import { clearError, errorMessage, HttpError, InactivePickWarning, LoadError, QuickBooksListsRefresh, showError, showSuccess } from "@checkin/component-ui";
+import { clearError, ConfirmButton, errorMessage, HttpError, InactivePickWarning, LoadError, QuickBooksListsRefresh, showError, showSuccess } from "@checkin/component-ui";
 import { modals } from "@mantine/modals";
 import { PageLoader } from "@/components/ui/PageLoader";
 import { useRequireRole } from "@/hooks/useRequireRole";
@@ -284,26 +284,29 @@ function ApproversModal({ bucket, canEdit, onClose }: {
   const [savingOwner, setSavingOwner] = useState(false);
   const [changing, setChanging] = useState(false);
 
-  const change = async (url: string, method: string, body?: Record<string, unknown>, name?: string): Promise<void> => {
+  /** Resolves to whether the change was saved. */
+  const change = async (url: string, method: string, body?: Record<string, unknown>, name?: string): Promise<boolean> => {
     setChanging(true);
     clearError("Approvers not changed");
     try {
       setAnswer(await write<Approver[]>(url, method, body));
       setPick(undefined);
+      return true;
     } catch (e) {
       // Nothing is refused for a check that isn't current: the Board acknowledges it and the save goes through.
       if (e instanceof HttpError && e.code === CHECK_ACKNOWLEDGEMENT_CODE && !body?.acknowledgeCheck) {
-        return new Promise<void>((resolve) => {
+        return new Promise<boolean>((resolve) => {
           modals.openConfirmModal({
             title: `${name ?? "This person"} isn't current on their background check`,
             children: <Text size="sm">{e.message}</Text>,
             labels: { confirm: "Got it", cancel: "Cancel" },
             onConfirm: () => resolve(change(url, method, { ...body, acknowledgeCheck: true }, name)),
-            onCancel: () => resolve(),
+            onCancel: () => resolve(false),
           });
         });
       }
       showError(errorMessage(e), { key: "Approvers not changed", title: "Approvers not changed" });
+      return false;
     } finally {
       setChanging(false);
     }
@@ -364,9 +367,19 @@ function ApproversModal({ bucket, canEdit, onClose }: {
               <Group key={t.personId} justify="space-between">
                 <Text size="sm">{t.name}</Text>
                 {canEdit && (
-                  <Button size="xs" variant="subtle" color="red" disabled={changing} onClick={() => void change(`/api/budget-owners/${bucket.id}/treasurers/${t.personId}`, "DELETE")}>
-                    Remove
-                  </Button>
+                  <ConfirmButton
+                    size="xs" variant="subtle"
+                    disabled={changing}
+                    label="Remove"
+                    title="Remove this treasurer?"
+                    loss={
+                      <>
+                        <strong>{t.name}</strong> will no longer be a treasurer of <strong>{bucket.name}</strong> or approve its
+                        lines as one. They are told by email. You can add them again here.
+                      </>
+                    }
+                    onConfirm={() => change(`/api/budget-owners/${bucket.id}/treasurers/${t.personId}`, "DELETE")}
+                  />
                 )}
               </Group>
             ))}

@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { personDayHref } from "@/app/facility-ops/visits/visits";
-import { errorMessage, LoadError, showError } from "@checkin/component-ui";
+import { ConfirmButton, errorMessage, LoadError, showError } from "@checkin/component-ui";
 import { api, useLoad } from "@/lib/api";
 import { Button, Card, Center, Group, Loader, Modal, Stack, Table, Text, Title } from "@mantine/core";
 import { hasAnyRole } from "@/lib/nav/gates";
@@ -95,12 +95,14 @@ export function UnsyncedScansPanel() {
     }
   }
 
-  async function dismiss(id: number) {
+  async function dismiss(id: number): Promise<boolean> {
     setDismissing((prev) => new Set(prev).add(id));
     try {
       await api(`/api/system-status/unsynced-scans/${id}`, { method: "POST" });
+      return true;
     } catch (e) {
       showError(errorMessage(e));
+      return false;
     } finally {
       setDismissing((prev) => {
         const next = new Set(prev);
@@ -184,14 +186,20 @@ export function UnsyncedScansPanel() {
                         Record visit
                       </Button>
                     )}
-                    <Button
+                    <ConfirmButton
                       size="xs"
                       variant="subtle"
                       loading={dismissing.has(s.id)}
-                      onClick={() => dismiss(s.id)}
-                    >
-                      Dismiss
-                    </Button>
+                      label="Dismiss"
+                      title="Dismiss this scan?"
+                      loss={
+                        <>
+                          This takes the scan by <strong>{who(s)}</strong> at {formatDateTime(s.timestamp)} off this list for
+                          good{s.person ? ", so a visit can no longer be recorded from it here" : ""}. Attendance stays as it is now.
+                        </>
+                      }
+                      onConfirm={() => dismiss(s.id)}
+                    />
                   </Group>
                 </Table.Td>
               </Table.Tr>

@@ -42,6 +42,13 @@ const roster = {
 const bodyRowText = () =>
   screen.getAllByRole("row").slice(1).map((r) => r.textContent ?? "");
 
+/** Presses a designation's Remove and confirms it. */
+const remove = async (email: string) => {
+  fireEvent.click(screen.getByRole("button", { name: `Remove ${email}` }));
+  const dialog = await screen.findByRole("dialog", { name: "Remove this designation?" });
+  fireEvent.click(within(dialog).getByRole("button", { name: /^Remove/ }));
+};
+
 describe("membership-ops/volunteer-memberships page", () => {
   it("lists current volunteer households alongside pre-designated emails", async () => {
     setSession({ id: 1, isSysadmin: true });
@@ -190,6 +197,11 @@ describe("membership-ops/volunteer-memberships page", () => {
     expect(screen.getByRole("button", { name: "Remove zoe@example.com" })).toHaveTextContent(/^Remove$/);
     expect(screen.getByRole("button", { name: "Remove bo@example.com" })).toHaveTextContent("Remove bo@example.com");
     fireEvent.click(screen.getByRole("button", { name: "Remove zoe@example.com" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove this designation?" });
+    expect(dialog).toHaveTextContent("zoe@example.com will no longer give a household the volunteer membership fee");
+    expect(dialog).toHaveTextContent("You can add the address again below.");
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: "DELETE" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
@@ -209,7 +221,7 @@ describe("membership-ops/volunteer-memberships page", () => {
     renderWithProviders(<VolunteerMembershipsPage />);
     await screen.findByText("zoe@example.com");
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove zoe@example.com" }));
+    await remove("zoe@example.com");
 
     await waitFor(() => expect(screen.queryByText("zoe@example.com")).not.toBeInTheDocument());
   });
@@ -228,7 +240,7 @@ describe("membership-ops/volunteer-memberships page", () => {
 
     // Folding both onto one row must not cost either its only Remove.
     expect(screen.getAllByRole("button", { name: /^Remove / })).toHaveLength(2);
-    fireEvent.click(screen.getByRole("button", { name: "Remove alex@example.com" }));
+    await remove("alex@example.com");
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
@@ -246,12 +258,12 @@ describe("membership-ops/volunteer-memberships page", () => {
     renderWithProviders(<VolunteerMembershipsPage />);
     await screen.findByText("zoe@example.com");
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove zoe@example.com" }));
+    await remove("zoe@example.com");
 
     await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "That designation is gone.", autoClose: false })));
     expect(notifications.show).not.toHaveBeenCalledWith(expect.objectContaining({ message: "Designation removed." }));
     // The row is still there — nothing was removed.
-    expect(screen.getByText("zoe@example.com")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove zoe@example.com" })).toBeInTheDocument();
   });
 
   it("hides volunteer households with no live application until asked", async () => {

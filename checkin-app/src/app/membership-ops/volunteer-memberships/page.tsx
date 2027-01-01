@@ -3,7 +3,7 @@
 import { useState, useMemo } from "react";
 import { Badge, Button, Card, Chip, Group, Stack, Switch, Text, TextInput, Title } from "@mantine/core";
 import { AlertBanner } from "@/components/admin/AlertBanner";
-import { errorMessage, invalidateLoads, LoadError, NETWORK_FAILURE_TEXT, showError, showSuccess } from "@checkin/component-ui";
+import { ConfirmButton, errorMessage, invalidateLoads, LoadError, NETWORK_FAILURE_TEXT, showError, showSuccess } from "@checkin/component-ui";
 import { api, useLoad } from "@/lib/api";
 import { DataTable, type DataTableColumn } from "@/components/admin/DataTable";
 import { useRequireRole } from "@/hooks/useRequireRole";
@@ -105,14 +105,15 @@ export default function VolunteerMembershipsPage() {
     finally { setSaving(false); }
   };
 
-  const removeDesignation = async (id: number) => {
+  const removeDesignation = async (id: number): Promise<boolean> => {
     setSaving(true);
     setWarning(undefined);
     try {
       await api(`/api/settings/membership/volunteer-designations?id=${id}`, { method: "DELETE" });
       showSuccess("Designation removed.");
       await reload();
-    } catch (e) { showError(errorMessage(e)); }
+      return true;
+    } catch (e) { showError(errorMessage(e)); return false; }
     finally { setSaving(false); }
   };
 
@@ -160,17 +161,23 @@ export default function VolunteerMembershipsPage() {
       render: (r) => (
         <Stack gap={4} align="flex-end">
           {r.designations.map((d) => (
-            <Button
+            <ConfirmButton
               key={d.id}
               variant="subtle"
-              color="red"
               size="compact-sm"
               disabled={saving}
               aria-label={`Remove ${d.email}`}
-              onClick={() => removeDesignation(d.id)}
-            >
-              {r.householdId != null ? `Remove ${d.email}` : "Remove"}
-            </Button>
+              label={r.householdId != null ? `Remove ${d.email}` : "Remove"}
+              title="Remove this designation?"
+              loss={
+                <>
+                  <strong>{d.email}</strong> will no longer give a household the volunteer membership fee when it applies
+                  or renews. A household already marked as a Volunteer Family keeps its mark. You can add the address
+                  again below.
+                </>
+              }
+              onConfirm={() => removeDesignation(d.id)}
+            />
           ))}
         </Stack>
       ),

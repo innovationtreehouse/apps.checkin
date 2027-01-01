@@ -150,6 +150,7 @@ test.describe.serial("check-in and check-out in the browser", () => {
       const flagged = page.getByRole("row").filter({ hasText: "building closed from a kiosk roster taken before someone else checked in" });
       await expect(flagged).toHaveCount(1);
       await flagged.getByRole("button", { name: "Dismiss" }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Dismiss" }).click();
       await expect(flagged).toHaveCount(0);
     });
   });
@@ -179,6 +180,7 @@ test.describe.serial("check-in and check-out in the browser", () => {
       const row = page.getByRole("row").filter({ hasText: member.name });
       await expect(row).toContainText("check-in while already checked in");
       await row.getByRole("button", { name: "Dismiss" }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Dismiss" }).click();
       await expect(row).toHaveCount(0);
       await page.reload();
       await expect(page.getByText(/Scans Awaiting Review|No scans awaiting review/)).toBeVisible();

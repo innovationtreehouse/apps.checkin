@@ -792,6 +792,7 @@ describe("HouseholdPage", () => {
     const removeBtn = screen.getByRole("button", { name: "Remove" });
     expect(removeBtn).toHaveAttribute("data-disabled");
     fireEvent.click(removeBtn);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/emergency-contacts/1"), expect.objectContaining({ method: "DELETE" }));
   });
 
@@ -812,6 +813,11 @@ describe("HouseholdPage", () => {
     await screen.findByText("Jess Friend");
 
     fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[1]);
+    const dialog = await screen.findByRole("dialog", { name: "Remove this emergency contact?" });
+    expect(dialog).toHaveTextContent("This takes Jess Friend and their details off your household's emergency contacts.");
+    expect(dialog).toHaveTextContent("You can add them again here");
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: "DELETE" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith("/api/household/emergency-contacts/2", expect.objectContaining({ method: "DELETE" })),
     );
@@ -831,6 +837,23 @@ describe("HouseholdPage", () => {
       expect(fetchMock).toHaveBeenCalledWith("/api/household/emergency-contacts/1", expect.objectContaining({ method: "PATCH" })),
     );
     await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Emergency contact updated." })));
+  });
+
+  it("says an invalid contact can't be added again", async () => {
+    setSession({ id: 10, email: "sam@example.com" });
+    mockRoutes({
+      "/api/household/emergency-contacts": { contacts: [
+        { id: 1, name: "Pat Neighbor", phone: "5125551234", email: null, relationship: null, priority: 1, invalid: false },
+        { id: 2, name: "Robin Smith", phone: "5125555678", email: null, relationship: null, priority: 2, invalid: true },
+      ] },
+    });
+    renderWithProviders(<HouseholdPage />);
+    await screen.findByText("Robin Smith");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[1]);
+    const dialog = await screen.findByRole("dialog", { name: "Remove this emergency contact?" });
+    expect(dialog).toHaveTextContent("This takes Robin Smith");
+    expect(dialog).toHaveTextContent("They can't be added again while they're part of your household.");
   });
 
   it("shows a contact server error in the lower right and keeps the form, and validates/cancels the contact form", async () => {
@@ -924,10 +947,13 @@ describe("HouseholdPage", () => {
       { url: "/api/household/emergency-contacts/9", method: "DELETE", result: () => (attempt++ === 0 ? { ok: false, status: 400, body: { error: "Contact not found." } } : { throws: true }) },
     ]);
 
-    // Same row both times — the failed delete leaves it on the list.
+    // The refused delete leaves the question open, so the second try is made from it.
     fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]);
+    const confirm = within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" });
+    fireEvent.click(confirm);
     await waitFor(() => expectToast("Contact not found."));
-    fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]);
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
     await waitFor(() => expectToast(NETWORK_ERROR));
   });
 

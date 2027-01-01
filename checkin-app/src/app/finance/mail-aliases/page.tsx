@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Badge, Button, Group, Stack, Table, Text, TextInput, Title } from "@mantine/core";
-import { LoadError, errorMessage, showError } from "@checkin/component-ui";
+import { ConfirmButton, LoadError, errorMessage, showError } from "@checkin/component-ui";
 import { PageLoader } from "@/components/ui/PageLoader";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { api, useLoad } from "@/lib/api";
@@ -51,7 +51,6 @@ export default function MailAliasesPage() {
       setAddress("");
     }
   };
-  const act = (url: string, method: "POST" | "DELETE") => void send(url, { method });
 
   return (
     <Stack>
@@ -89,13 +88,25 @@ export default function MailAliasesPage() {
               <Table.Td>
                 <Group gap="xs" justify="flex-end">
                   {!a.approvedAt && (
-                    <Button size="xs" onClick={() => act(`${API}/${a.id}/approve`, "POST")}>
+                    <Button size="xs" onClick={() => void send(`${API}/${a.id}/approve`, { method: "POST" })}>
                       Approve
                     </Button>
                   )}
-                  <Button size="xs" color="red" variant="light" onClick={() => act(`${API}/${a.id}`, "DELETE")}>
-                    Remove
-                  </Button>
+                  <ConfirmButton
+                    size="xs" variant="light"
+                    label="Remove"
+                    title="Remove this mail alias?"
+                    loss={
+                      <>
+                        {a.approvedAt
+                          ? <>Receipts emailed from <strong>{a.address}</strong> will no longer count as <strong>{a.person.name}</strong>&apos;s.</>
+                          : <>This removes <strong>{a.address}</strong>, which is waiting to be approved for <strong>{a.person.name}</strong>.</>}
+                        {" "}If they added it themself, they are told by email. It can be added again above, but wouldn&apos;t
+                        count until it is approved{a.approvedAt ? " again" : ""}.
+                      </>
+                    }
+                    onConfirm={() => send(`${API}/${a.id}`, { method: "DELETE" })}
+                  />
                 </Group>
               </Table.Td>
             </Table.Tr>

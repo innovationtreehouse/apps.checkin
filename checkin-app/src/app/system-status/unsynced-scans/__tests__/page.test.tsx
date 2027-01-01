@@ -166,11 +166,15 @@ describe("SystemStatusUnsyncedScansPage", () => {
         renderWithProviders(<SystemStatusUnsyncedScansPage />);
 
         fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+        const dialog = await screen.findByRole("dialog", { name: "Dismiss this scan?" });
+        expect(dialog).toHaveTextContent(/This takes the scan by Ada Lovelace at .* off this list for good, so a visit can no longer be recorded from it here\. Attendance stays as it is now\./);
+        expect(fetchMock).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: "POST" }));
 
-        expect(fetchMock).toHaveBeenCalledWith(
+        fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss" }));
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
             "/api/system-status/unsynced-scans/5",
             expect.objectContaining({ method: "POST" }),
-        );
+        ));
         expect(await screen.findByText("● No scans awaiting review.")).toBeInTheDocument();
     });
 
@@ -183,6 +187,7 @@ describe("SystemStatusUnsyncedScansPage", () => {
         ) as unknown as typeof fetch;
         renderWithProviders(<SystemStatusUnsyncedScansPage />);
         fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+        fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Dismiss" }));
 
         await waitFor(() =>
             expect(notificationsStore.getState().notifications).toEqual([

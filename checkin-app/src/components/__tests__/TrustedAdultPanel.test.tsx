@@ -196,6 +196,26 @@ describe("TrustedAdultPanel", () => {
     expect(fetchSpy.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
   });
 
+  it("asks before cancelling a change request, says the approval stays, and cancels only once confirmed", async () => {
+    const approved = trustedAdult();
+    const pending = { ...approved.reviews[0], id: 2, kind: "RENEWAL", status: "PENDING_BOARD_REVIEW", effectiveFrom: null, reviewBy: null, proposedName: "Jane Roe" };
+    const fetchSpy = mockFetchJson({
+      "/api/trusted-adults/mine": { trustedAdults: [{ ...approved, reviews: [pending, ...approved.reviews] }] },
+      "/api/trusted-adults/1/withdraw": { ok: true },
+    });
+    const posts = () => fetchSpy.mock.calls.filter(([, init]) => init?.method === "POST").map(([url, init]) => [url, init?.body]);
+    renderWithProviders(<TrustedAdultPanel />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel change request" }));
+    const dialog = await screen.findByRole("dialog", { name: "Cancel this change request?" });
+    expect(dialog).toHaveTextContent("your pending request about Jane Doe");
+    expect(dialog).toHaveTextContent("Their current approval stays as it is.");
+    expect(posts()).toEqual([]);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel change request" }));
+    await waitFor(() => expect(posts()).toEqual([["/api/trusted-adults/1/withdraw", JSON.stringify({ scope: "change" })]]));
+  });
+
   it("says a withdraw worked", async () => {
     mockFetchJson({
       "/api/trusted-adults/mine": { trustedAdults: [trustedAdult()] },

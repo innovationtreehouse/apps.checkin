@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Box, Button, Card, Checkbox, Group, Select, Stack, Switch, Text, TextInput, Title } from '@mantine/core';
 import { modals } from '@mantine/modals';
-import { errorMessage, HttpError, LoadError, showError, showSuccess, showWarning } from '@checkin/component-ui';
+import { ConfirmButton, errorMessage, HttpError, LoadError, showError, showSuccess, showWarning } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
 import { PEOPLE_PICKER_LIMIT, peoplePickerUrl } from '@/lib/peopleSearch';
 import { EntityPicker } from '@/components/admin/EntityPicker';
@@ -167,15 +167,18 @@ function Administrators({ programId, appliesToYear, lapsed, reloadProgram }: {
     api<{ people?: ParticipantOption[] }>(peoplePickerUrl(query, { filter: 'adults', year: String(appliesToYear) }))
       .then((d) => d.people ?? []), [appliesToYear]);
 
-  const run = async (work: () => Promise<unknown>, done: string) => {
+  /** Resolves to whether the work succeeded. */
+  const run = async (work: () => Promise<unknown>, done: string): Promise<boolean> => {
     setSaving(true);
     try {
       await work();
       showSuccess(done);
       setPicked(null);
       await Promise.all([reload(), reloadProgram()]);
+      return true;
     } catch (e) {
       showError(errorMessage(e));
+      return false;
     } finally {
       setSaving(false);
     }
@@ -193,10 +196,19 @@ function Administrators({ programId, appliesToYear, lapsed, reloadProgram }: {
               <Text>{a.person.name || 'Unnamed'}{a.person.email ? <Text component="span" c="dimmed" size="sm"> ({a.person.email})</Text> : null}</Text>
               {lapsed.has(a.personId) && <CheckLapsedBadge />}
             </Group>
-            <Button size="xs" variant="default" color="red" disabled={saving}
-              onClick={() => void run(() => api(`/api/programs/${programId}/administrators?personId=${a.personId}`, { method: 'DELETE' }), 'Administrator removed.')}>
-              Remove
-            </Button>
+            <ConfirmButton
+              size="xs" variant="default"
+              disabled={saving}
+              label="Remove"
+              title="Remove this administrator?"
+              loss={
+                <>
+                  <strong>{a.person.name || 'This person'}</strong> will no longer be able to reserve or unreserve places on this
+                  program as an administrator. You can appoint them again here if they still qualify and the program hasn&apos;t ended.
+                </>
+              }
+              onConfirm={() => run(() => api(`/api/programs/${programId}/administrators?personId=${a.personId}`, { method: 'DELETE' }), 'Administrator removed.')}
+            />
           </Group>
         ))}
         {data && administrators.length === 0 && <Text size="sm" c="dimmed">No administrators.</Text>}

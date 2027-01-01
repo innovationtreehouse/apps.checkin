@@ -1,7 +1,7 @@
 jest.mock("next-auth/react", () => jest.requireActual("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { mockFetchJson, renderWithProviders, resetRtl, setSession } from "@/test-helpers/rtl";
 import ReceiptAddresses from "../ReceiptAddresses";
 
@@ -30,10 +30,18 @@ describe("ReceiptAddresses", () => {
         );
     });
 
-    it("removes an address", async () => {
-        const fetchMock = mockFetchJson({ "/api/household/mail-aliases": [{ id: 1, address: "pat.home@example.com", approvedAt: null }] });
+    it.each([
+        ["a confirmed", "2026-12-01T00:00:00.000Z", "Receipts emailed from pat.home@example.com will no longer count as yours. You can add it again here, but finance would have to confirm it again first."],
+        ["a waiting", null, "This removes pat.home@example.com before finance confirms it."],
+    ])("asks before removing %s address, and removes it only once confirmed", async (_case, approvedAt, loss) => {
+        const fetchMock = mockFetchJson({ "/api/household/mail-aliases": [{ id: 1, address: "pat.home@example.com", approvedAt }] });
         renderWithProviders(<ReceiptAddresses />);
         fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+        const dialog = await screen.findByRole("dialog", { name: "Remove this address?" });
+        expect(dialog).toHaveTextContent(loss);
+        expect(fetchMock).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: "DELETE" }));
+
+        fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
         await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/household/mail-aliases/1", expect.objectContaining({ method: "DELETE" })));
     });
 
