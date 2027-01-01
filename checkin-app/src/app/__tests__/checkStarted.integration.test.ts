@@ -20,7 +20,7 @@ import { markCheckStarted } from '@/lib/membership/checkStarted';
 import { advanceExternalIfComplete } from '@/lib/membership/external';
 import { attest, boardResetReview, dismissCheckStarted, undoOwnApproval } from '@/lib/membership/review';
 import { settleHouseholdBg } from '@/lib/membership/settleHouseholdBg';
-import { householdCheckStandings } from '@/lib/membership/checkStanding';
+import { householdCheckStandings } from '@/lib/membership/checkRejections';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 
 import { testMembershipYear } from '@/test-helpers/membershipYear';

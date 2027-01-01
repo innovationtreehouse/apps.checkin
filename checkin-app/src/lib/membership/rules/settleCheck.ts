@@ -1,5 +1,5 @@
 import type { RecordedBlock } from "@/lib/membership/checkGate";
-import type { CheckStanding } from "@/lib/membership/checkStanding";
+import type { CheckStanding } from "@/lib/membership/checkRejections";
 import { SETTLE_BLOCKABLE_STATUSES, type ProcessStatus } from "@/lib/membership/lifecycle";
 
 const BLOCKABLE: readonly ProcessStatus[] = SETTLE_BLOCKABLE_STATUSES;

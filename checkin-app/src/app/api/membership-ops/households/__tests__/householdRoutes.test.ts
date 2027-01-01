@@ -14,7 +14,7 @@ import { PATCH as householdPATCH } from "@/app/api/membership-ops/households/[id
 import { PUT as participantPUT } from "@/app/api/membership-ops/people/[id]/route";
 import { POST as reassignPOST } from "@/app/api/membership-ops/people/[id]/household/route";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
-import { householdCheckStandings } from "@/lib/membership/checkStanding";
+import { householdCheckStandings } from "@/lib/membership/checkRejections";
 import { yearVariantId } from "@/lib/membership/payment";
 import { withArchivedHouseholds } from "@/lib/household/archived";
 import { logBackendError } from "@/lib/logger";
@@ -41,8 +41,8 @@ jest.mock("@/lib/membership/householdStatus", () => ({
     ...jest.requireActual("@/lib/membership/householdStatus"),
     lockAndFindDeniedHousehold: jest.fn().mockResolvedValue(null),
 }));
-jest.mock("@/lib/membership/checkStanding", () => ({
-    ...jest.requireActual("@/lib/membership/checkStanding"),
+jest.mock("@/lib/membership/checkRejections", () => ({
+    ...jest.requireActual("@/lib/membership/checkRejections"),
     householdCheckStandings: jest.fn().mockResolvedValue({ members: [], awaitingNaming: false }),
 }));
 jest.mock("@/lib/membership/payment", () => ({

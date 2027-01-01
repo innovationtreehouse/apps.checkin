@@ -1,4 +1,4 @@
-import type { CheckStanding } from "@/lib/membership/checkStanding";
+import type { CheckStanding } from "@/lib/membership/checkRejections";
 import type { ProcessStatus } from "@/lib/membership/lifecycle";
 import { blockStep, clearanceNeed, clearedStep, type BlockFacts } from "@/lib/membership/rules/settleCheck";
 

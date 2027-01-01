@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import type { DbClient } from "@/lib/db-client";
 import { bgStatus } from "@/lib/membership/bgStatus";
-import { checkStanding } from "@/lib/membership/checkStanding";
+import { checkStanding } from "@/lib/membership/checkRejections";
 import { lacksCurrentCheck } from "@/lib/membership/positionCheck";
 import { bgFreshThreshold, bgThresholdForYear, bgValidUntilBoundary } from "@/lib/membership/renewal";
 import { membershipYearOf, membershipYearStart } from "@/lib/programYear";

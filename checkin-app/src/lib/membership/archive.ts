@@ -2,7 +2,7 @@ import type { CloseReason, OrgMembershipProcess, OrgMembershipProcessKind } from
 import prisma from "@/lib/prisma";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { ReviewError, applicantHousehold, reviewHouseholds, throwIfMoved, wrongPersonClosedAt } from "@/lib/membership/review";
-import { reviewHoldsRejection } from "@/lib/membership/checkStanding";
+import { reviewHoldsRejection } from "@/lib/membership/checkRejections";
 import { DENY_CLOSE_REASON, HOUSEHOLD_CLOSABLE_STATUSES, RESTORABLE_STATUSES, closeRefusal, fromWhere, openProcess } from "@/lib/membership/lifecycle";
 import { advanceExternalIfComplete, pickUpMissedSignature } from "@/lib/membership/external";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";

@@ -9,7 +9,8 @@ import { GRANT_NEEDS_LEAD_EMAIL, hasLeadWithEmail } from "@/lib/household/leads"
 import { isTreehouseHousehold } from "@/lib/household/treehouseAccount";
 import { apply } from "@/lib/lifecycle/machine";
 import { lockProcessRows } from "@/lib/lockOrder";
-import { checkValidFor, householdCheckStandings, householdQualifies, jsonField } from "@/lib/membership/checkStanding";
+import { householdCheckStandings, householdQualifies } from "@/lib/membership/checkRejections";
+import { checkValidFor, jsonField } from "@/lib/membership/checkStanding";
 import { grantInFlightWhere } from "@/lib/membership/grant";
 import { applicationStepRefusal, BLOCKED_APPLICATION, HOUSEHOLD_CHANGED, HOUSEHOLD_DENIED, notReactivatableMessage, STAFF_HOUSEHOLD } from "@/lib/membership/grantRefusals";
 import { HOUSEHOLD, type HouseholdStatus } from "@/lib/membership/householdStatus";

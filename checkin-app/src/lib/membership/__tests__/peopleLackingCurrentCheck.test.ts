@@ -10,7 +10,8 @@ import prisma from "@/lib/prisma";
 import { SENT_BACK_AUDIT } from "@/test-helpers/undecidedRejection";
 import { gatePositionCheck, lacksCurrentCheck, peopleLackingCurrentCheck } from "../positionCheck";
 import { CHECK_ACKNOWLEDGEMENT_CODE } from "../positionCheckCode";
-import { checkStanding, checkValidFor, loadCheckReviews } from "../checkStanding";
+import { checkStanding, loadCheckReviews } from "../checkRejections";
+import { checkValidFor } from "../checkStanding";
 
 jest.mock("../checkStanding", () => ({ ...jest.requireActual("../checkStanding"), checkValidFor: jest.fn() }));
 

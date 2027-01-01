@@ -5,7 +5,7 @@ import { fromWhere, personBgOpen } from "@/lib/membership/lifecycle";
 import { KVA_KIND, findSignedCurrentKva } from "@/lib/membership/keyVolunteerProcess";
 import { recallSigningRequests } from "@/lib/membership/keyVolunteer";
 import { copySigningToRequests, moveSigningRequestPeople } from "@/lib/membership/signingRequestCopy";
-import { disputingReviews, loadCheckReviews } from "@/lib/membership/checkStanding";
+import { disputingReviews, loadCheckReviews } from "@/lib/membership/checkRejections";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";

@@ -18,7 +18,7 @@ import { recordUnreportedReversal } from "@/lib/finance/reconcile/liveOrder";
 import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
 import { membershipYearEnded, membershipYearLabel } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
-import { householdHasDisputedCheck } from "@/lib/membership/checkStanding";
+import { householdHasDisputedCheck } from "@/lib/membership/checkRejections";
 import { lockProcessRows } from "@/lib/lockOrder";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
 import type { DbClient, TxClient } from "@/lib/db-client";

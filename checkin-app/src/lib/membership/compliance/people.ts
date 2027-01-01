@@ -1,5 +1,5 @@
 import type { DbClient } from "@/lib/db-client";
-import { disputingReviews, loadCheckReviews } from "@/lib/membership/checkStanding";
+import { disputingReviews, loadCheckReviews } from "@/lib/membership/checkRejections";
 import { personBgOpen } from "@/lib/membership/lifecycle";
 import { bgFreshThreshold, personBgVerdict } from "@/lib/membership/personBgCheck";
 import { hasKnownAge } from "@/lib/programAge";

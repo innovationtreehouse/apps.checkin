@@ -16,7 +16,7 @@ import { orgToday } from '@/lib/appSettings';
 import { complianceReport } from '@/lib/membership/compliance/report';
 import { eligibleReviewProcessIds } from '@/lib/membership/review';
 import { bgFreshThreshold, personBgVerdict } from '@/lib/membership/personBgCheck';
-import { householdCheckStandings, householdQualifies } from '@/lib/membership/checkStanding';
+import { householdCheckStandings, householdQualifies } from '@/lib/membership/checkRejections';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { roleRows } from '@/lib/dev/fixtureRoles';
