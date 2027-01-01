@@ -62,6 +62,8 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
     "program.reservation.releasedSummary": "Released-reservations summary",
     "program.ongoingNoNextRun": "Ongoing-run-without-next-run email",
     "receipt.rejected": "Receipt-rejected email",
+    "receipt.confirmationRequested": "Receipt-confirmation request",
+    "receipt.confirmationReminder": "Receipt-confirmation reminder",
     "expense.lineRejected": "Expense-line-rejected email",
     "expense.reimbursementComplete": "Reimbursement-complete email",
     "donation.inKindThanks": "Donor letter",

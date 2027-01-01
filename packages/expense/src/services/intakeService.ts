@@ -14,6 +14,7 @@ import { createProvisionalItemMapRepository } from "../repositories/provisionalI
 import { createProvisionalResolutionRepository } from "../repositories/provisionalResolution";
 import { createProvisionalItemMapService } from "./provisionalItemMapService";
 import { readExpenseSettings } from "./settingsService";
+import { oweConfirmationRequest, sendOutcomeNotices } from "../lib/outcome-notices";
 import { recordSubmitterSeats } from "./submitterSeatService";
 import { ServiceError } from "@checkin/component-kit";
 import { formatCents, receiptMath } from "@checkin/money";
@@ -228,7 +229,9 @@ async function createExpense(receipt: CompletedReceipt): Promise<void> {
       const signer = { userId: confirmation.onBehalfByPersonId ?? reimburseePersonId, username: null };
       await recordSubmitterSeats(tx, receipt.receiptId, lineItemIds, signer, { reimburseePersonId, confirmedAt: confirmation.confirmedAt, reason: confirmation.onBehalfReason });
     }
+    await oweConfirmationRequest(tx, receipt.orgId, receipt.receiptId);
   });
+  await sendOutcomeNotices([receipt.receiptId]);
 }
 
 /** The receipt review to store with the expense, or null when the receipt sent neither part. */

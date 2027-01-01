@@ -207,6 +207,8 @@ first match:
 A receipt in another currency always needs finance review. Its amounts stay as printed;
 finance's approval stores the dollar total charged in `usdTotalCents`. Changing the
 currency, an amount or a line clears that total and the approval, both audited.
+A confirmation or an approval carries the figures its page showed, and is refused with a
+409 when the receipt's figures are no longer those.
 
 Each stop returns to `uploaded` when resolved, and the pipeline runs again.
 Reading comes before the chain:
@@ -400,6 +402,13 @@ shows a DMARC pass for that domain and a DKIM pass signed by exactly that domain
 | Anyone else | `held`, with a reason, until finance assigns or discards it |
 | Anyone else, file refused | `held` with no file, naming the file and why, until finance discards it |
 
+Nobody in finance discards mail whose sender address is theirs or their household's: a
+sign-in email, or an added address, approved or waiting. The address need not have
+passed the sender check, so forged mail is refused too, and stays for another finance
+holder; held mail still meets the 90-day auto-discard. "Discard and ignore this file"
+is refused whole while any stored copy of the file is from the actor's household. Each
+refusal is audited as `mail_discard_refused`.
+
 **Replies.** No email about a mailed message goes out until the message is settled:
 none of its files is held or deferred, and its stored copy is processed. Then a sender
 whose DMARC passed, on mail a person wrote, gets one email naming the receipts and, for
@@ -491,7 +500,7 @@ each in its own `try/catch` and each returning counts only. None retries a faile
 | `sweepInterruptedOcr` | `auto_upload` older than ten minutes to `ocr_failed` | 50 |
 | `sweepStuckUploaded` | `uploaded` idle for over an hour to `flow_error` | 50 |
 | `takeInMailbox` | captures and processes the mailbox, and answers once that is done; the reading drain (`drainOcrQueue`) then reads `ocr_queued` receipts under the mail lease after the request answers, with or without a mailbox bound | see [Mail](#mail) and [OCR](#ocr) |
-| `sweepOutcomeNotices` | hands the outcome emails still owed to a receipt's uploader and the person reimbursed to checkin's email outbox, oldest first. A failed send is the outbox's stuck item; the sweep never resends one. A hand-over that fails leaves the notice stuck on the Problems list (`outcome email`, with Retry) and counts toward the run's failures; the sweep never hands a stuck notice over again | 50 |
+| `sweepOutcomeNotices` | hands the outcome emails still owed to a receipt's uploader and the person reimbursed to checkin's email outbox, oldest first. A failed send is the outbox's stuck item; the sweep never resends one. A hand-over that fails leaves the notice stuck on the Problems list (`outcome email`, with Retry) and counts toward the run's failures; the sweep never hands a stuck notice over again. It then owes and hands over the one-week [confirmation emails](#confirmation-emails) now due, longest wait first | 50, and 50 one-week emails |
 | `discardUnclaimedHeldMail` | a `held` mail item 90 days after it was held to `discarded`, audited as a finance discard is, with no actor; deletes its object. The original email stays in the org mailbox | 50 |
 | `sweepExpiredFiles` | deletes a receipt's object once its retention has ended and clears `file_key`; clears a discarded mail item's `file_key` 30 days after the discard, once its restore window has closed. Each is audited | 50 of each |
 
@@ -502,6 +511,28 @@ tab carries a red pill counting the held items due for discard within the window
 page lists them at the top, soonest first, with each one's sender, arrival and discard date,
 and each held item's card shows its discard date. No email is sent. The discard itself does
 not wait for the warning: an item held 90 days is discarded whether or not anyone saw it.
+
+## Confirmation emails
+
+A reimbursement waits for the person reimbursed to confirm it: in `submitter_review`, and once its
+expense exists, while a line lacks the submitter seat. Each wait sends that person at most two emails:
+
+- **When it starts** (`receipt.confirmationRequested`), owed in the transaction that starts it: the
+  move into `submitter_review`, finance naming the person on the expense, or an expense that arrives
+  unconfirmed. Someone who uploaded their own receipt is not sent it, unless somebody else's change
+  sends the receipt back to them.
+- **After a week** (`receipt.confirmationReminder`, `REMIND_AFTER_MS`), owed by the daily sweep, to
+  the person's own uploads too.
+
+Both are rows in the outcome notice tables, whose `event` ends with the id of the audit row that
+started the wait. So a rerun or an overlapping run owes nothing more, and a new wait owes its own
+two. The wait is read again just before the hand-over, and a row whose wait is over is closed with
+nothing sent. Expense holds the rows of a wait it keeps; the person's page and menu count read the
+same conditions (`lib/confirmationWaits.ts` in each library).
+
+A person with no account to sign in with (checkin's `peopleWithoutAccount`) can't confirm and is
+emailed nothing; the Board's count shows the receipt. One who turned off emails about their receipts
+and reimbursements gets neither email. The sweep owes at most 50 one-week emails a run in each library.
 
 ## Stuck receipts
 

@@ -71,6 +71,19 @@ describe("safety/emergency-contacts page", () => {
     expect(screen.queryByText("Keyholder House")).not.toBeInTheDocument();
   });
 
+  it("warns about an invalid contact and never lists it as one to call", async () => {
+    setSession({ id: 1, isKeyholder: true });
+    const [household] = households;
+    mockFetchJson({ "/api/safety/emergency-contacts": { households: [
+      { ...household, emergencyContacts: [{ ...household.emergencyContacts[0], invalid: true }] },
+    ] } });
+    renderWithProviders(<EmergencyContactsPage />);
+
+    expect(await screen.findByText(/One or more contacts are invalid/)).toBeInTheDocument();
+    expect(screen.getByText("Not Configured")).toBeInTheDocument();
+    expect(screen.queryByText(/Gary Guardian/)).not.toBeInTheDocument();
+  });
+
   it("shows the failure, not an empty directory, when the load fails", async () => {
     setSession({ id: 1, isSysadmin: true });
     mockFetchJson({});

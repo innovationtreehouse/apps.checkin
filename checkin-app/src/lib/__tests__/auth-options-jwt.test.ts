@@ -213,6 +213,21 @@ describe('jwt() callback — revocation enforcement on refresh', () => {
         expect(result.toolStatuses).toEqual([{ toolId: 1, level: 'CERTIFIED' }]);
     });
 
+    it('roles removed since the last refresh ⇒ each flag forced false, session kept', async () => {
+        const removed = { isSysadmin: false, isBoardMember: false, isKeyholder: false, isBackgroundCheckReviewer: false };
+        mockFindUnique.mockResolvedValue(dbParticipant(removed));
+
+        const result = await callRefresh({
+            id: 7,
+            isSysadmin: true,
+            isBoardMember: true,
+            isKeyholder: true,
+            isBackgroundCheckReviewer: true,
+        });
+
+        expect(result).toMatchObject({ id: 7, email: 'p@example.com', denied: false, ...removed });
+    });
+
     it("re-stamps the age band against the org's day, not a compiled-in zone", async () => {
         mockFindUnique.mockResolvedValue(dbParticipant({ dateOfBirth: new Date('2008-10-12T00:00:00.000Z'), isDeclaredAdult: false }));
 

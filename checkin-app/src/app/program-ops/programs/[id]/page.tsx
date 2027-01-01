@@ -19,6 +19,7 @@ import type { EnrollmentStatus, ProgramPhase } from '@/generated/prisma/client';
 import { useMembershipYearBoundary } from '../../ProgramYearField';
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 import { mayManageProgram } from "@/lib/programs/rules/programAccess";
+import { PHASE_BADGE } from "@/lib/programs/phaseBadge";
 // Optional fields include those the response stripper drops for a viewer without the grant.
 export type ProgramDetail = {
   id: number;
@@ -80,13 +81,6 @@ export type ProgramDetail = {
 export type ParticipantOption = { id: number; name: string | null; email: string; leaderIneligibility?: string | null };
 // The eligible-participants search returns names only, plus the program's age-fit label.
 export type EligibleOption = { id: number; name: string | null; ageWarning: string | null };
-
-const PHASE_BADGE: Record<string, { label: string; color: string }> = {
-  PLANNING: { label: 'Planning', color: 'gray' },
-  UPCOMING: { label: 'Upcoming', color: 'yellow' },
-  RUNNING: { label: 'Running', color: 'cyan' },
-  FINISHED: { label: 'Finished', color: 'teal' },
-};
 
 export default function ProgramDetailsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -151,7 +145,7 @@ export default function ProgramDetailsPage({ params }: { params: Promise<{ id: s
         <Group justify="space-between" align="center" wrap="wrap" mb="lg">
           <Group align="center" gap="sm">
             <Title order={1}>{program.name}</Title>
-            {phaseBadge && <Badge color={phaseBadge.color} variant="light" size="lg">{phaseBadge.label}</Badge>}
+            <Badge color={phaseBadge.color} variant="light" size="lg">{phaseBadge.label}</Badge>
           </Group>
           <Group gap="sm">
             {user?.isBoardMember && (

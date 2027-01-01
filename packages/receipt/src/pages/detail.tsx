@@ -12,7 +12,7 @@ import ReceiptEditor from "../components/ReceiptEditor";
 import { CONFIRM_AS_READ, confirmedByReimbursee, DollarTotal } from "../components/ConfirmationList";
 import { api, BASE, errorMessage, outcomeSteps, receiptStateLabel, send, showFlowFailed, useLoad, useRoles, type ReceiptListRow } from "../components/api";
 import { formatCents } from "@checkin/money";
-import { draftBalance, draftCurrency, draftMath, draftProblem, draftedReceipt, EMPTY_DRAFT, hasTypedDetails, isDirty, parseCents, planSave, toDollars, type Draft, type ServerLine } from "../components/receiptDraft";
+import { draftBalance, draftCurrency, draftMath, draftProblem, draftTooLong, draftedReceipt, EMPTY_DRAFT, hasTypedDetails, isDirty, parseCents, planSave, toDollars, type Draft, type ServerLine } from "../components/receiptDraft";
 import { returnQueue, reviewDetailHref, reviewHref } from "../components/reviewQueue";
 import { useReceipts } from "../components/useReceipts";
 import { RECEIPT_CONFIRM_NAV } from "../nav";
@@ -301,6 +301,8 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
   const hrefOf = (other: string) => reviewDetailHref(other, returnQueue(queueParam, r.state));
   const editing = EDITABLE.has(r.state) && !r.pushedAt && mayEdit;
   const dirty = editing && isDirty(r, draft);
+  // Every button that saves the draft is off while a box is over its limit.
+  const tooLong = editing && draftTooLong(r, draft);
   const totalsOff = r.state === "validation_failed";
   // A saved receipt whose lines already add up still needs a way out of Totals off.
   const savedAddsUp = totalsOff && draftMath(r, EMPTY_DRAFT)?.balanced === true;
@@ -504,7 +506,7 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
 
           {editing && (
             <Group gap="xs">
-              <Button size="xs" disabled={!dirty && !savedAddsUp && !savedTyped} loading={saving} onClick={() => void (totalsOff ? saveTotalsOff() : unread ? afterSave(() => resubmit(dirty)) : save())}>Save changes</Button>
+              <Button size="xs" disabled={tooLong || (!dirty && !savedAddsUp && !savedTyped)} loading={saving} onClick={() => void (totalsOff ? saveTotalsOff() : unread ? afterSave(() => resubmit(dirty)) : save())}>Save changes</Button>
               {dirty && (
                 <Button size="xs" variant="subtle" disabled={saving} onClick={() => setDraft(EMPTY_DRAFT)}>Undo changes</Button>
               )}
@@ -517,12 +519,12 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
                 {reimburseeConfirms ? (
                   <Text size="sm" c="dimmed">The person reimbursed confirms the lines and amounts.</Text>
                 ) : (
-                  <Button size="xs" disabled={saving} onClick={() => void afterSave(() => act("/submitter-confirm", "POST", { shown: shownFigures(draftedReceipt(r, draft)) }, "Confirmed", "Couldn't confirm this receipt", false, true))}>
+                  <Button size="xs" disabled={saving || tooLong} onClick={() => void afterSave(() => act("/submitter-confirm", "POST", { shown: shownFigures(draftedReceipt(r, draft)) }, "Confirmed", "Couldn't confirm this receipt", false, true))}>
                     {r.needsReimbursement ? CONFIRM_AS_READ : "Confirm"}
                   </Button>
                 )}
                 {isAdult && !r.isInKind && (
-                  <Button size="xs" variant="light" disabled={saving} onClick={() => void afterSave(() => act("/reimbursement", "PUT", { needsReimbursement: !r.needsReimbursement }, "Updated", "Couldn't change who paid"))}>
+                  <Button size="xs" variant="light" disabled={saving || tooLong} onClick={() => void afterSave(() => act("/reimbursement", "PUT", { needsReimbursement: !r.needsReimbursement }, "Updated", "Couldn't change who paid"))}>
                     {r.needsReimbursement ? "I didn't pay for this" : "I paid for this myself"}
                   </Button>
                 )}
@@ -582,7 +584,7 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
                       w="fit-content"
                       color="green"
                       disabled={takesDollars && !usdCents}
-                      onClick={() => void act("/approve", "POST", takesDollars && usdCents ? { usdTotal: usdCents / 100 } : {}, "Approved", "Couldn't approve this receipt", true, true)}
+                      onClick={() => void act("/approve", "POST", { shown: shownFigures(r), ...(takesDollars && usdCents ? { usdTotal: usdCents / 100 } : {}) }, "Approved", "Couldn't approve this receipt", true, true)}
                     >
                       Approve
                     </Button>

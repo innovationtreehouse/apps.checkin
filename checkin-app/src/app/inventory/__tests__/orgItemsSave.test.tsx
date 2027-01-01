@@ -150,7 +150,8 @@ describe("Adding an org item", () => {
 
 describe("Removing an org item", () => {
   async function confirmRemoval() {
-    render(<MantineProvider><OrgItemsPage /></MantineProvider>);
+    // env="test" turns the fade off, so a closed dialog leaves the page at once.
+    render(<MantineProvider env="test"><OrgItemsPage /></MantineProvider>);
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("Remove 0000000000017 from organization inventory? Its quantities and locations are lost.");

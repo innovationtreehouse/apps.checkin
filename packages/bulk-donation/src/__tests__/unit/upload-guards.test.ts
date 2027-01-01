@@ -23,9 +23,9 @@ vi.mock("../../lib/csv-parser", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../lib/csv-parser")>();
   return {
     ...real,
-    parseBenevityCsv: (buffer: Buffer) => {
+    readBenevityCsv: (buffer: Buffer) => {
       if (parseSpy.fail) throw parseSpy.fail;
-      return real.parseBenevityCsv(buffer);
+      return real.readBenevityCsv(buffer);
     },
   };
 });

@@ -7,6 +7,7 @@ jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), u
 import { screen, fireEvent, waitFor } from "@testing-library/react";
 import { renderWithProviders, mockFetchJson, setSession, setSearchParams, resetRtl, router } from "@/test-helpers/rtl";
 import { notifications } from "@mantine/notifications";
+import { SAME_NAME_CODE } from "@checkin/component-kit/sameName";
 import { TREEHOUSE_SIGN_IN_REFUSAL } from "@/lib/household/treehouseAccount";
 import NewParticipantPage from "../page";
 
@@ -499,5 +500,72 @@ describe("membership-ops/people/new page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create Participant" }));
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(JSON.parse(String(posts()[0][1]?.body))).toMatchObject({ email: null, parentEmail: "parent@example.com" });
+  });
+
+  describe("a name already in the household", () => {
+    const WARNING = "Already in this household with this name: Kid Name (#41).";
+    const warning = () => screen.queryByText(WARNING);
+    let posts: Record<string, unknown>[];
+
+    /** The server asks about the name until the save acknowledges it. */
+    function askUntilAcknowledged() {
+      posts = [];
+      global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+        let body: unknown = { households: [household] };
+        let status = 200;
+        if (init?.method === "POST") {
+          const sent = JSON.parse(String(init.body));
+          posts.push(sent);
+          status = sent.acknowledgeSameName ? 200 : 409;
+          body = sent.acknowledgeSameName ? { participant: { email: null }, warning: null } : { error: WARNING, code: SAME_NAME_CODE };
+        }
+        return { ok: status === 200, status, json: async () => body, text: async () => JSON.stringify(body) };
+      }) as unknown as typeof fetch;
+    }
+
+    const submit = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Create Participant" }));
+      expect(await screen.findByText(WARNING)).toBeInTheDocument();
+    };
+
+    beforeEach(async () => {
+      setSession({ id: 1, isSysadmin: true });
+      askUntilAcknowledged();
+      renderWithProviders(<NewParticipantPage />);
+      await enterChild();
+    });
+
+    it("shows the warning, keeps what was typed, and adds them on Add a new person anyway", async () => {
+      enterParent();
+      await submit();
+      expect(notifications.show).not.toHaveBeenCalledWith(expect.objectContaining({ color: "red" }));
+      expect(screen.getByPlaceholderText("e.g. Jane Doe")).toHaveValue("Kid Name");
+      expect(screen.getByLabelText("Date of Birth")).toHaveValue("2015-01-01");
+      expect(parentEmailField()).toHaveValue("parent@example.com");
+      expect(posts[0]).not.toHaveProperty("acknowledgeSameName");
+
+      fireEvent.click(screen.getByRole("button", { name: "Add a new person anyway" }));
+      await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Participant Kid Name successfully!" })));
+      expect(posts[1]).toEqual({ ...posts[0], acknowledgeSameName: true });
+      expect(warning()).not.toBeInTheDocument();
+    });
+
+    it("clears the warning when the name or the parent's email changes", async () => {
+      enterParent();
+      await submit();
+      fireEvent.change(screen.getByPlaceholderText("e.g. Jane Doe"), { target: { value: "Other Kid" } });
+      expect(warning()).not.toBeInTheDocument();
+
+      await submit();
+      fireEvent.change(parentEmailField()!, { target: { value: "other@example.com" } });
+      expect(warning()).not.toBeInTheDocument();
+    });
+
+    it("clears the warning when the household changes", async () => {
+      await pickHousehold();
+      await submit();
+      fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+      expect(warning()).not.toBeInTheDocument();
+    });
   });
 });

@@ -5,7 +5,7 @@ import { importReceipts } from "../../services/importService";
 import { orgSettingsService } from "../../services/orgSettingsService";
 import { receiptService } from "../../services/receiptService";
 import { describeDb, placeIn } from "../helpers/db";
-import { ALICE, BOB, FINANCE, TEST_ORG_ID, actAs, actions, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead, confirmAsReimbursee, submitterConfirm } from "../helpers/setup";
+import { ALICE, BOB, FINANCE, TEST_ORG_ID, actAs, actions, approveFinancial, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead, confirmAsReimbursee, submitterConfirm } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
 const reimbursees = {
@@ -28,9 +28,9 @@ const euros = (over: Record<string, unknown> = {}) =>
 const upload = (over: Record<string, unknown> = {}, details = euros()) => uploadRead(textFile(), "text/plain", { details, ...over });
 const detailOf = (id: string) => db.receiptDetail.findUniqueOrThrow({ where: { id } });
 const auditOf = (id: string, action: string) => db.receiptAuditLog.findMany({ where: { receiptId: id, action } });
-const approve = (id: string, body?: unknown) => {
+const approve = (id: string, body?: { usdTotal?: unknown }) => {
   actAs(FINANCE);
-  return receiptService.approveFinancial(id, body);
+  return approveFinancial(id, body);
 };
 
 describeDb("a receipt in another currency", () => {

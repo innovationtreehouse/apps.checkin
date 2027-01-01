@@ -22,6 +22,12 @@ it('matches whole names, ignoring case and extra spaces', async () => {
     });
 });
 
+it('looks only in the household given', async () => {
+    findMany.mockResolvedValue([row(1, 'Dana Field')]);
+    expect(await peopleNamed(db, 'Dana Field', 70)).toHaveLength(1);
+    expect(findMany.mock.calls[0][0].where).toMatchObject({ householdId: 70, household: { archivedAt: null } });
+});
+
 it('matches nobody for a blank name, without a query', async () => {
     expect(await peopleNamed(db, '  ')).toEqual([]);
     expect(findMany).not.toHaveBeenCalled();

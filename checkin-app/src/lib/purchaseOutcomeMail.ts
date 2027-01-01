@@ -1,6 +1,7 @@
 /**
  * The email telling a purchaser what became of their receipt: to its uploader, and separately to
- * the person reimbursed when that is someone else. It carries only what the recipient's own
+ * the person reimbursed when that is someone else. A confirmation still to be given is asked of the
+ * person reimbursed alone, whoever uploaded the receipt. It carries only what the recipient's own
  * receipt pages show, and never names the other recipient.
  */
 import prisma from "@/lib/prisma";
@@ -8,7 +9,7 @@ import { config } from "@/lib/config";
 import { postKeyed } from "@/lib/emailOutbox";
 import { SIGN_IN_VERIFIED_PERSON } from "@/lib/person/filters";
 
-export type PurchaseOutcome = "receipt_rejected" | "expense_line_rejected" | "reimbursement_complete";
+export type PurchaseOutcome = "receipt_rejected" | "expense_line_rejected" | "reimbursement_complete" | "confirmation_requested" | "confirmation_reminder";
 
 export type OutcomeRecipient = "uploader" | "reimbursee";
 
@@ -20,13 +21,19 @@ export interface PurchaseOutcomeNotice {
   retailer: string | null;
   /** As the receipt stores it; a `YYYY-MM-DD` value is shown as a written date. */
   receiptDate: string | null;
+  /** The person reimbursed confirms on the receipt's own page, not the confirm page. */
+  confirmsOnReceipt?: boolean;
 }
 
 const TEMPLATE = {
   receipt_rejected: "receipt.rejected",
   expense_line_rejected: "expense.lineRejected",
   reimbursement_complete: "expense.reimbursementComplete",
+  confirmation_requested: "receipt.confirmationRequested",
+  confirmation_reminder: "receipt.confirmationReminder",
 } as const;
+
+const asksToConfirm = ({ outcome }: PurchaseOutcomeNotice): boolean => outcome === "confirmation_requested" || outcome === "confirmation_reminder";
 
 const RECEIPT_WORDING: Record<OutcomeRecipient, string> = {
   uploader: "your receipt",
@@ -35,6 +42,7 @@ const RECEIPT_WORDING: Record<OutcomeRecipient, string> = {
 
 /** The person a copy goes to, or null when that copy is owed to no one. */
 export function recipientOf(notice: PurchaseOutcomeNotice, to: OutcomeRecipient): number | null {
+  if (asksToConfirm(notice)) return to === "reimbursee" ? notice.reimburseePersonId : null;
   if (to === "uploader") return notice.uploaderPersonId;
   if (notice.reimburseePersonId === null || notice.reimburseePersonId === notice.uploaderPersonId) return null;
   return notice.reimburseePersonId;
@@ -71,6 +79,7 @@ export async function postPurchaseOutcome(notice: PurchaseOutcomeNotice, to: Out
   });
   if (!person?.email) return;
   if (!wantsPurchaseOutcomes(person.notificationSettings)) return;
+  const page = asksToConfirm(notice) && !notice.confirmsOnReceipt ? "confirm" : encodeURIComponent(notice.receiptId);
   await postKeyed({
     key: TEMPLATE[notice.outcome],
     to: person.email,
@@ -79,7 +88,7 @@ export async function postPurchaseOutcome(notice: PurchaseOutcomeNotice, to: Out
       receipt: RECEIPT_WORDING[to],
       retailer: notice.retailer ?? "—",
       date: writtenDate(notice.receiptDate),
-      actionLink: `${config.baseUrl()}/receipts/${encodeURIComponent(notice.receiptId)}`,
+      actionLink: `${config.baseUrl()}/receipts/${page}`,
     },
     about: `to the ${ABOUT[to]} of receipt ${notice.receiptId}`,
     idempotencyKey,

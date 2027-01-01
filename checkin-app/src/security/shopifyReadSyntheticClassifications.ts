@@ -39,6 +39,9 @@ export const classifications = {
     reason: "internal",
     // True when `reason` was worked out when the page loaded and rests on the app's state now.
     reasonAsOfNow: "internal",
+    // True when the own-household rule bars the viewer from acting on the problem;
+    // null when the order behind it couldn't be read, so the answer isn't known.
+    ownHousehold: "internal",
   },
   // The order behind a queue row, read from the mirror when the page loads.
   PaymentQueueOrder: {

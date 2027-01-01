@@ -13,9 +13,11 @@ import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { DELETE, POST } from "@/app/api/settings/membership/volunteer-designations/route";
 import { ARCHIVED_HOUSEHOLD_REFUSAL } from "@/lib/household/archiveGuard";
+import { logBackendError } from "@/lib/logger";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
+jest.mock("@/lib/logger", () => ({ ...jest.requireActual("@/lib/logger"), logBackendError: jest.fn() }));
 jest.mock("@/lib/membership/selfGrantGuard", () => ({ refuseSelfGrant: jest.fn().mockResolvedValue(false), SELF_GRANT_REFUSAL_MESSAGE: "refused" }));
 
 const designationDelegate = { findMany: jest.fn(), create: jest.fn(), findUnique: jest.fn(), deleteMany: jest.fn() };
@@ -65,6 +67,20 @@ beforeEach(() => {
 
 describe("POST volunteer-designations — existing person", () => {
     beforeEach(() => findPeople.mockResolvedValue([person("pat.example@gmail.com", 20, { id: 30, isVolunteerFamily: false })]));
+
+    it("answers a confirm whose write fails as an error, never as marked", async () => {
+        const quiet = jest.spyOn(console, "error").mockImplementation(() => {});
+        const failure = new Error("database went away");
+        findPeople.mockResolvedValue([person("pat@example.com", 20, { id: 30, isVolunteerFamily: false })]);
+        tx.orgMembership.update.mockRejectedValueOnce(failure);
+
+        const res = await post({ email: "pat@example.com", confirmHouseholdId: 20 });
+        quiet.mockRestore();
+
+        expect(res.status).toBe(500);
+        expect(await res.json()).toEqual({ error: "Internal Server Error" });
+        expect(logBackendError).toHaveBeenCalledWith(failure, "POST /api/settings/membership/volunteer-designations");
+    });
 
     it("shows the canonical match and writes nothing without a confirm", async () => {
         const res = await post({ email: "PatExample+x@googlemail.com" });

@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
+import { SAME_NAME_CODE } from "@checkin/component-kit/sameName";
 import { orgToday } from "@/lib/appSettings";
 import prisma from "@/lib/prisma";
+import type { AgeToCome } from "@/generated/prisma/client";
 import { withAuth } from "@/lib/auth";
 import { logBackendError } from "@/lib/logger";
 import { HouseholdLeadLimitError, HouseholdLeadYouthError, householdLeadsWhere } from "@/lib/household/leads";
@@ -8,8 +10,9 @@ import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { type EmergencyContactWarning, reconcileAndWarn } from "@/lib/emergencyContacts/service";
 import { acceptedAgeToCome, AGE_REQUIRED_REFUSAL, InvalidDobError, normalizeAdultDob } from "@/lib/person/adultDob";
 import { nameWrite } from "@/lib/person/name";
+import { peopleNamed } from "@/lib/person/sameName";
 import { createInOwnHousehold, type OwnHouseholdPerson } from "@/lib/person/ownHousehold";
-import { createPersonInHousehold } from "@/lib/person/householdCommands";
+import { addPersonToHousehold, createPersonInHousehold } from "@/lib/person/householdCommands";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { type DbClient, type TxClient, withTx } from "@/lib/db-client";
@@ -19,7 +22,7 @@ import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } f
 import { lockBoardRoles } from "@/lib/roles";
 import { lockAndFindDeniedHousehold, raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
-import { TREEHOUSE_HOUSEHOLD_REFUSAL, TREEHOUSE_SIGN_IN_REFUSAL, TreehouseHouseholdError, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
+import { TREEHOUSE_HOUSEHOLD_REFUSAL, TREEHOUSE_SIGN_IN_REFUSAL, TreehouseHouseholdError, TreehouseSignInError, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { isOrgAccount } from "@/lib/orgAccount";
 
 /** The household the person would join is DENIED. */
@@ -39,18 +42,31 @@ class SelfGrantAddError extends Error {
     }
 }
 
+/** Someone in the household the person would join has their name, and the actor has not said to go ahead. */
+class SameNameAddError extends Error {
+    constructor(people: readonly { id: number; name: string; email: string | null }[]) {
+        const who = people.map((p) => `${p.name} (${[`#${p.id}`, p.email].filter(Boolean).join(", ")})`).join("; ");
+        super(`Already in this household with this name: ${who}. Add a new person only if this is someone else.`);
+    }
+}
+
 const OWN_HOUSEHOLD_ADD = "You cannot add someone to your own household — someone outside your household must.";
 const SHARED_EMAIL_REFUSAL = "The participant and their parent can't share an email. If the participant doesn't have their own, leave theirs blank.";
 
-type AddedPerson = { id: number; householdId: number; email: string | null; name: string };
+type AddedPerson = { id: number; householdId: number; email: string | null; name: string; ageToCome: AgeToCome | null };
 
-/** Audits the staff add of `person`, in the shape a household lead's add uses. */
+/** Audits the staff add of `person`, in the shape a household lead's add uses, plus any age group recorded for them. */
 async function auditAdd<T extends AddedPerson>(tx: TxClient, actorId: number, person: T): Promise<T> {
     await recordAudit(tx, personActor(actorId), {
         action: "EDIT",
         tableName: "Person",
         affectedEntityId: person.id,
-        newData: { householdId: person.householdId, email: person.email, name: person.name },
+        newData: {
+            householdId: person.householdId,
+            email: person.email,
+            name: person.name,
+            ...(person.ageToCome && { ageToCome: person.ageToCome }),
+        },
     });
     return person;
 }
@@ -69,6 +85,7 @@ type AddPersonBody = {
     ageToCome?: unknown;
     householdId?: number;
     alreadyMember?: unknown;
+    acknowledgeSameName?: unknown;
 };
 
 export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (req, auth) => {
@@ -195,19 +212,23 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                     throw new DeniedHouseholdAddError(targetHouseholdId);
                 }
                 await lockLiveHouseholds(tx, [targetHouseholdId]);
+                // addPersonToHousehold refuses this too; here it answers ahead of the own-household and no-lead refusals.
                 if (await isTreehouseHousehold(tx, targetHouseholdId)) throw new TreehouseHouseholdError();
                 // Re-read under the Household lock, so an actor who joined the household since the check above is refused.
                 const lockedRefusal = await ownHouseholdRefusal(tx, targetHouseholdId);
                 if (lockedRefusal) throw new SelfGrantAddError(lockedRefusal);
+                // Under the Household lock, so a repeated save sees the person the first one added. A household
+                // with no lead has no members, so nobody is asked about a name and then refused for want of a lead.
+                const sameName = body.acknowledgeSameName === true ? [] : await peopleNamed(tx, personName, targetHouseholdId);
+                if (sameName.length > 0) throw new SameNameAddError(sameName);
                 // Read under the Household lock, the one a lead demote takes, so a demote can't empty it meanwhile.
                 if (await tx.person.count({ where: householdLeadsWhere(targetHouseholdId) }) === 0) {
                     throw new LeaderlessHouseholdAddError();
                 }
-                if (email) await removeAliasesForSignInEmail(tx, email, personActor(auth.user.id), "participant_add");
-                const person = await auditAdd(tx, auth.user.id, await createPersonInHousehold(tx, targetHouseholdId, {
-                    name: personName,
-                    ...(email && { email }),
-                    ...age,
+                const person = await auditAdd(tx, auth.user.id, await addPersonToHousehold(tx, targetHouseholdId, {
+                    email: email || null,
+                    details: () => ({ name: personName, ...age }),
+                    by: { actor: personActor(auth.user.id), cause: "participant_add" },
                 }));
                 // The new person may be one of the household's emergency contacts: flag that contact and warn.
                 return { person, warning: await reconcileAndWarn(tx, targetHouseholdId) };
@@ -247,6 +268,9 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
             await recordSelfGrantRefusal(prisma, error.refusal);
             return apiError(OWN_HOUSEHOLD_ADD, 403);
         }
+        if (error instanceof SameNameAddError) {
+            return NextResponse.json({ error: error.message, code: SAME_NAME_CODE }, { status: 409 });
+        }
         if (error instanceof LeaderlessHouseholdAddError) {
             return apiError("That household has no lead, so no one can be added to it. Choose a household that has a lead, or add this person in a household of their own.", 409);
         }
@@ -257,7 +281,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
         if (error instanceof HouseholdLeadLimitError) {
             return apiError(error.message, 400);
         }
-        if (error instanceof ArchivedHouseholdError || error instanceof TreehouseHouseholdError) {
+        if (error instanceof ArchivedHouseholdError || error instanceof TreehouseHouseholdError || error instanceof TreehouseSignInError) {
             return apiError(error.message, error.status);
         }
         if (error instanceof DeniedHouseholdAddError) {

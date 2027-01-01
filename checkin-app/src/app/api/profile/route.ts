@@ -6,7 +6,7 @@ import { withAuth } from "@/lib/auth";
 import { handler, notFound, unauthorized } from "@/security/handler";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { isYouthPerson } from "@/lib/programAge";
-import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL, changesAge, InvalidDobError, leavesAgeUnknown, normalizeAdultDob } from "@/lib/person/adultDob";
+import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL, changesAge, InvalidDobError, leavesAgeUnknown, normalizeAdultDob, YOUTH_READ_ONLY_REFUSAL } from "@/lib/person/adultDob";
 import { setsHouseholdAges } from "@/lib/household/leads";
 import { nameWrite, nicknameWrite, isNicknameWrite } from "@/lib/person/name";
 import { NOTIFICATION_SETTINGS_REFUSAL, parseNotificationSettings } from "@/lib/person/notificationSettings";
@@ -19,6 +19,7 @@ import { lockHouseholdRows } from "@/lib/household/archiveGuard";
 
 class AgeLeadRequiredError extends Error {}
 class AgeRequiredError extends Error {}
+class YouthReadOnlyError extends Error {}
 
 export const GET = handler('GET /api/profile', async ({ auth }) => {
     if (auth.type !== 'session') throw unauthorized();
@@ -55,7 +56,7 @@ export const PATCH = withAuth(
             const fields = Object.keys(body);
             const onlyNotificationSettings = fields.length === 1 && fields[0] === "notificationSettings";
             if (me && isYouthPerson(me, today) && !onlyNotificationSettings) {
-                return apiError("Youth profiles are read-only.", 403);
+                return apiError(YOUTH_READ_ONLY_REFUSAL, 403);
             }
 
             const { name, nickname, phone, dob, over25, notificationSettings } = body;
@@ -90,13 +91,16 @@ export const PATCH = withAuth(
 
             const emails: number[] = [];
             const updatedProfile = await prisma.$transaction(async (tx) => {
+                let storedDob: Date | null = null;
                 if (me) {
                     await lockHouseholdRows(tx, [me.householdId]);
                     // Another save may have changed the caller's age, household or lead status before this one got the lock.
                     const current = await tx.person.findUnique({
                         where: { id: userId },
-                        select: { dateOfBirth: true, isDeclaredAdult: true, householdId: true },
+                        select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, householdId: true },
                     });
+                    storedDob = current?.dateOfBirth ?? null;
+                    if (current && isYouthPerson(current, today) && !onlyNotificationSettings) throw new YouthReadOnlyError();
                     if (changesAge(age, current) && leavesAgeUnknown(age, current)) throw new AgeRequiredError();
                     if (current?.householdId && changesAge(age, current) && !(await setsHouseholdAges(tx, userId, current.householdId))) {
                         throw new AgeLeadRequiredError();
@@ -128,7 +132,7 @@ export const PATCH = withAuth(
                 });
                 // The new name or phone may match an emergency contact, or stop matching one.
                 if (me) await reconcileHouseholdConflicts(tx, me.householdId);
-                if (dob !== undefined) emails.push(...await notifyBoardOfYouthLeads(tx, [{ id: userId, dateOfBirth: me?.dateOfBirth ?? null }]));
+                if (dob !== undefined) emails.push(...await notifyBoardOfYouthLeads(tx, [{ id: userId, dateOfBirth: storedDob }]));
                 return updatedProfile;
             });
             await deliverOutbox(emails);
@@ -139,6 +143,7 @@ export const PATCH = withAuth(
             if (error instanceof InvalidDobError) return apiError(error.message, 400);
             if (error instanceof AgeLeadRequiredError) return apiError(AGE_LEAD_ONLY_REFUSAL, 403);
             if (error instanceof AgeRequiredError) return apiError(AGE_REQUIRED_REFUSAL, 400);
+            if (error instanceof YouthReadOnlyError) return apiError(YOUTH_READ_ONLY_REFUSAL, 403);
             logger.error("Profile PATCH Error:", error);
             await logBackendError(error, "PATCH /api/profile");
             return apiError("Internal Server Error", 500);

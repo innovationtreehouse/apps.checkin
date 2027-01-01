@@ -39,6 +39,15 @@ describeDb("duplicate detection", () => {
     expect(second.state).toBe("duplicate_flagged");
   });
 
+  it("does not flag the same retailer and date with a total one cent apart", async () => {
+    await uploadRead(textFile(), "text/plain", { details: manualDetails() });
+    const second = await uploadRead(textFile(), "text/plain", {
+      details: manualDetails({ receiptTotal: "20.01", lineItems: [{ description: "Bolt", quantity: 1, unitPrice: 20.01 }] }),
+    });
+    expect(second.state).toBe("receipt_finalized");
+    expect(await heldAgainst(second.id)).toBeNull();
+  });
+
   it("matches the retailer ignoring case and extra whitespace", async () => {
     const first = await uploadRead(textFile(), "text/plain", { details: manualDetails({ retailer: "Amazon" }) });
     const second = await uploadRead(textFile(), "text/plain", { details: manualDetails({ retailer: " amazon  " }) });

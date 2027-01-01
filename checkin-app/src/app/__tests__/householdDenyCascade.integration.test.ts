@@ -186,4 +186,19 @@ describe('POST /api/membership-ops/households — deny cascade', () => {
         expect(await prisma.auditLog.count({ where: { tableName: 'TrustedAdult', affectedEntityId: { in: [own.id, elsewhere.id] } } })).toBe(0);
         expect(await prisma.paymentException.count({ where: { personId: lead.id } })).toBe(0);
     });
+
+    it("revoking a household's membership leaves its enrollment and volunteer place as they were", async () => {
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        const lead = await person('Tied Lead', { isHouseholdLead: true });
+        const child = await person('Tied Child', { householdId: lead.householdId });
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: lead.householdId, status: 'ACTIVE' } });
+        const enrollment = await fixtureClient.programParticipant.create({ data: { programId, personId: child.id, status: 'ACTIVE' } });
+        const volunteer = await prisma.programVolunteer.create({ data: { programId, personId: lead.id, isCore: true } });
+
+        expect((await post({ householdId: lead.householdId, active: false, reason: 'did not pay' })).status).toBe(200);
+        expect((await prisma.orgMembership.findUnique({ where: { householdId: lead.householdId } }))?.status).toBe('REVOKED');
+
+        expect(await prisma.programParticipant.findMany({ where: { personId: child.id } })).toEqual([enrollment]);
+        expect(await prisma.programVolunteer.findMany({ where: { personId: lead.id } })).toEqual([volunteer]);
+    });
 });

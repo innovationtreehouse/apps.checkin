@@ -39,7 +39,7 @@ jest.mock("@/lib/person/ownHousehold", () => ({ createInOwnHousehold: jest.fn() 
 jest.mock("@/lib/emergencyContacts/service", () => ({ reconcileAndWarn: jest.fn().mockResolvedValue(null) }));
 
 const findPerson = prisma.person.findUnique as jest.Mock;
-const tx = { person: { create: jest.fn(), count: jest.fn().mockResolvedValue(1) }, auditLog: { create: jest.fn() } };
+const tx = { person: { create: jest.fn(), count: jest.fn().mockResolvedValue(1), findMany: jest.fn().mockResolvedValue([]) }, auditLog: { create: jest.fn() } };
 
 function post(body: Record<string, unknown>) {
     return POST(new Request("http://localhost/api/membership-ops/people", { method: "POST", body: JSON.stringify(body) }) as unknown as NextRequest);
@@ -239,6 +239,26 @@ describe("POST /api/membership-ops/people — an age to come", () => {
         expect(res.status).toBe(400);
         expect(createInOwnHousehold).toHaveBeenCalledWith(tx, expect.objectContaining({ ageToCome: "CHILD" }));
         expect(tx.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it.each(["ADULT", "CHILD"])("audits %s as the group recorded for the person added", async (ageToCome) => {
+        signIn(board);
+        tx.person.create.mockResolvedValue({ id: 500, householdId: 70, email: "kid@example.com", name: "Kid", ageToCome });
+        expect((await post({ ...joining, ageToCome })).status).toBe(200);
+        expect(tx.auditLog.create.mock.calls.map(([arg]) => arg.data)).toEqual([
+            expect.objectContaining({ actorId: 3, affectedEntityId: 500, newData: { householdId: 70, email: "kid@example.com", name: "Kid", ageToCome } }),
+        ]);
+    });
+
+    it("audits the group recorded for a new parent, and none for the child whose date is given", async () => {
+        signIn(board);
+        (createInOwnHousehold as jest.Mock).mockResolvedValue({ id: 502, householdId: 72, email: "new.parent@example.com", name: "New Parent", ageToCome: "ADULT" });
+        tx.person.create.mockResolvedValue({ id: 500, householdId: 72, email: null, name: "Kid", ageToCome: null });
+        expect((await post({ ...CHILD, parentAgeToCome: "ADULT" })).status).toBe(200);
+        expect(tx.auditLog.create.mock.calls.map(([arg]) => arg.data)).toEqual([
+            expect.objectContaining({ actorId: 3, affectedEntityId: 502, newData: { householdId: 72, email: "new.parent@example.com", name: "New Parent", ageToCome: "ADULT" } }),
+            expect.objectContaining({ actorId: 3, affectedEntityId: 500, newData: { householdId: 72, email: null, name: "Kid" } }),
+        ]);
     });
 
     it("lets an age given beside it win", async () => {

@@ -24,6 +24,9 @@ export async function programLeaderIneligibility(personId: number, person: { las
     return leaderIneligibilityReason(await isActiveOrgMember(personId), checkStanding(person.lastBackgroundCheck, reviews, threshold), threshold, role);
 }
 
+/** Why nobody may name themself or their household as a program's leader; the leader picker and the server's refusals share it. */
+export const OWN_HOUSEHOLD_LEADER = "You cannot make yourself or a member of your household a program lead";
+
 export const LEADER_NEEDS_EMAIL = "A program leader needs an email on file. Add one first.";
 export const LEADER_EMAIL_REQUIRED = "This person leads a program, so their email can't be removed. Name another leader first.";
 

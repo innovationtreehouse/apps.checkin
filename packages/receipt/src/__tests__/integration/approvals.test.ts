@@ -4,7 +4,7 @@ import { orgSettingsService } from "../../services/orgSettingsService";
 import { receiptService } from "../../services/receiptService";
 import { describeDb, placeIn } from "../helpers/db";
 import type { ReceiptPrincipal } from "../../contract";
-import { ALICE, BOB, FINANCE, actAs, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
+import { ALICE, BOB, FINANCE, actAs, approveFinancial, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
 
 const taxed = () => manualDetails({ tax: "1.00", receiptTotal: "21.00" });
 
@@ -27,7 +27,7 @@ describeDb("financial review", () => {
   it("approves a tax exception without a note", async () => {
     const r = await uploadRead(textFile(), "text/plain", { details: taxed() });
     actAs(FINANCE);
-    await receiptService.approveFinancial(r.id);
+    await approveFinancial(r.id);
     expect(await stateOf(r.id)).toBe("receipt_finalized");
     const row = await db.receiptAuditLog.findFirst({ where: { receiptId: r.id, action: "financial_approved" } });
     expect(row).toMatchObject({ userId: FINANCE.id, valueAfter: null });
@@ -38,7 +38,7 @@ describeDb("financial review", () => {
     configure({ receiptSink: ports.receiptSink });
     const r = await uploadRead(textFile(), "text/plain", { details: taxed() });
     actAs(FINANCE);
-    await receiptService.approveFinancial(r.id);
+    await approveFinancial(r.id);
     const review = await db.receiptFinanceReview.findUnique({ where: { receiptId: r.id } });
     expect(review).toMatchObject({
       outcome: "approved",
@@ -76,7 +76,7 @@ describeDb("financial review", () => {
     const r = await uploadRead(textFile(), "text/plain", { details: manualDetails({ receiptDate: "2999-01-01" }) });
     expect(r.state).toBe("financial_review");
     actAs(FINANCE);
-    await receiptService.approveFinancial(r.id);
+    await approveFinancial(r.id);
     expect(await stateOf(r.id)).toBe("receipt_finalized");
   });
 

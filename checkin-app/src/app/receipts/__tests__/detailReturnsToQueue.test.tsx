@@ -21,6 +21,11 @@ const receipt = {
   receiptTotalCents: 1000, state: "financial_review", needsReimbursement: false, isInKind: false,
   mimeType: "application/pdf", taxCents: 0, shippingCents: 0, discountCents: 0, financialReviewReasons: ["tax"], lineItems: [],
 };
+/** The figures of `receipt` that an approval carries. */
+const SHOWN = {
+  receiptDate: "2026-10-01", currency: "USD", shippingCents: 0, taxCents: 0, tipCents: 0, feeCents: 0, discountCents: 0,
+  receiptTotalCents: 1000, usdTotalCents: null, lineItems: [],
+};
 let mockLoads: Record<string, unknown> = {};
 
 jest.mock("@checkin/receipt/components/api", () => ({
@@ -123,7 +128,7 @@ describe("the finance decision on a receipt in financial review", () => {
     wrap(<ReceiptDetailPage />);
     expect(screen.queryAllByRole("textbox", { name: /note/i })).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
-    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/r1/approve", "POST", {}, "Approved", "Couldn't approve this receipt", { runsFlow: true }));
+    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/r1/approve", "POST", { shown: SHOWN }, "Approved", "Couldn't approve this receipt", { runsFlow: true }));
   });
 
   it("approves a receipt in another currency only with its US dollar total", async () => {
@@ -134,14 +139,22 @@ describe("the finance decision on a receipt in financial review", () => {
     expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
     fireEvent.change(screen.getByRole("textbox", { name: /Total in US dollars/ }), { target: { value: "10.84" } });
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
-    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/r1/approve", "POST", { usdTotal: 10.84 }, "Approved", "Couldn't approve this receipt", { runsFlow: true }));
+    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/r1/approve", "POST", { shown: { ...SHOWN, currency: "EUR" }, usdTotal: 10.84 }, "Approved", "Couldn't approve this receipt", { runsFlow: true }));
+  });
+
+  it("sends the saved US dollar total as the one shown, not the one typed over it", async () => {
+    mockLoads["/r1"] = { ...receipt, currency: "EUR", usdTotalCents: 900, financialReviewReasons: ["foreign_currency"] };
+    wrap(<ReceiptDetailPage />);
+    fireEvent.change(screen.getByRole("textbox", { name: /Total in US dollars/ }), { target: { value: "10.84" } });
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(mockSend.mock.calls[0]?.[2]).toMatchObject({ shown: { currency: "EUR", receiptTotalCents: 1000, usdTotalCents: 900 }, usdTotal: 10.84 }));
   });
 
   it("does not send the reject reason with an approval", async () => {
     wrap(<ReceiptDetailPage />);
     fireEvent.change(screen.getByRole("textbox", { name: "Reason to reject" }), { target: { value: "personal purchase" } });
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
-    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/r1/approve", "POST", {}, "Approved", "Couldn't approve this receipt", { runsFlow: true }));
+    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/r1/approve", "POST", { shown: SHOWN }, "Approved", "Couldn't approve this receipt", { runsFlow: true }));
   });
 
   it("rejects with the reason typed in its own field", async () => {

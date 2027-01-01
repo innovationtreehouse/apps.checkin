@@ -139,6 +139,17 @@ describe("downloadBulkJsonl", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("retries a rejected fetch whose message reads like a final HTTP failure", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Failed to download bulk result: HTTP 403"))
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => "ok\n" });
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await downloadBulkJsonl("https://storage.googleapis.com/shopify-bulk/r.jsonl", { backoffMs: () => 0 })).toBe("ok\n");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("gives up after maxAttempts on a persistent transient failure", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 500, text: async () => "" });
     vi.stubGlobal("fetch", fetchMock);

@@ -66,6 +66,7 @@ export const RECEIPT_AUDIT_ACTIONS = [
   "mail_released",
   "mail_assign_refused",
   "mail_discarded",
+  "mail_discard_refused",
   "mail_catch_up_started",
   "mail_replayed",
   "file_ignored",

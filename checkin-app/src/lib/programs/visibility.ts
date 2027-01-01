@@ -21,7 +21,7 @@ export async function visibleProgramClauses(viewer: ProgramViewer | undefined): 
     }
 
     clauses.push(viewer
-        ? { OR: [{ phase: { not: "PLANNING" } }, { leadMentorId: viewer.id }] }
+        ? { OR: [{ phase: { not: "PLANNING" } }, { leadMentorId: viewer.id }, { administrators: { some: { personId: viewer.id } } }] }
         : { phase: { not: "PLANNING" } });
     return clauses;
 }

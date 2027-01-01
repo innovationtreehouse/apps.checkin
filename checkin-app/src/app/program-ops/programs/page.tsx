@@ -11,11 +11,13 @@ import { isProgramCheckoutBroken } from "@/lib/programCheckout";
 import { useProgramStoreClosed } from "../useProgramStoreClosed";
 import { formatDateOnly } from "@/lib/time";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+import { PHASE_BADGE } from "@/lib/programs/phaseBadge";
+import type { ProgramPhase } from "@/generated/prisma/client";
 
 type Program = {
   id: number;
   name: string;
-  phase?: string;
+  phase: ProgramPhase;
   enrollmentStatus?: "OPEN" | "CLOSED";
   orgMemberOnly?: boolean;
   publiclyVisible?: boolean;
@@ -27,19 +29,6 @@ type Program = {
   claimantShopifyVariantId?: string | null;
   maxParticipants?: number | null;
   _count?: { participants?: number; events?: number };
-};
-
-const PHASE_LABELS: Record<string, string> = {
-  PLANNING: "Planning",
-  UPCOMING: "Upcoming",
-  RUNNING: "Running",
-  FINISHED: "Finished",
-};
-const PHASE_COLORS: Record<string, string> = {
-  PLANNING: "yellow",
-  UPCOMING: "blue",
-  RUNNING: "green",
-  FINISHED: "gray",
 };
 
 const fmtDate = (d?: string | null) =>
@@ -86,11 +75,11 @@ export default function AdminProgramsIndex() {
     {
       header: "Phase",
       render: (p) => (
-        <Badge color={PHASE_COLORS[p.phase ?? ""] ?? "gray"} variant="light">
-          {PHASE_LABELS[p.phase ?? ""] ?? p.phase ?? "—"}
+        <Badge color={PHASE_BADGE[p.phase].color} variant="light">
+          {PHASE_BADGE[p.phase].label}
         </Badge>
       ),
-      sortBy: (p) => p.phase ?? "",
+      sortBy: (p) => p.phase,
     },
     {
       header: "Enrollment",

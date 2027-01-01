@@ -8,6 +8,7 @@ import {
   awaitsDeposit,
   judgePayout,
   type PayoutFact,
+  type ReconKind,
 } from "../../lib/rules/reconciliation";
 
 const fact: PayoutFact = { depositSource: "shopify", payoutGid: "g1", payoutDate: "2099-01-01", netCents: 100, sumMismatch: false, source: "api" };
@@ -39,7 +40,7 @@ const row = (over: Partial<PayoutReconciliation> = {}): PayoutReconciliation => 
   expected: null,
   ...over,
 });
-const openRow = (kind: string, over: Partial<PayoutReconciliation> = {}) => row({ status: "OPEN", kind, ...over });
+const openRow = (kind: ReconKind, over: Partial<PayoutReconciliation> = {}) => row({ status: "OPEN", kind, ...over });
 const attemptedAt = new Date(1);
 
 const entry = { id: "d1", date: "2099-01-02", amountCents: 100, ref: "1" };

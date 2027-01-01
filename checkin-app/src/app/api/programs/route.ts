@@ -18,7 +18,7 @@ import { validateProgramAgeBounds, isLeaderAgeEligible } from "@/lib/programAge"
 import { recordSelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { parseProgramName, resolveProgramYear } from "@/lib/programs/update";
-import { leaderEmailRefusal, programLeaderIneligibility } from "@/lib/programs/leaderEligibility";
+import { leaderEmailRefusal, OWN_HOUSEHOLD_LEADER, programLeaderIneligibility } from "@/lib/programs/leaderEligibility";
 import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib/programs/nameKey";
 import { enrollmentClosedBy } from "@/lib/programs/saleState";
 import { visibleProgramClauses } from "@/lib/programs/visibility";
@@ -203,7 +203,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
                 affectedEntityId: mentorId,
                 newData: { reason: "own_household", table: "Program", subject: { personId: mentorId, householdId: mentor.householdId }, attempted: { name, leadMentorId: mentorId } },
             });
-            return apiError("Forbidden: You cannot make yourself or a member of your household a program lead", 403);
+            return apiError(`Forbidden: ${OWN_HOUSEHOLD_LEADER}`, 403);
         }
         // Checked before any store product exists; the create re-checks under the household lock.
         if (!(await isLiveHousehold(mentor.householdId))) {

@@ -4,13 +4,13 @@ import { normalizeName } from "@/lib/emergencyContacts/identity";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { ageBand } from "@/lib/programAge";
 
-/** Live people whose whole name is `name`, ignoring case and extra spaces, oldest record first. */
-export async function peopleNamed(db: DbClient, name: string) {
+/** Live people whose whole name is `name`, ignoring case and extra spaces, oldest record first; only those in `householdId` when it is given. */
+export async function peopleNamed(db: DbClient, name: string, householdId?: number) {
     const wanted = normalizeName(name);
     if (!wanted) return [];
     // The query finds names holding every word; the comparison below decides.
     const candidates = await db.person.findMany({
-        where: { ...IN_LIVE_HOUSEHOLD, AND: wanted.split(" ").map((word) => ({ name: { contains: word, mode: "insensitive" as const } })) },
+        where: { ...IN_LIVE_HOUSEHOLD, ...(householdId !== undefined && { householdId }), AND: wanted.split(" ").map((word) => ({ name: { contains: word, mode: "insensitive" as const } })) },
         select: { id: true, name: true, email: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, household: { select: { name: true } } },
         orderBy: { id: "asc" },
     });

@@ -18,6 +18,7 @@ import {
   type ReimburseeOption,
 } from "../contract";
 import type { ReceiptAuditAction } from "../lib/auditActions";
+import { REIMBURSEMENT_IN_REVIEW } from "../lib/confirmationWaits";
 import { sendDonorSync } from "../lib/donor-sync";
 import { EXPENSE_REJECTED, REJECTED_AS_COPY } from "../lib/describeReceipt";
 import { describeKept, describeReceipts, duplicateGroup as computeGroup, liveGroup, type DuplicateGroup, type DuplicateMember } from "../lib/duplicateGroup";
@@ -879,7 +880,7 @@ async function onBehalfConfirmations(actor: ReceiptPrincipal): Promise<{ rows: A
   const orgId = await getOrgId();
   const awaited = await awaitedConfirmations();
   const reimburseeOnExpense = new Map(awaited.map((a) => [a.receiptId, a.reimburseePersonId]));
-  const inReview = await receiptRepo.list({ orgId, needsReimbursement: true, reimburseePersonId: { not: null }, details: { stage: "submitter_review" } });
+  const inReview = await receiptRepo.list({ orgId, ...REIMBURSEMENT_IN_REVIEW, reimburseePersonId: { not: null } });
   const sent = await receiptRepo.list({ orgId, id: { in: awaited.map((a) => a.receiptId) } });
   // Once the expense exists, its reimbursee is the one confirming: finance may have named them there.
   const candidates = [
@@ -907,7 +908,7 @@ async function awaitedConfirmations(storedReimburseeIds?: number[]) {
 /** Reimbursements in submitter review that this person confirms, under any id a row may hold for them. */
 async function inReviewFor(personId: number): Promise<Prisma.ReceiptWhereInput> {
   const [orgId, ids] = await Promise.all([getOrgId(), ports().personIds.storedIdsOf(personId)]);
-  return { orgId, needsReimbursement: true, reimburseePersonId: { in: ids }, uploadedByUserId: { notIn: ids }, details: { stage: "submitter_review" } };
+  return { orgId, ...REIMBURSEMENT_IN_REVIEW, reimburseePersonId: { in: ids }, uploadedByUserId: { notIn: ids } };
 }
 
 /**
@@ -916,7 +917,7 @@ async function inReviewFor(personId: number): Promise<Prisma.ReceiptWhereInput> 
  */
 async function ownUploadsInReview(personId: number): Promise<Array<ReceiptRow & { reimburseePersonId: number }>> {
   const [orgId, ids] = await Promise.all([getOrgId(), ports().personIds.storedIdsOf(personId)]);
-  const rows = await receiptRepo.list({ orgId, needsReimbursement: true, reimburseePersonId: { in: ids }, uploadedByUserId: { in: ids }, details: { stage: "submitter_review" } });
+  const rows = await receiptRepo.list({ orgId, ...REIMBURSEMENT_IN_REVIEW, reimburseePersonId: { in: ids }, uploadedByUserId: { in: ids } });
   return rows.filter((r): r is typeof r & { reimburseePersonId: number } => r.reimburseePersonId !== null && missingDetails(r).length === 0);
 }
 
@@ -932,10 +933,10 @@ async function awaitingConfirmation(personId: number): Promise<{ inReview: Recei
   return { inReview, sent };
 }
 
-/** Refuses with a 409 a confirmation of figures other than the receipt's current ones. */
-async function assertShown(row: ReceiptRow, shown: unknown, tx?: Tx): Promise<void> {
+/** Refuses with a 409 a confirmation or an approval of figures other than the receipt's current ones. */
+async function assertShown(row: ReceiptRow, shown: unknown, act: "confirm" | "approve", tx?: Tx): Promise<void> {
   if (showsFigures(shown, { ...row, lineItems: await receiptRepo.listLineItems(row.id, tx) })) return;
-  throw new ServiceError(409, "This receipt changed since you opened it; check it and confirm again");
+  throw new ServiceError(409, `This receipt changed since you opened it; check it and ${act} again`);
 }
 
 /** Moves a receipt on from submitter review as confirmed, when its figures under the row lock are the ones shown. */
@@ -943,7 +944,7 @@ async function confirmShown(row: ReceiptRow, shown: unknown, detail: ReceiptMove
   await db.$transaction(async (tx) => {
     const locked = await lockReceipt(tx, row);
     // A receipt that has left the state it was read in is refused by the move itself.
-    if (locked?.state === row.state) await assertShown(locked, shown, tx);
+    if (locked?.state === row.state) await assertShown(locked, shown, "confirm", tx);
     await step(row, "confirmBySubmitter", { detail }, actor, "submitter_review_confirmed", onBehalf, tx);
   });
 }
@@ -1378,11 +1379,12 @@ export const receiptService = {
   /**
    * Finance sign-off; no conflicted party can decide. On a receipt in another currency it takes the
    * dollar total, and a new or changed one sends a reimbursement back to be confirmed again.
-   * Everything is decided from the receipt as it stands under its lock.
+   * Everything is decided from the receipt as it stands under its lock, and its figures there must
+   * be the ones in `shown`, which the page showed.
    */
   async approveFinancial(id: string, rawInput: unknown = {}) {
     const actor = await requireActor();
-    const { usdTotal } = parse(ApproveInputSchema, rawInput);
+    const { shown, usdTotal } = parse(ApproveInputSchema, rawInput);
     const row = await loadForChange(id, "finance", actor);
     const refusal = await db.$transaction(async (tx) => {
       const locked = await lockReceipt(tx, row);
@@ -1392,6 +1394,7 @@ export const receiptService = {
       // Moved out of finance review since the read: a 409, where a receipt never in it is a 400.
       if (row.state === "financial_review" && locked.state !== row.state) transitionError(new ReceiptStateConflictError(row.state, locked.state));
       assertMove(locked, "approveFinancial");
+      await assertShown(locked, shown, "approve", tx);
       const usdTotalCents = await approvedDollarTotal(tx, locked, usdTotal);
       const reasons = await financialReviewReasons(locked, await getOrgSettings(locked.orgId, tx), tx);
       const now = new Date();
@@ -1613,7 +1616,7 @@ export const receiptService = {
 
     if (onExpense) {
       // A sent receipt's figures are fixed, and its expense keeps the ones it was sent with.
-      await assertShown(row, shown);
+      await assertShown(row, shown, "confirm");
       if (!(await ports().submitterConfirmations.confirm(id, onExpense.storedReimburseeId, actor, reason))) {
         throw new ServiceError(409, "This receipt is not waiting for a confirmation");
       }

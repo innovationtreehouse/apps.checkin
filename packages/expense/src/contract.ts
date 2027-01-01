@@ -362,10 +362,13 @@ export interface ExpenseOutcomes {
   forReceipts(receiptIds: unknown): Promise<Map<string, { status: ExpenseOutcomeStatus; notes: string[] }>>;
 }
 
-/** An expense outcome the receipt's uploader, and the person reimbursed when different, are each emailed once. */
+/**
+ * An expense outcome the receipt's uploader, and the person reimbursed when different, are each emailed
+ * once; or a confirmation the person reimbursed is asked for, or reminded of, which goes to them alone.
+ */
 export interface OutcomeNotice {
   receiptId: string;
-  outcome: "expense_line_rejected" | "reimbursement_complete";
+  outcome: "expense_line_rejected" | "reimbursement_complete" | "confirmation_requested" | "confirmation_reminder";
   uploaderPersonId: number;
   reimburseePersonId: number | null;
   retailer: string | null;

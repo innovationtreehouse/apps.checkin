@@ -437,7 +437,11 @@ export function SReadDiagnosticsBox() {
     setFailed(false);
     try {
       const res = await fetch('/api/finance-ops/s-read/diagnose');
-      if (!res.ok) throw new Error();
+      if (!res.ok) {
+        setSteps(null);
+        setFailed(true);
+        return;
+      }
       setSteps((await res.json()).steps as DiagStep[]);
     } catch {
       setSteps(null);

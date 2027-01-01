@@ -601,6 +601,49 @@ describe("ProgramEnrollmentPage", () => {
         expect(screen.queryByText("(DOB missing)")).not.toBeInTheDocument();
     });
 
+    describe("household setup, with the viewer enrolled and nobody left for them to enroll", () => {
+        const SETUP = "Finish setting up your household to enroll";
+        const LEAD_ADDS_CONTACT = "A household lead must add an emergency contact before anyone can enroll.";
+
+        async function openPicker(isHouseholdLead: boolean, hasEmergencyContact: boolean) {
+            setSession({ id: 101, ageBand: 'adult', householdLead: isHouseholdLead });
+            mockFetchJson({
+                "/api/household/intake": { hasEmergencyContact },
+                "/api/household": { household: { householdMembers: [
+                    { id: 101, name: "Sam Viewer", dateOfBirth: "1990-01-01", isHouseholdLead },
+                    { id: 102, name: "Robin Relative", dateOfBirth: "1990-01-01", isHouseholdLead: !isHouseholdLead },
+                ] } },
+                // A lead may enroll the relative, so the age limit is what leaves a lead nobody to enroll.
+                "/api/programs/10": baseProgram({ participants: [{ personId: 101, status: "ACTIVE" }], ...(isHouseholdLead ? {} : { minAge: null, maxAge: null }) }),
+            });
+            renderPage();
+            fireEvent.click(await screen.findByRole("button", { name: "Enroll" }));
+            expect(await screen.findByLabelText("Robin Relative")).toBeDisabled();
+        }
+
+        it("isn't offered to a member who isn't a lead, whose picker says why each person can't be picked", async () => {
+            await openPicker(false, true);
+            expect(screen.getByText("(Enrolled)")).toBeInTheDocument();
+            expect(screen.getByText("(A household lead must enroll them)")).toBeInTheDocument();
+            expect(screen.queryByRole("button", { name: SETUP })).not.toBeInTheDocument();
+            expect(screen.queryByText(LEAD_ADDS_CONTACT)).not.toBeInTheDocument();
+            expect(screen.getByRole("button", { name: "Complete Enrollment" })).toBeDisabled();
+        });
+
+        it("tells that member a lead must add the missing emergency contact", async () => {
+            await openPicker(false, false);
+            expect(screen.getByText(LEAD_ADDS_CONTACT)).toBeInTheDocument();
+            expect(screen.queryByRole("button", { name: SETUP })).not.toBeInTheDocument();
+            expect(screen.queryByRole("button", { name: "Complete Enrollment" })).not.toBeInTheDocument();
+        });
+
+        it.each([true, false])("is still offered to a lead (emergency contact on file: %s)", async (hasEmergencyContact) => {
+            await openPicker(true, hasEmergencyContact);
+            expect(screen.getByRole("button", { name: SETUP })).toBeInTheDocument();
+            expect(screen.queryByText(LEAD_ADDS_CONTACT)).not.toBeInTheDocument();
+        });
+    });
+
     it("over-25 adult with only an already-enrolled child sees a no-eligible message, not a DOB error", async () => {
         setSession({ id: 200, ageBand: 'adult' });
         mockFetchJson({

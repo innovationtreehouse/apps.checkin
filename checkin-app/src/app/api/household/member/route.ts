@@ -8,7 +8,7 @@ import { reconcileAndWarn } from "@/lib/emergencyContacts/service";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { HOUSEHOLD_PEER_SELECT } from "@/lib/household/participantProjection";
 import { householdLeadship, householdLeadsWhere, setsHouseholdAges } from "@/lib/household/leads";
-import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL, changesAge, InvalidDobError, leavesAgeUnknown, normalizeAdultDob, over25Refusal } from "@/lib/person/adultDob";
+import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL, changesAge, InvalidDobError, leavesAgeUnknown, normalizeAdultDob, over25Refusal, YOUTH_READ_ONLY_REFUSAL } from "@/lib/person/adultDob";
 import { nameWrite, nicknameWrite, isNicknameWrite } from "@/lib/person/name";
 import { isYouthPerson } from "@/lib/programAge";
 import { apiError } from "@/lib/api-response";
@@ -34,6 +34,8 @@ class BecameTrustedError extends Error {}
 class LeftHouseholdError extends Error {}
 class LeadRequiredError extends Error {}
 class AgeRequiredError extends Error {}
+class YouthReadOnlyError extends Error {}
+class DeclarationRefusedError extends Error {}
 
 const MEMBER_NOT_FOUND = "That household member was not found";
 const EDIT_LEAD_ONLY_REFUSAL = "Only household leads can edit household members";
@@ -89,7 +91,7 @@ export const PATCH = withAuth(
 
             const today = await orgToday();
             if (personId === userId && isYouthPerson(targetHouseholdMember, today)) {
-                return apiError("Youth profiles are read-only.", 403);
+                return apiError(YOUTH_READ_ONLY_REFUSAL, 403);
             }
 
             const declarationRefusal = over25Refusal(dob, over25, targetHouseholdMember, today);
@@ -134,14 +136,18 @@ export const PATCH = withAuth(
                 if (isLead !== undefined) await lockAndFindDeniedHousehold(tx, [householdId]);
                 await lockLiveHouseholds(tx, [householdId]);
                 // Household moves and age edits here hold the same lock, so this sees one that committed while the edit waited.
-                const storedAge = await tx.person.findFirst({ where: { id: personId, householdId }, select: { dateOfBirth: true, isDeclaredAdult: true } });
+                const storedAge = await tx.person.findFirst({ where: { id: personId, householdId }, select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } });
                 if (!storedAge) throw new LeftHouseholdError();
                 // Removing a lead takes this lock too, so the caller's lead status holds until the edit commits.
                 if (personId !== userId && !await tx.person.findFirst({ where: { id: userId, ...householdLeadsWhere(householdId) }, select: { id: true } })) {
                     throw new LeadRequiredError(EDIT_LEAD_ONLY_REFUSAL);
                 }
-                if (changesAge(age, storedAge) && leavesAgeUnknown(age, storedAge)) throw new AgeRequiredError();
-                if (changesAge(age, storedAge) && !(await setsHouseholdAges(tx, userId, householdId))) {
+                if (personId === userId && isYouthPerson(storedAge, today)) throw new YouthReadOnlyError();
+                const storedDeclarationRefusal = over25Refusal(dob, over25, storedAge, today);
+                if (storedDeclarationRefusal) throw new DeclarationRefusedError(storedDeclarationRefusal);
+                const ageToWrite = normalizeAdultDob(dob, today, over25, storedAge.dateOfBirth);
+                if (changesAge(ageToWrite, storedAge) && leavesAgeUnknown(ageToWrite, storedAge)) throw new AgeRequiredError();
+                if (changesAge(ageToWrite, storedAge) && !(await setsHouseholdAges(tx, userId, householdId))) {
                     throw new LeadRequiredError(AGE_LEAD_ONLY_REFUSAL);
                 }
                 if (email !== undefined && !holdsGrant) await refuseLeavingNoLeadWithEmail(tx, householdId, personId, { email });
@@ -157,7 +163,7 @@ export const PATCH = withAuth(
                         email: email !== undefined && !holdsGrant ? (email === "" ? null : normalizeEmail(email)) : undefined,
                         ...(email !== undefined && !holdsGrant && clearFlagOnNewAddress(targetHouseholdMember.email, email)),
                         phone: phone !== undefined ? (phone === "" ? null : formatPhone(phone)) : undefined,
-                        ...age,
+                        ...ageToWrite,
                         allergies: allergies !== undefined ? (allergies === "" ? null : allergies) : undefined,
                     },
                     select: HOUSEHOLD_PEER_SELECT,
@@ -240,7 +246,7 @@ export const PATCH = withAuth(
                 // emergency contact (direction B): re-evaluate and warn if so.
                 const warning = await reconcileAndWarn(tx, householdId);
 
-                const emails = dob !== undefined ? await notifyBoardOfYouthLeads(tx, [targetHouseholdMember]) : [];
+                const emails = dob !== undefined ? await notifyBoardOfYouthLeads(tx, [{ id: personId, dateOfBirth: storedAge.dateOfBirth }]) : [];
                 return { updatedHouseholdMember, leadRejection, deniedLead, warning, promoted, emails };
             });
             await deliverOutbox(emails);
@@ -272,6 +278,8 @@ export const PATCH = withAuth(
             if (error instanceof LeftHouseholdError) return apiError(MEMBER_NOT_FOUND, 404);
             if (error instanceof LeadRequiredError) return apiError(error.message, 403);
             if (error instanceof AgeRequiredError) return apiError(AGE_REQUIRED_REFUSAL, 400);
+            if (error instanceof YouthReadOnlyError) return apiError(YOUTH_READ_ONLY_REFUSAL, 403);
+            if (error instanceof DeclarationRefusedError) return apiError(error.message, 400);
             if (error instanceof BecameTrustedError) {
                 const { replyTo } = await getEmailSenderIdentity();
                 return apiError(lockedEmailHelp(replyTo?.[0]), 400);

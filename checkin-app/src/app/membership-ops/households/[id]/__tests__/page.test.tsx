@@ -64,6 +64,18 @@ describe("household detail page", () => {
     expect(screen.queryByText(/BG valid until/)).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["past", "2020-09-01T00:00:00.000Z", "Treehouse Member (lapsed)", "Treehouse Member"],
+    ["still to come", "2099-09-01T00:00:00.000Z", "Treehouse Member", "Treehouse Member (lapsed)"],
+  ])("labels an active household whose valid-until date is %s", async (_when, validUntil, shown, hidden) => {
+    setSession({ id: 1, isBoardMember: true });
+    mockFetchJson({ [ROUTE]: { household: { id: 7, name: "Rivera", orgMembership: { status: "ACTIVE" }, householdMembers: [] }, validUntil } });
+    renderWithProviders(<HouseholdDetailPage params={params} />);
+
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+    expect(screen.queryByText(hidden)).not.toBeInTheDocument();
+  });
+
   it("says when the household does not exist", async () => {
     setSession({ id: 1, isBoardMember: true });
     mockFetchJson({ [ROUTE]: { household: null } });

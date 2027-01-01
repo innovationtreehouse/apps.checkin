@@ -17,6 +17,9 @@ import { changeProgramStockWith } from '@/lib/shopify/stock';
 import { enrollByHandIn, readMatchedOrder, refuseUnusableOrder, type MatchedOrder } from '@/lib/programs/enrollByHand';
 import { sendHandEnrollmentConfirmation, sendNotification } from '@/lib/notifications';
 import { PROGRAM_ENDED_PAYMENT } from '@/lib/programs/checkoutSignature';
+import { openPersonAgreementOnEngage } from '@/lib/membership/personAgreementTriggers';
+import { logBackendError, logger } from '@/lib/logger';
+import { POST } from '@/app/api/programs/[id]/participants/route';
 
 // `program` is the row read under the lock; unset, it is the one read before the lock.
 const mockLocked: { program: Record<string, unknown> | null; enrolled: number } = { program: null, enrolled: 0 };
@@ -33,6 +36,11 @@ const mockDb = {
 const mockState = { stockLanded: true, exit: { enrollment: { status: 'ACTIVE' }, released: false, shopifyOk: true } };
 
 jest.mock('@/lib/prisma', () => ({ __esModule: true, get default() { return mockDb; } }));
+jest.mock('@/lib/logger', () => ({ ...jest.requireActual('@/lib/logger'), logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() }, logBackendError: jest.fn(async () => undefined) }));
+jest.mock('@/lib/auth', () => ({
+    withAuth: (_options: unknown, handler: (req: unknown, auth: unknown, ctx: unknown) => unknown) =>
+        (req: unknown, ctx: unknown) => handler(req, { type: 'session', user: { id: 40, isSysadmin: false, isBoardMember: true, isFinance: false } }, ctx),
+}));
 const mockToday = new Date('2026-12-08T00:00:00Z');
 const mockCoverage = new Date('2027-09-01T00:00:00Z');
 jest.mock('@/lib/appSettings', () => ({ orgToday: jest.fn(async () => mockToday) }));
@@ -201,6 +209,65 @@ describe('enrollParticipant: who may enroll', () => {
         expect(await enroll(parent)).toEqual({ refused: { status: 400, error: 'no contact' } });
         expect(await enroll(board)).toEqual({ enrollment: { status: 'PENDING' } });
         jest.mocked(householdMayEnrol).mockResolvedValue(true);
+    });
+});
+
+describe('enrollParticipant: a person who is not on file', () => {
+    const sysadmin: EnrollmentActor = { ...board, isBoardMember: false, isSysadmin: true };
+    const NOT_FOUND = { refused: { status: 404, error: 'Person not found' } };
+    const FORBIDDEN = { refused: { status: 403, error: expect.stringMatching(/^Forbidden: Not authorized to enroll/) } };
+
+    beforeEach(() => { mockDb.person.findUnique.mockResolvedValue(null); });
+
+    const expectNothingWritten = () => {
+        expect(changeProgramStockWith).not.toHaveBeenCalled();
+        expect(enrollPlace).not.toHaveBeenCalled();
+        expect(reenrollPlace).not.toHaveBeenCalled();
+        expect(enrollByHandIn).not.toHaveBeenCalled();
+        expect(mockTx.auditLog.create).not.toHaveBeenCalled();
+        expect(sendNotification).not.toHaveBeenCalled();
+        expect(sendHandEnrollmentConfirmation).not.toHaveBeenCalled();
+        expect(openPersonAgreementOnEngage).not.toHaveBeenCalled();
+    };
+
+    it.each<[string, EnrollmentActor, Partial<EnrollRequest>]>([
+        ['the Board', board, {}],
+        ['the Board without a store payment', board, { basis: 'COMP' }],
+        ['the Board overriding the limits', board, { override: true }],
+        ['a sysadmin', sysadmin, {}],
+        ['Finance without a store payment', finance, { basis: 'COMP' }],
+    ])('answers not found to %s, and writes nothing', async (_label, actor, request) => {
+        expect(await enroll(actor, request)).toEqual(NOT_FOUND);
+        expectNothingWritten();
+    });
+
+    it('answers not found to someone enrolling themselves, and writes nothing', async () => {
+        expect(await enroll({ ...parent, id: KID })).toEqual(NOT_FOUND);
+        expectNothingWritten();
+    });
+
+    it.each<[string, EnrollmentActor, Partial<EnrollRequest>]>([
+        ['someone with no standing', stranger, {}],
+        ['someone with no standing asking to skip the store payment', stranger, { basis: 'COMP' }],
+        ['Finance enrolling through the store', finance, {}],
+    ])('refuses %s as it does for a person on file', async (_label, actor, request) => {
+        const missing = await enroll(actor, request);
+        expect(missing).toEqual(FORBIDDEN);
+        mockDb.person.findUnique.mockResolvedValue(child);
+        expect(await enroll(actor, request)).toEqual(missing);
+        expectNothingWritten();
+    });
+
+    it('sends the 404 from the route and logs no error', async () => {
+        const res = await POST(
+            new Request(`http://x/api/programs/${PROGRAM_ID}/participants`, { method: 'POST', body: JSON.stringify({ personId: KID }) }) as never,
+            { params: Promise.resolve({ id: String(PROGRAM_ID) }) },
+        );
+        expect(res.status).toBe(404);
+        expect(await res.json()).toEqual({ error: 'Person not found' });
+        expect(logger.error).not.toHaveBeenCalled();
+        expect(logBackendError).not.toHaveBeenCalled();
+        expectNothingWritten();
     });
 });
 

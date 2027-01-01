@@ -1,7 +1,7 @@
 import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import { db } from "./db";
 import { getOrgId } from "./runtime";
-import { RECON_KIND } from "./lib/reconcile";
+import { RECON_KIND, type ReconKind } from "./lib/reconcile";
 import { PayoutReconciliationStatus } from "./generated/prisma/enums";
 import { reconciliationService } from "./services/reconciliationService";
 
@@ -9,7 +9,7 @@ const QB_POSTING = "QuickBooks posting" as const;
 const QB_POSTING_OVER_CAP = "QuickBooks posting over cap" as const;
 /** Every step `stuckItems` reports. */
 export type IncomeStuckStep = typeof QB_POSTING | typeof QB_POSTING_OVER_CAP;
-const STEP_KIND: Record<string, string> = { [QB_POSTING]: RECON_KIND.POST_FAILED, [QB_POSTING_OVER_CAP]: RECON_KIND.OVER_CAP };
+const STEP_KIND: Record<string, ReconKind> = { [QB_POSTING]: RECON_KIND.POST_FAILED, [QB_POSTING_OVER_CAP]: RECON_KIND.OVER_CAP };
 const QUEUE_HREF = "/income/reconciliation";
 /** What a retry that did not reach the books answers. */
 const NOT_POSTED = "Retried, and it was not posted; the reconciliation queue shows why";

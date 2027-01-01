@@ -6,6 +6,9 @@ jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), u
 import { notifications } from "@mantine/notifications";
 import { renderWithProviders, mockFetchJson, resetRtl, setSession } from "@/test-helpers/rtl";
 import { PHONE_ERROR } from "@/lib/phone";
+import { grantableYears } from "@/lib/programYear";
+import { APP_TIMEZONE, calendarDayIn } from "@/lib/time";
+import { settleAfter } from "@/test-helpers/settle";
 import AdminParticipantsIndex from "../page";
 
 beforeEach(() => {
@@ -557,6 +560,67 @@ describe("AdminParticipantsIndex", () => {
             expect(await screen.findByText("This email already belongs to Jane Doe")).toBeInTheDocument();
             // The modal stays open on a 409 (only the field error shows), unlike the success path.
             expect(screen.getByText("Add Contact")).toBeInTheDocument();
+        }, 15000);
+
+        it.each([
+            ["on the date of birth box when it is about the date", ["dob"]],
+            ["as an error when it is about no box", undefined],
+        ])("shows a refusal %s, and keeps the form open", async (_where, fields) => {
+            const REFUSAL = "This contact can't be added.";
+            const fetchMock = jest.fn(async (input: RequestInfo | URL) => String(input).includes("/api/membership-ops/contacts")
+                ? new Response(JSON.stringify({ error: REFUSAL, fields }), { status: 400 })
+                : new Response(JSON.stringify({ people: [] })));
+            global.fetch = fetchMock as unknown as typeof fetch;
+            renderWithProviders(<AdminParticipantsIndex />);
+            await settleAfter("/api/people/search");
+
+            fireEvent.click(await screen.findByRole("button", { name: "+ Add contact" }));
+            fireEvent.change(await screen.findByLabelText(/^Name/), { target: { value: "Ada Lovelace" } });
+            fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: "ada@example.com" } });
+            fireEvent.change(screen.getByLabelText(/^Date of birth/), { target: { value: "1990-01-01" } });
+            fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+            if (fields) {
+                expect(await screen.findByText(REFUSAL)).toBeInTheDocument();
+                expect(screen.getByLabelText(/^Date of birth/)).toBeInvalid();
+                expect(notifications.show).not.toHaveBeenCalled();
+            } else {
+                await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: REFUSAL })));
+                expect(screen.getByLabelText(/^Date of birth/)).toBeValid();
+            }
+            expect(screen.getByText("Add Contact")).toBeInTheDocument();
+        }, 15000);
+    });
+
+    describe("opening an individual agreement", () => {
+        const BOUNDARY = "2000-09-01T00:00:00.000Z";
+        const AGREEMENT = "/api/membership-audit/person-agreement";
+
+        it.each([
+            ["says it opened", 200, {}, { message: "Individual agreement opened." }],
+            ["shows why it was refused", 409, { error: "Alice A leads their household." }, { color: "red", message: "Alice A leads their household." }],
+        ])("sends the person and the year picked, and %s", async (_what, status, answer, toast) => {
+            const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+                void init;
+                const url = String(input);
+                if (url.includes(AGREEMENT)) return new Response(JSON.stringify(answer), { status });
+                if (url.includes("/api/settings/membership")) return new Response(JSON.stringify({ settings: { BoardSettings: { orgMembershipYearBoundary: BOUNDARY } } }));
+                return new Response(JSON.stringify({ people: [alice] }));
+            });
+            global.fetch = fetchMock as unknown as typeof fetch;
+            renderWithProviders(<AdminParticipantsIndex />);
+
+            fireEvent.click(await screen.findByRole("button", { name: "Details" }));
+            fireEvent.click(await screen.findByRole("button", { name: "Open individual agreement" }));
+            await settleAfter("/api/settings/membership");
+            const [{ year, label }] = grantableYears(new Date(BOUNDARY), calendarDayIn(new Date(), APP_TIMEZONE));
+            fireEvent.click(await screen.findByRole("textbox", { name: /^Membership year this agreement is for/ }));
+            fireEvent.click(await screen.findByRole("option", { name: label }));
+            fireEvent.click(screen.getByRole("button", { name: "Open agreement" }));
+
+            await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining(toast)));
+            const sent = fetchMock.mock.calls.filter(([url]) => String(url).includes(AGREEMENT)).map(([, init]) => JSON.parse(String(init?.body)));
+            expect(sent).toEqual([{ personId: 1, year }]);
         }, 15000);
     });
 });

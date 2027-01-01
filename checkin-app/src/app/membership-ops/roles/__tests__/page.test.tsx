@@ -174,6 +174,21 @@ describe("failed load", () => {
     });
 });
 
+describe("choosing a person after the roles failed to load", () => {
+    it("says the roles haven't loaded, and opens no editor", async () => {
+        setSession({ id: 99, isBoardMember: true });
+        mockFetchJson({ "/api/people/search": { people: [{ id: 4, name: "Dana Candidate", email: "dana@example.com" }] } });
+        renderWithProviders(<RolesPage />);
+        await screen.findByText("Couldn't load roles");
+
+        fireEvent.change(screen.getByPlaceholderText("Search people by name, email, or ID..."), { target: { value: "dana" } });
+        fireEvent.click(await screen.findByText("Dana Candidate"));
+
+        expect(screen.getByText("Roles haven't loaded yet")).toBeInTheDocument();
+        expect(screen.queryByText(/Edit Roles/)).not.toBeInTheDocument();
+    });
+});
+
 describe("person search", () => {
     const search = () => fireEvent.change(screen.getByPlaceholderText("Search people by name, email, or ID..."), { target: { value: "cara" } });
 

@@ -12,10 +12,12 @@ import {
   EditReceiptSchema,
   LINE_COST_MESSAGE,
   MAX_CENTS,
-  MAX_LINE_DESCRIPTION,
   MAX_LINE_ITEMS,
-  MAX_LINE_LABEL,
 } from "../lib/schemas";
+import { MAX_LINE_DESCRIPTION, MAX_LINE_LABEL, MAX_RETAILER, textError } from "../lib/textLimits";
+
+/** A text box's over-limit message. Only edited text is judged, trimmed, as a save sends it. */
+export const editError = (value: string, saved: string, max: number) => (value === saved ? undefined : textError(value.trim(), max));
 
 export interface ServerLine {
   id: number;
@@ -287,6 +289,12 @@ function writeProblem(r: ServerReceipt, draft: Draft): string | null {
   return null;
 }
 
+/** Whether saving the draft would send text over its limit. */
+export function draftTooLong(r: ServerReceipt, draft: Draft): boolean {
+  const limits = { retailer: MAX_RETAILER, description: MAX_LINE_DESCRIPTION, partNumber: MAX_LINE_LABEL, manufacturer: MAX_LINE_LABEL };
+  return planSave(r, draft).some((op) => Object.entries(limits).some(([field, max]) => textError(String(op.body?.[field] ?? ""), max)));
+}
+
 /** Why the draft cannot be saved, or null when it can. */
 export function draftProblem(r: ServerReceipt, draft: Draft): string | null {
   const header = draftHeader(r, draft);
@@ -311,8 +319,20 @@ export function draftProblem(r: ServerReceipt, draft: Draft): string | null {
   return writeProblem(r, draft);
 }
 
+const AMOUNT_FIELDS: ReadonlySet<PropertyKey> = new Set([...Object.keys(HEADER_AMOUNTS), "unitPrice", "total"]);
+
+/** Whether a typed value stores what is already saved, as "1.5" does over "1.50". The server counts it as no change. */
+function sameValue(field: PropertyKey, typed: unknown, saved: unknown): boolean {
+  if (typed === saved) return true;
+  if (typeof typed !== "string" || typeof saved !== "string") return false;
+  if (typed.trim() === saved) return true;
+  const read = AMOUNT_FIELDS.has(field) ? parseCents : field === "quantity" ? parseQuantity : () => null;
+  const value = read(typed);
+  return value !== null && value === read(saved);
+}
+
 function changed<T extends object>(base: T, edits: Partial<T>): (keyof T)[] {
-  return (Object.keys(edits) as (keyof T)[]).filter((k) => edits[k] !== undefined && edits[k] !== base[k]);
+  return (Object.keys(edits) as (keyof T)[]).filter((k) => edits[k] !== undefined && !sameValue(k, edits[k], base[k]));
 }
 
 const dollarsOf = (value: string) => (parseCents(value) ?? 0) / 100;
@@ -364,7 +384,7 @@ export function planSave(r: ServerReceipt, draft: Draft): SaveOp[] {
     const fields: (keyof DraftLine)[] = changed(lineFromServer(l), edits).filter((f) => f !== "total");
     // A typed total is sent when it differs from the stored one, or when the quantity or unit price
     // changes, since the server would otherwise recalculate it. A cleared total leaves it to the server.
-    const totalChanged = edits.total !== toDollars(l.totalPriceCents) || fields.includes("quantity") || fields.includes("unitPrice");
+    const totalChanged = !sameValue("total", edits.total, toDollars(l.totalPriceCents)) || fields.includes("quantity") || fields.includes("unitPrice");
     if (totalTyped(edits.total) && totalChanged) fields.push("total");
     if (fields.length > 0) ops.push({ path: `/line-items/${l.id}`, method: "PATCH", body: lineBody(edits, fields) });
   }
