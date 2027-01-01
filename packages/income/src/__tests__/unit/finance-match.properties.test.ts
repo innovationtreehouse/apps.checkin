@@ -19,7 +19,8 @@ describe("ownLookup, for any payout", () => {
   it("refuses a payout held by a post with a 409", async () => {
     await fc.assert(
       fc.property(input, ({ row, claimed }) => {
-        if (claimed) expect(ownLookup(row, claimed)).toMatchObject({ kind: "refused", status: 409 });
+        if (!claimed) return;
+        expect(ownLookup(row, claimed)).toMatchObject({ kind: "refused", status: 409, message: "The payout is being posted; try again shortly" });
       }),
       RUNS,
     );
