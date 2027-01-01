@@ -12,10 +12,12 @@ import {
   EditReceiptSchema,
   LINE_COST_MESSAGE,
   MAX_CENTS,
-  MAX_LINE_DESCRIPTION,
   MAX_LINE_ITEMS,
-  MAX_LINE_LABEL,
 } from "../lib/schemas";
+import { MAX_LINE_DESCRIPTION, MAX_LINE_LABEL, MAX_RETAILER, textError } from "../lib/textLimits";
+
+/** A text box's over-limit message. Only edited text is judged, trimmed, as a save sends it. */
+export const editError = (value: string, saved: string, max: number) => (value === saved ? undefined : textError(value.trim(), max));
 
 export interface ServerLine {
   id: number;
@@ -285,6 +287,12 @@ function writeProblem(r: ServerReceipt, draft: Draft): string | null {
     if ((totals[position] ?? 0) > MAX_CENTS) return `${line}: ${LINE_COST_MESSAGE}.`;
   }
   return null;
+}
+
+/** Whether saving the draft would send text over its limit. */
+export function draftTooLong(r: ServerReceipt, draft: Draft): boolean {
+  const limits = { retailer: MAX_RETAILER, description: MAX_LINE_DESCRIPTION, partNumber: MAX_LINE_LABEL, manufacturer: MAX_LINE_LABEL };
+  return planSave(r, draft).some((op) => Object.entries(limits).some(([field, max]) => textError(String(op.body?.[field] ?? ""), max)));
 }
 
 /** Why the draft cannot be saved, or null when it can. */
