@@ -884,8 +884,8 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             try {
                 await fixtureClient.programParticipant.upsert({
                     where: { programId_personId: { programId: singlePoolProgramId, personId: sgp1 } },
-                    update: { status: 'PENDING', pendingSince: new Date(), isPaymentPlanRequested: false, feeHelpRequest: 'DENIED', inventoryHeldAt: new Date(), paymentPlanDeniedAt: new Date() },
-                    create: { programId: singlePoolProgramId, personId: sgp1, status: 'PENDING', pendingSince: new Date(), isPaymentPlanRequested: false, feeHelpRequest: 'DENIED', inventoryHeldAt: new Date(), paymentPlanDeniedAt: new Date() },
+                    update: { status: 'PENDING', pendingSince: new Date(), feeHelpRequest: 'DENIED', inventoryHeldAt: new Date() },
+                    create: { programId: singlePoolProgramId, personId: sgp1, status: 'PENDING', pendingSince: new Date(), feeHelpRequest: 'DENIED', inventoryHeldAt: new Date() },
                 });
                 const body = JSON.stringify({
             financial_status: 'paid',

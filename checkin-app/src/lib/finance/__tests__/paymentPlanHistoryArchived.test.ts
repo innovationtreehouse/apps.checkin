@@ -54,8 +54,8 @@ describe('programPaymentPlanHistory and archived households', () => {
     beforeEach(() => {
         db.auditLog.findMany.mockResolvedValue([]);
         db.programParticipant.findMany.mockResolvedValue([
-            { programId: 3, personId: 1, wasOrgMemberAtApproval: true, paymentPlanDeniedAt: null, seatTakenWithoutSaleAt: new Date('2026-02-02') },
-            { programId: 3, personId: 2, wasOrgMemberAtApproval: null, paymentPlanDeniedAt: new Date('2026-02-01'), seatTakenWithoutSaleAt: null },
+            { programId: 3, personId: 1, wasOrgMemberAtApproval: true, seatTakenWithoutSaleAt: new Date('2026-02-02') },
+            { programId: 3, personId: 2, wasOrgMemberAtApproval: false, seatTakenWithoutSaleAt: new Date('2026-02-01') },
         ]);
         db.person.findMany.mockImplementation(async ({ where }: Args) =>
             where.household ? [{ id: 1 }] : (where.id?.in ?? []).map((id) => ({ id, name: `Person ${id}`, email: null })),

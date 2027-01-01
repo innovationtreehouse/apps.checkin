@@ -111,7 +111,7 @@ describe('program payment plans — Past', () => {
             data: { leadMentorId: (await person('Leader')).id, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), phase: 'UPCOMING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-plan-past' },
         });
         programId = program.id;
-        const requested = { programId, status: 'PENDING' as const, isPaymentPlanRequested: true, feeHelpRequest: 'OPEN' as const, inventoryHeldAt: new Date() };
+        const requested = { programId, status: 'PENDING' as const, feeHelpRequest: 'OPEN' as const, inventoryHeldAt: new Date() };
         approvedId = (await person('Approved')).id;
         refusedId = (await person('Refused')).id;
         stampOnlyId = (await person('Stamped')).id;
@@ -121,8 +121,8 @@ describe('program payment plans — Past', () => {
                 { ...requested, personId: approvedId },
                 { ...requested, personId: refusedId },
                 { ...requested, personId: pendingId },
-                // Refused before decisions were audited: only the stamp records it.
-                { programId, personId: stampOnlyId, status: 'PENDING', isPaymentPlanRequested: false, feeHelpRequest: 'DENIED', inventoryHeldAt: new Date(), paymentPlanDeniedAt: new Date('2026-03-01T00:00:00Z') },
+                // An approval with no audit row: only the stamp records it.
+                { programId, personId: stampOnlyId, status: 'ACTIVE', wasOrgMemberAtApproval: false, seatTakenWithoutSaleAt: new Date('2026-03-01T00:00:00Z') },
             ],
         });
 
@@ -149,10 +149,8 @@ describe('program payment plans — Past', () => {
         expect(row?.decidedAt).not.toBeNull();
     });
 
-    it('tells a refusal by its audit row alone: the place carries no refusal stamp', async () => {
-        const place = await prisma.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId: refusedId } } });
+    it('tells a refusal by its audit row, with the date the row was written', async () => {
         const audit = await prisma.auditLog.findFirstOrThrow({ where: { AND: [PROGRAM_DECISION_AUDIT, { secondaryAffectedEntity: programId, affectedEntityId: refusedId }] } });
-        expect(place.paymentPlanDeniedAt).toBeNull();
         expect(audit.newData).toEqual({ feeHelpRequest: 'DENIED' });
         asFinance();
         expect((await mine()).find((r) => r.personId === refusedId)).toMatchObject({ id: `audit:${audit.id}`, decidedAt: audit.timestamp.toISOString() });
@@ -167,7 +165,7 @@ describe('program payment plans — Past', () => {
     it('shows a decision known only from its stamp, with no decider', async () => {
         asFinance();
         const row = (await mine()).find((r) => r.personId === stampOnlyId);
-        expect(row).toMatchObject({ outcome: 'REFUSED', decidedByName: null, decidedAt: '2026-03-01T00:00:00.000Z' });
+        expect(row).toMatchObject({ outcome: 'APPROVED', decidedByName: null, decidedAt: '2026-03-01T00:00:00.000Z' });
     });
 
     it('lists each decision once, though both places were later withdrawn', async () => {
@@ -200,7 +198,7 @@ describe('program payment plans — Past', () => {
         expect(rows.filter((r) => r.personId === refusedId).map((r) => r.outcome)).toEqual(['REFUSED']);
     });
 
-    it('loads a decision that carries feeHelpRequest alone', async () => {
+    it('loads a decision that carries feeHelpRequest alone, or only the flags older rows carry', async () => {
         const decision = (newData: Prisma.InputJsonObject) =>
             ({ actorId: boardId, action: 'EDIT' as const, tableName: 'ProgramParticipant', affectedEntityId: pendingId, secondaryAffectedEntity: programId, newData });
         const mark = await prisma.auditLog.findFirstOrThrow({ orderBy: { id: 'desc' }, select: { id: true } });
@@ -209,6 +207,8 @@ describe('program payment plans — Past', () => {
                 decision({ status: 'ACTIVE', feeHelpRequest: 'NONE', wasOrgMemberAtApproval: true }),
                 decision({ feeHelpRequest: 'DENIED' }),
                 decision({ feeHelpRequest: 'OPEN' }),
+                decision({ status: 'ACTIVE', isPaymentPlanRequested: false, wasOrgMemberAtApproval: false }),
+                decision({ isPaymentPlanRequested: false, paymentPlanDeniedAt: '2026-03-01T00:00:00.000Z' }),
             ],
         });
         const added = { id: { gt: mark.id }, affectedEntityId: pendingId, secondaryAffectedEntity: programId };
@@ -217,6 +217,8 @@ describe('program payment plans — Past', () => {
             expect(loaded.map((a) => a.newData)).toEqual([
                 { status: 'ACTIVE', feeHelpRequest: 'NONE', wasOrgMemberAtApproval: true },
                 { feeHelpRequest: 'DENIED' },
+                { status: 'ACTIVE', isPaymentPlanRequested: false, wasOrgMemberAtApproval: false },
+                { isPaymentPlanRequested: false, paymentPlanDeniedAt: '2026-03-01T00:00:00.000Z' },
             ]);
         } finally {
             await prisma.auditLog.deleteMany({ where: added });

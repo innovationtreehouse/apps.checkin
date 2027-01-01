@@ -264,10 +264,10 @@ describe('record names', () => {
 
     it('joins several fields into one id', () => {
         expect(
-            rowRecords('ProgramParticipant', { programId: 12, personId: 345, isPaymentPlanRequested: true }, [
+            rowRecords('ProgramParticipant', { programId: 12, personId: 345, feeHelpRequest: 'OPEN' }, [
                 { key: 'ProgramParticipant', id: ['programId', 'personId'], model: 'ProgramParticipant' },
             ], {}),
-        ).toEqual([{ ref: 'ProgramParticipant:12:345', fields: ['isPaymentPlanRequested'] }]);
+        ).toEqual([{ ref: 'ProgramParticipant:12:345', fields: ['feeHelpRequest'] }]);
     });
 
     it('names a path param', () => {

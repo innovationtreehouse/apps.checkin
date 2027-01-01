@@ -116,7 +116,7 @@ Before step 6, in order:
 
 1. A person clears the hold-failed queue. Until the fix ships, "clear" must not mean pressing that deny button, because it writes the second kind of row.
 2. A person resolves every denied-with-no-hold row, found as `PENDING` with no hold and `feeHelpRequest` `DENIED` (the nightly `lifecycle-reconcile` report does not list them): keep the family on the normal path, or remove them with a stated decision.
-3. Other off-diagram rows need no gate: the `CHECK` constraints on `ProgramParticipant` refuse them (`docs/in-design/FEE_HELP_REQUEST_COLUMN.md`).
+3. Other off-diagram rows need no gate: the `CHECK` constraints on `ProgramParticipant` refuse them.
 
 That proposal's step 0 and step 2 here are the same work, done once.
 
