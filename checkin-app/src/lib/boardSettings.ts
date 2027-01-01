@@ -12,6 +12,8 @@ export const BOARD_SETTINGS_DEFAULTS: Omit<BoardSettings, "updatedAt"> = {
     devSigningTarget: null,
     emailFromAddress: null,
     emailReplyToAddress: null,
+    membersGoogleGroupEmail: null,
+    newsletterGoogleGroupEmail: null,
     taxIdNumber: null,
     donorLetterOrgName: null,
     boardEmailAddress: null,

@@ -240,3 +240,5 @@ s-replay-function/test/unit/handler.test.ts config-default.myshopify.com # pendi
 s-replay-function/test/unit/handler.test.ts explicit.myshopify.com # pending: test or fixture address; move to example.com / example.org
 checkin-app/src/app/__tests__/treehouseHousehold.integration.test.ts innovationtreehouse.org # pending: test or fixture address; move to example.com / example.org
 checkin-app/src/lib/__tests__/config.test.ts r@b.com # pending: test or fixture address; move to example.com / example.org
+checkin-app/src/lib/sync/__tests__/diff.test.ts a.b+x@gmail.com # the test is about Gmail ignoring dots and plus tags
+checkin-app/src/lib/sync/__tests__/diff.test.ts ab@gmail.com # the test is about Gmail ignoring dots and plus tags

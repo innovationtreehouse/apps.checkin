@@ -52,6 +52,7 @@ const ALLOWLIST: Allowlist = {
 
     // ── reservations ──────────────────────────────────────────────────────────
     'lib/programs/reservations.ts': [2, 'Reservations: the carry-over list reads the previous run\'s whole roster (a withdrawn person may be ticked back in), and the reserve, confirm and decline checks read one row by its key to tell a withdrawn place from a reserved or confirmed one.'],
+    'lib/sync/desiredState.ts': [1, 'List sync: "carried over" means any row on the previous run (a withdrawn person may be ticked back in). The run\'s own places filter with ENROLLED_PARTICIPANT.'],
 
     // ── dev-only tooling ──────────────────────────────────────────────────────
     'app/api/dev/shopify/orders-paid/route.ts': [1, 'Dev-only mock-webhook firer (isDevInstance gated). Reads the rows named in the request body. No production effect.'],
