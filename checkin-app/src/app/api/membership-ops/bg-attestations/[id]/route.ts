@@ -1,6 +1,9 @@
 import prisma from "@/lib/prisma";
+import { lockPersonRows, lockProcessRows } from "@/lib/lockOrder";
+import { giveBackEndedCheck } from "@/lib/membership/review";
+import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
-import { handler, badRequest, notFound, unauthorized } from "@/security/handler";
+import { handler, badRequest, forbidden, notFound, unauthorized } from "@/security/handler";
 
 export const dynamic = "force-dynamic";
 
@@ -12,8 +15,9 @@ export const dynamic = "force-dynamic";
  * the duplicate. Body: { reason: string } (mandatory, non-empty). Who may call
  * it is the registry entry's grant.
  *
- * Leaves OrgMembershipProcess.status untouched — see the PR body for the
- * process-status coupling this was checked against and why it's a no-op here.
+ * Leaves OrgMembershipProcess.status untouched. Deleting one of two rejections leaves
+ * the review undecided, so the check date they ended comes back; a rejection of the
+ * caller's own household is therefore someone else's to delete.
  */
 export const DELETE = handler<{ id: string }>("DELETE /api/membership-ops/bg-attestations/[id]", async ({ req, auth, params }) => {
     if (auth.type !== "session") throw unauthorized();
@@ -30,6 +34,12 @@ export const DELETE = handler<{ id: string }>("DELETE /api/membership-ops/bg-att
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
     if (!reason) throw badRequest("A reason is required");
 
+    const rejection = await prisma.backgroundCheckAttestation.findFirst({ where: { id, result: "REJECT" }, select: { subjectPerson: { select: { id: true, householdId: true } } } });
+    if (rejection?.subjectPerson) {
+        const { id: personId, householdId } = rejection.subjectPerson;
+        if (await refuseSelfGrant(prisma, auth.user.id, { personId, householdId }, { table: "Person", attempted: { removedRejection: id } })) throw forbidden(SELF_GRANT_REFUSAL_MESSAGE);
+    }
+
     try {
         await prisma.$transaction(async (tx) => {
             const attestation = await tx.backgroundCheckAttestation.findUnique({ where: { id } });
@@ -39,9 +49,12 @@ export const DELETE = handler<{ id: string }>("DELETE /api/membership-ops/bg-att
             // attest()/boardResetReview() attestation-set mutation on the same
             // process could interleave with this delete (e.g. a second APPROVE
             // clearing the check off a row we're mid-removing).
-            await tx.$queryRaw`SELECT id FROM "OrgMembershipProcess" WHERE id = ${attestation.processId} FOR UPDATE`;
+            await lockPersonRows(tx, [attestation.subjectPersonId]);
+            await lockProcessRows(tx, [attestation.processId]);
 
+            const decisions = attestation.result === "REJECT" ? await tx.backgroundCheckAttestation.findMany({ where: { processId: attestation.processId }, select: { result: true } }) : [];
             await tx.backgroundCheckAttestation.delete({ where: { id } });
+            const checkDateGivenBack = await giveBackEndedCheck(tx, attestation.processId, attestation.subjectPersonId, decisions);
             await tx.auditLog.create({
                 data: {
                     actorId: auth.user.id,
@@ -58,7 +71,7 @@ export const DELETE = handler<{ id: string }>("DELETE /api/membership-ops/bg-att
                         isMarkedVolunteerFamily: attestation.isMarkedVolunteerFamily,
                         createdAt: attestation.createdAt,
                     },
-                    newData: { reason },
+                    newData: { reason, ...(checkDateGivenBack ? { checkDateGivenBack } : {}) },
                 },
             });
         });

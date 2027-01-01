@@ -1,5 +1,6 @@
 /**
- * Every write of a person's `lastBackgroundCheck`: a review's clearance, and a
+ * Every write of a person's `lastBackgroundCheck`: a review's clearance, a second
+ * rejection's end of it, a Board reset that gives an ended date back, and a
  * merge's keeper update, which takes the newer date along with the other columns
  * the merge keeps. Each writes through {@link people}, the one writer of the
  * column. The caller owns the locks, the audit row and every follow-on.
@@ -15,6 +16,11 @@ const people = (tx: TxClient) => ownedDelegate(tx, "Person");
 /** Records person `personId`'s background check as cleared on `clearedOn`, the org's calendar day. */
 export async function recordBackgroundCheck(tx: TxClient, personId: number, clearedOn: CalendarDay): Promise<void> {
     await people(tx).update({ where: { id: personId }, data: { lastBackgroundCheck: clearedOn } });
+}
+
+/** Ends person `personId`'s background check: no date is left to count. */
+export async function endBackgroundCheck(tx: TxClient, personId: number): Promise<void> {
+    await people(tx).update({ where: { id: personId }, data: { lastBackgroundCheck: null } });
 }
 
 /** The keeper's columns a merge writes. */

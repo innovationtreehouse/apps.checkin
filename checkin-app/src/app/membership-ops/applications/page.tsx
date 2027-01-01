@@ -17,6 +17,7 @@ import { ApplicationCard, applicationAnchor, linkedApplicationId, type Applicati
 import { ApplicationsLegend } from "./ApplicationsLegend";
 import { CertifyDialog } from "./CertifyDialog";
 import { RefundDialog } from "./RefundDialog";
+import { UndecidedRejections } from "./UndecidedRejections";
 import { MembershipProductChips } from "@/components/membership/MembershipProductChips";
 
 export default function AdminMembershipPage() {
@@ -199,6 +200,10 @@ function ApplicationsBoard() {
         checked={showArchived}
         onChange={(e) => setShowArchived(e.currentTarget.checked)}
       />
+
+      {me?.isBoardMember && !showArchived && (
+        <UndecidedRejections rows={rows.filter((r) => !ownHousehold(r))} busyId={busyId} onJump={jump} resetReview={resetReview} />
+      )}
 
       <ApplicationsLegend rows={rows} active={active} toggle={toggle} clear={clear} showArchived={showArchived} />
 

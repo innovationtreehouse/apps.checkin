@@ -50,11 +50,15 @@ describe('the Board alerts write through the transaction they are given', () => 
 });
 
 describe('notifyBoardCheckRejected', () => {
-    it('writes the email naming the person, their household and the review', async () => {
+    it.each([
+        ['waiting', 'board.checkRejected'],
+        ['split', 'board.checkSplit'],
+        ['decided', 'board.checkRejectedTwice'],
+    ] as const)('writes the %s email naming the person, their household and the review', async (state, template) => {
         findReview.mockResolvedValue({ subjectPerson: { name: 'Alex Rivera', household: { name: 'Rivera' } } });
-        await expect(notifyBoardCheckRejected(tx, 41)).resolves.toEqual([100]);
+        await expect(notifyBoardCheckRejected(tx, 41, state)).resolves.toEqual([100]);
         expect(findReview).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 41 } }));
-        expect(enqueue).toHaveBeenCalledWith(tx, 'board', 'board.checkRejected', {
+        expect(enqueue).toHaveBeenCalledWith(tx, 'board', template, {
             personName: 'Alex Rivera',
             householdName: 'Rivera',
             reviewId: '41',
@@ -64,7 +68,7 @@ describe('notifyBoardCheckRejected', () => {
 
     it('writes nothing for a review that names nobody', async () => {
         findReview.mockResolvedValue({ subjectPerson: null });
-        await expect(notifyBoardCheckRejected(tx, 43)).resolves.toEqual([]);
+        await expect(notifyBoardCheckRejected(tx, 43, 'waiting')).resolves.toEqual([]);
         expect(enqueue).not.toHaveBeenCalled();
     });
 });

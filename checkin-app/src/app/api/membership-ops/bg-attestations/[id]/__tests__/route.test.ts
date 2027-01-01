@@ -31,7 +31,10 @@ const tx = {
 };
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
-    default: { $transaction: jest.fn(async (cb: (t: unknown) => unknown) => cb(tx)) },
+    default: {
+        $transaction: jest.fn(async (cb: (t: unknown) => unknown) => cb(tx)),
+        backgroundCheckAttestation: { findFirst: jest.fn().mockResolvedValue(null) },
+    },
 }));
 
 const mockSession = getServerSession as jest.Mock;

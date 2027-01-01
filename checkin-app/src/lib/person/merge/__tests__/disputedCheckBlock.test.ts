@@ -1,4 +1,4 @@
-import { disputedCheckBlock, type CheckSide } from "../guard";
+import { disputedCheckBlock, endedCheckBlock, type CheckSide } from "../guard";
 
 describe("disputedCheckBlock", () => {
     const clean: CheckSide = { disputing: [], openReviews: 0 };
@@ -37,5 +37,15 @@ describe("disputedCheckBlock", () => {
 
     it("allows any change when neither record is disputed", () => {
         expect(disputedCheckBlock(pending, pending, true)).toBeNull();
+    });
+});
+
+describe("endedCheckBlock", () => {
+    it("refuses a kept record that holds a date when two reviewers rejected the merged-away one", () => {
+        expect(endedCheckBlock(true, 41)).toContain("#41");
+    });
+
+    it.each([[false, 41], [true, null], [false, null]] as const)("allows keeper holds a date: %s, decided review: %s", (holdsDate, reviewId) => {
+        expect(endedCheckBlock(holdsDate, reviewId)).toBeNull();
     });
 });

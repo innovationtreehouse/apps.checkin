@@ -311,15 +311,17 @@ describe('Membership BG review API', () => {
         expect(res.status).toBe(403);
     });
 
-    it('attest on an already-decided (BLOCKED) process is rejected (409 wrong_phase), no new attestation or audit', async () => {
+    it('a third reviewer on a split review is refused (409 wrong_phase), no new attestation or audit', async () => {
         const proc = await makeApplicantProcess('AlreadyDecided');
         as(rev1, { isBackgroundCheckReviewer: true });
         await ATTEST(req({ processId: proc.processId, result: 'REJECT', note: 'Needs another look', subjectPersonIds: [proc.leadId] }) as never); // → BLOCKED
+        as(rev2, { isBackgroundCheckReviewer: true });
+        expect((await ATTEST(req({ processId: proc.processId, result: 'APPROVE' }) as never)).status).toBe(200); // one of each
         const attBefore = await prisma.backgroundCheckAttestation.count({ where: { processId: proc.processId } });
         const auditBefore = await prisma.auditLog.count({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: proc.processId } });
 
-        // A fresh eligible reviewer (different household) tries to attest the now-decided app.
-        as(rev2, { isBackgroundCheckReviewer: true });
+        // A Board member may review too, but not break a tie.
+        as(board, { isBoardMember: true });
         const res = await ATTEST(req({ processId: proc.processId, result: 'APPROVE' }) as never);
         expect(res.status).toBe(409);
         expect((await res.json()).code).toBe('wrong_phase');

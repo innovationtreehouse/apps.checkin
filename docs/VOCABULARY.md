@@ -129,10 +129,10 @@ Rules:
 ## Background check
 
 One flow, three acts to keep apart. **Reviewing is the job; attesting is the act
-that ends it; a clearance is what two attestations produce.**
+that ends it; a clearance is what two approving attestations produce.**
 
 **review** (read the report on Averity) → **attest** (one reviewer's judgement of one
-adult) → two attestations → **clearance** (dated; the validity window runs from it).
+adult) → two approvals → **clearance** (dated; the validity window runs from it).
 
 | Term | Meaning | Code | UI |
 |---|---|---|---|
@@ -143,10 +143,13 @@ adult) → two attestations → **clearance** (dated; the validity window runs f
 | **Clearance** / **cleared** | the outcome: two attestations, dated. The re-check window runs from that date | `bgClearedAt`, `PENDING_BG_CLEARANCE`, `Person.lastBackgroundCheck` | "cleared" |
 | **Consent** | the applicant's act **in the outside background-check tool**. The app never sees or records it | `getConsentDeepLink` | "consent" (only for the tool's form) |
 | **Check started** | someone marked that a person's check was started outside, putting their review in the reviewers' queue. Not consent; approves nothing | `bgConsentAt` (PERSON_BG only), `markCheckStarted` | "check started" |
-| **Reset** | the board discarding a review's attestations so it needs two new approvals. The board never clears a check itself | `boardResetReview` | "Reset for re-review" |
+| **Undecided rejection** | one reviewer rejected the check, alone or beside an approval. A signal for the Board, not a decision: only the Board and the reviewers may know. Alone, it waits for a second reviewer; beside an approval the review is **split** and waits for a Board reset | `rejectionState` `waiting`, `split` | "undecided" |
+| **Rejected twice** | two reviewers rejected the check, which decides it. The person's check date ends; a Board reset brings it back | `rejectionState` `decided`, `endBackgroundCheck` | "two reviewers rejected" |
+| **Reset** | the board discarding a review's attestations so it needs two new decisions, and giving back a check date two rejections ended. The board never clears a check itself | `boardResetReview` | "Reset for re-review" |
 
 Rules:
-1. **A reviewer attests; two attestations clear the check.** One word per sense —
+1. **A reviewer attests; two approvals clear the check, and two rejections end the
+   person's check date.** One word per sense —
    never "approve" for the act, never "attest" for the outcome.
 2. **Never "clean," never "passed."** The app never holds the report or its
    result, only that a reviewer read it and what they judged. Both words state an outcome of the report; "I approve

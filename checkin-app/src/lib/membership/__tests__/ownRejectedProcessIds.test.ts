@@ -19,6 +19,7 @@ const personBgRow = (id: number, status: string | null) => ({
     subjectPersonId: 50 + id,
     subjectPerson: { household: status ? { orgMembership: { status } } : null },
     orgMembership: null,
+    attestations: [{ result: "REJECT" }],
 });
 
 beforeEach(() => {
@@ -46,6 +47,15 @@ describe("ownRejectedProcessIds", () => {
         ]);
 
         await expect(ownRejectedProcessIds(1)).resolves.toEqual([1]);
+    });
+
+    it("leaves out a review two reviewers rejected, and keeps one they disagree about", async () => {
+        db.orgMembershipProcess.findMany.mockResolvedValue([
+            { ...personBgRow(1, "ACTIVE"), attestations: [{ result: "REJECT" }, { result: "REJECT" }] },
+            { ...personBgRow(2, "ACTIVE"), attestations: [{ result: "APPROVE" }, { result: "REJECT" }] },
+        ]);
+
+        await expect(ownRejectedProcessIds(1)).resolves.toEqual([2]);
     });
 
     it("returns nothing for someone who is not a reviewer", async () => {

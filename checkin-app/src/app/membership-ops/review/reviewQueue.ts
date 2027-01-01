@@ -20,8 +20,8 @@ export const applicantLabel = (item: QueueItem) =>
     ? item.subjectPerson.name || `Person #${item.subjectPerson.id}`
     : item.requestedForHousehold?.name || `Household (review #${item.id})`;
 
-// A queue review only ever holds approvals.
-export const approvalsSoFar = (item: QueueItem) => item._count.attestations;
+// How many reviewers have decided. What they decided is not sent, so the next one judges for themself.
+export const decisionsSoFar = (item: QueueItem) => item._count.attestations;
 
 export const personName = (item: QueueItem, personId: number) => {
   if (item.subjectPerson?.id === personId) return item.subjectPerson.name || `Person #${personId}`;
