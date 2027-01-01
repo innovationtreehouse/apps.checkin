@@ -13,11 +13,14 @@
  *      this row (the same fieldVisible/scopesHeld the stripper uses), else 404
  *      — a file the caller may not see is indistinguishable from none.
  *   7. When the served field is marked and the row is not the caller's own,
- *      record the view (./financeView); a failed write is an opaque 500.
- *   8. Emit row[field] (bytes) with the headers fixed for its content type.
+ *      record the view (./financeView); a failed write is a recorded
+ *      opaque 500.
+ *   8. Emit row[field] (bytes) with the headers fixed for its content type. No
+ *      bytes, or a type outside the allowlist, is a recorded opaque 500.
  *
  * Errors thrown from the user fn: `ApiResponseError` → its status, message,
- * optional code and field names; anything else → opaque 500.
+ * optional code and field names; anything else → opaque 500 and an ErrorLog row
+ * (./serverError).
  *
  * IMPORTANT: This file is CODEOWNERS-gated.
  */
@@ -37,6 +40,7 @@ import {
 import { buildCallerContext, callerHoldsRole, resolveAccess, scopesHeld } from './access-resolvers';
 import { ApiResponseError, renderApiResponseError, type HandlerContext } from './handler';
 import { fileRecords, recordView } from './financeView';
+import { recordedServerError } from './serverError';
 // Side-effect import to register routes before fileHandler() is invoked.
 import './registry';
 
@@ -89,8 +93,7 @@ export function fileHandler<P extends Record<string, string> = Record<string, st
     ): Promise<Response> => {
         const spec = getFileRoute(endpoint);
         if (!spec) {
-            console.error(`[security] No file-route registry entry for ${endpoint}`);
-            return apiError('Internal Server Error', 500);
+            return recordedServerError('[security]', new Error(`No file-route registry entry for ${endpoint}`), req);
         }
 
         const params = (ctx?.params ? await ctx.params : ({} as P)) ?? ({} as P);
@@ -118,8 +121,7 @@ export function fileHandler<P extends Record<string, string> = Record<string, st
             result = await fn({ req, auth, params, role });
         } catch (err) {
             if (err instanceof ApiResponseError) return renderApiResponseError(err);
-            console.error(`[${endpoint}] file handler error:`, err);
-            return apiError('Internal Server Error', 500);
+            return recordedServerError(`[${endpoint}] file handler error`, err, req);
         }
 
         const { model, field } = spec.file;
@@ -133,13 +135,14 @@ export function fileHandler<P extends Record<string, string> = Record<string, st
             ? DELIVERY[result.contentType]
             : undefined;
         if (!(bytes instanceof Uint8Array) || !delivery) {
-            console.error(`[${endpoint}] file handler returned no bytes or a disallowed content type`);
-            return apiError('Internal Server Error', 500);
+            const reason = new Error('File handler returned no bytes or a disallowed content type');
+            return recordedServerError(`[${endpoint}]`, reason, req);
         }
 
         const records = fileRecords(model, field, result.row, callerCtx, params);
-        if (records.length > 0 && !(await recordView({ endpoint, req, auth, role, records, spec: undefined }))) {
-            return apiError('Internal Server Error', 500);
+        if (records.length > 0) {
+            const refusal = await recordView({ endpoint, req, auth, role, records, spec: undefined });
+            if (refusal) return refusal;
         }
 
         const headers: Record<string, string> = {

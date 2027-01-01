@@ -107,6 +107,7 @@ const ORACLES = [
     'roster-token.test.ts',
     'rsvp-program-scope.test.ts',
     'scopeValidators.test.ts',
+    'server-error-log.test.ts',
     'settings-org-name-route.test.ts',
     'shop-certifications-strip.test.ts',
     'shop-org-members-strip.test.ts',

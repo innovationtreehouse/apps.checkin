@@ -9,7 +9,7 @@
  *
  * IMPORTANT: This file is CODEOWNERS-gated.
  */
-import type { NextRequest } from 'next/server';
+import type { NextRequest, NextResponse } from 'next/server';
 import type { AuthResult } from '@/types/auth';
 import {
     recordFinanceViewCall,
@@ -30,6 +30,7 @@ import {
 } from './core';
 import { scopesHeld, type CallerContext } from './access-resolvers';
 import { PAGE_VIEW_FOLDS, foldingPage } from './pageViewFolds';
+import { recordedServerError } from './serverError';
 
 type Row = Record<string, unknown>;
 
@@ -253,8 +254,8 @@ export function pageViewFoldErrors(): string[] {
 }
 
 /**
- * Write the finance-view call for these records. Returns false when it could not be
- * written; the caller then refuses the response.
+ * Write the finance-view call for these records. Returns null once written, else the
+ * recorded 500 the caller must answer with in place of its data.
  */
 export async function recordView(args: {
     endpoint: string;
@@ -263,11 +264,10 @@ export async function recordView(args: {
     role: Role;
     records: FinanceViewRecord[];
     spec: FinanceViewSpec | undefined;
-}): Promise<boolean> {
+}): Promise<NextResponse | null> {
     const { endpoint, req, auth, role, records, spec } = args;
     if (auth.type !== 'session' || !Number.isInteger(auth.user.id)) {
-        console.error(`[${endpoint}] finance view has no person to record`);
-        return false;
+        return recordedServerError(`[${endpoint}]`, new Error('Finance view has no person to record'), req);
     }
     const url = new URL(req.url);
     try {
@@ -280,9 +280,8 @@ export async function recordView(args: {
             records,
             pageView: pageViewTag(req, endpoint),
         });
-        return true;
+        return null;
     } catch (err) {
-        console.error(`[${endpoint}] finance view not recorded:`, err);
-        return false;
+        return recordedServerError(`[${endpoint}] finance view not recorded`, err, req);
     }
 }

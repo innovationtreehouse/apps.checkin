@@ -17,25 +17,26 @@
  *      unit-tested in isolation.
  *   7. On a GET, when the stripped bag carries a marked field on a row that is
  *      not the caller's own, record the view (./financeView). A failed write is
- *      an opaque 500: fail closed.
+ *      a recorded opaque 500: fail closed.
  *   8. Wrap in envelope, emit.
  *
  * Errors thrown from the user fn are caught:
  *   - `ApiResponseError` → mapped to its declared status, message, optional code & field names.
  *   - any other error    → opaque 500, so its message never reaches the client,
- *                          and an ErrorLog row the Board reads on System Status.
+ *                          and an ErrorLog row the Board reads on System Status
+ *                          (./serverError).
  *
  * IMPORTANT: This file is CODEOWNERS-gated.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticateRequest } from '@/lib/auth';
 import { apiError } from '@/lib/api-response';
-import { logBackendError } from '@/lib/logger';
 import type { AuthResult } from '@/types/auth';
 import { authorizeBodyField, getRoute, hiddenRosterModels, type Role, type Token } from './core';
 import { buildCallerContext, callerHoldsRole, resolveAccess } from './access-resolvers';
 import { stripBag } from './stripper';
 import { pageViewFoldErrors, recordView, viewedRecords } from './financeView';
+import { recordedServerError } from './serverError';
 // Side-effect import to register routes/outbounds before handler() is invoked.
 import './registry';
 
@@ -90,15 +91,6 @@ export type HandlerFn<P = Record<string, string>> = (
     ctx: HandlerContext<P>,
 ) => Promise<ModelBag>;
 
-/** Writes the ErrorLog row withAuth writes, keyed by method and path; a failed write never changes the response. */
-async function recordHandlerError(err: unknown, req: NextRequest): Promise<void> {
-    try {
-        await logBackendError(err, `${req.method} ${new URL(req.url).pathname}`);
-    } catch (loggingError) {
-        console.error('[security] Failed to record handler error:', loggingError);
-    }
-}
-
 export function handler<P extends Record<string, string> = Record<string, string>>(
     endpoint: string,
     fn: HandlerFn<P>,
@@ -109,8 +101,7 @@ export function handler<P extends Record<string, string> = Record<string, string
     ): Promise<NextResponse> => {
         const spec = getRoute(endpoint);
         if (!spec) {
-            console.error(`[security] No registry entry for ${endpoint}`);
-            return apiError('Internal Server Error', 500);
+            return recordedServerError('[security]', new Error(`No registry entry for ${endpoint}`), req);
         }
 
         const params = (ctx?.params ? await ctx.params : ({} as P)) ?? ({} as P);
@@ -156,20 +147,16 @@ export function handler<P extends Record<string, string> = Record<string, string
             bag = await fn({ req, auth, params, role: chosenRole });
         } catch (err) {
             if (err instanceof ApiResponseError) return renderApiResponseError(err);
-            console.error(`[${endpoint}] handler error:`, err);
-            await recordHandlerError(err, req);
-            return apiError('Internal Server Error', 500);
+            return recordedServerError(`[${endpoint}] handler error`, err, req);
         }
 
         const stripped = stripBag(bag, viewTokens, callerCtx, hiddenRosterModels(spec, viewTokens));
 
         if (endpoint.startsWith('GET ')) {
             const records = viewedRecords(stripped, spec.financeView, callerCtx, params);
-            if (
-                records.length > 0 &&
-                !(await recordView({ endpoint, req, auth, role: chosenRole, records, spec: spec.financeView }))
-            ) {
-                return apiError('Internal Server Error', 500);
+            if (records.length > 0) {
+                const refusal = await recordView({ endpoint, req, auth, role: chosenRole, records, spec: spec.financeView });
+                if (refusal) return refusal;
             }
         }
 
