@@ -179,10 +179,11 @@ describe('someone who already holds a position and never signed in', () => {
 
 it('the approver picker offers only people who can be named', async () => {
     const [never, open, ready] = [await person('never signed in'), await person('open question'), await person('signed in')];
-    const offered = (await listApproverOptions()).map((p) => p.id);
+    const offered = (await listApproverOptions(boardId)).map((p) => p.id);
     expect(offered).toContain(ready);
     expect(offered).not.toContain(never);
     expect(offered).not.toContain(open);
+    expect(offered).not.toContain(boardId);
 });
 
 describe('a merge', () => {
