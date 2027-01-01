@@ -4,7 +4,7 @@ import { Alert, Anchor, Button, Card, Group, Text } from "@mantine/core";
 import { StatusFilterBadge } from "@/components/StatusFilter";
 import {
   NOT_RENEWING, applicationsFor, approvals, awaitingBg, cancelRefusal, closable, dismissable, heldRejectionRefusal, householdCheckStarted,
-  kindLabel, leadsOf, processLabel, refundable, releasable, releaseRefusal, resetRefusal, reviewsFor, signatureCancellable, statusColor, statusLabel,
+  kindLabel, leadsOf, processLabel, refundable, releasable, releaseRefusal, resetRefusal, reviewRejection, reviewsFor, signatureCancellable, statusColor, statusLabel,
   waitingOnCheckReview, wrongPersonCloseRefusal, type ProcessRow,
 } from "./applicationRows";
 import {
@@ -26,6 +26,13 @@ export interface ApplicationActions {
   handleCertify: (processId: number) => void;
   handleRefund: (processId: number) => void;
 }
+
+const REJECTION_TITLES = {
+  waiting: "🚨 One reviewer rejected this check. Waiting for a second reviewer.",
+  split: "🚨 Reviewers disagree about this check. It needs a Board reset.",
+  decided: "🚨 Two reviewers rejected this check, so their check date has ended.",
+  none: "🚨 Blocked at background review — needs board attention.",
+} as const;
 
 export const applicationAnchor = (id: number) => `application-${id}`;
 
@@ -225,7 +232,7 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
       )}
 
       {r.status === "BLOCKED" && (
-        <Alert color="red" variant="light" mt="md" title="🚨 Blocked at background review — needs board attention.">
+        <Alert color="red" variant="light" mt="md" title={REJECTION_TITLES[reviewRejection(r) ?? "none"]}>
           {r.paidAt && (
             <Text size="sm" c="red" fw={700} mb="sm">
               💸 This household already paid — a refund is likely needed (membership was not activated).
@@ -234,8 +241,9 @@ export function ApplicationCard({ r, rows, isBoardMember, busy, ownHousehold, ac
           {isBoardMember ? (
             <>
               <Text size="sm" mb="sm">
-                A reset sends the review back for two new approvals. The reviewer who rejected
-                may also change their answer to approve, which does the same and counts as the first.
+                A reset sends the review back for two reviewers to decide again, and gives back a check
+                date two rejections ended. Until two reviewers have rejected it, the one who did may also
+                change their answer to approve, which starts it over and counts as the first approval.
                 An application blocked by a person&apos;s check review moves on when that review is reset.
               </Text>
               <Group gap="xs">

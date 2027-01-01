@@ -1,6 +1,6 @@
 import {
   applicationsFor, blockedCount, cancelRefusal, closable, dismissable, heldRejectionRefusal, householdCheckStarted, processLabel, reopenRefusal,
-  resetRefusal, reviewCountsToward, reviewsFor, signatureCancellable, statusColor, statusLabel, wrongPersonCloseRefusal, type ProcessRow,
+  resetRefusal, reviewCountsToward, reviewRejection, reviewsFor, signatureCancellable, statusColor, statusLabel, wrongPersonCloseRefusal, type ProcessRow,
 } from "../applicationRows";
 
 const base: ProcessRow = {
@@ -326,5 +326,19 @@ describe("a paid application owed a refund", () => {
     expect(statusLabel("ARCHIVED")).toBe("CLOSED");
     expect(statusLabel("not-renewing")).toBe("Not renewing");
     expect(statusLabel("PENDING_BG_CLEARANCE")).toBe("PENDING BG CLEARANCE");
+  });
+});
+
+describe("reviewRejection", () => {
+  const decisions = (...results: ("APPROVE" | "REJECT")[]) => results.map((result, id) => ({ id, result, subjectPersonId: 1, isMarkedVolunteerFamily: false }));
+
+  it.each([
+    ["one rejection", named(1, 1, { status: "BLOCKED", attestations: decisions("REJECT") }), "waiting"],
+    ["one of each", named(1, 1, { status: "BLOCKED", attestations: decisions("REJECT", "APPROVE") }), "split"],
+    ["two rejections", named(1, 1, { status: "BLOCKED", attestations: decisions("REJECT", "REJECT") }), "decided"],
+    ["a waiting review", named(1, 1, { attestations: decisions("APPROVE") }), null],
+    ["a blocked application", application(1, 1, { status: "BLOCKED" }), null],
+  ])("%s", (_label, row, expected) => {
+    expect(reviewRejection(row)).toBe(expected);
   });
 });

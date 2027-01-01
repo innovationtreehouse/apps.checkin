@@ -591,6 +591,54 @@ describe("AdminMembershipPage", () => {
         );
     });
 
+    describe("the Board's list of undecided rejections", () => {
+        const decided = (id: number, name: string, householdId: number, ...results: string[]) => ({
+            ...reviewRow, id, status: "BLOCKED", requestedForHouseholdId: null, subjectPerson: { id: 100 + id, name, householdId },
+            attestations: results.map((result, i) => ({ id: id * 10 + i, result, subjectPersonId: 100 + id, isMarkedVolunteerFamily: false })),
+        });
+        const processes = [
+            decided(51, "Wren Waiting", 61, "REJECT"),
+            decided(52, "Sky Split", 62, "APPROVE", "REJECT"),
+            decided(53, "Dale Decided", 63, "REJECT", "REJECT"),
+            decided(54, "Own Member", 99, "REJECT"),
+        ];
+
+        it("names each state, with reset and the household's page, and leaves out decided ones and the viewer's household", async () => {
+            setSession({ id: 99, householdId: 99, isBoardMember: true });
+            const fetchMock = mockFetchJson({
+                "/api/membership-ops/applications/review-override": { outcome: { status: "PENDING_BG_REVIEW" } },
+                "/api/membership-ops/applications": { processes },
+            });
+            renderPage();
+            const list = within(await screen.findByRole("region", { name: "Undecided rejections" }));
+            expect(list.getByText("Wren Waiting")).toBeInTheDocument();
+            expect(list.getByText(/Waiting for a second reviewer/)).toBeInTheDocument();
+            expect(list.getByText("Sky Split")).toBeInTheDocument();
+            expect(list.getByText(/Split, needs a reset/)).toBeInTheDocument();
+            expect(list.queryByText("Dale Decided")).not.toBeInTheDocument();
+            expect(list.queryByText("Own Member")).not.toBeInTheDocument();
+            expect(list.getAllByRole("link", { name: "Revoke or deny membership" }).map((a) => a.getAttribute("href")))
+                .toEqual(["/membership-ops/households?q=61", "/membership-ops/households?q=62"]);
+
+            fireEvent.click(list.getAllByRole("button", { name: "Reset" })[1]);
+            const dialog = await screen.findByRole("dialog");
+            fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: "decide again" } });
+            fireEvent.click(within(dialog).getByRole("button", { name: "Start over" }));
+            await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+                "/api/membership-ops/applications/review-override",
+                expect.objectContaining({ body: JSON.stringify({ processId: 52, action: "reset", reason: "decide again", wrongPerson: false }) }),
+            ));
+        });
+
+        it("is absent for a viewer who is not on the Board", async () => {
+            setSession({ id: 99, householdId: 99, isSysadmin: true });
+            mockFetchJson({ "/api/membership-ops/applications": { processes } });
+            renderPage();
+            await screen.findByText("Wren Waiting");
+            expect(screen.queryByRole("region", { name: "Undecided rejections" })).not.toBeInTheDocument();
+        });
+    });
+
     it.each([
         ["an open", reviewRow],
         ["a blocked", { ...reviewRow, status: "BLOCKED", attestations: [{ id: 2, result: "REJECT", subjectPersonId: 21, isMarkedVolunteerFamily: false }] }],
@@ -601,7 +649,7 @@ describe("AdminMembershipPage", () => {
             "/api/membership-ops/applications": { processes: [review] },
         });
         renderPage();
-        await screen.findByText("Robin Payment");
+        await screen.findAllByText("Robin Payment");
 
         fireEvent.click(screen.getByRole("button", { name: "Close: opened for the wrong person" }));
         const dialog = await screen.findByRole("dialog", { name: "Close this check review as opened for the wrong person?" });

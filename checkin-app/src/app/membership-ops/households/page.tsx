@@ -50,7 +50,8 @@ export default function AdminHouseholdsPage() {
   // The year in progress and, inside the renewal window, the coming year.
   const [yearInProgress, comingYear] = data?.grantYears ?? [];
   const [editHouseholdId, setEditHouseholdId] = useState<number | null>(null);
-  const [filter, setFilter] = useState("");
+  // A link from another page names a household in `q`.
+  const [filter, setFilter] = useState(() => (typeof window === "undefined" ? "" : new URLSearchParams(window.location.search).get("q") ?? ""));
   const [pendingStatus, setPendingStatus] = useState<PendingStatusAction | null>(null);
   const [statusReason, setStatusReason] = useState("");
   const [grantOpened, { open: openGrantModal, close: closeGrantModal }] = useDisclosure(false);

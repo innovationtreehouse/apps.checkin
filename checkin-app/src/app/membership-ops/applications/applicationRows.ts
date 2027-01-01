@@ -2,6 +2,7 @@ import type { HouseholdStatus } from "@/lib/membership/householdStatus";
 import { awaitingBgReview, closeRefusal, refundableApplication, type ProcessKind, type ProcessStatus } from "@/lib/membership/lifecycle";
 import { cancelSignatureRefusal } from "@/lib/membership/rules/cancelSignature";
 import { HELD_REJECTION_CLOSE_REFUSAL, deniedReviewRefusal, resetRequestRefusal, resetTarget } from "@/lib/membership/rules/checkReviewReset";
+import { rejectionState, type RejectionState } from "@/lib/membership/rules/checkReview";
 import { DENIED_RELEASE_REFUSAL } from "@/lib/membership/rules/departedRelease";
 import { reopenBar } from "@/lib/membership/rules/reopenApplication";
 
@@ -13,7 +14,7 @@ export interface Person {
 }
 export interface Attestation {
   id: number;
-  result: string;
+  result: "APPROVE" | "REJECT";
   subjectPersonId: number | null;
   isMarkedVolunteerFamily: boolean;
 }
@@ -222,6 +223,10 @@ export const approvals = (r: ProcessRow) => r.attestations.filter((a) => a.resul
 export const releasable = (r: ProcessRow, rows: readonly ProcessRow[]) =>
   r.kind !== "PERSON_BG" && r.status === "BLOCKED" && !!r.orgMembership &&
   !rows.some((p) => p.kind === "PERSON_BG" && p.status === "BLOCKED" && p.subjectPerson?.householdId === r.orgMembership?.householdId);
+
+// What the rejection on a blocked check review stands at, or null for any other row.
+export const reviewRejection = (r: ProcessRow): RejectionState | null =>
+  r.kind === "PERSON_BG" && r.status === "BLOCKED" ? rejectionState(r.attestations) : null;
 
 // Blocked rows, one per rejection: a household application blocked by a listed check
 // review shares that review's rejection, so only the review counts.
