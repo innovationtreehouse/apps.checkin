@@ -246,6 +246,8 @@ each also failing on its own:
   outbox's stuck item; the sweep never resends one. A hand-over that fails leaves the
   notice stuck on the Problems list (`outcome email`, with Retry) and fails the run's
   `outcomeNotices` part; the sweep never hands a stuck notice over again.
+  It then hands over the one-week
+  [confirmation emails](RECEIPT.md#confirmation-emails) now due, at most 50.
 
 Expense's non-QuickBooks catch-up, `runExpenseCatchUp` (intake replay and catalog
 events), runs from `/api/cron/reconcile-shopify` instead.

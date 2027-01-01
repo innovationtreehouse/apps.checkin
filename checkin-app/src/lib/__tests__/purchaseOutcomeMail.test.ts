@@ -146,6 +146,32 @@ describe('content', () => {
         expect(mockSendEmail.mock.calls[1][2]).toContain('Date: 10/27/2026');
     });
 
+    it.each([
+        ['confirmation_requested', 'Please confirm a receipt for your reimbursement', 'Please confirm a receipt for your reimbursement. It is waiting for you'],
+        ['confirmation_reminder', 'Reminder: please confirm a receipt for your reimbursement', 'It has been waiting for you for at least a week'],
+    ] as const)('%s asks the person reimbursed alone, naming the purchase and linking to the confirm page', async (outcome, subject, line) => {
+        await post(notice({ outcome }), 'uploader');
+        expect(mockSendEmail).not.toHaveBeenCalled();
+        await post(notice({ outcome }), 'reimbursee');
+        expect(sentTo()).toEqual(['robin@example.org']);
+        expect(mockSendEmail.mock.calls[0][1]).toBe(subject);
+        expect(html()).toContain(line);
+        expect(html()).toContain('Hardware Depot');
+        expect(html()).toContain('October 27, 2026');
+        expect(html()).toContain('href="https://app.example.org/receipts/confirm"');
+        expect(html()).not.toContain('Pat Uploader');
+    });
+
+    it('a confirmation email about their own upload links to the receipt, where they confirm it', async () => {
+        await post(notice({ outcome: 'confirmation_reminder', reimburseePersonId: UPLOADER, confirmsOnReceipt: true }), 'reimbursee');
+        expect(sentTo()).toEqual(['pat@example.org']);
+        expect(html()).toContain('href="https://app.example.org/receipts/r-1"');
+    });
+
+    it.each(['receipt.confirmationRequested', 'receipt.confirmationReminder'] as const)('%s takes no total, reason or other person\'s name', (key) => {
+        expect(Object.keys(REGISTRY[key].allowedTokens).sort()).toEqual(['actionLink', 'date', 'name', 'receipt', 'retailer']);
+    });
+
     it.each(['receipt.rejected', 'expense.lineRejected', 'expense.reimbursementComplete'] as const)(
         '%s takes no total, reason or other person\'s name',
         (key) => {
