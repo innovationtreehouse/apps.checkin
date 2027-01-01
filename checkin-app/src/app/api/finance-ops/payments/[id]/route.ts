@@ -4,10 +4,10 @@ import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
 import type { PaymentExceptionStatus, Prisma } from "@/generated/prisma/client";
-import { findSelfGrantRefusal, recordSelfGrantRefusal, type GrantSubject } from "@/lib/membership/selfGrantGuard";
-import { orderAttr, ordersByLegacyIds, type MirrorOrder } from "@/lib/shopifyRead/client";
-import { parseCheckinAccountIds } from "@/lib/shopify/accountIds";
-import { walkMergeChain } from "@/lib/person/mergeChain";
+import { recordSelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
+import { ordersByLegacyIds, type MirrorOrder } from "@/lib/shopifyRead/client";
+import { ownHouseholdCheck, PROBLEM_PROCESS_SELECT } from "@/lib/finance/ownHouseholdProblem";
+import { OWN_HOUSEHOLD_PROBLEM_MESSAGE } from "@/lib/finance/ownHouseholdProblemMessage";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { ServiceError } from "@checkin/component-kit";
 import { clearWonDispute } from "@/lib/finance/reconcile/wonDispute";
@@ -58,7 +58,7 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
                 return apiError("Payment details are unavailable right now; try again shortly", 503);
             }
             if (conflict) {
-                return apiError("You cannot act on a payment problem for yourself or your own household — someone outside your household must.", 403);
+                return apiError(OWN_HOUSEHOLD_PROBLEM_MESSAGE, 403);
             }
 
             if (action === 'dispute_won') {
@@ -131,11 +131,9 @@ function transition(action: 'claim' | 'unclaim' | 'resolve', actorId: number, no
 }
 
 /**
- * Whether the actor is, or shares a household with, anyone the exception is
- * about: its person, its membership process's household or background-check
- * subject, or the order's payer (customer email). Uses the shared self-grant
- * guard, so a refusal is audited and an actor with no household is refused.
- * Fails closed when the order's payer can't be read.
+ * Whether the own-household rule bars the actor from the exception, by
+ * `ownHouseholdCheck`; a refusal is audited. Fails closed when the order's payer
+ * can't be read.
  */
 async function exceptionConflict(id: number, actorId: number, attempted: Prisma.InputJsonObject): Promise<boolean | 'mirror-unavailable'> {
     const exception = await prisma.paymentException.findUnique({
@@ -144,51 +142,22 @@ async function exceptionConflict(id: number, actorId: number, attempted: Prisma.
     });
     if (!exception) return false; // the update below 409s
 
-    const subjects: GrantSubject[] = [];
-    const personIds: (number | null)[] = [exception.personId];
-    if (exception.processId !== null) {
-        const process = await prisma.orgMembershipProcess.findUnique({
-            where: { id: exception.processId },
-            select: { orgMembership: { select: { householdId: true } }, subjectPersonId: true },
-        });
-        if (process?.orgMembership) subjects.push({ householdId: process.orgMembership.householdId });
-        personIds.push(process?.subjectPersonId ?? null);
-    }
+    const process = exception.processId === null
+        ? null
+        : await prisma.orgMembershipProcess.findUnique({ where: { id: exception.processId }, select: PROBLEM_PROCESS_SELECT });
+    let order: MirrorOrder | null = null;
     if (exception.shopifyOrderId !== null) {
-        let orders: MirrorOrder[];
         try {
-            orders = await ordersByLegacyIds([exception.shopifyOrderId]);
+            order = (await ordersByLegacyIds([exception.shopifyOrderId]))[0] ?? null;
         } catch (error) {
             logger.error("Failed to read payer for payment exception conflict check:", error);
             return 'mirror-unavailable';
         }
-        const order = orders[0];
-        if (order?.customerEmail) subjects.push({ email: order.customerEmail });
-        // A program exception records one person; the order may name several children.
-        if (order) personIds.push(...orderAccountIds(order));
-    }
-    for (const personId of new Set(personIds)) {
-        if (personId === null) continue;
-        subjects.push(...(await mergeChainSubjects(personId)));
     }
 
-    const attempt = { table: "PaymentException" as const, attempted };
-    for (const subject of subjects) {
-        const refusal = await findSelfGrantRefusal(prisma, actorId, subject, attempt);
-        if (refusal) {
-            await recordSelfGrantRefusal(prisma, refusal);
-            return true;
-        }
-    }
-    return false;
-}
-
-function orderAccountIds(order: MirrorOrder): number[] {
-    return parseCheckinAccountIds(orderAttr(order, "CheckMeIn_Account_ID") ?? "");
-}
-
-/** The person plus every record it was merged into, so a merged-away id still resolves to its survivor's household. */
-async function mergeChainSubjects(personId: number): Promise<GrantSubject[]> {
-    const { chain } = await walkMergeChain(personId);
-    return chain.map((step) => ({ personId: step.id, householdId: step.person?.householdId ?? null }));
+    const problem = { personId: exception.personId, process, order };
+    const check = await ownHouseholdCheck(actorId, [problem], attempted);
+    const { refusal } = await check(problem);
+    if (refusal) await recordSelfGrantRefusal(prisma, refusal);
+    return refusal !== null;
 }
