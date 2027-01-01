@@ -21,9 +21,9 @@ JEV = os.environ.get("DECISION_MODEL", "typesafe/jev-1.14")
 # Ordered cheapest to strongest; a rerun only moves up.
 LADDER = [
     # Fields: name, model, max tool rounds, max diff KB, description for the decision model, reasoning effort.
-    # Medium effort keeps the free endpoint from idling out mid-reasoning.
-    ("free", "amazon/ergo-1.0,recursive/flint-v1.0:free", "50", "300",
-     "A cent or two a review (two lanes plus a judge). Routine changes: docs, tests, small refactors, config, renames.", "medium"),
+    # The low rung is paid too (amazon/ergo-1.0): free models hit OpenRouter's daily limit.
+    ("low", "amazon/ergo-1.0", "50", "300",
+     "The cheapest tier, one lane. Routine changes: docs, tests, small refactors, config, renames.", "medium"),
     # deepseek-v4-pro-0813 is the mid rung; judge it by fixed bugs. It replaced glm-5.3, which ended
     # about half its lanes without a usable review.
     ("mid", "deepseek/deepseek-v4-pro-0813", "30", "300",
@@ -34,10 +34,10 @@ LADDER = [
     ("top", "anthropic/claude-opus-5.5", "8", "120",
      "Dollars a review, roughly double the high tier, and reserved for the rare case. Only when a missed bug would mean lost money, leaked personal data or a broken production deploy, AND the logic is subtle enough that the high tier would likely miss it. Choose this almost never.", ""),
 ]
-# Leave the free rung only when P(any paid rung) >= FREE_EXIT. Among paid rungs, and for
+# Leave the low rung only when P(any higher rung) >= LOW_EXIT. Among higher rungs, and for
 # reruns, move to a rung only when P(this rung or higher) clears its bar: odds 1:1, 4:1, 39:1.
-FREE_EXIT = 0.985
-BARS = {"free": 0.0, "mid": 0.5, "high": 0.8, "top": 0.975}
+LOW_EXIT = 0.985
+BARS = {"low": 0.0, "mid": 0.5, "high": 0.8, "top": 0.975}
 RUNG = {r[0]: r for r in LADDER}
 ORDER = [r[0] for r in LADDER]
 PROFILE_THRESHOLD = 0.5
@@ -49,10 +49,10 @@ SMALL_DELTA = 300
 # State cap in bytes. The default is Jev's full-context ceiling (~375K tokens).
 # DECISION_STATE_MAX sets it per model. Oldest round diffs drop first above it.
 JEV_STATE_MAX = int(os.environ.get("DECISION_STATE_MAX", "1500000"))
-# Below this many dollars left on the key, paid rungs only collect HTTP 402s: route to the free rung.
+# Below this many dollars left on the key, route to the low rung: it spends least before the 402s start.
 MIN_CREDIT_USD = 5.0
-# The free rung's nits are mostly rejected, so it raises bugs and risks only; adjudicate tells the judge.
-FREE_ONLY_BUGS = ("\n\nThis review runs on the free tier: raise only new bug and risk findings, not new nits. "
+# The low rung's nits are mostly rejected, so it raises bugs and risks only; adjudicate tells the judge.
+LOW_ONLY_BUGS = ("\n\nThis review runs on the low tier: raise only new bug and risk findings, not new nits. "
                   "In a verify round, still re-check every earlier finding, nits included.\n")
 LARGE_LINES, LARGE_FILES, VERY_LARGE_LINES = 800, 25, 2500
 # Shared by both repos: the last two are infra.aws profile names.
@@ -90,7 +90,7 @@ def ladder(chosen, lines, nfiles):
         return "high"
     if chosen or lines > LARGE_LINES or nfiles > LARGE_FILES:
         return "mid"
-    return "free"
+    return "low"
 
 
 def jev(state, questions, timeout=180):
@@ -307,10 +307,10 @@ def with_prior_rounds(state, pr, repo, skip_id=None):
 
 def pick(probs, rungs):
     """Highest rung whose cumulative probability (it or any stronger rung) clears its bar."""
-    if rungs[0] == "free":
+    if rungs[0] == "low":
         paid = sum(probs.get(r, 0) for r in rungs[1:])
-        if paid < FREE_EXIT:
-            return "free"
+        if paid < LOW_EXIT:
+            return "low"
         rungs, probs = rungs[1:], {r: probs.get(r, 0) / paid for r in rungs[1:]}
     chosen = rungs[0]
     for i, name in enumerate(rungs):
@@ -335,13 +335,13 @@ def route_selftest():
     kept = human_texts([("T1", "old " + "x" * 2000), ("T2", "new")], 1000)
     assert kept == ["new"] and human_texts([("T2", "b"), ("T1", "a")], 100) == ["a", "b"]
     assert not ask("Run the integration tier locally") and not ask("test tiers") and not ask("rename the neon variable", "LGTM") and not ask("")
-    assert pick({"free": 0.02, "mid": 0.6, "high": 0.38}, ORDER) == "free"
-    assert pick({"free": 0.0, "mid": 0.7, "high": 0.3}, ORDER) == "mid"
-    assert pick({"free": 0.0, "mid": 0.05, "high": 0.9, "top": 0.05}, ORDER) == "high"
-    assert pick({"free": 0.0, "mid": 0.25, "high": 0.7, "top": 0.05}, ORDER) == "mid"
-    assert pick({"free": 0.05, "mid": 0.03, "high": 0.92}, ORDER) == "free"  # P(paid) misses FREE_EXIT
-    assert pick({"free": 0.006, "mid": 0.594, "high": 0.4}, ORDER) == "mid"  # P(paid) clears FREE_EXIT
-    assert pick({"free": 0.004, "mid": 0.096, "high": 0.9}, ORDER) == "high"
+    assert pick({"low": 0.02, "mid": 0.6, "high": 0.38}, ORDER) == "low"
+    assert pick({"low": 0.0, "mid": 0.7, "high": 0.3}, ORDER) == "mid"
+    assert pick({"low": 0.0, "mid": 0.05, "high": 0.9, "top": 0.05}, ORDER) == "high"
+    assert pick({"low": 0.0, "mid": 0.25, "high": 0.7, "top": 0.05}, ORDER) == "mid"
+    assert pick({"low": 0.05, "mid": 0.03, "high": 0.92}, ORDER) == "low"  # P(higher) misses LOW_EXIT
+    assert pick({"low": 0.006, "mid": 0.594, "high": 0.4}, ORDER) == "mid"  # P(higher) clears LOW_EXIT
+    assert pick({"low": 0.004, "mid": 0.096, "high": 0.9}, ORDER) == "high"
     assert rerun_gate({"mid": 0.8, "high": 0.2}, ["mid", "high", "top"], 0.06) == "mid"
     assert rerun_gate({"mid": 0.8, "high": 0.2}, ["mid", "high", "top"], 0.15) == "mid"
     assert round_pairs(["a", "b", "b", "c"], "main") == [("main", "a"), ("a", "b"), ("b", "b"), ("b", "c")]
@@ -454,12 +454,12 @@ def route_selftest():
         gh = real
         pr_reviews.cache_clear()
     assert lane_rung(f"### Lanes\n- `{RUNG['mid'][1]}`: ok (1)\n\n### Round 2 resolution\n- `{RUNG['high'][1]}`: ok") == 1
-    assert lane_rung("### Lanes\n- `" + RUNG["free"][1].split(",")[1] + "`: ok (1)") == 0  # one lane of a multi-lane rung
+    assert lane_rung("### Lanes\n- `" + RUNG["low"][1] + "`: ok (1)") == 0
     assert lane_rung("- `x/unknown`: ok (1)") == -1 and lane_rung(f"- `{RUNG['high'][1]}`: failed-open") == -1
-    assert verify_cap("high", True, True, 0, False) == "free"
+    assert verify_cap("high", True, True, 0, False) == "low"
     assert verify_cap("high", True, False, 0, False) == "high"  # redo of a failed review keeps its tier
     assert verify_cap("high", False, True, 120, False) == "mid"
-    assert verify_cap("free", False, True, 120, False) == "free"
+    assert verify_cap("low", False, True, 120, False) == "low"
     assert verify_cap("high", False, True, 120, True) == "high"  # delta touches a migration or the security boundary
     assert verify_cap("high", False, True, 900, False) == "high"
     assert verify_cap("high", False, True, None, False) == "high"  # rebased: no clean delta
@@ -528,7 +528,7 @@ def decision_flow_selftest():
     def route_answers(questions):
         if "reviewer" not in questions:
             return {n: {"noul": 0.0} for n in questions}
-        return {"reviewer": {"choice": "mid", "probabilities": {"free": 0.001, "mid": 0.999}},
+        return {"reviewer": {"choice": "mid", "probabilities": {"low": 0.001, "mid": 0.999}},
                 "requested": {"choice": "none", "probabilities": {"none": 1.0}}, "grant": {"noul": 1.0}}
 
     g.update(stubs)
@@ -541,13 +541,13 @@ def decision_flow_selftest():
         assert {k: q["type"] for k, q in tier_qs.items()} == {"reviewer": "choice", "requested": "choice", "grant": "noul"}
         assert list(tier_qs["reviewer"]["criteria"]) == ORDER and set(tier_qs["requested"]["criteria"]) == set(ORDER) | {"none"}
         assert out["tier"] == "mid" and out["model"] == RUNG["mid"][1]
-        assert FREE_ONLY_BUGS not in out["instructions"] and out["instructions"] == out["rerun_instructions"]
+        assert LOW_ONLY_BUGS not in out["instructions"] and out["instructions"] == out["rerun_instructions"]
         assert out["instructions"].endswith("HISTORY")
 
-        credit[0] = True  # under MIN_CREDIT_USD: a paid pick drops to the free rung
+        credit[0] = True  # under MIN_CREDIT_USD: a higher pick drops to the low rung
         out = run(route)
-        assert out["tier"] == "free" and out["model"] == RUNG["free"][1]
-        assert FREE_ONLY_BUGS in out["instructions"] and FREE_ONLY_BUGS not in out["rerun_instructions"]
+        assert out["tier"] == "low" and out["model"] == RUNG["low"][1]
+        assert LOW_ONLY_BUGS in out["instructions"] and LOW_ONLY_BUGS not in out["rerun_instructions"]
         assert out["instructions"].endswith("HISTORY") and out["rerun_instructions"].endswith("HISTORY")
 
         answers["next"] = lambda qs: {"complete": {"noul": 0.05}, "rerun_on": {"choice": "high", "probabilities": {"high": 0.9, "top": 0.1}}}
@@ -729,7 +729,7 @@ def first_round(pr, repo):
 
 def verify_cap(tier, same_commit, prior_ok, delta_lines, delta_high):
     """Cap the tier for a round after the first: an unchanged commit that already has a usable review goes
-    to the free rung, and a small delta (<= SMALL_DELTA lines) away from high-risk paths to at most mid."""
+    to the low rung, and a small delta (<= SMALL_DELTA lines) away from high-risk paths to at most mid."""
     if same_commit:
         return ORDER[0] if prior_ok else tier
     if delta_lines is not None and not delta_high and delta_lines <= SMALL_DELTA:
@@ -919,14 +919,14 @@ def route():
         credit_override, tier, t_by = tier, ORDER[0], f"credit below ${MIN_CREDIT_USD:.0f}; was {tier} ({t_by})"
     _, model, turns, diff_kb, _, effort = RUNG[tier]
     base = open(f"{CFG}/instructions.md").read()
-    note = FREE_ONLY_BUGS if tier == ORDER[0] else ""
+    note = LOW_ONLY_BUGS if tier == ORDER[0] else ""
     history = ""
     try:
         head_sha = head_sha or gh("pr", "view", pr, "-R", repo, "--json", "headRefOid", "--jq", ".headRefOid").strip()
         history = review_history(pr, repo, head_sha, INSTRUCTIONS_MAX - len((base + note).encode()) - 200)
     except Exception as e:
         print(f"::warning::could not read the review history ({e}); reviewing without it", file=sys.stderr)
-    # A judge-ordered rerun runs on a stronger rung, so it gets the instructions without the free-rung note.
+    # A judge-ordered rerun runs on a stronger rung, so it gets the instructions without the low-rung note.
     instructions, rerun_instructions = base + note + history, base + history
     summary = (f"profiles={chosen} (path hint {hits}; {p_by})\n"
                f"tier={tier} model={model} (ladder suggested {suggested}; {t_by})\n"
@@ -1023,7 +1023,7 @@ def adjudicate():
 
 def cost_word(dollars):
     if dollars <= 0:
-        return "free"
+        return "low"
     for limit, word in ((0.01, "less than a penny"), (0.10, "pennies"), (0.25, "dimes"), (1.00, "quarters")):
         if dollars < limit:
             return word
