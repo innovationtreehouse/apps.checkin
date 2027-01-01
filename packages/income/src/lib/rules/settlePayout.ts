@@ -3,7 +3,7 @@ import type { QbDeposit } from "../../contract";
 import type { PayoutReconciliation } from "../../generated/prisma/client";
 import { PayoutReconciliationStatus } from "../../generated/prisma/enums";
 import type { IncomeAuditAction } from "../audit";
-import { RECON_KIND, RECON_ORIGIN, RECON_RESOLUTION, nextNote, type PayoutChange } from "./reconciliation";
+import { RECON_KIND, RECON_ORIGIN, RECON_RESOLUTION, nextNote, type PayoutChange, type ReconKind } from "./reconciliation";
 
 /** What a payout's call to QuickBooks came back with. `own`: the app's own deposit, found by looking up its key. */
 export type PayoutAnswer =
@@ -72,7 +72,7 @@ export function settlePayout({ current, claimHeld, answer, writeDate, closedNote
     const transient = outcome === "failed" ? {} : { qbTransientFailures: 0 };
     return { writes: "row and audit", outcome, action, data: { qbFaultText: null, qbFirstFailedAt: null, ...transient, ...data, ...note, postClaimedAt: null }, reason };
   };
-  const toQueue = (kind: string, note: string | null) =>
+  const toQueue = (kind: ReconKind, note: string | null) =>
     settle("queued", "reconciliation.opened", { status: PayoutReconciliationStatus.OPEN, kind, reason: null, qbNote: note }, note ?? undefined);
 
   switch (answer.kind) {

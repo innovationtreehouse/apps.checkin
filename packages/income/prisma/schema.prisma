@@ -48,7 +48,7 @@ model PayoutReconciliation {
   /// @sensitivity:internal
   status            PayoutReconciliationStatus @map("status")
   /// @sensitivity:internal
-  kind              String?   @map("kind")
+  kind              PayoutReconciliationKind? @map("kind")
   /// @sensitivity:internal
   resolution        String?   @map("resolution")
   /// @sensitivity:internal
@@ -104,6 +104,18 @@ enum PayoutReconciliationStatus {
   MATCHED
   POSTED
   RESOLVED
+}
+
+enum PayoutReconciliationKind {
+  NO_DEPOSIT
+  AMBIGUOUS_DEPOSIT
+  TXN_SUM_MISMATCH
+  DRIFT
+  POST_FAILED
+  OVER_CAP
+  NEEDS_MAPPING
+  HAND_LOADED
+  PAYOUT_NOT_PAID
 }
 
 // Finance's mapping of a Shopify variant to a budget-owner bucket (its QuickBooks Class) and the
