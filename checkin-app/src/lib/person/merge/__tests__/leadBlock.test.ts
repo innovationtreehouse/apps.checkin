@@ -22,6 +22,7 @@ const person = (id: number, householdId: number, extra: Partial<Row> = {}): Row 
 const lead = (id: number, householdId: number, extra: Partial<Row> = {}) => person(id, householdId, { isHouseholdLead: true, isDeclaredAdult: true, ...extra });
 const child = (id: number, householdId: number) => person(id, householdId, { dateOfBirth: YOUTH_DOB, email: null });
 const NO_AGE = { isDeclaredAdult: false };
+const YOUTH = { ...NO_AGE, dateOfBirth: YOUTH_DOB };
 
 type Opts = { statuses?: Record<number, OrgMembershipStatus>; openApplicationIn?: number };
 
@@ -30,6 +31,7 @@ function world(rows: Row[], opts: Opts = {}) {
         person: {
             findMany: async ({ where }: { where: { householdId: number; isHouseholdLead?: boolean } }) =>
                 rows.filter((r) => r.householdId === where.householdId && (where.isHouseholdLead === undefined || r.isHouseholdLead)),
+            findUniqueOrThrow: async ({ where }: { where: { id: number } }) => rows.find((r) => r.id === where.id)!,
         },
         orgMembershipProcess: {
             findFirst: async ({ where }: { where: { orgMembership: { householdId: number } } }) =>
@@ -64,6 +66,9 @@ describe("judgeLeads allows the merge", () => {
         ["when the two records of no known age are alone in the household", [lead(KEEP, HOME, NO_AGE), lead(MERGE, HOME, NO_AGE)]],
         ["when the kept lead becomes an adult by the merge", [lead(KEEP, HOME, NO_AGE), lead(MERGE, HOME), child(CHILD, HOME)]],
         ["when either date of birth makes the kept lead an adult", [lead(KEEP, HOME, { ...NO_AGE, dateOfBirth: YOUTH_DOB }), lead(MERGE, HOME, { ...NO_AGE, dateOfBirth: ADULT_DOB }), child(CHILD, HOME)]],
+        ["when a youth's date of birth reaches a kept lead beside another adult lead", [lead(KEEP, HOME), lead(SPOUSE, HOME), person(MERGE, HOME, YOUTH)]],
+        ["when a youth's date of birth reaches a kept lead with nobody else in the household", [lead(KEEP, HOME), person(MERGE, HOME, YOUTH)]],
+        ["when the kept record's household has no adult lead already", [lead(KEEP, HOME, YOUTH), child(CHILD, HOME), person(MERGE, OTHER)]],
         ["when the household never had a lead with an email", [lead(KEEP, HOME), lead(MERGE, OTHER, { email: null }), lead(SPOUSE, OTHER, { email: null })]],
     ])("%s", async (_label, rows) => {
         expect((await judge(rows)).block).toBeNull();
@@ -80,6 +85,22 @@ describe("judgeLeads refuses the merge", () => {
         ["when neither shared lead has a known age", [lead(KEEP, HOME, NO_AGE), lead(MERGE, HOME, NO_AGE), child(CHILD, HOME)], FIX_AGE],
     ])("%s", async (_label, rows, advice) => {
         expect((await judge(rows)).block).toEqual({ status: 400, code: HOUSEHOLD_LEAD_WITH_OTHERS_CODE, error: NO_ADULT_LEAD + advice });
+    });
+
+    const KEPT_YOUTH = "Cannot merge: the merge would leave the kept record with an age under 18, and the other members of its household would have no adult lead. Correct the age on file";
+
+    it.each<[string, Row[]]>([
+        ["a non-lead in the same household", [lead(KEEP, HOME), child(CHILD, HOME), person(MERGE, HOME, YOUTH)]],
+        ["a non-lead in another household", [lead(KEEP, HOME), child(CHILD, HOME), person(MERGE, OTHER, YOUTH), lead(SPOUSE, OTHER)]],
+        ["the other lead of the same household", [lead(KEEP, HOME), child(CHILD, HOME), lead(MERGE, HOME, YOUTH)]],
+    ])("when the only adult lead is kept and takes a youth's date of birth from %s", async (_label, rows) => {
+        expect((await judge(rows)).block).toEqual({ status: 400, code: HOUSEHOLD_LEAD_WITH_OTHERS_CODE, error: `${KEPT_YOUTH}, or give that household another adult lead, from the People page first.` });
+        expect((await judge(rows, { statuses: { [HOME]: "DENIED" } })).block?.error).toBe(`${KEPT_YOUTH} from the People page first.`);
+    });
+
+    it("without offering a swap that would turn the merged-away lead into a youth", async () => {
+        const { block } = await judge([person(KEEP, HOME, YOUTH), lead(SPOUSE, HOME), lead(MERGE, OTHER), child(CHILD, OTHER)]);
+        expect(block?.error).toBe(NO_ADULT_LEAD + MAKE_LEAD);
     });
 
     it("when the remaining adult lead has no email", async () => {
@@ -120,5 +141,11 @@ describe("chosenAgeBlock", () => {
         ]);
         expect(await chosenAgeBlock(db, keep, merge, "keep")).toBe(CHOSEN_AGE_REFUSAL);
         expect(await chosenAgeBlock(db, keep, merge, "merge")).toBeNull();
+    });
+
+    it("refuses a merged-away non-lead's date of birth that makes the only adult lead a youth, and allows the kept one", async () => {
+        const { db, keep, merge } = world([lead(KEEP, HOME, { ...NO_AGE, dateOfBirth: ADULT_DOB }), child(CHILD, HOME), person(MERGE, OTHER, YOUTH)]);
+        expect(await chosenAgeBlock(db, keep, merge, "merge")).toBe(CHOSEN_AGE_REFUSAL);
+        expect(await chosenAgeBlock(db, keep, merge, "keep")).toBeNull();
     });
 });

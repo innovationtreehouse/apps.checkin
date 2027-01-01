@@ -1026,6 +1026,16 @@ describe("Merge Participants API", () => {
             await expectRefused(400, "would leave them with no adult lead");
         });
 
+        it("refuses when a merged-away non-lead's date of birth makes the only adult lead a youth, and analyze says the same", async () => {
+            await fixtureClient.person.update({ where: { id: pKeepId }, data: { isHouseholdLead: true, ...adult } });
+            await fixtureClient.person.update({ where: { id: pMergeId }, data: { dateOfBirth: new Date(Date.UTC(new Date().getUTCFullYear() - 10, 0, 1)) } });
+            await demoteFixtureLead();
+            await addMember(householdId, { name: "Child", ageToCome: "CHILD" });
+            const { error } = await expectRefused(400, "would leave the kept record with an age under 18");
+            const { membershipBlock } = await (await analyzeGET(analyzeReq(pKeepId, pMergeId))).json();
+            expect(membershipBlock.aAsKeeper).toBe(error);
+        });
+
         it("refuses a choice of sign-in that leaves the shared household no lead with an email", async () => {
             await mergedAwayLeads();
             await fixtureClient.person.update({ where: { id: pKeepId }, data: { isHouseholdLead: true, ...adult, email: null, googleId: "merge-test-no-email" } });
