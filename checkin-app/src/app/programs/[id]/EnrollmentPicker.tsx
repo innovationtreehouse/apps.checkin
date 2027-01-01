@@ -16,7 +16,7 @@ export default function EnrollmentPicker({ ageGated, ageRange, hasPrice, isClose
   controls: EnrollmentPickerControls;
 }) {
   const {
-    showIntake, setShowIntake, handleIntakeSaved, loadingHousehold, householdError, householdErrorWhat, reloadHousehold, householdMembers, enrollBlock, needsSetup, leadMustAddContact, leadMustPay, payBlocked,
+    showIntake, setShowIntake, handleIntakeSaved, loadingHousehold, householdError, householdErrorWhat, reloadHousehold, householdMembers, enrollBlock, canSelect, needsSetup, leadMustAddContact, leadMustPay, payBlocked,
     selectedParticipantIds, setSelectedParticipantIds, enrolling, handleEnroll, repeatPayments, setRepeatPayments,
     refusedPause, setRefusedPause, continueToCheckout,
     planKind, setPlanKind, confirmPlanOpened, openConfirmPlan, closeConfirmPlan, handleRequestPaymentPlan,
@@ -46,7 +46,7 @@ export default function EnrollmentPicker({ ageGated, ageRange, hasPrice, isClose
           <Stack>
             {householdMembers.map((member) => {
               const { reason, label } = enrollBlock(member);
-              const disabled = reason !== null && reason !== 'pending';
+              const disabled = !canSelect(member);
 
               return (
                 <Card key={member.id} withBorder radius="md" padding="sm" opacity={disabled ? 0.5 : 1}>
@@ -85,7 +85,9 @@ export default function EnrollmentPicker({ ageGated, ageRange, hasPrice, isClose
       <Stack align="center">
         {selectedParticipantIds.length === 0 && (
           <Text size="sm" c="dimmed" ta="center">
-            Check the box next to each person you want to enroll.
+            {loadingHousehold || householdMembers.some(canSelect)
+              ? 'Check the box next to each person you want to enroll.'
+              : 'Nobody here can be enrolled.'}
           </Text>
         )}
 

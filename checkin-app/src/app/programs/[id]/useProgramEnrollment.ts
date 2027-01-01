@@ -163,6 +163,7 @@ export function useProgramEnrollment(id: string) {
     }
     return { reason: null, label: '' };
   };
+  const canSelect = (member: HouseholdMember) => { const { reason } = enrollBlock(member); return reason === null || reason === 'pending'; };
 
   const household = householdLoad.data?.household;
   const householdMembers: HouseholdMember[] = !householdLoad.data ? []
@@ -179,7 +180,7 @@ export function useProgramEnrollment(id: string) {
   // A held place the viewer can't pay for stays selectable, for a scholarship or payment-plan request.
   const payBlocked = householdMembers.some((m) => selectedParticipantIds.includes(m.id) && enrollBlock(m).reason === 'pending' && leadMustPayFor(m.id));
   // An unpaid place only a lead can pay for counts: household setup wouldn't unblock it.
-  const hasEnrollable = householdMembers.some((m) => { const r = enrollBlock(m).reason; return r === null || r === 'pending' || r === 'leadPays'; });
+  const hasEnrollable = householdMembers.some((m) => canSelect(m) || enrollBlock(m).reason === 'leadPays');
   // The intake save refuses a household member who isn't a lead, so they are not offered the form.
   const maySaveSetup = !household || viewerIsLead;
   // A freshly-signed-in user with no enrollable participant or no emergency contact is offered setup instead of a dead end.
@@ -471,7 +472,7 @@ export function useProgramEnrollment(id: string) {
   return {
     session, status, program, memberPlaceFree, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown, checkingAgeSetter, leadMustAddAge, leadMustPay, actsForRelatives,
     picker: {
-      showIntake, setShowIntake, handleIntakeSaved, loadingHousehold, householdError, householdErrorWhat, reloadHousehold, householdMembers, enrollBlock, needsSetup, leadMustAddContact, leadMustPay, payBlocked,
+      showIntake, setShowIntake, handleIntakeSaved, loadingHousehold, householdError, householdErrorWhat, reloadHousehold, householdMembers, enrollBlock, canSelect, needsSetup, leadMustAddContact, leadMustPay, payBlocked,
       selectedParticipantIds, setSelectedParticipantIds, enrolling, handleEnroll, repeatPayments, setRepeatPayments,
       refusedPause, setRefusedPause, continueToCheckout,
       planKind, setPlanKind, confirmPlanOpened, openConfirmPlan, closeConfirmPlan, handleRequestPaymentPlan,
