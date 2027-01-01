@@ -38,7 +38,7 @@ describe("memberEmailEdit", () => {
         email,
         lastBackgroundCheck: null,
         canAccessStaging: false,
-        household: null,
+        household: { orgMembership: null },
         _count: { accounts: 0, roles: 0, programsLed: 0, programVolunteers: 0, bgAttestationsAsSubject: 0, personBgProcesses: 0, toolStatuses: 0, ...counts },
         budgetOwnersOwned: [],
         budgetOwnerTreasurerships: [],
