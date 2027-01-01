@@ -116,7 +116,6 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
   // Program Leader selection state (the EntityPicker owns the transient query/results)
   const [leadMentorId, setLeadMentorId] = useState(initial.leadMentorId);
   const [mentorSearch, setMentorSearch] = useState(source?.leadMentor ? `${source.leadMentor.name || 'Unnamed'} (${source.leadMentor.email})` : "");
-
   // End date before start date is invalid (ISO date strings compare lexically).
   const datesInvalid = Boolean(startAt && endAt && endAt < startAt);
   const yearBoundary = useMembershipYearBoundary(true);
@@ -127,10 +126,19 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
   const nonOrgMemberCents = orgMemberOnly ? null : parsePrice(nonOrgMemberPrice) ?? null;
   const priceRefusal = programPriceRefusal({ free: isFree, orgMemberCents, nonOrgMemberCents, orgMemberOnly });
   const parsedName = parseProgramName(name);
+  // The year the save will measure the leader against, once the dates settle it.
+  const programYear = !crossing ? years[0] : years.find((y) => y === appliesToYear);
+  const leaderSearchUrl = (q: string) =>
+    peoplePickerUrl(q, { filter: 'adults', position: 'leader', ...(programYear && { year: String(programYear) }) });
+  // The picker's search also says why the copied leader can't be named; if it fails, the save decides.
+  const { data: copiedLeader } = useLoad<{ people?: ParticipantOption[] }>(source ? leaderSearchUrl(String(source.leadMentorId)) : null);
+  const leaderRefusal = leadMentorId === initial.leadMentorId
+    ? copiedLeader?.people?.find((p) => p.id === source?.leadMentorId)?.leaderIneligibility
+    : null;
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!parsedName.ok || datesInvalid || priceRefusal) return;
+    if (!parsedName.ok || datesInvalid || priceRefusal || leaderRefusal) return;
 
     setSaving(true);
 
@@ -212,7 +220,7 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
               placeholder="Search by name, email, or ID..."
               selectedId={leadMentorId || null}
               selectedLabel={mentorSearch}
-              search={(q) => api<{ people?: ParticipantOption[] }>(peoplePickerUrl(q, { filter: 'adults', position: 'leader' }))
+              search={(q) => api<{ people?: ParticipantOption[] }>(leaderSearchUrl(q))
                 .then((data) => data.people ?? [])}
               getOptionLabel={(p) => p.name || 'Unnamed'}
               getOptionDescription={(p) => p.email}
@@ -221,6 +229,7 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
               onSelect={(p) => { setLeadMentorId(p.id.toString()); setMentorSearch(`${p.name || 'Unnamed'} (${p.email})`); }}
               onClear={() => { setLeadMentorId(""); setMentorSearch(""); }}
             />
+            {leaderRefusal && <Text size="sm" c="red">{leaderRefusal}</Text>}
 
             <SimpleGrid cols={{ base: 1, sm: 2 }}>
               <NumberInput label="Min Age (Optional)" value={minAge} onChange={(v) => setMinAge(String(v))} min={0} max={25} />
@@ -322,7 +331,7 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
             )}
 
             <Group justify="flex-end">
-              <Button type="submit" disabled={saving || (!!lapsedNotice && !acknowledgeCheck) || !parsedName.ok || !leadMentorId || !startAt || !endAt || !maxParticipants || datesInvalid || yearMissing || !!priceRefusal} loading={saving}>
+              <Button type="submit" disabled={saving || (!!lapsedNotice && !acknowledgeCheck) || !parsedName.ok || !leadMentorId || !!leaderRefusal || !startAt || !endAt || !maxParticipants || datesInvalid || yearMissing || !!priceRefusal} loading={saving}>
                 {source ? "Copy Program" : "Create Program"}
               </Button>
             </Group>

@@ -4,9 +4,9 @@ jest.mock("next/navigation", () => require("@/test-helpers/rtl").navMock());
 jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 
-import { screen, fireEvent, waitFor } from "@testing-library/react";
+import { screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { notifications } from "@mantine/notifications";
-import { renderWithProviders, mockFetchJson, setSession, resetRtl, router } from "@/test-helpers/rtl";
+import { renderWithProviders, mockFetchJson, setSession, setSearchParams, resetRtl, router } from "@/test-helpers/rtl";
 import { PRICE_INVALID } from "@/lib/programs/rules/programPrice";
 import CreateProgramPage from "../page";
 
@@ -401,5 +401,76 @@ describe("CreateProgramPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create Program" }));
 
     await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Couldn't reach the server. Check your connection and try again.", autoClose: false })));
+  });
+
+  describe("copying a program", () => {
+    const ownHousehold = "You cannot make yourself or a member of your household a program lead";
+    const source = {
+      id: 5, name: "Robotics", leadMentorId: 7, leadMentor: { name: mentor.name, email: mentor.email },
+      minAge: null, maxAge: null, maxParticipants: 20, orgMemberOnly: false, publiclyVisible: false,
+    };
+    const other = { id: 8, name: "Otto Other", email: "otto@example.com" };
+
+    /** Opens the copy form with every field filled but the leader, which the copy brings. */
+    async function openCopy(routes: Record<string, unknown>) {
+      setSession({ id: 1, isBoardMember: true });
+      setSearchParams("copyFrom=5");
+      const fetchMock = mockFetchJson({ "/api/programs/5": source, ...routes });
+      renderWithProviders(<CreateProgramPage />);
+      fireEvent.change(await screen.findByLabelText("Start Date", { exact: false }), { target: { value: "2026-01-15" } });
+      fireEvent.change(screen.getByLabelText("End Date", { exact: false }), { target: { value: "2026-06-15" } });
+      fireEvent.click(screen.getByLabelText("This is a free program"));
+      return fetchMock;
+    }
+
+    /** Waits for the leader lookup to be sent and its answer to reach the page. */
+    async function lookupAnswered(fetchMock: ReturnType<typeof mockFetchJson>) {
+      await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/api/people/search?q=7&"))).toBe(true));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    }
+
+    it("says why the copied leader can't be named until another is picked", async () => {
+      await openCopy({
+        "/api/people/search?q=7": { people: [{ ...mentor, leaderIneligibility: ownHousehold }] },
+        "/api/people/search?q=Otto": { people: [other] },
+      });
+      const submit = screen.getByRole("button", { name: "Copy Program" });
+      expect(await screen.findByText(ownHousehold)).toBeInTheDocument();
+      expect(submit).toBeDisabled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+      fireEvent.change(screen.getByPlaceholderText("Search by name, email, or ID..."), { target: { value: "Otto" } });
+      fireEvent.click(await screen.findByText("Otto Other", { exact: false }));
+      expect(screen.queryByText(ownHousehold)).not.toBeInTheDocument();
+      expect(submit).toBeEnabled();
+    });
+
+    it("leaves an allowed leader as copied, matching on the id alone", async () => {
+      const fetchMock = await openCopy({
+        "/api/people/search": { people: [{ ...other, id: 71, leaderIneligibility: ownHousehold }, { ...mentor, leaderIneligibility: null }] },
+      });
+      await lookupAnswered(fetchMock);
+      expect(screen.queryByText(ownHousehold)).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Copy Program" })).toBeEnabled();
+    });
+
+    it("judges the copied leader for the year of the new dates", async () => {
+      const lapsed = "Program Leader must have a current background-check clearance";
+      const fetchMock = await openCopy({
+        "/api/settings/membership": { settings: { BoardSettings: { orgMembershipYearBoundary: "2000-09-01T00:00:00.000Z" } } },
+        "position=leader&year=2025": { people: [{ ...mentor, leaderIneligibility: null }] },
+        "/api/people/search": { people: [{ ...mentor, leaderIneligibility: lapsed }] },
+      });
+      await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("year=2025"))).toBe(true));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(screen.queryByText(lapsed)).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Copy Program" })).toBeEnabled();
+    });
+
+    it("leaves it to the server when the lookup fails", async () => {
+      const fetchMock = await openCopy({});
+      await lookupAnswered(fetchMock);
+      expect(screen.getByRole("button", { name: "Copy Program" })).toBeEnabled();
+    });
   });
 });
