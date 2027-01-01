@@ -32,6 +32,7 @@ import { notFound } from '@/security/handler';
 import { authenticateRequest } from '@/lib/auth';
 
 jest.mock('@/lib/auth', () => ({ authenticateRequest: jest.fn() }));
+jest.mock('@/lib/logger', () => ({ logBackendError: jest.fn() }));
 // jest.setup.js stubs next/server down to NextResponse.json; the request class is the real one.
 const { NextRequest } = jest.requireActual<{ NextRequest: typeof NextRequestType }>('next/server');
 const mockAuth = authenticateRequest as jest.MockedFunction<typeof authenticateRequest>;
