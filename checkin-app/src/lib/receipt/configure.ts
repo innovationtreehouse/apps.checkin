@@ -278,6 +278,10 @@ async function dropMailClaim<T>(input: { actorId: number; address: string; mailI
   return aliases.dropMailClaim(input, discard);
 }
 
+async function personIdsAt(addresses: string[]): Promise<number[]> {
+  return (await import("@/lib/receipt/mailAliases")).personIdsAt(addresses);
+}
+
 /** The day `at` falls on in the org's display time zone, as the app writes a date. */
 async function orgDay(at: Date): Promise<string> {
   const [{ formatDate }, { resolveDisplayTimezone }] = await Promise.all([import("@/lib/time"), import("@/lib/appSettings")]);
@@ -300,7 +304,7 @@ export function configureRuntime(): void {
     org: getOrg,
     households: { householdOf },
     personIds: { liveIds, storedIdsOf },
-    people: { submitterByEmail, rememberMailAlias, mailClaimant, dropMailClaim },
+    people: { submitterByEmail, rememberMailAlias, mailClaimant, dropMailClaim, personIdsAt },
     personNames: { namesOf: personNames },
     problemDismissals: { withoutDismissed },
     orgDates: { day: orgDay, today: orgTodayIso, timeZone: orgTimeZone },

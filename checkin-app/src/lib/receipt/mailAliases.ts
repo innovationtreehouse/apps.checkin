@@ -14,7 +14,7 @@ import { deliverOutbox, enqueueToPerson } from "@/lib/emailOutbox";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { lockMailAliasKey } from "@/lib/person/mailAliases";
-import { sameAddress } from "@/lib/prismaEmailNormalize";
+import { normalizeEmail, sameAddress } from "@/lib/prismaEmailNormalize";
 import { ApiResponseError, badRequest, forbidden, notFound } from "@/security/handler";
 
 /** Refused for a reason other than the own-household rule, which has its own table. */
@@ -89,6 +89,15 @@ export async function mailClaimant(raw: string): Promise<{ personId: number; ema
   });
   if (!alias || alias.approvedAt || !selfAdded(alias) || !alias.person.email) return null;
   return { personId: alias.personId, email: alias.person.email };
+}
+
+/** Everyone with one of these addresses as their sign-in email, verified or not, or as an alias, approved or waiting. */
+export async function personIdsAt(addresses: string[]): Promise<number[]> {
+  const people = await prisma.person.findMany({
+    where: { OR: addresses.flatMap((a) => [{ email: sameAddress(a) }, { mailAliases: { some: { address: normalizeEmail(a) } } }]) },
+    select: { id: true },
+  });
+  return people.map((p) => p.id);
 }
 
 export async function addMailAlias(actorId: number, input: unknown) {
