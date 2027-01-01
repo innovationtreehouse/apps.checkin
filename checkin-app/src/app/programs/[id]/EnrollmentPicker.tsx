@@ -16,7 +16,7 @@ export default function EnrollmentPicker({ ageGated, ageRange, hasPrice, isClose
   controls: EnrollmentPickerControls;
 }) {
   const {
-    showIntake, setShowIntake, handleIntakeSaved, loadingHousehold, householdError, householdErrorWhat, reloadHousehold, householdMembers, enrollBlock, needsSetup, leadMustPay, payBlocked,
+    showIntake, setShowIntake, handleIntakeSaved, loadingHousehold, householdError, householdErrorWhat, reloadHousehold, householdMembers, enrollBlock, needsSetup, leadMustAddContact, leadMustPay, payBlocked,
     selectedParticipantIds, setSelectedParticipantIds, enrolling, handleEnroll, repeatPayments, setRepeatPayments,
     refusedPause, setRefusedPause, continueToCheckout,
     planKind, setPlanKind, confirmPlanOpened, openConfirmPlan, closeConfirmPlan, handleRequestPaymentPlan,
@@ -77,6 +77,10 @@ export default function EnrollmentPicker({ ageGated, ageRange, hasPrice, isClose
             Finish setting up your household to enroll
           </Button>
         </Stack>
+      ) : !loadingHousehold && leadMustAddContact ? (
+        <Text c="dimmed" size="sm" ta="center">
+          A household lead must add an emergency contact before anyone can enroll.
+        </Text>
       ) : (
       <Stack align="center">
         {selectedParticipantIds.length === 0 && (
