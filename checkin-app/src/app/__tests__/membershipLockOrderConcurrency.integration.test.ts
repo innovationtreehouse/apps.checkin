@@ -261,6 +261,8 @@ describe('An actor who joins the subject household while the action waits on its
     /** A sysadmin outside every fixture household, signed in. */
     async function joiner() {
         const id = await staff(`Joiner ${seq++}`, { isSysadmin: true });
+        // Audit rows outlive their actor and person ids are reissued, so another suite's rows can carry this id.
+        await prisma.auditLog.deleteMany({ where: { actorId: id } });
         jest.mocked(getServerSession).mockResolvedValue({ user: { id, isSysadmin: true, isBoardMember: false } });
         return id;
     }

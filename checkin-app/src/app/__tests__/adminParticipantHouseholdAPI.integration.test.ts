@@ -56,6 +56,7 @@ describe('Admin Participant Household API Integration Tests', () => {
     });
 
     afterAll(async () => {
+        await prisma.auditLog.deleteMany({ where: { actorId: testAdminId } });
         await deleteMembershipsWithDependents(fixtureClient, {});
         await prisma.person.deleteMany({
             where: { household: { householdMembers: { some: { email: { contains: 'household-api-test' } } } } }
