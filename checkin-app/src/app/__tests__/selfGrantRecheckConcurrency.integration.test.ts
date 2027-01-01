@@ -61,6 +61,8 @@ async function joiner() {
     const n = seq++;
     const householdId = await householdWithLead(fixtureClient, { name: `${TAG} joiner ${n}` });
     const id = (await fixtureClient.person.create({ data: { name: `Joiner ${n}`, email: `joiner-${n}-${TAG}@example.com`, householdId, isSysadmin: true } })).id;
+    // Audit rows outlive their actor and person ids are reissued, so another suite's rows can carry this id.
+    await prisma.auditLog.deleteMany({ where: { actorId: id } });
     jest.mocked(getServerSession).mockResolvedValue({ user: { id, isSysadmin: true, isBoardMember: false } });
     return id;
 }
