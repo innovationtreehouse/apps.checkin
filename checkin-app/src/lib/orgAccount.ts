@@ -10,5 +10,5 @@ import { ORG_DOMAIN } from './config';
  */
 export function isOrgAccount(user: { hd?: string | null; email?: string | null }): boolean {
     if (user.hd === ORG_DOMAIN) return true;
-    return !!user.email && user.email.toLowerCase().endsWith(`@${ORG_DOMAIN}`);
+    return !!user.email && user.email.trim().toLowerCase().endsWith(`@${ORG_DOMAIN}`);
 }
