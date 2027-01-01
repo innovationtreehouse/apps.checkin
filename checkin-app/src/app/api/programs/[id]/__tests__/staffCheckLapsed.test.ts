@@ -7,6 +7,7 @@
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { peopleLackingCurrentCheck } from "@/lib/membership/positionCheck";
+import { SENT_BACK_AUDIT, UNDECIDED_REJECTIONS } from "@/test-helpers/undecidedRejection";
 import { GET } from "@/app/api/programs/[id]/route";
 
 jest.mock("@/lib/prisma", () => ({
@@ -18,6 +19,9 @@ jest.mock("@/lib/prisma", () => ({
         programParticipant: { findMany: jest.fn().mockResolvedValue([]) },
         person: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn(), findUnique: jest.fn() },
         event: { findMany: jest.fn().mockResolvedValue([]) },
+        boardSettings: { findUnique: jest.fn() },
+        orgMembershipProcess: { findMany: jest.fn() },
+        auditLog: { findMany: jest.fn() },
     },
 }));
 jest.mock("@/lib/orgMembership", () => ({
@@ -107,4 +111,48 @@ it("tells an anonymous caller nothing and checks nobody", async () => {
     session.mockResolvedValue(null);
     expect(await staffChecks()).toEqual([]);
     expect(peopleLackingCurrentCheck).not.toHaveBeenCalled();
+});
+
+describe.each(UNDECIDED_REJECTIONS)("a volunteer whose check date is valid while a rejection is undecided (%s)", (rejection) => {
+    const DISPUTED_VOLUNTEER = 501;
+    const CORE_VOLUNTEER = 502;
+    const OLD_CHECK_VOLUNTEER = 503;
+    const ADMINISTRATOR = 601;
+    const now = new Date();
+    const adult = (id: number, lastBackgroundCheck: Date) => ({ id, dateOfBirth: new Date("1980-01-01T00:00:00Z"), isDeclaredAdult: true, ageToCome: null, lastBackgroundCheck });
+    const people = [adult(DISPUTED_VOLUNTEER, now), adult(CORE_VOLUNTEER, now), adult(OLD_CHECK_VOLUNTEER, new Date("2001-01-01T00:00:00Z")), adult(ADMINISTRATOR, now)];
+    const mocked = prisma as unknown as Record<"person" | "programVolunteer" | "orgMembershipProcess" | "auditLog", { findMany: jest.Mock }> & { boardSettings: { findUnique: jest.Mock } };
+
+    beforeEach(() => {
+        jest.mocked(peopleLackingCurrentCheck).mockImplementation(jest.requireActual<typeof import("@/lib/membership/positionCheck")>("@/lib/membership/positionCheck").peopleLackingCurrentCheck);
+        db.program.findUnique.mockResolvedValue({ ...program, volunteers: [volunteer(DISPUTED_VOLUNTEER, false), volunteer(CORE_VOLUNTEER, true), volunteer(OLD_CHECK_VOLUNTEER, false)] });
+        db.programAdministrator.findMany.mockImplementation(async ({ where }: { where: { personId?: number } }) =>
+            where.personId === undefined || where.personId === ADMINISTRATOR ? [{ programId: PROGRAM_ID, personId: ADMINISTRATOR, program: { participants: [] } }] : []);
+        mocked.programVolunteer.findMany.mockImplementation(async ({ where }: { where: { personId?: number } }) =>
+            where.personId === CORE_VOLUNTEER ? [{ programId: PROGRAM_ID, personId: CORE_VOLUNTEER, isCore: true, program: { participants: [] } }] : []);
+        mocked.person.findMany.mockImplementation(async ({ where }: { where: { id?: { in?: number[] } } }) => people.filter(p => where.id?.in?.includes(p.id)));
+        mocked.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: new Date("2000-09-01T00:00:00Z"), bgRecheckMonths: 27 });
+        mocked.orgMembershipProcess.findMany.mockResolvedValue([{ id: 9, subjectPersonId: DISPUTED_VOLUNTEER, status: rejection === "blocked" ? "BLOCKED" : "PENDING_BG_REVIEW", bgConsentAt: now }]);
+        mocked.auditLog.findMany.mockResolvedValue(rejection === "blocked" ? [] : [{ affectedEntityId: 9, ...SENT_BACK_AUDIT }]);
+    });
+
+    it.each([
+        ["the run's leader", { ...ROLES, id: LEAD_ID }],
+        ["the Board", { ...ROLES, id: 77, isBoardMember: true }],
+        ["a sysadmin", { ...ROLES, id: 78, isSysadmin: true }],
+    ])("shows %s no lapsed check for them, and still shows an old one", async (_who, user) => {
+        session.mockResolvedValue({ user: { ...user, householdId: 9 } });
+        expect(byPerson(await staffChecks())).toEqual({ [DISPUTED_VOLUNTEER]: false, [CORE_VOLUNTEER]: false, [OLD_CHECK_VOLUNTEER]: true, [ADMINISTRATOR]: false });
+    });
+
+    it.each([
+        ["a core volunteer", { ...ROLES, id: CORE_VOLUNTEER }],
+        ["an administrator", { ...ROLES, id: ADMINISTRATOR }],
+        ["Finance", { ...ROLES, id: 79, isFinance: true }],
+    ])("tells %s about nobody's check", async (_who, user) => {
+        session.mockResolvedValue({ user: { ...user, householdId: 9 } });
+        expect(await staffChecks()).toEqual([]);
+        // The roster view computes the entries, and the stripper then drops them.
+        expect(peopleLackingCurrentCheck).toHaveBeenCalled();
+    });
 });

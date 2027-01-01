@@ -81,7 +81,7 @@ export function disputingReviews(reviews: readonly CheckReviewFacts[]): CheckRev
 }
 
 /** Whether a check date falls inside the window, whatever the person's reviews say. */
-function checkDateValid(lastBackgroundCheck: Date | null, threshold: Date | null): boolean {
+export function checkDateValid(lastBackgroundCheck: Date | null, threshold: Date | null): boolean {
     return !!threshold && !!lastBackgroundCheck && lastBackgroundCheck.getTime() >= threshold.getTime();
 }
 

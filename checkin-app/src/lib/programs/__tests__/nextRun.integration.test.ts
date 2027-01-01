@@ -19,6 +19,8 @@ import { openPersonAgreementOnEngage } from '@/lib/membership/personAgreementTri
 import { deliverOutbox } from '@/lib/emailOutbox';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { signedIn } from '@/test-helpers/signedIn';
+import { deletePeopleWithDependents } from '@/test-helpers/membershipCleanup';
+import { giveUndecidedRejection, UNDECIDED_REJECTIONS } from '@/test-helpers/undecidedRejection';
 import prisma from '@/lib/prisma';
 import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
@@ -97,7 +99,7 @@ async function wipe() {
     await prisma.programAdministrator.deleteMany({ where: { programId: { in: programs } } });
     await prisma.program.updateMany({ where: { id: { in: programs } }, data: { previousRunId: null } });
     await prisma.program.deleteMany({ where: { id: { in: programs } } });
-    await prisma.person.deleteMany({ where: { id: { in: ids } } });
+    await deletePeopleWithDependents(fixtureClient, { id: { in: ids } });
     await prisma.household.deleteMany({ where: { OR: [{ id: { in: people.map((p) => p.householdId) } }, { name: { contains: TAG } }] } });
 }
 
@@ -221,6 +223,13 @@ describe('volunteers with a lapsed background check', () => {
         await expect(start(previous.id, { ...free, name: `${TAG} lapsed ${seq}` }))
             .rejects.toMatchObject({ status: 409, message: lapsedCheckMessage(2), code: CHECK_ACKNOWLEDGEMENT_CODE });
         expect(await nextRuns(previous.id)).toHaveLength(0);
+    });
+
+    it.each(UNDECIDED_REJECTIONS)('leave out of the count a volunteer with a current check and an undecided rejection (%s)', async (rejection) => {
+        const { previous, current } = await runWithLapsedVolunteers();
+        await giveUndecidedRejection(fixtureClient, current.id, rejection);
+        await expect(start(previous.id, { ...free, name: `${TAG} lapsed ${seq}` }))
+            .rejects.toMatchObject({ status: 409, message: lapsedCheckMessage(2), code: CHECK_ACKNOWLEDGEMENT_CODE });
     });
 
     it('are copied once acknowledged, and each is emailed how to start a check', async () => {
