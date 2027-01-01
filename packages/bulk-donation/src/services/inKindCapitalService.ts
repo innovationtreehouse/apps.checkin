@@ -3,6 +3,7 @@
 import { ServiceError, kindOf, toHttpError, type FailureKind } from "@checkin/component-kit";
 import { db, type DbOrTx } from "../db";
 import type { Prisma } from "../generated/prisma/client";
+import { InKindOutcome } from "../generated/prisma/enums";
 import { bulkDonationRuntime, getInKindCapital, getOrgId } from "../runtime";
 import { recordEvent } from "../repositories/audit";
 import type { AuditContext } from "../workflows/disbursement.actor";
@@ -188,7 +189,7 @@ async function registerGift(orgId: string, source: InKindSource, id: number): Pr
 
 /** The gifts with a capital line waiting on its asset numbers. */
 async function pendingGifts(orgId: string): Promise<{ source: InKindSource; id: number }[]> {
-  const where = { isCapital: true, depreciationYears: { not: null }, registeredAt: null, donation: { orgId, decisionOutcome: "ACCEPTED" } };
+  const where = { isCapital: true, depreciationYears: { not: null }, registeredAt: null, donation: { orgId, decisionOutcome: InKindOutcome.ACCEPTED } };
   const select = { donationId: true } as const;
   const [receipts, manuals] = await Promise.all([
     db.inKindDonationLine.findMany({ where, select, distinct: ["donationId"] }),

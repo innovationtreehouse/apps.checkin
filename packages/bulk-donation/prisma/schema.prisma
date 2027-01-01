@@ -361,10 +361,10 @@ model InKindDonation {
   withdrawnAfterMoneyAt      DateTime?  @map("withdrawn_after_money_at") @ignore
   /// @sensitivity:internal
   withdrawalSettledAt        DateTime?  @map("withdrawal_settled_at") @ignore
-  // The accept step: one decision per gift (ACCEPTED, REFUSED or RETURNED), its decider, and
-  // when the decider attested to being outside the donor's household.
+  // The accept step: one decision per gift (null until decided), its decider, and when the decider
+  // attested to being outside the donor's household.
   /// @sensitivity:internal
-  decisionOutcome            String?    @map("decision_outcome")
+  decisionOutcome            InKindOutcome? @map("decision_outcome")
   /// @sensitivity:internal
   decidedByUserId            Int?       @map("decided_by_user_id")
   /// @sensitivity:internal
@@ -440,10 +440,10 @@ model ManualInKindDonation {
   recordedAt         DateTime                   @default(now()) @map("recorded_at")
   /// @sensitivity:internal
   inventoryLoadedAt  DateTime?                  @map("inventory_loaded_at")
-  // The accept step: one decision per gift (ACCEPTED, REFUSED or RETURNED), its decider, and
-  // when the decider attested to being outside the donor's household.
+  // The accept step: one decision per gift (null until decided), its decider, and when the decider
+  // attested to being outside the donor's household.
   /// @sensitivity:internal
-  decisionOutcome            String?    @map("decision_outcome")
+  decisionOutcome            InKindOutcome? @map("decision_outcome")
   /// @sensitivity:internal
   decidedByUserId            Int?       @map("decided_by_user_id")
   /// @sensitivity:internal
@@ -607,6 +607,12 @@ enum InKindMatchState {
   POSTING
   POST_FAILED
   UNBOOKED
+}
+
+enum InKindOutcome {
+  ACCEPTED
+  REFUSED
+  RETURNED
 }
 
 enum InKindSource {

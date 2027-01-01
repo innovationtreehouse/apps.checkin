@@ -7,6 +7,7 @@ import { z } from "zod";
 import { CompletedReceiptSchema, type CompletedReceipt } from "@checkin/receipt-types";
 import { CatalogItemSummarySchema, InKindDonorSchema, type CatalogItemSummary, type InKindDonor } from "./contract";
 import { db } from "./db";
+import type { InKindOutcome } from "./generated/prisma/enums";
 import { assertOrg, catalogNotConnected, getCatalogLookup, getOrgId, getPrincipal } from "./runtime";
 import { inKindService } from "./services/inKindService";
 import type { ManualInKindInput } from "./lib/in-kind-schemas";
@@ -76,7 +77,7 @@ export async function loadInKindInventory(id: number): Promise<void> {
 
 export type GiftOutcome = "awaiting_decision" | "accepted" | "refused" | "returned";
 
-const GIFT_OUTCOME: Readonly<Record<string, GiftOutcome>> = { ACCEPTED: "accepted", REFUSED: "refused", RETURNED: "returned" };
+const GIFT_OUTCOME: Readonly<Record<InKindOutcome, GiftOutcome>> = { ACCEPTED: "accepted", REFUSED: "refused", RETURNED: "returned" };
 
 /** Receipt callee: finance's decision on each named receipt's in-kind gift; a receipt with no gift is left out. */
 export async function giftOutcomes(receiptIds: unknown): Promise<Map<string, GiftOutcome>> {
@@ -86,5 +87,5 @@ export async function giftOutcomes(receiptIds: unknown): Promise<Map<string, Gif
     where: { orgId: await getOrgId(), receiptId: { in: ids } },
     select: { receiptId: true, decisionOutcome: true },
   });
-  return new Map(gifts.map((g) => [g.receiptId, g.decisionOutcome ? (GIFT_OUTCOME[g.decisionOutcome] ?? "awaiting_decision") : "awaiting_decision"]));
+  return new Map(gifts.map((g) => [g.receiptId, g.decisionOutcome ? GIFT_OUTCOME[g.decisionOutcome] : "awaiting_decision"]));
 }

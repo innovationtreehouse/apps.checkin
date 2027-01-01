@@ -5,7 +5,7 @@
 import { it, expect, beforeEach } from "vitest";
 import { describeDb } from "../helpers/db";
 import { db } from "../../db";
-import { InKindBookingSide, type InKindMatchState, type InKindSource } from "../../generated/prisma/enums";
+import { InKindBookingSide, type InKindMatchState, type InKindOutcome, type InKindSource } from "../../generated/prisma/enums";
 import { configureBulkDonation } from "../../runtime";
 import type { DonationDepositStatus, IncomeDeposits } from "../../contract";
 import { makeEvent, makeFile, makeTransaction, TEST_ORG_ID, TEST_OWNERS } from "../helpers/factories";
@@ -39,7 +39,7 @@ async function gift(disbursementId: string, budgetOwnerId: number, overrides: { 
 }
 
 let receipts = 0;
-async function goods(source: "receipt" | "manual", budgetOwnerId: number, decisionOutcome: string | null) {
+async function goods(source: "receipt" | "manual", budgetOwnerId: number, decisionOutcome: InKindOutcome | null) {
   const decision = { decisionOutcome, budgetOwnerId };
   const { id } =
     source === "receipt"
