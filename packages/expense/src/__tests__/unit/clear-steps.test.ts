@@ -18,7 +18,6 @@ const facts: SignoffFacts = {
   board: [5],
   conflicted: [1],
   ownerHousehold: [],
-  reimburseeSetter: null,
   seatedHouseholds: [],
   boardSeat: true,
   conflictedFinal: false,

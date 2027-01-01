@@ -14,7 +14,6 @@ import { clearedMatchState, clearPlan, goBackRefusal, type ClearedStep } from ".
 
 export type { ClearedStep };
 
-const REIMBURSEE_SET = "reimbursee_set" satisfies ExpenseAuditAction;
 const BUCKET_MADE_FINAL = "bucket_made_final" satisfies ExpenseAuditAction;
 const SIGNOFF_KEPT_FROZEN = "signoff_kept_frozen" satisfies ExpenseAuditAction;
 
@@ -139,7 +138,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
   if (expenses.length === 0) return new Map();
   const dir = getExpenseRuntime().signoff;
   const ids = expenses.map((e) => e.id);
-  const [lines, storedApprovals, storedSeats, storedRecorders, storedAudits, finance, board] = await Promise.all([
+  const [lines, storedApprovals, storedSeats, storedRecorders, storedFinalAudits, finance, board] = await Promise.all([
     db.expenseLineItem.findMany({ where: { expenseId: { in: ids } }, orderBy: { id: "asc" }, select: { id: true, expenseId: true, unitPriceCents: true } }),
     db.lineItemOwnerApproval.findMany({
       where: { expenseId: { in: ids } },
@@ -148,9 +147,8 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
     db.expenseLineSignoff.findMany({ where: { expenseId: { in: ids } }, select: { expenseId: true, lineItemId: true, seat: true, signerUserId: true, signerHousehold: true } }),
     db.expense.findMany({ where: { id: { in: ids } }, select: { id: true, boardAuthorizedByUserId: true, boardAuthorizedByHousehold: true } }),
     db.expenseAuditLog.findMany({
-      where: { expenseId: { in: ids }, action: { in: [REIMBURSEE_SET, BUCKET_MADE_FINAL] } },
-      orderBy: { id: "desc" },
-      select: { expenseId: true, action: true, lineItemId: true, userId: true },
+      where: { expenseId: { in: ids }, action: BUCKET_MADE_FINAL },
+      select: { expenseId: true, lineItemId: true, userId: true },
     }),
     dir.financeHolders(),
     dir.boardMembers(),
@@ -160,14 +158,14 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
     ...storedSeats.flatMap((s) => [s.signerUserId, ...s.signerHousehold]),
     ...storedApprovals.flatMap((a) => [...(a.decidedByUserId === null ? [] : [a.decidedByUserId]), ...a.decidedByHousehold]),
     ...storedRecorders.flatMap((r) => [...(r.boardAuthorizedByUserId === null ? [] : [r.boardAuthorizedByUserId]), ...r.boardAuthorizedByHousehold]),
-    ...storedAudits.map((a) => a.userId),
+    ...storedFinalAudits.map((a) => a.userId),
   ]);
   const current = (id: number) => live.get(id) ?? id;
   const currentOrNull = (id: number | null) => (id === null ? null : current(id));
   const approvals = storedApprovals.map((a) => ({ ...a, decidedByUserId: currentOrNull(a.decidedByUserId) }));
   const seats = storedSeats.map((s) => ({ ...s, signerUserId: current(s.signerUserId) }));
   const recorders = storedRecorders.map((r) => ({ ...r, boardAuthorizedByUserId: currentOrNull(r.boardAuthorizedByUserId) }));
-  const audits = storedAudits.map((a) => ({ ...a, userId: current(a.userId) }));
+  const finalAudits = storedFinalAudits.map((a) => ({ ...a, userId: current(a.userId) }));
   const liveExpenses = expenses.map((e) => ({ ...e, submitterId: current(e.submitterId), reimburseePersonId: currentOrNull(e.reimburseePersonId) }));
   const unresolved = new Set(expenses.filter((e) => partiesOf(e).some((id) => live.get(id) == null)).map((e) => e.id));
   const reimbursees = unique(liveExpenses.flatMap((e) => (lineKind(e) === "reimbursement" && e.reimburseePersonId !== null ? [e.reimburseePersonId] : [])));
@@ -201,7 +199,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
   const linesOf = groupBy(lines, (l) => l.expenseId);
   const approvalsOf = groupBy(approvals, (a) => a.expenseId);
   const seatsOf = groupBy(seats, (s) => s.expenseId);
-  const auditsOf = groupBy(audits, (a) => a.expenseId);
+  const finalAuditsOf = groupBy(finalAudits, (a) => a.expenseId);
 
   const out = new Map<string, ExpenseSignoffFacts>();
   for (const expense of liveExpenses) {
@@ -212,9 +210,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
     const parties = partiesOf(expense);
     const conflicted = unique([...parties, ...parties.flatMap(householdOf)]);
     const seated = unique(householdsAtSigning.get(expense.id)!.flatMap(seatedBy));
-    const expenseAudits = auditsOf.get(expense.id) ?? [];
-    const setter = expenseAudits.find((a) => a.action === REIMBURSEE_SET)?.userId ?? null;
-    const finalByConflicted = new Set(expenseAudits.filter((a) => a.action === BUCKET_MADE_FINAL && conflicted.includes(a.userId)).map((a) => a.lineItemId));
+    const finalByConflicted = new Set((finalAuditsOf.get(expense.id) ?? []).filter((a) => conflicted.includes(a.userId)).map((a) => a.lineItemId));
     const kind = lineKind(expense);
     // A card charge, or a reimbursee not yet named, counts as a member.
     const reimburseeIsMember = kind === "reimbursement" && expense.reimburseePersonId !== null ? isMember.get(expense.reimburseePersonId)! : true;
@@ -240,7 +236,6 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
           board: nobodyActs ? [] : board,
           conflicted,
           ownerHousehold: !b || b.owner === null ? [] : unique([b.owner, ...householdOf(b.owner)]),
-          reimburseeSetter: setter ?? (expense.reimburseePersonId === null ? null : expense.submitterId),
           seatedHouseholds: seated,
           boardSeat: needsBoardSeat(kind, everyday, b !== undefined && !b.orgLevel, expense.boardAuthorization),
           conflictedFinal: finalByConflicted.has(l.id),

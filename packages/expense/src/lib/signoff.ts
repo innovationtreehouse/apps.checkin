@@ -32,8 +32,6 @@ export interface SignoffFacts {
   conflicted: number[];
   /** The line's bucket owner and their household: conflicted for the Treasurer seat. */
   ownerHousehold: number[];
-  /** Who named the reimbursee: FINANCE's setter, else the uploader; null while unknown. They never sign the Treasurer seat. */
-  reimburseeSetter: number | null;
   /** Household members of the people already seated on this expense, other than those people. */
   seatedHouseholds: number[];
   /** A non-Everyday card-charge line without written Board authorization. */
@@ -127,13 +125,6 @@ export function needsBoardApproval(receiptTotalCents: number, boardReviewTotalCe
   return receiptTotalCents >= boardReviewTotalCents && !boardAuthorization?.trim();
 }
 
-/** People the Treasurer seat refuses whatever the seat's state: conflicted, the reimbursee's setter, the bucket owner's household. */
-function treasurerConflicted(facts: SignoffFacts): Set<number> {
-  const out = new Set([...facts.conflicted, ...facts.ownerHousehold]);
-  if (facts.reimburseeSetter !== null) out.add(facts.reimburseeSetter);
-  return out;
-}
-
 /**
  * Why `userId` may not record the Board authorization, or null. Recording is not an approval: a
  * FINANCE holder without a conflict records what the Board decided; with none, a Board member
@@ -175,8 +166,7 @@ function onLine(facts: SignoffFacts, filled: FilledSeat[], except?: Seat): numbe
 /**
  * Eligible people who can still sign the seat: not conflicted, not the line's approver or in
  * another seat on it, not signing another step anywhere on the expense, and not in the household
- * of someone seated on the expense. The Treasurer seat also excludes the reimbursee's setter and
- * the bucket owner's household.
+ * of someone seated on the expense. The Treasurer seat also excludes the bucket owner's household.
  */
 export function availableSigners(facts: SignoffFacts, filled: FilledSeat[], seat: Exclude<Seat, "SUBMITTER">): number[] {
   return eligible(facts, seat).filter(canSign(facts, filled, seat));
@@ -185,7 +175,7 @@ export function availableSigners(facts: SignoffFacts, filled: FilledSeat[], seat
 /** Whether a person passes the seat's conflict, step and household rules, whatever their role. */
 function canSign(facts: SignoffFacts, filled: FilledSeat[], seat: Exclude<Seat, "SUBMITTER">): (id: number) => boolean {
   const blocked = new Set([...facts.conflicted, ...facts.seatedHouseholds, ...onLine(facts, filled, seat), ...otherStepSigners(facts, seat)]);
-  if (seat === "TREASURER") for (const id of treasurerConflicted(facts)) blocked.add(id);
+  if (seat === "TREASURER") for (const id of facts.ownerHousehold) blocked.add(id);
   return (id) => !blocked.has(id);
 }
 
@@ -266,7 +256,6 @@ export function signoffRefusal(
   if (signerUserId === facts.approver) return "whoever approved the line does not sign another seat on it";
   if (facts.conflicted.includes(signerUserId)) return "signer is the submitter, the reimbursee, or in their household";
   if (otherStepSigners(facts, seat).has(signerUserId)) return "signer already signs another step on this expense";
-  if (seat === "TREASURER" && signerUserId === facts.reimburseeSetter) return "whoever set the reimbursee cannot fill the Treasurer seat";
   if (seat === "TREASURER" && facts.ownerHousehold.includes(signerUserId)) return "the bucket owner or their household cannot fill the Treasurer seat";
   if (facts.seatedHouseholds.includes(signerUserId)) return "someone in the signer's household already signs off on this expense";
   if (seat === "BOARD") return facts.board.includes(signerUserId) ? null : "signer is not a Board member";
