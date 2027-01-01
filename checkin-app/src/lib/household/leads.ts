@@ -76,10 +76,15 @@ export async function personHouseholdHasAdultLead(db: DbClient, personId: number
     return hasAdultLead(leads, today);
 }
 
+/** The ids of this household's leads. */
+export async function householdLeadIds(db: DbClient, householdId: number): Promise<number[]> {
+    const leads = await db.person.findMany({ where: householdLeadsWhere(householdId), select: { id: true } });
+    return leads.map((l) => l.id);
+}
+
 /** Whether the caller may set ages in this household ({@link mayDeclareAges}). */
 export async function setsHouseholdAges(db: DbClient, callerId: number, householdId: number): Promise<boolean> {
-    const leads = await db.person.findMany({ where: householdLeadsWhere(householdId), select: { id: true } });
-    return mayDeclareAges(callerId, leads.map((l) => l.id));
+    return mayDeclareAges(callerId, await householdLeadIds(db, householdId));
 }
 
 /** Thrown by {@link addHouseholdLead} when the per-household lead cap is reached. */
