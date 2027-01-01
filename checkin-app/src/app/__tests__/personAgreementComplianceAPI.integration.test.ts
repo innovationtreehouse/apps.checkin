@@ -160,7 +160,7 @@ describe('GET /api/membership-audit/compliance — free-time check-ins with no a
 
     it('is empty with no membership-year boundary, as the yearly pass does nothing then', async () => {
         await prisma.boardSettings.update({ where: { id: 1 }, data: { orgMembershipYearBoundary: null } });
-        const report = await complianceReport(prisma, { today: await orgToday(NOW), bgClearedSince: null });
+        const report = await complianceReport(prisma, { today: await orgToday(NOW), bgClearedSince: null, viewerReviewsChecks: true });
         await prisma.boardSettings.update({ where: { id: 1 }, data: { orgMembershipYearBoundary: BOUNDARY_SEED } });
         expect(report.peopleFreeTimeWithoutAgreement).toEqual([]);
     });

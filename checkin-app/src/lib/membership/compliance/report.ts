@@ -28,13 +28,14 @@ export type ComplianceReport = {
  * sit outside a member household. The check lists and position holders are empty when
  * the check policy is unset; `upcomingLapses` says so instead. `bgClearedSince` narrows
  * the blanket-stamp list, a one-time cleanup, to clearances at or after that moment.
+ * `viewerReviewsChecks` lets the position holders show an undecided rejection.
  */
-export async function complianceReport(db: DbClient, input: { today: Date; bgClearedSince: Instant | null }): Promise<ComplianceReport> {
+export async function complianceReport(db: DbClient, input: { today: Date; bgClearedSince: Instant | null; viewerReviewsChecks: boolean }): Promise<ComplianceReport> {
     const policy = await loadCompliancePolicy(db, input.today);
     const reasons = await householdReasons(db, policy);
     const { needingCheck, missingDob } = await peopleOwingCheck(db, policy);
     const disputed = await peopleWithDisputedCheck(db);
-    const holders = policy.checkPolicySet ? await positionHolders(db, policy.boundary, policy.bgRecheckMonths, input.today) : [];
+    const holders = policy.checkPolicySet ? await positionHolders(db, policy.boundary, policy.bgRecheckMonths, input.today, input.viewerReviewsChecks) : [];
     const blanketStamped = await blanketStampedChecks(db, input.bgClearedSince);
     const mergeInheritedBgChecks = await mergeInheritedChecks(db);
     const awaiting = await peopleAwaitingAgreement(db);

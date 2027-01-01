@@ -11,6 +11,7 @@ const STANDING: Record<PositionCheckStanding, { label: string; color: string }> 
   CURRENT: { label: "Current", color: "green" },
   NOT_CURRENT: { label: "Not current", color: "orange" },
   NO_CHECK: { label: "No check", color: "red" },
+  BOARD_DECISION_NEEDED: { label: "Board decision needed", color: "yellow" },
   NO_AGE: { label: "No age on file", color: "grape" },
 };
 

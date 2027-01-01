@@ -218,7 +218,7 @@ describe('compliance report — person BG buckets', () => {
 
     it('judges a role holder at the start of the year they serve, agreeing with the positions list', async () => {
         expect((await needingCheckIds()).has(keyholderId)).toBe(false);
-        const { positionHolders } = await complianceReport(prisma, { today: await orgToday(new Date()), bgClearedSince: null });
+        const { positionHolders } = await complianceReport(prisma, { today: await orgToday(new Date()), bgClearedSince: null, viewerReviewsChecks: true });
         expect(positionHolders.find((p) => p.personId === keyholderId)?.standing).toBe('CURRENT');
     });
 });

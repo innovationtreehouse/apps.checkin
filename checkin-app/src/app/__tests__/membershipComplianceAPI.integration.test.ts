@@ -162,7 +162,7 @@ describe('membership compliance report', () => {
 
     it('covers a household by one lead checked for the year it paid for, and lists neither lead', async () => {
         const today = await orgToday(new Date());
-        const { households } = await complianceReport(prisma, { today, bgClearedSince: null });
+        const { households } = await complianceReport(prisma, { today, bgClearedSince: null, viewerReviewsChecks: true });
         const { needingCheck } = await peopleOwingCheck(prisma, await loadCompliancePolicy(prisma, today));
         expect(households.some((h) => h.id === paidId)).toBe(false);
         expect(needingCheck.some((p) => p.householdId === paidId)).toBe(false);

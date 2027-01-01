@@ -68,7 +68,7 @@ describe('Per-adult background-check subjects', () => {
         return { householdId: hh.id, orgMembershipId: m.id, appId: app.id, processId: review.id, alex, sam };
     }
 
-    const report = async () => complianceReport(prisma, { today: await orgToday(new Date()), bgClearedSince: null });
+    const report = async () => complianceReport(prisma, { today: await orgToday(new Date()), bgClearedSince: null, viewerReviewsChecks: true });
 
     const bgDate = (id: number) => prisma.person.findUnique({ where: { id }, select: { lastBackgroundCheck: true } }).then((p) => p?.lastBackgroundCheck ?? null);
 
