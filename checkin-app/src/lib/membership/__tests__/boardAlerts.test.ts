@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { enqueueToList } from '@/lib/emailOutbox';
+import { enqueueToList, enqueueToPerson } from '@/lib/emailOutbox';
 import type { DbClient } from '@/lib/db-client';
 import {
     enqueueBoardPaymentException,
@@ -12,7 +12,7 @@ import {
 } from '@/lib/membership/boardAlerts';
 
 jest.mock('@/lib/prisma', () => ({ __esModule: true, default: {} }));
-jest.mock('@/lib/emailOutbox', () => ({ enqueueToList: jest.fn(), emailListDecision: jest.fn() }));
+jest.mock('@/lib/emailOutbox', () => ({ enqueueToList: jest.fn(), enqueueToPerson: jest.fn(), emailListDecision: jest.fn() }));
 
 const findReview = jest.fn();
 const findPeople = jest.fn();
@@ -24,6 +24,8 @@ beforeEach(() => {
     jest.clearAllMocks();
     let id = 100;
     enqueue.mockImplementation(async () => id++);
+    jest.mocked(enqueueToPerson).mockImplementation(async () => id++);
+    findPeople.mockResolvedValue([]);
 });
 
 describe('the Board alerts write through the transaction they are given', () => {
@@ -50,6 +52,31 @@ describe('the Board alerts write through the transaction they are given', () => 
 });
 
 describe('notifyBoardCheckRejected', () => {
+    const review = (requestedForHouseholdId: number | null) => ({ requestedForHouseholdId, subjectPerson: { name: 'Alex Rivera', householdId: 7, household: { name: 'Rivera' } } });
+    const BOARD = [{ id: 1, householdId: 7 }, { id: 2, householdId: 8 }, { id: 3, householdId: 9 }];
+
+    it.each([
+        ["the person's household", null, [2, 3]],
+        ['either household, when another one asked for the check', 8, [3]],
+    ])('writes to each Board member outside %s, and not to the list, when one lives there', async (_which, requestedFor, recipients) => {
+        findReview.mockResolvedValue(review(requestedFor));
+        findPeople.mockResolvedValue(BOARD);
+        await expect(notifyBoardCheckRejected(tx, 41, 'waiting')).resolves.toHaveLength(recipients.length);
+        expect(enqueue).not.toHaveBeenCalled();
+        const notices = jest.mocked(enqueueToPerson).mock.calls.map(([, notice]) => notice);
+        expect(notices.map((n) => n.personId)).toEqual(recipients);
+        expect(notices[0]).toMatchObject({ key: 'board.checkRejected', change: 'background-check review #41' });
+        expect(new Set(notices.map((n) => n.idempotencyKey)).size).toBe(recipients.length);
+    });
+
+    it('writes to the list when no Board member lives there', async () => {
+        findReview.mockResolvedValue(review(7));
+        findPeople.mockResolvedValue(BOARD.slice(1));
+        await expect(notifyBoardCheckRejected(tx, 41, 'split')).resolves.toEqual([100]);
+        expect(enqueue).toHaveBeenCalledWith(tx, 'board', 'board.checkSplit', expect.anything());
+        expect(enqueueToPerson).not.toHaveBeenCalled();
+    });
+
     it.each([
         ['waiting', 'board.checkRejected'],
         ['split', 'board.checkSplit'],

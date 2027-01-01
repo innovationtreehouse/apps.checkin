@@ -1,6 +1,7 @@
+import { randomUUID } from "crypto";
 import { orgToday } from "@/lib/appSettings";
 import type { DbClient } from "@/lib/db-client";
-import { enqueueToList } from "@/lib/emailOutbox";
+import { enqueueToList, enqueueToPerson } from "@/lib/emailOutbox";
 import { config } from "@/lib/config";
 import { leadMembersWhere } from "@/lib/household/leads";
 import type { RejectionState } from "@/lib/membership/rules/checkReview";
@@ -49,20 +50,33 @@ const REJECTED_TEMPLATE = {
  * Email the Board list what a decision made of a check review that carries a rejection
  * (`state`): it waits for a second reviewer, its reviewers disagree, or two rejected it.
  * A paid application blocked by the rejection gets `notifyBoardPaidReject` instead.
+ *
+ * The list is one address, so nobody can be left off it. When a Board member lives in the
+ * person's household, or the one that asked for the check, the email goes to each Board
+ * member outside them instead.
  */
 export async function notifyBoardCheckRejected(db: DbClient, reviewId: number, state: RejectionState): Promise<number[]> {
     const review = await db.orgMembershipProcess.findUnique({
         where: { id: reviewId },
-        select: { subjectPerson: { select: { name: true, household: { select: { name: true } } } } },
+        select: { requestedForHouseholdId: true, subjectPerson: { select: { name: true, householdId: true, household: { select: { name: true } } } } },
     });
     const person = review?.subjectPerson;
     if (!person) return [];
-    return [await enqueueToList(db, "board", REJECTED_TEMPLATE[state], {
+    const ctx = {
         personName: person.name,
         householdName: person.household.name,
         reviewId: String(reviewId),
         actionLink: `${config.baseUrl()}/membership-ops/applications`,
-    })];
+    };
+    const key = REJECTED_TEMPLATE[state];
+    const board = await db.person.findMany({ where: { isBoardMember: true }, select: { id: true, householdId: true }, orderBy: { id: "asc" } });
+    const outside = board.filter((b) => b.householdId !== person.householdId && b.householdId !== review.requestedForHouseholdId);
+    if (outside.length === board.length) return [await enqueueToList(db, "board", key, ctx)];
+    const ids: number[] = [];
+    for (const { id } of outside) {
+        ids.push(await enqueueToPerson(db, { personId: id, key, ctx: () => ctx, change: `background-check review #${reviewId}`, idempotencyKey: `check-review:${reviewId}:${id}:${randomUUID()}` }));
+    }
+    return ids;
 }
 
 /**
