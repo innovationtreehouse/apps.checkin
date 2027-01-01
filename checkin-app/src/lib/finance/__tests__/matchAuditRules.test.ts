@@ -1,4 +1,5 @@
 import { adminComp, auditOrders, enrollmentBucket, membershipBucket, newestCreates, programsByVariant } from "@/lib/finance/rules/matchAudit";
+import { MEMBERSHIP_BOUGHT_OUTSIDE_APP } from "@/lib/finance/reconcile/rules/membership";
 import type { MirrorAuditOrder } from "@/lib/shopifyRead/client";
 
 const mirrored = { inMirror: new Set(["500", "501"]), reversedIds: new Set(["501"]), minReal: BigInt(100) };
@@ -64,5 +65,12 @@ describe("auditOrders", () => {
         expect(audit(order(), tracked(null, 5))).toEqual({ bucket: "UNCLAIMED_PAID", expected: ["membership"] });
         expect(audit(order(), tracked(9, 5)).bucket).toBe("TRACKED_EXCEPTION");
         expect(audit(order(), tracked(null, null)).bucket).toBe("TRACKED_EXCEPTION");
+    });
+
+    it("a problem about only the unclaimed membership leaves the order's program seats showing", () => {
+        const tracked = (reason: string) => ({ trackedExceptions: [{ shopifyOrderId: "1", processId: null, programId: null, reason }] });
+        expect(audit(order(), tracked(MEMBERSHIP_BOUGHT_OUTSIDE_APP))).toEqual({ bucket: "UNCLAIMED_PAID", expected: ["program: Robotics"] });
+        expect(audit(order({ matchedVariantIds: ["m"] }), tracked(MEMBERSHIP_BOUGHT_OUTSIDE_APP)).bucket).toBe("TRACKED_EXCEPTION");
+        expect(audit(order(), tracked(`${MEMBERSHIP_BOUGHT_OUTSIDE_APP} And the programs are unclear.`)).bucket).toBe("TRACKED_EXCEPTION");
     });
 });

@@ -69,6 +69,7 @@ beforeEach(() => {
         orgMembershipProcess: { findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
         programParticipant: { findFirst: jest.fn().mockResolvedValue(null), count: jest.fn().mockResolvedValue(1), findMany: jest.fn().mockResolvedValue([]) },
         person: { findMany: childHouseholds },
+        membershipYearVariant: { findMany: jest.fn().mockResolvedValue([]) },
         programOrderSeat: { findMany: jest.fn().mockResolvedValue([]) },
         program: {
             findUnique: jest.fn().mockResolvedValue({ shopifyVariantId: "V1", claimantShopifyVariantId: null }),

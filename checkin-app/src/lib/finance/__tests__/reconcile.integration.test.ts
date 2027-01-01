@@ -17,6 +17,8 @@ import { enqueueBoardPaymentException } from "@/lib/membership/boardAlerts";
 import { refundableApplication } from "@/lib/membership/lifecycle";
 import { activateByProcessId } from "@/lib/membership/payment";
 import { boughtOutsideApp } from "@/lib/finance/reconcile/program";
+import { MEMBERSHIP_BOUGHT_OUTSIDE_APP } from "@/lib/finance/reconcile/rules/membership";
+import { explain } from "@/lib/finance/reconcile/reasons";
 import { orderEntitlesEnrollment, type EntitlementOrder } from "@/lib/programs/orderEntitlement";
 import { activateProgramEnrollment } from "@/lib/programs/activateEnrollment";
 import { systemActor } from "@/lib/auditActor";
@@ -1306,12 +1308,9 @@ describe("a paid program order nobody claimed", () => {
         expect(await rows(oid)).toEqual([]);
     });
 
-    it.each([
-        ["merchandise or a donation", "merch", "variant-tshirt-99"],
-        ["a membership only", "membership", MEMBERSHIP_VARIANT],
-    ])("passes over an order for %s", async (_label, key, variantId) => {
-        const oid = `${TAG}-unclaimed-904-${key}`;
-        await pass(order({ legacyId: oid }), [seat(variantId)]);
+    it("passes over an order for merchandise or a donation", async () => {
+        const oid = `${TAG}-unclaimed-904`;
+        await pass(order({ legacyId: oid }), [seat("variant-tshirt-99")]);
         expect(await rows(oid)).toEqual([]);
     });
 
@@ -1399,6 +1398,106 @@ describe("a paid program order nobody claimed", () => {
         await fixtureClient.programParticipant.delete({ where: { programId_personId: { programId, personId } } });
         await pass(o, [seat(variantId)]);
         expect(await rows(oid)).toMatchObject([{ kind: "UNMATCHED_ORDER", programId, personId }]);
+    });
+});
+
+describe("a paid membership order no application claims", () => {
+    const rows = (oid: string) =>
+        prisma.paymentException.findMany({ where: { shopifyOrderId: oid }, orderBy: { id: "asc" }, select: { kind: true, severity: true, status: true, processId: true, programId: true, personId: true, reason: true } });
+    const line = (variantId: string) => ({ variantId, quantity: 1, currentQuantity: 1 });
+    const unclaimed = { kind: "UNMATCHED_ORDER", severity: "WARN", status: "OPEN", processId: null, programId: null, personId: null, reason: MEMBERSHIP_BOUGHT_OUTSIDE_APP };
+
+    async function pass(o: MirrorOrder, variantIds: string[]) {
+        orderLines.mockResolvedValue(variantIds.map(line));
+        ordersSyncedAfter.mockResolvedValue([o]);
+        expect((await runReconcile()).failed).toBe(0);
+    }
+
+    it.each([
+        ["has no email", "noemail", null],
+        ["has an email no household lead uses", "stranger", `mem-stranger-${TAG}@example.com`],
+        ["is from a household with nothing awaiting payment", "nowait", `mem-nowait-${TAG}@example.com`],
+    ])("raises one problem across two passes and activates nobody when the order %s", async (_label, key, customerEmail) => {
+        const oid = `${TAG}-mem-920-${key}`;
+        const { processId, membershipId } = await makeApplicant({ email: `mem-${key === "stranger" ? "other" : key}-${TAG}@example.com`, status: "PENDING_BG_CLEARANCE" });
+        const emails = await prisma.emailOutbox.count();
+        notifyBoard.mockClear();
+
+        await pass(order({ legacyId: oid, customerEmail }), [MEMBERSHIP_VARIANT]);
+        await pass(order({ legacyId: oid, customerEmail }), [MEMBERSHIP_VARIANT]);
+
+        expect(await rows(oid)).toEqual([unclaimed]);
+        expect(notifyBoard.mock.calls.filter(([, kind]) => kind === "UNMATCHED_ORDER")).toHaveLength(1);
+        expect(await prisma.emailOutbox.count()).toBe(emails);
+        expect(await prisma.orgMembershipProcess.findUnique({ where: { id: processId } })).toMatchObject({ status: "PENDING_BG_CLEARANCE", paidAt: null, shopifyOrderId: null });
+        expect((await prisma.orgMembership.findUnique({ where: { id: membershipId } }))?.status).toBe("NONE");
+        expect(await prisma.orgMembershipProcess.count({ where: { shopifyOrderId: oid } })).toBe(0);
+    });
+
+    it.each([
+        ["for merchandise or a donation", "merch", {}, "variant-tshirt-99"],
+        ["not yet paid", "unpaid", { financialStatus: "PENDING" }, MEMBERSHIP_VARIANT],
+        ["refunded", "refunded", { financialStatus: "REFUNDED", totalRefundedCents: 5000 }, MEMBERSHIP_VARIANT],
+        ["partly refunded", "part", { financialStatus: "PARTIALLY_REFUNDED", totalRefundedCents: 1000 }, MEMBERSHIP_VARIANT],
+        ["cancelled", "cancelled", { cancelledAt: new Date() }, MEMBERSHIP_VARIANT],
+    ])("raises nothing for an order %s", async (_label, key, over, variantId) => {
+        const oid = `${TAG}-mem-921-${key}`;
+        await pass(order({ legacyId: oid, ...over }), [variantId]);
+        expect(await rows(oid)).toEqual([]);
+    });
+
+    it("leaves a problem the Board resolved alone when the order syncs again", async () => {
+        const oid = `${TAG}-mem-922`;
+        await pass(order({ legacyId: oid }), [MEMBERSHIP_VARIANT]);
+        await prisma.paymentException.updateMany({ where: { shopifyOrderId: oid }, data: { status: "RESOLVED", resolvedAt: new Date(), resolutionNote: "granted by hand" } });
+        await pass(order({ legacyId: oid }), [MEMBERSHIP_VARIANT]);
+        expect(await rows(oid)).toEqual([{ ...unclaimed, status: "RESOLVED" }]);
+    });
+
+    it.each(["OPEN", "RESOLVED"] as const)("adds nothing to an %s problem a person tracked from the match audit", async (status) => {
+        const oid = `${TAG}-mem-923-${status}`;
+        await prisma.paymentException.create({ data: { kind: "UNMATCHED_ORDER", shopifyOrderId: oid, status, reason: "tracked by hand" } });
+        await pass(order({ legacyId: oid }), [MEMBERSHIP_VARIANT]);
+        expect(await rows(oid)).toMatchObject([{ status, reason: "tracked by hand" }]);
+    });
+
+    it("adds nothing beside a resolved problem that ties the order to an application", async () => {
+        const oid = `${TAG}-mem-924`;
+        const { processId } = await makeApplicant({ email: `mem-tied-${TAG}@example.com`, status: "ARCHIVED" });
+        await prisma.paymentException.create({ data: { kind: "REVERSED_BEFORE_ACTIVATION", shopifyOrderId: oid, processId, status: "RESOLVED" } });
+        await pass(order({ legacyId: oid }), [MEMBERSHIP_VARIANT]);
+        expect(await rows(oid)).toMatchObject([{ kind: "REVERSED_BEFORE_ACTIVATION", status: "RESOLVED" }]);
+    });
+
+    it("raises nothing for an order whose refund the Board recorded while the store still shows it paid", async () => {
+        const oid = `${TAG}-mem-925`;
+        const { processId } = await makeApplicant({ email: `mem-refunded-${TAG}@example.com`, status: "ARCHIVED" });
+        await prisma.auditLog.create({ data: { ...systemActor("webhook:shopify-refund"), action: "EDIT", tableName: "OrgMembershipProcess", affectedEntityId: processId, oldData: { shopifyOrderId: oid }, newData: { refundRecorded: true } } });
+        await pass(order({ legacyId: oid }), [MEMBERSHIP_VARIANT]);
+        expect(await rows(oid)).toEqual([]);
+    });
+
+    it("raises the membership and the program seats of a mixed order as two problems", async () => {
+        const oid = `${TAG}-mem-926`;
+        const { programId, variantId } = await makeProgramEnrollment({ email: `mem-mixed-${TAG}@example.com`, status: "ACTIVE" });
+        await pass(order({ legacyId: oid }), [MEMBERSHIP_VARIANT, variantId]);
+        await pass(order({ legacyId: oid }), [MEMBERSHIP_VARIANT, variantId]);
+        expect(await rows(oid)).toMatchObject([unclaimed, { kind: "UNCLAIMED_SEATS", status: "OPEN", programId }]);
+    });
+
+    it("keeps both halves in the one problem when a mixed order's program is unclear too", async () => {
+        const oid = `${TAG}-mem-927`;
+        const email = `mem-two-programs-${TAG}@example.com`;
+        const a = await makeProgramEnrollment({ email, status: "PENDING" });
+        const b = await makeProgramEnrollment({ email: `mem-second-program-${TAG}@example.com`, status: "ACTIVE" });
+        await fixtureClient.programParticipant.create({ data: { programId: b.programId, personId: a.personId, status: "PENDING" } });
+        const reason = `${MEMBERSHIP_BOUGHT_OUTSIDE_APP} ${await explain({ cause: "several_programs", programIds: [a.programId, b.programId] })}`;
+
+        for (let run = 0; run < 2; run++) {
+            await pass(order({ legacyId: oid, customerEmail: email }), [MEMBERSHIP_VARIANT, a.variantId, b.variantId]);
+            expect(await rows(oid)).toEqual([{ ...unclaimed, reason }]);
+        }
+        expect(await prisma.programParticipant.count({ where: { personId: a.personId, status: "PENDING" } })).toBe(2);
     });
 });
 
