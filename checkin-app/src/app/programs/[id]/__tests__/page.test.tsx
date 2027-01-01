@@ -601,44 +601,80 @@ describe("ProgramEnrollmentPage", () => {
         expect(screen.queryByText("(DOB missing)")).not.toBeInTheDocument();
     });
 
-    describe("household setup, with the viewer enrolled and nobody left for them to enroll", () => {
-        const SETUP = "Finish setting up your household to enroll";
-        const LEAD_ADDS_CONTACT = "A household lead must add an emergency contact before anyone can enroll.";
+    const HINT = "Check the box next to each person you want to enroll.";
+    const NOBODY = "Nobody here can be enrolled.";
+    const SETUP = "Finish setting up your household to enroll";
+    const LEAD_ADDS_CONTACT = "A household lead must add an emergency contact before anyone can enroll.";
 
-        async function openPicker(isHouseholdLead: boolean, hasEmergencyContact: boolean) {
-            setSession({ id: 101, ageBand: 'adult', householdLead: isHouseholdLead });
-            mockFetchJson({
-                "/api/household/intake": { hasEmergencyContact },
-                "/api/household": { household: { householdMembers: [
-                    { id: 101, name: "Sam Viewer", dateOfBirth: "1990-01-01", isHouseholdLead },
-                    { id: 102, name: "Robin Relative", dateOfBirth: "1990-01-01", isHouseholdLead: !isHouseholdLead },
-                ] } },
-                // A lead may enroll the relative, so the age limit is what leaves a lead nobody to enroll.
-                "/api/programs/10": baseProgram({ participants: [{ personId: 101, status: "ACTIVE" }], ...(isHouseholdLead ? {} : { minAge: null, maxAge: null }) }),
-            });
-            renderPage();
-            fireEvent.click(await screen.findByRole("button", { name: "Enroll" }));
-            expect(await screen.findByLabelText("Robin Relative")).toBeDisabled();
+    /** Opens the picker for Sam Viewer, whose relative is Robin. A lead can enroll Robin; anyone else only themself. */
+    async function openPicker(isHouseholdLead: boolean, hasEmergencyContact: boolean, program: Record<string, unknown>) {
+        setSession({ id: 101, ageBand: 'adult', householdLead: isHouseholdLead });
+        mockFetchJson({
+            "/api/household/intake": { hasEmergencyContact },
+            "/api/household": { household: { householdMembers: [
+                { id: 101, name: "Sam Viewer", dateOfBirth: "1990-01-01", isHouseholdLead },
+                { id: 102, name: "Robin Relative", dateOfBirth: "1990-01-01", isHouseholdLead: !isHouseholdLead },
+            ] } },
+            "/api/programs/10": baseProgram(program),
+        });
+        renderPage();
+        fireEvent.click(await screen.findByRole("button", { name: "Enroll" }));
+        await screen.findByLabelText("Robin Relative");
+    }
+
+    describe("household setup, with the viewer enrolled and nobody left for them to enroll", () => {
+        async function openWithNobodyToEnroll(isHouseholdLead: boolean, hasEmergencyContact: boolean) {
+            // A lead may enroll the relative, so the age limit is what leaves a lead nobody to enroll.
+            await openPicker(isHouseholdLead, hasEmergencyContact, { participants: [{ personId: 101, status: "ACTIVE" }], ...(isHouseholdLead ? {} : { minAge: null, maxAge: null }) });
+            expect(screen.getByLabelText("Sam Viewer")).toBeDisabled();
+            expect(screen.getByLabelText("Robin Relative")).toBeDisabled();
         }
 
         it("isn't offered to a member who isn't a lead, whose picker says why each person can't be picked", async () => {
-            await openPicker(false, true);
+            await openWithNobodyToEnroll(false, true);
             expect(screen.getByText("(Enrolled)")).toBeInTheDocument();
             expect(screen.getByText("(A household lead must enroll them)")).toBeInTheDocument();
+            expect(screen.getByText(NOBODY)).toBeInTheDocument();
+            expect(screen.queryByText(HINT)).not.toBeInTheDocument();
             expect(screen.queryByRole("button", { name: SETUP })).not.toBeInTheDocument();
             expect(screen.queryByText(LEAD_ADDS_CONTACT)).not.toBeInTheDocument();
             expect(screen.getByRole("button", { name: "Complete Enrollment" })).toBeDisabled();
         });
 
         it("tells that member a lead must add the missing emergency contact", async () => {
-            await openPicker(false, false);
+            await openWithNobodyToEnroll(false, false);
             expect(screen.getByText(LEAD_ADDS_CONTACT)).toBeInTheDocument();
             expect(screen.queryByRole("button", { name: SETUP })).not.toBeInTheDocument();
             expect(screen.queryByRole("button", { name: "Complete Enrollment" })).not.toBeInTheDocument();
         });
 
         it.each([true, false])("is still offered to a lead (emergency contact on file: %s)", async (hasEmergencyContact) => {
-            await openPicker(true, hasEmergencyContact);
+            await openWithNobodyToEnroll(true, hasEmergencyContact);
+            expect(screen.getByRole("button", { name: SETUP })).toBeInTheDocument();
+            expect(screen.queryByText(LEAD_ADDS_CONTACT)).not.toBeInTheDocument();
+        });
+    });
+
+    describe("the picker, with someone the viewer can enroll", () => {
+        const anyAge = { minAge: null, maxAge: null };
+
+        it("asks a member who isn't a lead to check a box", async () => {
+            await openPicker(false, true, { ...anyAge, participants: [] });
+            expect(screen.getByLabelText("Sam Viewer")).toBeEnabled();
+            expect(screen.getByText(HINT)).toBeInTheDocument();
+            expect(screen.queryByText(NOBODY)).not.toBeInTheDocument();
+        });
+
+        it("tells a member who isn't a lead that a lead must add the missing emergency contact", async () => {
+            await openPicker(false, false, { ...anyAge, participants: [] });
+            expect(screen.getByLabelText("Sam Viewer")).toBeEnabled();
+            expect(screen.getByText(LEAD_ADDS_CONTACT)).toBeInTheDocument();
+            expect(screen.queryByRole("button", { name: SETUP })).not.toBeInTheDocument();
+        });
+
+        it("offers household setup to a lead with no emergency contact", async () => {
+            await openPicker(true, false, { ...anyAge, participants: [{ personId: 101, status: "ACTIVE" }] });
+            expect(screen.getByLabelText("Robin Relative")).toBeEnabled();
             expect(screen.getByRole("button", { name: SETUP })).toBeInTheDocument();
             expect(screen.queryByText(LEAD_ADDS_CONTACT)).not.toBeInTheDocument();
         });
