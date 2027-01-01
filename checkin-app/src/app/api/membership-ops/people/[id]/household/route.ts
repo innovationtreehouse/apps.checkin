@@ -3,17 +3,18 @@ import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { logBackendError, logger } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
-import { addHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadEmailError, HouseholdLeadLimitError, HouseholdLeadMismatchError, HouseholdLeadYouthError, householdLeadsWhere, removeHouseholdLead } from "@/lib/household/leads";
+import { addHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadEmailError, HouseholdLeadLimitError, HouseholdLeadMismatchError, HouseholdLeadYouthError, removeHouseholdLead } from "@/lib/household/leads";
 import type { DbClient } from "@/lib/db-client";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
-import { lockBoardRoles } from "@/lib/roles";
-import { lockAndFindDeniedHousehold, raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
+import { checkBoardDestination } from "@/lib/membership/boardDestination";
+import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
+import { type DestinationRefusal, judgeLeaving, type SameNameRefusal } from "@/lib/membership/rules/boardDestination";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
-import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { ArchivedHouseholdError } from "@/lib/household/archiveGuard";
 import { archiveHouseholdTx } from "@/lib/household/archiveAction";
 import { includeArchivedHouseholds } from "@/lib/household/archived";
 import { ServiceError } from "@checkin/component-kit";
-import { TreehouseHouseholdError, isTreehouseHousehold } from "@/lib/household/treehouseAccount";
+import { TREEHOUSE_HOUSEHOLD_REFUSAL } from "@/lib/household/treehouseAccount";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { moveToHousehold } from "@/lib/person/householdCommands";
@@ -27,24 +28,32 @@ class StaleSourceHouseholdError extends Error {}
 /** The person is their household's only lead and others live there, and a household keeps a lead. */
 class LastLeadMoveError extends Error {}
 
-/** The destination household has no lead, so nobody may be moved into it. */
-class LeaderlessTargetError extends Error {}
+type MoveRefusal = Exclude<DestinationRefusal, SameNameRefusal>;
 
-/** The source or destination household is DENIED. */
-class DeniedHouseholdMoveError extends Error {
-    constructor(public readonly householdId: number, public readonly personId: number) {
-        super(`household ${householdId} is denied`);
-    }
-}
-
-/** The actor shares either end's household, found under the Household locks; recorded after the rollback. */
-class SelfGrantMoveError extends Error {
-    constructor(public readonly refusal: SelfGrantRefusal) {
-        super("own household");
+/** Either end of the move can't be part of it, found under the Household locks; answered after the rollback. */
+class MoveRefusedError extends Error {
+    constructor(public readonly refusal: MoveRefusal, public readonly personId: number) {
+        super(`move refused: ${refusal.code}`);
     }
 }
 
 const OWN_HOUSEHOLD_MOVE = "You cannot move someone out of or into your own household — someone outside your household must.";
+
+/** Records and answers a refusal found in the transaction, once it has rolled back. */
+async function answerRefusedMove({ refusal, personId }: MoveRefusedError) {
+    switch (refusal.code) {
+        case "denied":
+            await raiseDeniedHouseholdActivity({ householdId: refusal.householdId, personId, what: "household reassign refused" });
+            return apiError("This household has been denied membership, so no one can be moved into or out of it.", 409);
+        case "treehouse_account":
+            return apiError(TREEHOUSE_HOUSEHOLD_REFUSAL, 409);
+        case "own_household":
+            await recordSelfGrantRefusal(prisma, refusal.selfGrant);
+            return apiError(OWN_HOUSEHOLD_MOVE, 403);
+        case "no_lead":
+            return apiError("That household has no lead, so no one can be moved into it. Choose a household that has a lead, or move this person into a new household of their own.", 409);
+    }
+}
 
 /**
  * Moving someone out of or into the actor's own household would let a role be granted
@@ -117,25 +126,13 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
         const { updatedParticipant } = await prisma.$transaction(async (tx) => {
             // Moving someone out of a DENIED household would free them of the denial, and
             // moving someone in would put them under it (a board member included, which a
-            // deny refuses). The BOARD lock comes first, as a deny takes it, so a deny of
-            // either household serializes with this move.
-            await lockBoardRoles(tx);
-            const denied = await lockAndFindDeniedHousehold(tx, requestedHouseholdId === null ? [participant.householdId] : [participant.householdId, requestedHouseholdId]);
-            if (denied !== null) throw new DeniedHouseholdMoveError(denied, personId);
-            // Nobody moves into or out of an archived household.
-            await lockLiveHouseholds(tx, requestedHouseholdId === null ? [participant.householdId] : [participant.householdId, requestedHouseholdId]);
-            if (requestedHouseholdId !== null && requestedHouseholdId !== participant.householdId
-                && await isTreehouseHousehold(tx, requestedHouseholdId)) {
-                throw new TreehouseHouseholdError();
-            }
-            // Re-read under the Household locks, so an actor who joined either household since the check above is refused.
-            const lockedRefusal = await moveSelfGrantRefusal(tx, auth.user.id, participant, to);
-            if (lockedRefusal) throw new SelfGrantMoveError(lockedRefusal);
-            // Read under the target's Household lock, the one a lead demote takes, so a demote can't empty it meanwhile.
-            if (requestedHouseholdId !== null && requestedHouseholdId !== participant.householdId
-                && await tx.person.count({ where: householdLeadsWhere(requestedHouseholdId) }) === 0) {
-                throw new LeaderlessTargetError();
-            }
+            // deny refuses), so both ends are checked.
+            const refusal = await checkBoardDestination(tx, {
+                from: participant.householdId,
+                to: requestedHouseholdId,
+                findSelfGrant: (db) => moveSelfGrantRefusal(db, auth.user.id, participant, to),
+            });
+            if (refusal) throw new MoveRefusedError(refusal, personId);
 
             // New household starts as a visitor (no membership) — membership is
             // earned via the application process or set on the households page.
@@ -149,12 +146,12 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
             let archiveSource = false;
             if (participant.householdId !== targetHouseholdId) {
                 const demoted = await removeHouseholdLead(tx, participant.householdId, personId);
-                if (!demoted.removed && demoted.reason === "last_lead") {
-                    if (await tx.person.count({ where: { householdId: participant.householdId } }) !== 1) throw new LastLeadMoveError();
-                    archiveSource = true;
-                }
-                if (!demoted.removed && demoted.reason === "last_lead_with_email") throw new HouseholdLeadEmailError();
-                leadCleared = demoted.removed || archiveSource;
+                const memberCount = !demoted.removed && demoted.reason === "last_lead"
+                    ? await tx.person.count({ where: { householdId: participant.householdId } })
+                    : null;
+                const leaving = judgeLeaving(demoted, memberCount);
+                if ("refusal" in leaving) throw leaving.refusal === "last_lead" ? new LastLeadMoveError() : new HouseholdLeadEmailError();
+                ({ leadCleared, archiveSource } = leaving);
             }
 
             // Conditional on the person still being in the household locked above, so a
@@ -204,29 +201,19 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
             participant: updatedParticipant,
         });
     } catch (error) {
-        if (error instanceof SelfGrantMoveError) {
-            await recordSelfGrantRefusal(prisma, error.refusal);
-            return apiError(OWN_HOUSEHOLD_MOVE, 403);
-        }
+        if (error instanceof MoveRefusedError) return await answerRefusedMove(error);
         if (error instanceof PersonGoneError) {
             return apiError("This person's record no longer exists; they may have been merged into another. Reload and try again.", 404);
         }
         if (error instanceof LastLeadMoveError) {
             return apiError("This person is the household's only lead. Make someone else a lead first, then move them.", 409);
         }
-        if (error instanceof LeaderlessTargetError) {
-            return apiError("That household has no lead, so no one can be moved into it. Choose a household that has a lead, or move this person into a new household of their own.", 409);
-        }
         if (error instanceof HouseholdLeadEmailError) return apiError(error.message, error.status);
         if (error instanceof StaleSourceHouseholdError || error instanceof HouseholdLeadMismatchError) {
             return apiError("This person was moved to another household while you were working. Reload and try again.", 409);
         }
-        if (error instanceof ArchivedHouseholdError || error instanceof TreehouseHouseholdError) {
+        if (error instanceof ArchivedHouseholdError) {
             return apiError(error.message, error.status);
-        }
-        if (error instanceof DeniedHouseholdMoveError) {
-            await raiseDeniedHouseholdActivity({ householdId: error.householdId, personId: error.personId, what: "household reassign refused" });
-            return apiError("This household has been denied membership, so no one can be moved into or out of it.", 409);
         }
         if (error instanceof HouseholdLeadYouthError) {
             return apiError("A youth cannot lead a household, so they cannot be given one of their own. Assign them to an existing household instead.", 400);
