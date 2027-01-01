@@ -29,28 +29,24 @@ import {
 import { DENIED_RELEASE_REFUSAL, departedBlock, releaseHouseholds, releaseSubjects } from "@/lib/membership/rules/departedRelease";
 import { findSelfGrantRefusal, refuseSelfGrant } from "@/lib/membership/selfGrantGuard";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
-import { BLOCK_REASON, recordedBlock, refreshCheckGates } from "@/lib/membership/checkGate";
-import { closePlanRequest } from "@/lib/membership/paymentRows";
+import { recordedBlock, refreshCheckGates } from "@/lib/membership/checkGate";
 import { CONVERGES, blockStep, clearanceNeed, clearedStep } from "@/lib/membership/rules/settleCheck";
 
 /**
  * Moves a household's open application to match its people's check standing:
  *
- * - someone in the household has a BLOCKED check review → the application is
- *   BLOCKED, its audit row naming the review and the step it was blocked from;
- * - every review that blocked it is no longer BLOCKED (reset or changed to approve)
- *   and nobody in the household holds one → it resumes where `resumeStatus` sends it;
  * - the household qualifies and the application is waiting on its check → its
  *   check is stamped cleared and it converges on payment; activating on a paid order
  *   resolves that order's open paid-while-blocked problems;
- * - a lead is cleared and only a review naming nobody holds the household → that
- *   review is closed as unneeded and the application clears.
+ * - a lead's check date is valid and only a review naming nobody holds the household →
+ *   that review is closed as unneeded and the application clears;
+ * - the application already stands BLOCKED by check reviews and none of them is BLOCKED
+ *   any more (reset or changed to approve) → it resumes where `resumeStatus` sends it.
  *
- * A sent-back review keeps its person DISPUTED, which holds the clearance but does
- * not block: blocking on it would undo the resume a reset exists to give. A denied
- * household's application is never moved, and neither is one blocked by anything
- * but this function. The departed person's rejection keeps the application blocked:
- * its review id stays in the audit rows this function reads back.
+ * Everything is judged on check dates. A rejection moves no application: it is undecided
+ * until a second reviewer agrees, which ends the person's date, and the household then
+ * waits for a new check like any other. A denied household's application is never moved,
+ * and neither is one blocked by anything but a check review.
  *
  * `reviewJustCleared` picks the payment-open email: a review completed, or a check
  * the household already held was recognised. `trigger` names what prompted the
@@ -235,30 +231,15 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
     const orgMembershipId = process.orgMembershipId;
 
     const standings = await householdCheckStandings(tx, householdId, threshold);
-    const blockingNow = standings.members.flatMap((m) => m.disputing.filter((r) => r.status === "BLOCKED").map((r) => r.id));
     const steps: SettleStep[] = [];
     let status: OrgMembershipProcessStatus = process.status;
     let cleared = !!process.bgClearedAt;
 
     const block = status === "BLOCKED" ? await recordedBlock(tx, processId) : null;
     const recordedStillBlocked = block ? await tx.orgMembershipProcess.count({ where: { id: { in: block.reviewIds }, status: "BLOCKED" } }) : 0;
-    const first = blockStep(process, { blockingNow, block, recordedStillBlocked, orderRead });
+    const first = blockStep(process, { block, recordedStillBlocked, orderRead });
     if (first.do === "stop") return { steps };
     if (first.do === "readOrder") return { steps, needsOrderRead: true };
-    if (first.do === "recordReviews") {
-        await record({ status }, { action: BLOCK_REASON, blockingReviewIds: first.blockingReviewIds });
-        return { steps };
-    }
-    if (first.do === "block") {
-        const { count } = await tx.orgMembershipProcess.updateMany({
-            where: { id: processId, ...fromWhere(status) },
-            data: { status: "BLOCKED", stageEnteredAt: new Date(), isPaymentPlanRequested: false },
-        });
-        if (!count) return { steps };
-        await closePlanRequest(tx, processId, "WITHDRAWN", { decidedBy: ACTOR, decidedAt: new Date(), reason: null });
-        await record({ status }, { status: "BLOCKED", reason: BLOCK_REASON, blockingReviewIds: first.blockingReviewIds });
-        return { steps: first.steps };
-    }
     if (first.do === "resume") {
         const to = resumeStatus(first.block.from, process, await householdCheckStarted(tx, householdId));
         const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, ...fromWhere("BLOCKED") }, data: { status: to, bgClearedAt: null, stageEnteredAt: new Date() } });

@@ -231,14 +231,14 @@ _For each loop: does the whole thing close, and can staff SEE/FIX it? These over
   - ❌ prospect newsletter/program-notify path (`CM14`)
 
 ### B5. Safety / BG loop  [SA]  — validated V4
-- Happy chain **FULLY BUILT**: obligation-open (per-person PERSON_BG triggers, idempotent+locked) ✅ → check started (on the person: self, a household lead, or any background-check reviewer) ✅ → **2-of-N distinct-reviewer review with anti-collusion** (not-own-household, no double-attest, no shared-household co-reviewer; system never sees the check) ✅ → REJECT→BLOCKED (never activates) ✅ → clearance (2nd APPROVE, per-adult, one check never satisfies another) ✅ → board override w/ COI gate ✅ → renewal re-check (`SA5`, 29mo, enforced at renewal) ✅
+- Happy chain **FULLY BUILT**: obligation-open (per-person PERSON_BG triggers, idempotent+locked) ✅ → check started (on the person: self, a household lead, or any background-check reviewer) ✅ → **2-of-N distinct-reviewer review with anti-collusion** (not-own-household, no double-attest, no shared-household co-reviewer; system never sees the check) ✅ → REJECT→ the review waits for a second reviewer, the application carries on by check date; a second REJECT ends the date ✅ → clearance (2nd APPROVE, per-adult, one check never satisfies another) ✅ → board override w/ COI gate ✅ → renewal re-check (`SA5`, 29mo, enforced at renewal) ✅
 - **Warn-only posture (by design):** an un-cleared PERSON_BG obligation NEVER blocks check-in/renewal — surfaced, not gated (enforcement dropped: warn-only decided, `SA18`)
 - Oversight/breakage:
   - ✅ **compliance dashboard** (board-only): `peopleNeedingBgCheck`, `peopleMissingDob`, household `STALE_BG`/`BG_AWAITING_REVIEWER`/`BG_DISPUTED`/`STUCK_BG_CLEARANCE` — the "can staff SEE it" surface for warn-only
-  - 🟡 BLOCKED surface = static red banner + override route; **no proactive escalation/re-notify** beyond one-time reviewer email on entry
+  - 🟡 undecided rejections listed on the applications page with reset, revoke and deny; applications already BLOCKED keep the static red banner + override route; **no proactive escalation/re-notify** beyond one-time reviewer email on entry
   - ❌ **composition sweeps (`SA3`)** — no `NO_CHECKED_ADULT` / "household lost its only checked adult → youth uncovered" flag anywhere. Aged-up youth are listed on the compliance page only (no PERSON_BG opens at birthday; only program-attached); SA3-a composition-loss has zero coverage
   - ❌ **BG-alert cascade/escalation (`SA4`)** — no passive-drift escalation, no program-lead alerting, no re-notify
-  - ✅/🟡 barred-persons gate (`GC-BARRED`) — modeled as `OrgMembership.status=DENIED` → single denied-login admission gate + BG BLOCKED never activates; caveat: no *per-person* barred registry independent of household status
+  - ✅/🟡 barred-persons gate (`GC-BARRED`) — modeled as `OrgMembership.status=DENIED` → single denied-login admission gate; caveat: no *per-person* barred registry independent of household status
   - 🟡 two-deep flagging (`AT6`, accepted shortfalls) — detection→board warning email (debounced 5min); **no hard block / 60s delay**. Unknown DOB fails closed (#300), as the BG verdict path does (DOB_MISSING never treated as cleared)
 
 ### B6. Audit & oversight (the "review-surface" gap)  [PL/RB]  — validated V6 (thesis CONFIRMED)

@@ -738,6 +738,20 @@ describe("Merge Participants API", () => {
         await expectNotMerged(pMergeId);
     });
 
+    it("409s when the kept record holds a check date and two reviewers rejected the merged-away record's check", async () => {
+        const review = await fixtureClient.orgMembershipProcess.create({ data: { kind: "PERSON_BG", ...applicationTracks('PERSON_BG', 'BLOCKED'), subjectPersonId: pMergeId } });
+        createdProcessIds.push(review.id);
+        for (const reviewerId of [programLeaderId, actorId]) {
+            await prisma.backgroundCheckAttestation.create({ data: { processId: review.id, reviewerId, result: "REJECT", subjectPersonId: pMergeId } });
+        }
+        await fixtureClient.person.update({ where: { id: pKeepId }, data: { lastBackgroundCheck: new Date("2026-06-01T00:00:00.000Z") } });
+
+        const res = await POST(mergeReq(pKeepId, pMergeId));
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toContain(`review #${review.id}`);
+        await expectNotMerged(pMergeId);
+    });
+
     // Bare-join collisions auto-dedupe — merge succeeds, duplicates deleted.
     it("auto-dedupes bare-join collisions (ProgramVolunteer, CorporationLead, CorporationMember)", async () => {
         const program = await prisma.program.create({ data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Dedupe Program") } });
@@ -2879,7 +2893,7 @@ describe("Merge Participants API", () => {
             expect((await reload(process.id)).bgClearedAt).not.toBeNull();
         });
 
-        it("holds the application while another adult in the household is disputed", async () => {
+        it("clears the application on the carried date while another adult in the household is disputed", async () => {
             const spouse = await fixtureClient.person.create({ data: { name: "Disputed Spouse", householdId } });
             extraPersonIds.push(spouse.id);
             await sentBackReview(spouse.id);
@@ -2888,10 +2902,10 @@ describe("Merge Participants API", () => {
             expect((await POST(mergeReq(pKeepId, pMergeId))).status).toBe(200);
 
             const after = await reload(process.id);
-            expect({ status: after.status, cleared: after.bgClearedAt }).toEqual({ status: "PENDING_PAYMENT", cleared: null });
+            expect({ status: after.status, cleared: after.bgClearedAt !== null }).toEqual({ status: "PENDING_PAYMENT", cleared: true });
         });
 
-        it("blocks the keeper's household when a rejected review moves onto the keeper", async () => {
+        it("leaves the keeper's household on its valid date when a rejected review moves onto the keeper", async () => {
             await fixtureClient.person.update({ where: { id: pKeepId }, data: { lastBackgroundCheck: FRESH } });
             await fixtureClient.person.update({ where: { id: pMergeId }, data: { lastBackgroundCheck: null } });
             const review = await personBg(pMergeId, "BLOCKED");
@@ -2901,7 +2915,7 @@ describe("Merge Participants API", () => {
 
             expect((await reload(review.id)).subjectPersonId).toBe(pKeepId);
             const after = await reload(process.id);
-            expect({ status: after.status, cleared: after.bgClearedAt }).toEqual({ status: "BLOCKED", cleared: null });
+            expect({ status: after.status, cleared: after.bgClearedAt !== null }).toEqual({ status: "PENDING_PAYMENT", cleared: true });
         });
 
         it("settles the merged-away record's household too, once the disputed person has left it", async () => {

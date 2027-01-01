@@ -20,6 +20,7 @@ import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { holdApplication } from '@/test-helpers/heldApplication';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
@@ -49,7 +50,7 @@ async function blockedUnsignedFamily() {
     const otherReview = await fixtureClient.orgMembershipProcess.create({
         data: { kind: 'PERSON_BG', subjectPersonId: other.id, requestedForHouseholdId: household.id, ...applicationTracks('PERSON_BG', 'BLOCKED'), bgConsentAt: now },
     });
-    expect(await settleHouseholdBg(household.id)).toEqual(['blocked']);
+    await holdApplication(fixtureClient, app.id, [otherReview.id]);
     return { householdId: household.id, leadId: lead.id, otherId: other.id, orgMembershipId: membership.id, appId: app.id, leadReviewId: leadReview.id, otherReviewId: otherReview.id, shopifyOrderId };
 }
 

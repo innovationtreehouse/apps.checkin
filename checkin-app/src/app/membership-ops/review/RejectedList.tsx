@@ -16,11 +16,11 @@ export function RejectedList({ rejectedAnswer, rejectedError, reloadRejected, bu
     <Stack mt="md">
       {rejectedError && <LoadError what="the reviews you rejected" message={rejectedError} onRetry={reloadRejected} />}
       {rejectedAnswer === null ? null : rejected.length === 0 ? (
-        <Text size="sm" c="dimmed">None — no blocked review carries your rejection.</Text>
+        <Text size="sm" c="dimmed">None — no undecided review carries your rejection.</Text>
       ) : rejected.map((item) => (
         <Card key={item.id} withBorder radius="md" padding="lg" bg="var(--mantine-color-gray-0)">
           <Text fw={700}>{applicantLabel(item)}</Text>
-          <Text size="xs" c="dimmed" mt={4}>You rejected this, so it is blocked.</Text>
+          <Text size="xs" c="dimmed" mt={4}>You rejected this. It is undecided until another reviewer decides or the Board resets it.</Text>
           <Group mt="sm">
             <Button size="xs" variant="default" loading={busyId === item.id} onClick={() => onChangeToApprove(item)}>
               Change to approve

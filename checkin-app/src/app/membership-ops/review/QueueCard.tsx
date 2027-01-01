@@ -2,7 +2,7 @@
 
 import { Alert, Button, Card, Checkbox, Group, Radio, Stack, Text, Textarea } from "@mantine/core";
 import { type AlertTone } from "@/components/admin/AlertBanner";
-import { applicantLabel, approvalsSoFar, type QueueItem } from "./reviewQueue";
+import { applicantLabel, decisionsSoFar, type QueueItem } from "./reviewQueue";
 
 export function QueueCard({
   item, busyId, pickedSubject, chosenSubject, volunteer, note, message,
@@ -35,7 +35,7 @@ export function QueueCard({
             ? leads.map((p) => `${p.name || "—"}${p.email ? ` <${p.email}>` : ""}`).join(", ")
             : "No household lead on file."}
       </Text>
-      <Text size="xs" c="dimmed" mt={4}>{approvalsSoFar(item)}/2 approvals so far.</Text>
+      <Text size="xs" c="dimmed" mt={4}>{decisionsSoFar(item)} of 2 decisions so far.</Text>
 
       {/* Whose report did you read? A review a household asked for names nobody
           until its first decision, approve or reject; the server refuses one
@@ -92,7 +92,7 @@ export function QueueCard({
         <Button color="red" variant="light" disabled={busyId === item.id || !note?.trim() || chosenSubject === null} onClick={onReject}>
           Reject
         </Button>
-        {approvalsSoFar(item) === 0 && (
+        {decisionsSoFar(item) === 0 && (
           <Button variant="subtle" disabled={busyId === item.id} onClick={onDismiss}>
             Dismiss: opened by mistake
           </Button>

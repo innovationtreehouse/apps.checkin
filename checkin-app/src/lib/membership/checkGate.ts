@@ -10,7 +10,7 @@ import { logBackendError } from "@/lib/logger";
 /**
  * The household check gate: one answer, kept on each open household application as
  * `checkGate`, for where the household's background check stands. `householdCheckGate`
- * computes it from the people's check reviews and check dates; `refreshCheckGates` is
+ * computes it from the leads' check dates and whether a check is started; `refreshCheckGates` is
  * its one writer, run in the transaction of every change to those rows.
  */
 
@@ -23,19 +23,18 @@ type GateApplication = { id: number; kind: string; status: ProcessStatus; applie
 /**
  * The gate of one open household application:
  *
- * - BLOCKED: someone in the household holds a rejected check review, or the
- *   application stands blocked by a rejection that has not been lifted (the
- *   person may have left the household since);
- * - CLEARED: the household qualifies on its people's checks, judged against the
+ * - BLOCKED: the application already stands blocked by a rejection that has not been
+ *   lifted (the person may have left the household since). A rejection never blocks
+ *   any other application;
+ * - CLEARED: the household qualifies on its leads' check dates, judged against the
  *   application's membership year;
  * - UNDERWAY: a lead's check is started, or a review the household asked for waits
  *   to be named;
  * - NOT_STARTED: none of these.
  */
 export async function householdCheckGate(db: DbClient, householdId: number, app: GateApplication): Promise<CheckGate> {
-    const standings = await householdCheckStandings(db, householdId, await checkValidForApplication(app, db));
-    if (standings.members.some((m) => m.disputing.some((r) => r.status === "BLOCKED"))) return "BLOCKED";
     if (app.status === "BLOCKED" && await heldByRecordedRejection(db, app.id)) return "BLOCKED";
+    const standings = await householdCheckStandings(db, householdId, await checkValidForApplication(app, db));
     if (householdQualifies(standings)) return "CLEARED";
     return (await householdCheckStarted(db, householdId)) ? "UNDERWAY" : "NOT_STARTED";
 }

@@ -228,22 +228,18 @@ describe('Membership renewal', () => {
         expect(renewal?.bgClearedAt).not.toBeNull();
     });
 
-    it('a renewal opened for a household holding a rejected check review is blocked by it when the lead confirms', async () => {
+    it('a renewal goes on when the lead confirms while another adult\'s check review is rejected', async () => {
         await setBoundary(new Date(Date.UTC(2000, 7, 1)));
-        // The lead's own check is valid, so only the other adult's rejection can hold the renewal.
         const m = await makeActiveMembership('Rejected', new Date());
         const adult = await fixtureClient.person.create({ data: { name: `Rejected Adult ${TAG}`, householdId: m.householdId } });
-        const review = await fixtureClient.orgMembershipProcess.create({
+        await fixtureClient.orgMembershipProcess.create({
             data: { kind: 'PERSON_BG', subjectPersonId: adult.id, ...applicationTracks('PERSON_BG', 'BLOCKED'), bgConsentAt: new Date() },
         });
         const renewal = await createRenewalProcess(m.orgMembershipId, testMembershipYear(new Date(Date.UTC(2000, 7, 1))));
 
         const out = await beginRenewalForUser(m.leadId);
 
-        expect(out).toMatchObject({ id: renewal!.id, status: 'BLOCKED', bgClearedAt: null });
-        const audit = await prisma.auditLog.findFirstOrThrow({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: renewal!.id }, orderBy: { id: 'desc' } });
-        expect(audit.newData).toMatchObject({ status: 'BLOCKED', blockingReviewIds: [review.id] });
-        // The hold is on the renewal; the household is still a member.
+        expect(out).toMatchObject({ id: renewal!.id, status: 'PENDING_EXTERNAL_ACTION', bgClearedAt: expect.any(Date) });
         expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: m.orgMembershipId } })).status).toBe('ACTIVE');
     });
 

@@ -676,7 +676,7 @@ export async function submitIntake(userId: number) {
     });
 
     // A household that already qualifies on its people's checks is stamped cleared here,
-    // so the applicant only signs and pays; one with a disputed adult is blocked.
+    // so the applicant only signs and pays.
     await settleAfterEvent(household.id, "intake", {}, { processId: process.id });
 
     // The external actions (contract sign, a lead's check started) can already be

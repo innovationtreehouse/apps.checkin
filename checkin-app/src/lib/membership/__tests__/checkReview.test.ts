@@ -1,14 +1,33 @@
-import { attesterRefusal, attestOutcome, reviewStep, volunteerTick } from "@/lib/membership/rules/checkReview";
+import { attesterRefusal, attestOutcome, rejectionState, reviewStep, volunteerTick } from "@/lib/membership/rules/checkReview";
 
 type Decision = Parameters<typeof attestOutcome>[2][number];
 const decision = (reviewerId: number, householdId: number | null, result: Decision["result"] = "APPROVE"): Decision => ({ reviewerId, result, reviewer: { householdId } });
 
 const ME = 1;
 
+describe("rejectionState", () => {
+    const of = (...results: Decision["result"][]) => rejectionState(results.map((result) => ({ result })));
+
+    it.each([
+        ["no decision", of(), null],
+        ["approvals alone", of("APPROVE", "APPROVE"), null],
+        ["one rejection", of("REJECT"), "waiting"],
+        ["an approval then a rejection", of("APPROVE", "REJECT"), "split"],
+        ["a rejection then an approval", of("REJECT", "APPROVE"), "split"],
+        ["two rejections", of("REJECT", "REJECT"), "decided"],
+    ])("%s", (_label, state, expected) => {
+        expect(state).toBe(expected);
+    });
+});
+
 describe("reviewStep", () => {
-    const waiting = { kind: "PERSON_BG" as const, status: "PENDING_BG_REVIEW" as const, bgConsentAt: new Date(0), bgClearedAt: null, attestations: [] as Decision[] };
+    const waiting = { kind: "PERSON_BG" as const, status: "PENDING_BG_REVIEW" as const, subjectPersonId: 5 as number | null, bgConsentAt: new Date(0), bgClearedAt: null, attestations: [] as Decision[] };
     const blockedByMe = { ...waiting, status: "BLOCKED" as const, attestations: [decision(ME, 10, "REJECT")] };
     const notWaiting = { step: "refuse", code: "wrong_phase", message: "This background check is not awaiting review." };
+    const blockedByOther = { ...blockedByMe, attestations: [decision(2, 20, "REJECT")] };
+    const waitsForReset = { ...notWaiting, message: "This background check waits for the Board to reset it." };
+    const split = { ...notWaiting, message: "Reviewers disagree about this background check. It waits for the Board to reset it." };
+    const decided = { ...notWaiting, message: "Two reviewers have rejected this background check. Only the Board can reset it." };
     const notReviewed = { step: "refuse", code: "wrong_phase", message: "This application is decided by its people's check reviews, not reviewed itself." };
 
     it.each([
@@ -16,9 +35,16 @@ describe("reviewStep", () => {
         ["decides a rejection of a waiting review", waiting, "REJECT" as const, { step: "decide" }],
         ["leaves a repeat decision on a waiting review to the attester's refusal", { ...waiting, attestations: [decision(ME, 10)] }, "APPROVE" as const, { step: "decide" }],
         ["switches the reviewer's own rejection to approve", blockedByMe, "APPROVE" as const, { step: "switch" }],
-        ["refuses a second rejection by the rejector", blockedByMe, "REJECT" as const, notWaiting],
-        ["refuses to approve over another reviewer's rejection", { ...blockedByMe, attestations: [decision(2, 20, "REJECT")] }, "APPROVE" as const, notWaiting],
-        ["refuses to approve a blocked review the reviewer approved", { ...blockedByMe, attestations: [decision(ME, 10), decision(2, 20, "REJECT")] }, "APPROVE" as const, notWaiting],
+        ["leaves a second rejection by the rejector to the attester's refusal", blockedByMe, "REJECT" as const, { step: "decide" }],
+        ["decides an approval after another reviewer's rejection", blockedByOther, "APPROVE" as const, { step: "decide" }],
+        ["decides a rejection after another reviewer's rejection", blockedByOther, "REJECT" as const, { step: "decide" }],
+        ["refuses a review that names nobody and carries a rejection", { ...blockedByOther, subjectPersonId: null }, "REJECT" as const, waitsForReset],
+        ["refuses a blocked review with no decision", { ...blockedByMe, attestations: [] }, "APPROVE" as const, waitsForReset],
+        ["refuses a third reviewer on a split review", { ...blockedByMe, attestations: [decision(2, 20), decision(3, 30, "REJECT")] }, "APPROVE" as const, split],
+        ["refuses a split review's approver", { ...blockedByMe, attestations: [decision(ME, 10), decision(2, 20, "REJECT")] }, "APPROVE" as const, split],
+        ["switches the rejection on a split review", { ...blockedByMe, attestations: [decision(ME, 10, "REJECT"), decision(2, 20)] }, "APPROVE" as const, { step: "switch" }],
+        ["refuses a third reviewer after two rejections", { ...blockedByMe, attestations: [decision(2, 20, "REJECT"), decision(3, 30, "REJECT")] }, "APPROVE" as const, decided],
+        ["refuses a rejector changing to approve after two rejections", { ...blockedByMe, attestations: [decision(ME, 10, "REJECT"), decision(2, 20, "REJECT")] }, "APPROVE" as const, decided],
         ["refuses a review whose check has not started", { ...waiting, bgConsentAt: null }, "APPROVE" as const, notWaiting],
         ["refuses a cleared review", { ...waiting, bgClearedAt: new Date(0) }, "APPROVE" as const, notWaiting],
         ["refuses a closed review", { ...waiting, status: "ARCHIVED" as const }, "APPROVE" as const, notWaiting],
@@ -61,17 +87,23 @@ describe("attestOutcome", () => {
         message: "An earlier approver is now in this person's household, so this review cannot clear. Ask the board to reset it.",
     };
 
+    const dependentRejector = {
+        ...dependent,
+        message: "The reviewer who rejected this is now in this person's household, so a second rejection cannot decide it. Ask the board to reset it.",
+    };
+
     it.each([
         ["waits after a first approval", "APPROVE" as const, person, [], { outcome: "wait", approvals: 1 }],
         ["clears on a second approval", "APPROVE" as const, person, [decision(2, 20)], { outcome: "clear" }],
-        ["counts only approvals", "APPROVE" as const, person, [decision(2, 20, "REJECT")], { outcome: "wait", approvals: 1 }],
+        ["splits on an approval after a rejection", "APPROVE" as const, person, [decision(2, 20, "REJECT")], { outcome: "split" }],
         ["blocks on a first rejection", "REJECT" as const, person, [], { outcome: "block" }],
-        ["blocks on a rejection after an approval", "REJECT" as const, person, [decision(2, 20)], { outcome: "block" }],
-        ["blocks on a rejection even when the earlier approver is in the person's household", "REJECT" as const, person, [decision(2, 50)], { outcome: "block" }],
+        ["splits on a rejection after an approval", "REJECT" as const, person, [decision(2, 20)], { outcome: "split" }],
+        ["splits on a rejection even when the earlier approver is in the person's household", "REJECT" as const, person, [decision(2, 50)], { outcome: "split" }],
+        ["decides on a second rejection", "REJECT" as const, person, [decision(2, 20, "REJECT")], { outcome: "reject" }],
+        ["refuses a second rejection when the first rejector is now in the person's household", "REJECT" as const, person, [decision(2, 50, "REJECT")], dependentRejector],
         ["refuses when the earlier approver is now in the person's household", "APPROVE" as const, person, [decision(2, 50)], dependent],
         ["refuses when the earlier approver is the person", "APPROVE" as const, { id: 5, householdId: null }, [decision(5, null)], dependent],
         ["clears when neither the person nor the earlier approver has a household", "APPROVE" as const, { id: 5, householdId: null }, [decision(2, null)], { outcome: "clear" }],
-        ["ignores a rejector in the person's household", "APPROVE" as const, person, [decision(2, 20), decision(3, 50, "REJECT")], { outcome: "clear" }],
     ])("%s", (_label, result, subject, earlier, expected) => {
         expect(attestOutcome(result, subject, earlier)).toEqual(expected);
     });

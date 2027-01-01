@@ -13,7 +13,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { roleRows } from '@/lib/dev/fixtureRoles';
 import type { MirrorFlags } from '@/lib/roles';
 import { advanceExternalIfComplete } from '@/lib/membership/external';
-import { attest, boardReopenWrongPersonClose, boardResetReview, eligibleReviewProcessIds, undoOwnApproval } from '@/lib/membership/review';
+import { attest, boardReopenWrongPersonClose, boardResetReview, eligibleReviewProcessIds, ownRejectedProcessIds, undoOwnApproval } from '@/lib/membership/review';
 import { activate } from '@/lib/membership/payment';
 import { archiveApplication, closeHouseholdApplications, lockOpenApplications, unarchiveApplication } from '@/lib/membership/archive';
 import { releaseDepartedRejection, settleApplicationsAwaitingCheck, settleHouseholdBg } from '@/lib/membership/settleHouseholdBg';
@@ -26,6 +26,7 @@ import { personActor } from '@/lib/auditActor';
 import { testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { holdApplication } from '@/test-helpers/heldApplication';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
@@ -33,8 +34,6 @@ jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
 }));
 jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue([]), notifyBoardCheckRejected: jest.fn().mockResolvedValue([-41]), enqueueBoardPaymentException: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/emailOutbox', () => ({ ...jest.requireActual('@/lib/emailOutbox'), withdrawOutbox: jest.fn() }));
-/** The outbox id the mocked check-rejected email returns. */
-const CHECK_REJECTED_EMAIL = -41;
 
 const TAG = 'person-based-bg-review-test';
 // A boundary a month ahead puts today inside the next year's renewal window.
@@ -189,7 +188,7 @@ describe('the first decision names the person', () => {
         expect(app.bgClearedAt).not.toBeNull();
     });
 
-    it("names the lead on a first rejection, blocks the review and the household's application, and alerts on a paid one", async () => {
+    it("names the lead on a first rejection, blocks the review, and leaves the household's paid application waiting", async () => {
         const f = await family('PENDING_EXTERNAL_ACTION');
         const reviewId = await unnamedReview(f);
         await activate(f.appId, { via: 'manual', actorId: board });
@@ -200,10 +199,10 @@ describe('the first decision names the person', () => {
         expect(review).toMatchObject({ status: 'BLOCKED', subjectPersonId: f.lead2Id });
         const rejection = await prisma.backgroundCheckAttestation.findFirstOrThrow({ where: { processId: reviewId } });
         expect(rejection).toMatchObject({ result: 'REJECT', subjectPersonId: f.lead2Id });
-        expect((await row(f.appId)).status).toBe('BLOCKED');
-        expect(notifyBoardPaidReject).toHaveBeenCalledWith(expect.anything(), f.appId);
-        // Written with the rejection, then withdrawn unsent: the paid-reject email replaces it.
-        expect(withdrawOutbox).toHaveBeenCalledWith([CHECK_REJECTED_EMAIL]);
+        expect((await row(f.appId)).status).toBe('PENDING_BG_CLEARANCE');
+        expect(notifyBoardCheckRejected).toHaveBeenCalledWith(expect.anything(), reviewId, 'waiting');
+        expect(notifyBoardPaidReject).not.toHaveBeenCalled();
+        expect(withdrawOutbox).not.toHaveBeenCalled();
     });
 
     it("closes the named person's own empty review in favour of this one", async () => {
@@ -387,12 +386,12 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
     const close = (id: number, actor = board, reason = 'the report is another person') => boardResetReview(id, actor, { reason, closeAsWrongPerson: true });
     const reopen = (id: number, actor = board, reason = 'it was them after all') => boardReopenWrongPersonClose(id, actor, reason);
 
-    /** A family whose application is blocked by the other adult's rejected review. */
+    /** A family whose application is already held by the other adult's rejected review. */
     async function blockedFamily() {
         const f = await family();
         const own = await ownReview(f.adultId);
         await attest(revA, own, { result: 'REJECT', note: 'concerning' });
-        expect((await row(f.appId)).status).toBe('BLOCKED');
+        await holdApplication(fixtureClient, f.appId, [own]);
         return { f, own };
     }
 
@@ -451,7 +450,7 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
         expect((await row(fresh)).status).toBe('ACTIVE');
     });
 
-    it('reopens with a reason: back to BLOCKED, the rejection counting and the application blocked again', async () => {
+    it('reopens with a reason: back to BLOCKED, the rejection counting and the application left where it is', async () => {
         const { f, own } = await blockedFamily();
         await close(own);
         await expect(reopen(own, board, ' ')).rejects.toMatchObject({ code: 'invalid_input' });
@@ -459,7 +458,7 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
         expect(await row(own)).toMatchObject({ status: 'BLOCKED', archivedFromStatus: null });
         expect((await audits(own)).at(-1)).toMatchObject({ actorId: board, newData: expect.objectContaining({ status: 'BLOCKED', action: 'reopened: closed as opened for the wrong person', reason: 'it was them after all' }) });
         expect(await standingOf(f.householdId, f.adultId)).toBe('DISPUTED');
-        expect((await row(f.appId)).status).toBe('BLOCKED');
+        expect((await row(f.appId)).status).toBe('PENDING_EXTERNAL_ACTION');
     });
 
     it('reopen refuses an actor in the household', async () => {
@@ -614,45 +613,67 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
     });
 });
 
-describe('gap 3: activation re-reads every adult under its lock', () => {
-    it('records a payment arriving after a rejection but does not activate it', async () => {
-        const f = await family('PENDING_PAYMENT', { consent: true });
+describe('gap 3: activation re-reads the leads\' check dates under its lock', () => {
+    async function clearedAtPayment(leadCheck: Date | null) {
+        const f = await family('PENDING_PAYMENT', { consent: true, leadCheck });
         await prisma.orgMembershipProcess.update({ where: { id: f.appId }, data: { bgClearedAt: new Date() } });
-        await ownReview(f.adultId, 'BLOCKED'); // rejected, not yet settled onto the application
+        return f;
+    }
+    const membershipOf = async (id: number) => (await prisma.orgMembership.findUniqueOrThrow({ where: { id } })).status;
 
+    it('records a payment but holds it once no lead has a valid date', async () => {
+        const f = await clearedAtPayment(null);
         await activate(f.appId, { via: 'manual', actorId: board });
         const app = await row(f.appId);
         expect(app.paidAt).not.toBeNull();
-        expect(app.bgClearedAt).toBeNull();
-        expect(app.status).toBe('BLOCKED');
-        expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: f.orgMembershipId } })).status).toBe('NONE');
+        expect(app).toMatchObject({ status: 'PENDING_BG_CLEARANCE', bgClearedAt: null });
+        expect(await membershipOf(f.orgMembershipId)).toBe('NONE');
+    });
+
+    it.each(['leadId', 'adultId'] as const)('activates on a valid lead date after one reviewer rejected the check of %s', async (who) => {
+        const f = await clearedAtPayment(new Date());
+        await attest(revA, await ownReview(f[who]), { result: 'REJECT', note: 'concerning' });
+        await activate(f.appId, { via: 'manual', actorId: board });
+        expect((await row(f.appId)).status).toBe('ACTIVE');
+        expect(await membershipOf(f.orgMembershipId)).toBe('ACTIVE');
+    });
+
+    it('holds the payment after two reviewers rejected the only lead with a date', async () => {
+        const f = await clearedAtPayment(new Date());
+        const own = await ownReview(f.leadId);
+        await attest(revA, own, { result: 'REJECT', note: 'concerning' });
+        await attest(revB, own, { result: 'REJECT', note: 'agreed' });
+        await activate(f.appId, { via: 'manual', actorId: board });
+        expect((await row(f.appId)).status).toBe('PENDING_BG_CLEARANCE');
+        expect(await membershipOf(f.orgMembershipId)).toBe('NONE');
     });
 });
 
-describe('gap 4: blocking from the early steps and resuming where it was', () => {
-    it.each(['INTAKE', 'PENDING_RENEWAL', 'PENDING_EXTERNAL_ACTION'] as const)('blocks an application at %s and resumes it there', async (status) => {
+describe('gap 4: a rejection leaves the application where it is', () => {
+    it.each(['INTAKE', 'PENDING_RENEWAL', 'PENDING_EXTERNAL_ACTION'] as const)('at %s, through the rejection and its reset', async (status) => {
         const f = await family(status, { kind: status === 'PENDING_RENEWAL' ? 'RENEWAL' : 'INITIAL', membership: status === 'PENDING_RENEWAL' ? 'ACTIVE' : 'NONE', signed: false });
         const own = await ownReview(f.adultId);
         await attest(revA, own, { result: 'REJECT', note: 'concerning' });
-        expect((await row(f.appId)).status).toBe('BLOCKED');
+        expect((await row(f.appId)).status).toBe(status);
         await boardResetReview(own, board, { reason: 'recheck' });
         expect((await row(f.appId)).status).toBe(status);
     });
 
-    it('resumes a payment-step application with no consent at the external step, never at payment', async () => {
+    it('resumes one already held at payment with no consent at the external step, never at payment', async () => {
         const f = await family('PENDING_PAYMENT', { consent: false });
         const own = await ownReview(f.adultId);
         await attest(revA, own, { result: 'REJECT', note: 'concerning' });
+        await holdApplication(fixtureClient, f.appId, [own]);
         await boardResetReview(own, board, { reason: 'recheck' });
         expect((await row(f.appId)).status).toBe('PENDING_EXTERNAL_ACTION');
     });
 
-    it('settles on reopen: a reopened application with a rejected adult is blocked', async () => {
+    it('reopens an application to its step while an adult is rejected', async () => {
         const f = await family('PENDING_PAYMENT', { consent: true });
         await archiveApplication(f.appId, board);
         await ownReview(f.adultId, 'BLOCKED');
         await unarchiveApplication(f.appId, board);
-        expect((await row(f.appId)).status).toBe('BLOCKED');
+        expect((await row(f.appId)).status).toBe('PENDING_PAYMENT');
     });
 });
 
@@ -678,7 +699,7 @@ describe('gap 8: household rows blocked before cutover', () => {
         const g = await family('PENDING_PAYMENT', { consent: true });
         const own = await ownReview(g.adultId);
         await attest(revA, own, { result: 'REJECT', note: 'concerning' });
-        expect((await row(g.appId)).status).toBe('BLOCKED');
+        await holdApplication(fixtureClient, g.appId, [own]);
         await expect(boardResetReview(g.appId, board, { reason: 'x' })).rejects.toMatchObject({ code: 'wrong_phase' });
         expect((await row(g.appId)).status).toBe('BLOCKED');
     });
@@ -689,8 +710,8 @@ describe('gap 8: household rows blocked before cutover', () => {
     });
 });
 
-describe('an outcome settles both households', () => {
-    it("blocks the subject's new household and leaves the one that asked unblocked", async () => {
+describe('a rejection and both households', () => {
+    it("leaves the subject's new household and the one that asked where they are", async () => {
         const f = await family();
         const reviewId = await unnamedReview(f);
         await attest(revA, reviewId, { result: 'APPROVE', subjectPersonIds: [f.leadId] });
@@ -698,8 +719,8 @@ describe('an outcome settles both households', () => {
         await fixtureClient.person.update({ where: { id: f.leadId }, data: { householdId: g.householdId } });
 
         await expect(attest(revB, reviewId, { result: 'REJECT', note: 'concerning' })).resolves.toMatchObject({ status: 'BLOCKED' });
-        expect((await row(g.appId)).status).toBe('BLOCKED');
-        expect((await row(f.appId)).status).not.toBe('BLOCKED');
+        expect((await row(g.appId)).status).toBe('PENDING_PAYMENT');
+        expect((await row(f.appId)).status).toBe('PENDING_PAYMENT');
     });
 });
 
@@ -711,17 +732,17 @@ describe('the Board hears of each rejection once', () => {
         expect((await row(reviewId)).status).toBe('BLOCKED');
         expect((await row(f.appId)).status).toBe('ACTIVE');
         expect(notifyBoardCheckRejected).toHaveBeenCalledTimes(1);
-        expect(notifyBoardCheckRejected).toHaveBeenCalledWith(expect.anything(), reviewId);
+        expect(notifyBoardCheckRejected).toHaveBeenCalledWith(expect.anything(), reviewId, 'waiting');
         expect(withdrawOutbox).not.toHaveBeenCalled();
         expect(notifyBoardPaidReject).not.toHaveBeenCalled();
     });
 
-    it('emails the Board when a rejection blocks an unpaid application', async () => {
+    it('emails the Board when a person whose household is at payment is rejected, and leaves the application there', async () => {
         const f = await family('PENDING_PAYMENT', { consent: true });
         const reviewId = await ownReview(f.adultId);
         await attest(revA, reviewId, { result: 'REJECT' });
-        expect((await row(f.appId)).status).toBe('BLOCKED');
-        expect(notifyBoardCheckRejected).toHaveBeenCalledWith(expect.anything(), reviewId);
+        expect((await row(f.appId)).status).toBe('PENDING_PAYMENT');
+        expect(notifyBoardCheckRejected).toHaveBeenCalledWith(expect.anything(), reviewId, 'waiting');
         expect(withdrawOutbox).not.toHaveBeenCalled();
         expect(notifyBoardPaidReject).not.toHaveBeenCalled();
     });
@@ -731,20 +752,147 @@ describe('the Board hears of each rejection once', () => {
         const person = await fixtureClient.person.create({ data: { name: `Loner ${seq}`, email: `loner-${seq}-${TAG}@example.com`, isHouseholdLead: true, householdId: household.id } });
         const reviewId = await ownReview(person.id);
         await attest(revA, reviewId, { result: 'REJECT' });
-        expect(notifyBoardCheckRejected).toHaveBeenCalledWith(expect.anything(), reviewId);
+        expect(notifyBoardCheckRejected).toHaveBeenCalledWith(expect.anything(), reviewId, 'waiting');
     });
 
-    it('sends no second email on a retry, a re-settle or another reviewer, and one more after a Board reset and a new rejection', async () => {
+    it('sends one email per decision: none on a retry or a re-settle, one for a second rejection, and one after a Board reset and a new rejection', async () => {
         const f = await family('ACTIVE', { membership: 'ACTIVE', paid: true, consent: true });
         const reviewId = await ownReview(f.adultId);
         await attest(revA, reviewId, { result: 'REJECT' });
         await expect(attest(revA, reviewId, { result: 'REJECT' })).rejects.toBeDefined();
-        await expect(attest(revB, reviewId, { result: 'REJECT' })).rejects.toBeDefined();
         await settleHouseholdBg(f.householdId);
         expect(notifyBoardCheckRejected).toHaveBeenCalledTimes(1);
+        await attest(revB, reviewId, { result: 'REJECT' });
+        expect(notifyBoardCheckRejected).toHaveBeenCalledTimes(2);
+        expect(notifyBoardCheckRejected).toHaveBeenLastCalledWith(expect.anything(), reviewId, 'decided');
 
         await boardResetReview(reviewId, board, { reason: 'recheck' });
         await attest(revB, reviewId, { result: 'REJECT' });
-        expect(notifyBoardCheckRejected).toHaveBeenCalledTimes(2);
+        expect(notifyBoardCheckRejected).toHaveBeenCalledTimes(3);
+        expect(notifyBoardCheckRejected).toHaveBeenLastCalledWith(expect.anything(), reviewId, 'waiting');
+    });
+});
+
+describe('a second decision after a rejection', () => {
+    const CHECKED_ON = new Date('2026-06-01T00:00:00.000Z');
+    const checkDate = async (id: number) => (await prisma.person.findUniqueOrThrow({ where: { id } })).lastBackgroundCheck;
+    const decisions = (id: number) => prisma.backgroundCheckAttestation.findMany({ where: { processId: id }, orderBy: { id: 'asc' }, select: { reviewerId: true, result: true } });
+
+    /** An adult of an ACTIVE household, holding a check date, whose new review revA rejected. */
+    async function rejectedOnce() {
+        const f = await family('ACTIVE', { membership: 'ACTIVE', paid: true, consent: true });
+        await fixtureClient.person.update({ where: { id: f.adultId }, data: { lastBackgroundCheck: CHECKED_ON } });
+        const own = await ownReview(f.adultId);
+        await attest(revA, own, { result: 'REJECT', note: 'concerning' });
+        return { f, own };
+    }
+
+    async function rejectedTwice() {
+        const r = await rejectedOnce();
+        await attest(revB, r.own, { result: 'REJECT', note: 'agreed' });
+        return r;
+    }
+
+    it('stays in the queue of reviewers who can still decide it, and keeps the check date', async () => {
+        const { f, own } = await rejectedOnce();
+        expect(await eligibleReviewProcessIds(revB)).toContain(own);
+        expect(await eligibleReviewProcessIds(revA)).not.toContain(own);
+        expect(await ownRejectedProcessIds(revA)).toContain(own);
+        expect(await checkDate(f.adultId)).toEqual(CHECKED_ON);
+
+        const home = await prisma.person.findUniqueOrThrow({ where: { id: revA }, select: { householdId: true } });
+        const reviewerRole = { isBackgroundCheckReviewer: true };
+        const { id: mate } = await fixtureClient.person.create({ data: { name: 'Mate', email: `mate-${seq++}-${TAG}@example.com`, householdId: home.householdId, ...reviewerRole, roles: roleRows(reviewerRole) } });
+        expect(await eligibleReviewProcessIds(mate)).not.toContain(own);
+        await expect(attest(mate, own, { result: 'REJECT' })).rejects.toMatchObject({ code: 'same_household_reviewer' });
+        await expect(attest(revA, own, { result: 'REJECT' })).rejects.toMatchObject({ code: 'already_attested' });
+
+        await prisma.person.update({ where: { id: f.lead2Id }, data: { isBackgroundCheckReviewer: true, roles: roleRows({ isBackgroundCheckReviewer: true }) } });
+        expect(await eligibleReviewProcessIds(f.lead2Id)).not.toContain(own);
+        await expect(attest(f.lead2Id, own, { result: 'REJECT' })).rejects.toMatchObject({ code: 'same_household_applicant' });
+    });
+
+    it.each([['REJECT', 'APPROVE'], ['APPROVE', 'REJECT']] as const)('%s then %s is split: nobody decides it until the Board resets it, and two approvals then clear it', async (one, two) => {
+        const f = await family('ACTIVE', { membership: 'ACTIVE', paid: true, consent: true });
+        await fixtureClient.person.update({ where: { id: f.adultId }, data: { lastBackgroundCheck: CHECKED_ON } });
+        const own = await ownReview(f.adultId);
+        await attest(revA, own, { result: one });
+        await attest(revB, own, { result: two });
+
+        expect((await row(own)).status).toBe('BLOCKED');
+        expect(await checkDate(f.adultId)).toEqual(CHECKED_ON);
+        expect(notifyBoardCheckRejected).toHaveBeenLastCalledWith(expect.anything(), own, 'split');
+        expect(await eligibleReviewProcessIds(revC)).not.toContain(own);
+        for (const result of ['APPROVE', 'REJECT'] as const) await expect(attest(revC, own, { result })).rejects.toMatchObject({ code: 'wrong_phase' });
+
+        await boardResetReview(own, board, { reason: 'decide again' });
+        expect(await decisions(own)).toEqual([]);
+        expect(await eligibleReviewProcessIds(revA)).toContain(own);
+        await attest(revA, own, { result: 'APPROVE' });
+        await attest(revB, own, { result: 'APPROVE' });
+        expect((await row(own)).status).toBe('ACTIVE');
+    });
+
+    it('ends the check date on two rejections, keeps both decisions and the old date in the audit, and leaves the household as it is', async () => {
+        const { f, own } = await rejectedTwice();
+        expect(await checkDate(f.adultId)).toBeNull();
+        expect((await row(own)).status).toBe('BLOCKED');
+        expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: f.orgMembershipId } })).status).toBe('ACTIVE');
+        expect((await row(f.appId)).status).toBe('ACTIVE');
+        expect((await audits(own)).at(-1)).toMatchObject({
+            actorId: revB,
+            oldData: expect.objectContaining({ lastBackgroundCheck: '2026-06-01' }),
+            newData: expect.objectContaining({
+                action: 'second rejection',
+                subjectPersonId: f.adultId,
+                lastBackgroundCheck: null,
+                attestations: [expect.objectContaining({ reviewerId: revA, result: 'REJECT', note: 'concerning' }), expect.objectContaining({ reviewerId: revB, result: 'REJECT', note: 'agreed' })],
+            }),
+        });
+    });
+
+    it('refuses everyone but the Board after two rejections, the rejectors included', async () => {
+        const { own } = await rejectedTwice();
+        for (const reviewer of [revA, revB, revC]) {
+            await expect(attest(reviewer, own, { result: 'APPROVE' })).rejects.toMatchObject({ code: 'wrong_phase' });
+            expect(await eligibleReviewProcessIds(reviewer)).not.toContain(own);
+            expect(await ownRejectedProcessIds(reviewer)).not.toContain(own);
+        }
+    });
+
+    it('opens no new review for the person by itself', async () => {
+        const { f } = await rejectedTwice();
+        await settleHouseholdBg(f.householdId);
+        await settleApplicationsAwaitingCheck();
+        expect(await prisma.orgMembershipProcess.count({ where: { kind: 'PERSON_BG', subjectPersonId: f.adultId } })).toBe(1);
+    });
+
+    it('gives the old date back when the Board resets it', async () => {
+        const { f, own } = await rejectedTwice();
+        await boardResetReview(own, board, { reason: 'decide again' });
+        expect(await checkDate(f.adultId)).toEqual(CHECKED_ON);
+        expect((await audits(own)).some((a) => (a.newData as { checkDateGivenBack?: string } | null)?.checkDateGivenBack === '2026-06-01')).toBe(true);
+    });
+
+    it('gives the date back to the person a wrong-person reset takes off the review', async () => {
+        const f = await family('ACTIVE', { membership: 'ACTIVE', paid: true, consent: true });
+        await fixtureClient.person.update({ where: { id: f.leadId }, data: { lastBackgroundCheck: CHECKED_ON } });
+        const reviewId = (await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), requestedForHouseholdId: f.householdId, bgConsentAt: new Date() } })).id;
+        await attest(revA, reviewId, { result: 'REJECT', subjectPersonIds: [f.leadId] });
+        await attest(revB, reviewId, { result: 'REJECT' });
+        expect(await checkDate(f.leadId)).toBeNull();
+        await boardResetReview(reviewId, board, { reason: 'the other parent', wrongPerson: true });
+        expect(await checkDate(f.leadId)).toEqual(CHECKED_ON);
+    });
+
+    it('gives the date back on a wrong-person close, and ends it again on a reopen', async () => {
+        const { f, own } = await rejectedTwice();
+        await boardResetReview(own, board, { reason: 'the report is another person', closeAsWrongPerson: true });
+        expect(await checkDate(f.adultId)).toEqual(CHECKED_ON);
+        await boardReopenWrongPersonClose(own, board, 'it was them after all');
+        expect(await checkDate(f.adultId)).toBeNull();
+        expect((await row(own)).status).toBe('BLOCKED');
+        await boardResetReview(own, board, { reason: 'decide again' });
+        expect(await checkDate(f.adultId)).toEqual(CHECKED_ON);
     });
 });

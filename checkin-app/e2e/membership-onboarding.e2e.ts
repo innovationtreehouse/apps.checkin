@@ -128,11 +128,11 @@ test.describe("membership onboarding in the browser", () => {
     });
   });
 
-  test("M3: a rejection blocks, and only the reviewer who rejected can change it", async ({ browser }) => {
+  test("M3: a rejection blocks, and the reviewer who rejected can change it", async ({ browser }) => {
     const email = await settledFamily();
     await applicationAtPayment(email);
     const { name } = await persona(email);
-    const rejectedList = "Show blocked reviews I rejected";
+    const rejectedList = "Show undecided reviews I rejected";
 
     await asViewer(browser, REVIEWER, async (page) => {
       await page.goto("/membership-ops/review");
@@ -151,7 +151,7 @@ test.describe("membership onboarding in the browser", () => {
     await asViewer(browser, BOARD, async (page) => {
       await page.goto("/membership-ops/review");
       await page.getByText(rejectedList).click();
-      await expect(page.getByText(/no blocked review carries your rejection|You rejected this/).first()).toBeVisible();
+      await expect(page.getByText(/no undecided review carries your rejection|You rejected this/).first()).toBeVisible();
       await expect(card(page, name)).toHaveCount(0);
     });
 
@@ -165,7 +165,7 @@ test.describe("membership onboarding in the browser", () => {
 
     await asViewer(browser, BOARD, async (page) => {
       await page.goto("/membership-ops/review");
-      await expect(card(page, name)).toContainText("1/2 approvals so far.");
+      await expect(card(page, name)).toContainText("1 of 2 decisions so far.");
       await expect(card(page, name)).toContainText(`Background check for ${name}`);
     });
 
@@ -185,14 +185,14 @@ test.describe("membership onboarding in the browser", () => {
 
     await asViewer(browser, BOARD, async (page) => {
       await page.goto("/membership-ops/applications");
-      // The reset goes to the person's check review; the family's application resumes from it.
+      // The reset goes to the person's check review; the family's application stays at payment.
       await card(page, name).filter({ hasText: "Background check ·" }).getByRole("button", { name: "Reset for re-review" }).click();
       await dialog(page).getByLabel("Reason").fill("The rejection was a misread.");
       await dialog(page).getByRole("button", { name: "Start over" }).click();
       await expect(page.getByText("Sent back for re-review.")).toBeVisible();
 
       await page.goto("/membership-ops/review");
-      await expect(card(page, name)).toContainText("0/2 approvals so far.");
+      await expect(card(page, name)).toContainText("0 of 2 decisions so far.");
       await expect(card(page, name)).toContainText(`Background check for ${name}`);
     });
 

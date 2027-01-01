@@ -93,13 +93,13 @@ export function checkStanding(lastBackgroundCheck: Date | null, reviews: readonl
 }
 
 /**
- * The household qualifies on its background check: at least one lead is
- * CLEARED, nobody in it is DISPUTED, and no review requested for it is waiting for
- * its first reviewer to name a person. Every member is read, not only adults: a
- * minor is never checked, so never holds a review to dispute.
+ * The household qualifies on its background check: at least one lead's check date is
+ * inside the window, and no review requested for it is waiting for its first reviewer
+ * to name a person. A rejection changes the answer only once two reviewers have made
+ * it, because that ends the person's check date.
  */
-export function householdQualifies({ members, awaitingNaming }: { members: readonly { isHouseholdLead: boolean; standing: CheckStanding }[]; awaitingNaming: boolean }): boolean {
-    return !awaitingNaming && members.some((m) => m.isHouseholdLead && m.standing === "CLEARED") && !members.some((m) => m.standing === "DISPUTED");
+export function householdQualifies({ members, awaitingNaming }: { members: readonly { isHouseholdLead: boolean; dateValid: boolean }[]; awaitingNaming: boolean }): boolean {
+    return !awaitingNaming && members.some((m) => m.isHouseholdLead && m.dateValid);
 }
 
 const bgPolicy = (db: DbClient) => db.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true, bgRecheckMonths: true } });
@@ -193,6 +193,18 @@ export async function checkStandingsByHousehold(db: DbClient, thresholds: Readon
 export async function householdCheckStandings(db: DbClient, householdId: number, threshold: Date | null): Promise<HouseholdCheckStandings> {
     const standings = await checkStandingsByHousehold(db, new Map([[householdId, threshold]]));
     return standings.get(householdId)!;
+}
+
+/**
+ * Whether no lead's check date is valid any more for an application stamped cleared:
+ * a date two rejections ended, or a lead who has left. Never lapses while the check
+ * policy is unset, which leaves nothing to measure against.
+ */
+export async function householdCheckLapsed(db: DbClient, householdId: number, app: Parameters<typeof checkValidForApplication>[0]): Promise<boolean> {
+    const threshold = await checkValidForApplication(app, db);
+    if (threshold === null) return false;
+    const { members } = await householdCheckStandings(db, householdId, threshold);
+    return !members.some((m) => m.isHouseholdLead && m.dateValid);
 }
 
 /** Whether anyone in the household holds a DISPUTED check standing; the window does not matter for a dispute. */

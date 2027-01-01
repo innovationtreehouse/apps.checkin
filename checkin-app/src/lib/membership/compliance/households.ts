@@ -1,6 +1,6 @@
 import type { DbClient } from "@/lib/db-client";
 import { leadMembersWhere } from "@/lib/household/leads";
-import { checkStandingsByHousehold, householdQualifies, type HouseholdCheckStandings } from "@/lib/membership/checkStanding";
+import { checkStandingsByHousehold, type HouseholdCheckStandings } from "@/lib/membership/checkStanding";
 import { bgThresholdForYear } from "@/lib/membership/renewal";
 import type { CompliancePolicy } from "./policy";
 
@@ -13,7 +13,7 @@ import type { CompliancePolicy } from "./policy";
  */
 export type HouseholdReason = "STALE_BG" | "BG_AWAITING_REVIEWER" | "BG_DISPUTED" | "STUCK_BG_CLEARANCE";
 
-/** Why a household fails householdQualifies; one that fails always has at least one reason. */
+/** What the Board should look at in a household's checks; empty when nothing. */
 export function checkFailureReasons({ members, awaitingNaming }: HouseholdCheckStandings): HouseholdReason[] {
     const reasons: HouseholdReason[] = [];
     if (!members.some((m) => m.isHouseholdLead && m.dateValid)) reasons.push("STALE_BG");
@@ -45,7 +45,7 @@ export async function failingCheckHouseholds(db: DbClient, policy: CompliancePol
         active.map((m) => [m.householdId, bgThresholdForYear(policy.boundary, policy.bgRecheckMonths, m.processes[0]?.appliesToYear ?? policy.liveYear)]),
     );
     const standings = await checkStandingsByHousehold(db, thresholds);
-    return new Map([...standings].filter(([, standing]) => !householdQualifies(standing)).map(([householdId, standing]) => [householdId, checkFailureReasons(standing)]));
+    return new Map([...standings].map(([householdId, standing]) => [householdId, checkFailureReasons(standing)] as const).filter(([, reasons]) => reasons.length > 0));
 }
 
 export async function stuckAtClearanceHouseholds(db: DbClient): Promise<number[]> {

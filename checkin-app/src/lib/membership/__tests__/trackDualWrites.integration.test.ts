@@ -25,6 +25,7 @@ import { archiveOpenKvas, createKva } from '@/lib/membership/keyVolunteerProcess
 import { closePersonAgreementOnLead } from '@/lib/membership/personAgreementTriggers';
 import { deleteMembershipsWithDependents, deletePeopleWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { holdApplication } from '@/test-helpers/heldApplication';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -149,8 +150,8 @@ describe('the track columns follow every status write', () => {
         expect(await agreed(app)).toEqual(['PENDING_PAYMENT']);
 
         await attest(first, review, { result: 'REJECT' });
-        expect(await agreed(app, review)).toEqual(['BLOCKED', 'BLOCKED']);
-        expect((await row(app)).checkGate).toBe('BLOCKED');
+        expect(await agreed(app, review)).toEqual(['PENDING_PAYMENT', 'BLOCKED']);
+        expect((await row(app)).checkGate).toBe('UNDERWAY');
 
         await boardResetReview(review, board, { reason: 'read the wrong report' });
         expect(await agreed(app, review)).toEqual(['PENDING_PAYMENT', 'PENDING_BG_REVIEW']);
@@ -165,7 +166,7 @@ describe('the track columns follow every status write', () => {
         expect(await agreed(app)).toEqual(['ACTIVE']);
     });
 
-    it('a rejector changing to approve lifts the review and the household', async () => {
+    it('a rejector changing to approve lifts the review and leaves the household', async () => {
         const reviewer = await outsider('reviewer', { isBackgroundCheckReviewer: true });
         const { leadId } = await family();
         const app = await submitted(leadId);
@@ -173,7 +174,7 @@ describe('the track columns follow every status write', () => {
         const review = await leadReview(leadId);
 
         await attest(reviewer, review, { result: 'REJECT' });
-        expect(await agreed(app, review)).toEqual(['BLOCKED', 'BLOCKED']);
+        expect(await agreed(app, review)).toEqual(['PENDING_EXTERNAL_ACTION', 'BLOCKED']);
         await attest(reviewer, review, { result: 'APPROVE' });
         expect(await agreed(app, review)).toEqual(['PENDING_EXTERNAL_ACTION', 'PENDING_BG_REVIEW']);
     });
@@ -184,7 +185,9 @@ describe('the track columns follow every status write', () => {
         const app = await submitted(leadId);
         await markCheckStarted(leadId, leadId);
         await markContractSigned(app);
-        await attest(reviewer, await leadReview(leadId), { result: 'REJECT' });
+        const review = await leadReview(leadId);
+        await attest(reviewer, review, { result: 'REJECT' });
+        await holdApplication(fixtureClient, app, [review]);
 
         await activate(app, { via: 'payment', shopifyOrderId: `${TAG}-blocked-${app}` });
         expect(await agreed(app)).toEqual(['BLOCKED']);

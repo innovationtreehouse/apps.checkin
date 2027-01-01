@@ -14,7 +14,7 @@ import { QueueCard } from "./QueueCard";
 import { openReasonModal } from "./reasonModal";
 import { RejectedList } from "./RejectedList";
 import { UnmarkedList } from "./UnmarkedList";
-import { applicantLabel, approvalsSoFar, personName, type QueueItem } from "./reviewQueue";
+import { applicantLabel, decisionsSoFar, personName, type QueueItem } from "./reviewQueue";
 
 /** The route's words for a failure, else this action's own text. */
 const failureText = (e: unknown, fallback: string) => {
@@ -42,7 +42,7 @@ export default function MembershipReviewPage() {
   // Reviews this reviewer already approved that have not cleared.
   const { data: mineAnswer, error: mineError, reload: reloadMine } = useLoad<{ queue?: QueueItem[] }>(showMine ? "/api/membership/reviews?mine=1" : null);
   const [showRejected, setShowRejected] = useState(false);
-  // Blocked reviews whose rejection is this reviewer's.
+  // Undecided reviews whose rejection is this reviewer's.
   const { data: rejectedAnswer, error: rejectedError, reload: reloadRejected } = useLoad<{ queue?: QueueItem[] }>(showRejected ? "/api/membership/reviews?rejected=1" : null);
 
   const changeToApprove = async (processId: number) => {
@@ -226,14 +226,15 @@ export default function MembershipReviewPage() {
     return picked === undefined ? [] : [picked];
   };
 
-  // Attesting is a one-click, two-of-two decision, and the SECOND approval
-  // completes the clearance — stamping the named adult, opening payment or activating, and
-  // emailing the family. Confirm both actions, and say what the click actually does
-  // rather than "are you sure?", which trains people to click through.
+  // Attesting is a one-click, two-of-two decision, and a second decision that agrees with
+  // the first completes it: two approvals stamp the named adult, open payment or activate,
+  // and email the family; two rejections end their check date. Confirm both actions, and
+  // say what the click actually does rather than "are you sure?", which trains people to
+  // click through. The first decision isn't shown, so the second says what each case does.
   const confirmSubmit = (item: QueueItem, result: "APPROVE" | "REJECT") => {
     const who = applicantLabel(item);
-    // Either kind clears on its second counted approval.
-    const clearing = result === "APPROVE" && approvalsSoFar(item) >= 1;
+    const second = decisionsSoFar(item) >= 1;
+    const clearing = result === "APPROVE" && second;
     modals.openConfirmModal({
       title: result === "REJECT" ? "Reject this background check?" : clearing ? "Approve the background check clearance?" : "Record your attestation?",
       children: (
@@ -241,15 +242,20 @@ export default function MembershipReviewPage() {
           {result === "REJECT" ? (
             <>
               This records a rejection of {personName(item, chosenSubject(item)!)}&apos;s background check,
-              which holds <strong>{who}</strong>&apos;s membership and notifies the board. The
-              applicant is not told the reason.
+              and notifies the board.{" "}
+              {second
+                ? "You are the second reviewer. If the first also rejected it, the check is decided and any check date they hold ends; if the first approved it, the review waits for the board."
+                : "A second reviewer must also decide."}{" "}
+              The family is not told, so please don&apos;t discuss it with them.
             </>
           ) : clearing ? (
             <>
-              You are the second reviewer for <strong>{who}</strong>. Attesting completes the clearance and
-              records it against {personName(item, chosenSubject(item)!)}. If their household is waiting
+              You are the second reviewer for <strong>{who}</strong>. If the first reviewer also approved,
+              attesting completes the clearance and records it
+              against {personName(item, chosenSubject(item)!)}. If their household is waiting
               on this check, payment opens (or the membership activates if the fee is already paid) and the
-              family is emailed. It cannot be undone.
+              family is emailed. It cannot be undone. If the first reviewer rejected it, the review waits
+              for the board.
             </>
           ) : (
             <>
@@ -286,8 +292,8 @@ export default function MembershipReviewPage() {
         Review each background check on Averity, then decide below. A review covers one adult. When a
         household asked for the check, the first reviewer names the person whose report they read, on
         an approval or a rejection, and the check is recorded against them and nobody else. Two
-        independent reviewers must approve. If anything is concerning, choose <strong>Reject</strong> —
-        the board is notified and the applicant is not told the reason. If the named person is wrong,
+        independent reviewers must agree. If anything is concerning, choose <strong>Reject</strong> —
+        the board is notified and the family is not told. If the named person is wrong,
         ask the board to start the review over.
       </Text>
 
@@ -302,7 +308,7 @@ export default function MembershipReviewPage() {
         mt="xs"
         checked={showRejected}
         onChange={(e) => setShowRejected(e.currentTarget.checked)}
-        label="Show blocked reviews I rejected"
+        label="Show undecided reviews I rejected"
       />
 
       {showRejected && (

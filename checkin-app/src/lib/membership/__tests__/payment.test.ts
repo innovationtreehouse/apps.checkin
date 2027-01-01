@@ -16,7 +16,7 @@ import { activate, activateByProcessId, certifyPaymentPlan } from '@/lib/members
 import { logBackendError } from '@/lib/logger';
 import { openPersonBgForNewMember } from '@/lib/membership/personBgTriggers';
 import { openPersonAgreementForNewMember } from '@/lib/membership/personAgreementTriggers';
-import { householdHasDisputedCheck } from '@/lib/membership/checkStanding';
+import { householdCheckLapsed } from '@/lib/membership/checkStanding';
 import { GRANT_NEEDS_LEAD_EMAIL, hasLeadWithEmail } from '@/lib/household/leads';
 import { HOUSEHOLD_CHANGED } from '@/lib/membership/grantRefusals';
 import { settleAfterEvent } from '@/lib/membership/settleHouseholdBg';
@@ -50,7 +50,7 @@ jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.f
 jest.mock('@/lib/emailOutbox', () => ({ enqueueToHouseholdLeads: jest.fn().mockResolvedValue([81, 82]), deliverOutbox: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/household/leads', () => ({ ...jest.requireActual('@/lib/household/leads'), hasLeadWithEmail: jest.fn().mockResolvedValue(true) }));
-jest.mock('@/lib/membership/checkStanding', () => ({ householdHasDisputedCheck: jest.fn().mockResolvedValue(false) }));
+jest.mock('@/lib/membership/checkStanding', () => ({ householdCheckLapsed: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/membership/checkGate', () => ({ refreshCheckGates: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/membership/householdStatus', () => ({
@@ -88,26 +88,26 @@ beforeEach(() => {
     // An earlier ACTIVE application: the memberSince stamp stays out of tests not about it.
     prisma.orgMembershipProcess.findFirst.mockResolvedValue({ id: 1 });
     hasHouseholdConflict.mockResolvedValue(false);
-    jest.mocked(householdHasDisputedCheck).mockResolvedValue(false);
+    jest.mocked(householdCheckLapsed).mockResolvedValue(false);
     jest.mocked(hasLeadWithEmail).mockResolvedValue(true);
 });
 
-it('holds a cleared payment unactivated, unstamped, when someone in the household is disputed, then settles the household', async () => {
+it('holds a cleared payment unactivated, unstamped, when no lead has a valid check any more, then settles the household', async () => {
     prisma.orgMembershipProcess.findUnique.mockResolvedValue({
         id: PROCESS_ID, kind: 'INITIAL', status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), bgClearedAt: new Date(), orgMembershipId: MEMBERSHIP_ID,
     });
-    jest.mocked(householdHasDisputedCheck).mockResolvedValue(true);
+    jest.mocked(householdCheckLapsed).mockResolvedValue(true);
 
-    const { outcome } = await activateByProcessId(PROCESS_ID, 'order-disputed', { appliesToYear: 2026 });
+    const { outcome } = await activateByProcessId(PROCESS_ID, 'order-lapsed', { appliesToYear: 2026 });
 
     expect(outcome).toBe('held');
-    expect(householdHasDisputedCheck).toHaveBeenCalledWith(prisma, household.householdId);
+    expect(householdCheckLapsed).toHaveBeenCalledWith(prisma, household.householdId, expect.objectContaining({ id: PROCESS_ID }));
     expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ status: 'PENDING_BG_CLEARANCE', bgClearedAt: null }) }),
     );
     expect(householdMove).not.toHaveBeenCalled();
     expect(prisma.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
-        data: expect.objectContaining({ newData: expect.objectContaining({ status: 'PENDING_BG_CLEARANCE', bgCleared: false, reason: expect.stringContaining('disputed') }) }),
+        data: expect.objectContaining({ newData: expect.objectContaining({ status: 'PENDING_BG_CLEARANCE', bgCleared: false, reason: expect.stringContaining('valid any more') }) }),
     }));
     expect(settleAfterEvent).toHaveBeenCalledWith(household.householdId, expect.any(String), {}, expect.anything());
 });
@@ -129,15 +129,15 @@ it('holds a cleared, unsigned payment at the agreement step instead of activatin
     }));
 });
 
-it('an unsigned, disputed payment keeps the dispute reason on its audit row', async () => {
+it('an unsigned payment on a lapsed check keeps that reason on its audit row', async () => {
     prisma.orgMembershipProcess.findUnique.mockResolvedValue({
         id: PROCESS_ID, kind: 'INITIAL', status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: null, bgClearedAt: new Date(), orgMembershipId: MEMBERSHIP_ID,
     });
-    jest.mocked(householdHasDisputedCheck).mockResolvedValue(true);
+    jest.mocked(householdCheckLapsed).mockResolvedValue(true);
 
-    expect((await activateByProcessId(PROCESS_ID, 'order-unsigned-disputed', { appliesToYear: 2026 })).outcome).toBe('held');
+    expect((await activateByProcessId(PROCESS_ID, 'order-unsigned-lapsed', { appliesToYear: 2026 })).outcome).toBe('held');
     expect(prisma.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
-        data: expect.objectContaining({ newData: expect.objectContaining({ status: 'PENDING_EXTERNAL_ACTION', contractSigned: false, bgCleared: false, reason: expect.stringContaining('disputed') }) }),
+        data: expect.objectContaining({ newData: expect.objectContaining({ status: 'PENDING_EXTERNAL_ACTION', contractSigned: false, bgCleared: false, reason: expect.stringContaining('valid any more') }) }),
     }));
     expect(settleAfterEvent).toHaveBeenCalledWith(household.householdId, expect.any(String), {}, expect.anything());
 });

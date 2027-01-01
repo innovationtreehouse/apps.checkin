@@ -20,26 +20,26 @@ stateDiagram-v2
     ARCHIVED --> PENDING_RENEWAL: unarchiveApplication
     BLOCKED --> ARCHIVED: closeHouseholdApplications
     BLOCKED --> ARCHIVED: recordRefund
-    BLOCKED --> INTAKE: settleHouseholdBg
+    BLOCKED --> INTAKE: settleHouseholdBg · legacy
     BLOCKED --> PENDING_BG_CLEARANCE: boardResetReview · legacy
-    BLOCKED --> PENDING_BG_CLEARANCE: settleHouseholdBg
+    BLOCKED --> PENDING_BG_CLEARANCE: settleHouseholdBg · legacy
     BLOCKED --> PENDING_BG_REVIEW: attest change to APPROVE · PERSON_BG
     BLOCKED --> PENDING_BG_REVIEW: boardResetReview · PERSON_BG
-    BLOCKED --> PENDING_BG_REVIEW: settleHouseholdBg
+    BLOCKED --> PENDING_BG_REVIEW: settleHouseholdBg · legacy
     BLOCKED --> PENDING_EXTERNAL_ACTION: boardResetReview · legacy
-    BLOCKED --> PENDING_EXTERNAL_ACTION: settleHouseholdBg
+    BLOCKED --> PENDING_EXTERNAL_ACTION: settleHouseholdBg · legacy
     BLOCKED --> PENDING_PAYMENT: boardResetReview · legacy
-    BLOCKED --> PENDING_PAYMENT: settleHouseholdBg
-    BLOCKED --> PENDING_RENEWAL: settleHouseholdBg
+    BLOCKED --> PENDING_PAYMENT: settleHouseholdBg · legacy
+    BLOCKED --> PENDING_RENEWAL: settleHouseholdBg · legacy
     INTAKE --> ARCHIVED: archiveApplication
     INTAKE --> ARCHIVED: closeHouseholdApplications
     INTAKE --> ARCHIVED: recordRefund
-    INTAKE --> BLOCKED: settleHouseholdBg
+    INTAKE --> BLOCKED: settleHouseholdBg · legacy
     INTAKE --> PENDING_EXTERNAL_ACTION: submitIntake · INITIAL
     PENDING_BG_CLEARANCE --> ACTIVE: settleHouseholdBg
     PENDING_BG_CLEARANCE --> ARCHIVED: closeHouseholdApplications
     PENDING_BG_CLEARANCE --> ARCHIVED: recordRefund
-    PENDING_BG_CLEARANCE --> BLOCKED: settleHouseholdBg
+    PENDING_BG_CLEARANCE --> BLOCKED: settleHouseholdBg · legacy
     PENDING_BG_CLEARANCE --> PENDING_EXTERNAL_ACTION: cancelBoardSignature
     PENDING_BG_CLEARANCE --> PENDING_EXTERNAL_ACTION: settleHouseholdBg
     PENDING_BG_CLEARANCE --> PENDING_PAYMENT: recordRefund
@@ -52,7 +52,7 @@ stateDiagram-v2
     PENDING_BG_REVIEW --> ARCHIVED: recordRefund
     PENDING_BG_REVIEW --> ARCHIVED: settleHouseholdBg closes an unneeded unnamed review · PERSON_BG
     PENDING_BG_REVIEW --> BLOCKED: attest REJECT · PERSON_BG
-    PENDING_BG_REVIEW --> BLOCKED: settleHouseholdBg
+    PENDING_BG_REVIEW --> BLOCKED: settleHouseholdBg · legacy
     PENDING_BG_REVIEW --> PENDING_BG_CLEARANCE: settleHouseholdBg · legacy
     PENDING_BG_REVIEW --> PENDING_EXTERNAL_ACTION: settleHouseholdBg · legacy
     PENDING_BG_REVIEW --> PENDING_PAYMENT: settleHouseholdBg · legacy
@@ -66,7 +66,7 @@ stateDiagram-v2
     PENDING_EXTERNAL_ACTION --> ARCHIVED: closePersonAgreementOnLead · PERSON_AGREEMENT
     PENDING_EXTERNAL_ACTION --> ARCHIVED: markContractSigned closes the household's open re-sign · MEMBERSHIP_RESIGN
     PENDING_EXTERNAL_ACTION --> ARCHIVED: recordRefund
-    PENDING_EXTERNAL_ACTION --> BLOCKED: settleHouseholdBg
+    PENDING_EXTERNAL_ACTION --> BLOCKED: settleHouseholdBg · legacy
     PENDING_EXTERNAL_ACTION --> PENDING_BG_CLEARANCE: advanceExternalIfComplete
     PENDING_EXTERNAL_ACTION --> PENDING_PAYMENT: advanceExternalIfComplete
     PENDING_PAYMENT --> ACTIVE: activate
@@ -74,7 +74,7 @@ stateDiagram-v2
     PENDING_PAYMENT --> ARCHIVED: archiveApplication
     PENDING_PAYMENT --> ARCHIVED: closeHouseholdApplications
     PENDING_PAYMENT --> ARCHIVED: recordRefund
-    PENDING_PAYMENT --> BLOCKED: settleHouseholdBg
+    PENDING_PAYMENT --> BLOCKED: settleHouseholdBg · legacy
     PENDING_PAYMENT --> PENDING_BG_CLEARANCE: activate
     PENDING_PAYMENT --> PENDING_EXTERNAL_ACTION: activate
     PENDING_PAYMENT --> PENDING_EXTERNAL_ACTION: cancelBoardSignature
@@ -82,7 +82,7 @@ stateDiagram-v2
     PENDING_RENEWAL --> ARCHIVED: archiveApplication
     PENDING_RENEWAL --> ARCHIVED: closeHouseholdApplications
     PENDING_RENEWAL --> ARCHIVED: recordRefund
-    PENDING_RENEWAL --> BLOCKED: settleHouseholdBg
+    PENDING_RENEWAL --> BLOCKED: settleHouseholdBg · legacy
     PENDING_RENEWAL --> PENDING_EXTERNAL_ACTION: beginRenewal · RENEWAL
     RENEWAL_PENDING_BG --> ARCHIVED: archiveApplication · legacy
     RENEWAL_PENDING_BG --> ARCHIVED: closeHouseholdApplications · legacy

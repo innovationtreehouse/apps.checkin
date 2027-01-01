@@ -30,9 +30,30 @@ the clearance's UTC day instead, a day later for an evening clearance, so the
 Compliance page's blanket-stamp list (`stampedLeads` in
 `checkin-app/src/lib/membership/compliance/unnamedChecks.ts`) matches either day.
 
-**A household application qualifies on its people's checks.** An `INITIAL` or
-`RENEWAL` application clears when its people's check dates already qualify; this
-is how a renewal clears on a still-valid prior check. The household settle in
+**Two reviewers reject the check.** A review stays open after one rejection, so a
+second reviewer from another household can decide it. `rejectionState` in
+`checkin-app/src/lib/membership/rules/checkReview.ts` reads the decisions:
+
+| Decisions | State | What moves it on |
+|---|---|---|
+| one rejection | `waiting` | a second reviewer, the rejector changing to approve, or a Board reset |
+| one of each | `split` | a Board reset, or the rejector changing to approve |
+| two rejections | `decided` | a Board reset only |
+
+The status is `BLOCKED` in all three. The second rejection sets the person's
+`lastBackgroundCheck` to null in the same transaction. Its audit row, on the review,
+has `newData.action` "second rejection" with both decisions, and the ended date in
+`oldData`. A Board reset or a wrong-person close gives that date back, and so does
+removing one of the two decisions. The review stays open, so no sweep opens a new
+one for that person. A merge is refused when it would leave them a check date.
+
+**A household application qualifies on its leads' check dates.** An `INITIAL` or
+`RENEWAL` application clears when one lead's check date is valid for its year and no
+review the household asked for still names nobody; this is how a renewal clears on a
+still-valid prior check. A rejection moves no application and ends no payment-plan
+request. Two rejections end the person's date, and the household then waits for a
+check like any other. An application already `BLOCKED` by a check review stays there
+until every review its audit row names is no longer `BLOCKED`, then resumes. The household settle in
 `checkin-app/src/lib/membership/settleHouseholdBg.ts` stamps `bgClearedAt` on the
 application and writes nothing on any `Person`. Its audit row is on the
 application too (`tableName` `OrgMembershipProcess`, `affectedEntityId` the

@@ -111,34 +111,24 @@ describe('sentBackForSubject', () => {
 });
 
 describe('householdQualifies', () => {
-    const lead = (standing: CheckStanding) => ({ isHouseholdLead: true, standing });
-    const other = (standing: CheckStanding) => ({ isHouseholdLead: false, standing });
-    const householdQualifiesOn = (members: { isHouseholdLead: boolean; standing: CheckStanding }[]) => householdQualifies({ members, awaitingNaming: false });
+    const lead = (dateValid: boolean) => ({ isHouseholdLead: true, dateValid });
+    const other = (dateValid: boolean) => ({ isHouseholdLead: false, dateValid });
 
-    it('qualifies on one cleared lead', () => {
-        expect(householdQualifiesOn([lead('CLEARED'), lead('NONE'), other('NONE')])).toBe(true);
+    it('qualifies on one lead with a valid date, whoever else has none', () => {
+        expect(householdQualifies({ members: [lead(true), lead(false), other(false)], awaitingNaming: false })).toBe(true);
     });
 
-    it('does not qualify with no leads, even when another adult is cleared', () => {
-        expect(householdQualifiesOn([])).toBe(false);
-        expect(householdQualifiesOn([other('CLEARED')])).toBe(false);
+    it('reads the date alone, so a rejected review does not change the answer', () => {
+        const rejected = { isHouseholdLead: true, standing: 'DISPUTED' as CheckStanding, dateValid: true };
+        expect(householdQualifies({ members: [rejected], awaitingNaming: false })).toBe(true);
     });
 
-    it('does not qualify when no lead is cleared (expired, pending or none)', () => {
-        expect(householdQualifiesOn([lead('NONE'), lead('PENDING')])).toBe(false);
-    });
-
-    it('does not qualify when a non-lead adult is disputed', () => {
-        expect(householdQualifiesOn([lead('CLEARED'), other('DISPUTED')])).toBe(false);
-    });
-
-    it('does not qualify when the other lead is disputed, nor when the only cleared lead is', () => {
-        expect(householdQualifiesOn([lead('CLEARED'), lead('DISPUTED')])).toBe(false);
-        expect(householdQualifiesOn([lead('DISPUTED')])).toBe(false);
+    it('does not qualify with no lead holding a valid date, even when another adult does', () => {
+        for (const members of [[], [other(true)], [lead(false), other(true)]]) expect(householdQualifies({ members, awaitingNaming: false })).toBe(false);
     });
 
     it('does not qualify while an open review is waiting for its first reviewer to name a person', () => {
-        expect(householdQualifies({ members: [lead('CLEARED')], awaitingNaming: true })).toBe(false);
+        expect(householdQualifies({ members: [lead(true)], awaitingNaming: true })).toBe(false);
     });
 });
 
