@@ -15,7 +15,7 @@ import {
 import { useDisclosure } from "@mantine/hooks";
 import { modals } from "@mantine/modals";
 import { IconPlus } from "@tabler/icons-react";
-import { errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
+import { ConfirmButton, errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { api, useLoad } from "@/lib/api";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { isValidPhone } from "@/lib/phone";
@@ -151,7 +151,7 @@ export default function TrustedAdultPanel() {
         }
     }
 
-    async function act(id: number, action: "renew" | "withdraw" | "hide", done: string, payload?: Record<string, unknown>) {
+    async function act(id: number, action: "renew" | "withdraw" | "hide", done: string, payload?: Record<string, unknown>): Promise<boolean> {
         try {
             await api(`/api/trusted-adults/${id}/${action}`, {
                 method: "POST",
@@ -159,8 +159,10 @@ export default function TrustedAdultPanel() {
             });
             showSuccess(done);
             reload();
+            return true;
         } catch (e) {
             showError(errorMessage(e));
+            return false;
         }
     }
 
@@ -304,9 +306,20 @@ export default function TrustedAdultPanel() {
                                         Cancel change request
                                     </Button>
                                 ) : (liveApproval || latestPending) ? (
-                                    <Button size="xs" fz={15} variant="subtle" color="red" onClick={() => act(ta.id, "withdraw", "Trusted adult withdrawn.")}>
-                                        Withdraw
-                                    </Button>
+                                    <ConfirmButton
+                                        size="xs" fz={15} variant="subtle"
+                                        label="Withdraw"
+                                        title="Withdraw this trusted adult?"
+                                        loss={
+                                            <>
+                                                {liveApproval
+                                                    ? <>This ends <strong>{ta.trustedAdultName || "this trusted adult"}</strong>&apos;s approval at once.</>
+                                                    : <>This withdraws your request for <strong>{ta.trustedAdultName || "this trusted adult"}</strong> before the Board decides.</>}
+                                                {" "}It can&apos;t be undone: your family would have to go back to the Board to have them approved.
+                                            </>
+                                        }
+                                        onConfirm={() => act(ta.id, "withdraw", "Trusted adult withdrawn.")}
+                                    />
                                 ) : null}
                                 {!liveApproval && latest?.status === "REVOKED" && (
                                     <Button size="xs" fz={15} variant="subtle" color="red" onClick={() => confirmDelete(ta)}>

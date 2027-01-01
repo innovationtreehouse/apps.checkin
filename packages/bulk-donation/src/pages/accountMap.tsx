@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Button, Group, Modal, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { act, api, paged, useCanWrite, useLoad } from "../components/api";
-import { InactivePickWarning, LoadError, Pager, QuickBooksListsRefresh, useUrlPage } from "@checkin/component-ui";
+import { ConfirmButton, InactivePickWarning, LoadError, Pager, QuickBooksListsRefresh, useUrlPage } from "@checkin/component-ui";
 import { LINE_ACCOUNT_TYPES } from "@checkin/quickbooks/accountTypes";
 
 interface RuleRow {
@@ -50,6 +50,12 @@ function accountLabel(options: AccountOption[] | null, id: string | null) {
   return account.active ? account.name : `${account.name} (inactive)`;
 }
 
+/** A match field's label without its input hint. */
+const fieldName = (label: string) => label.replace(/ \(.*\)/, "");
+
+/** A rule's conditions in words, as its table row shows them. */
+const ruleText = (r: RuleRow) => MATCH_FIELDS.map(([k, label]) => `${fieldName(label)} ${r[k] ?? "—"}`).join(", ");
+
 /** What finance typed as account names before rules named QuickBooks accounts. */
 function earlierNames(r: RuleRow): string {
   return [r.donationAccount, r.matchAccount].some(Boolean) ? `${r.donationAccount || "—"} / ${r.matchAccount || "—"}` : "—";
@@ -92,7 +98,7 @@ export default function AccountMapPage() {
       <Table striped>
         <Table.Thead>
           <Table.Tr>
-            {MATCH_FIELDS.map(([k, label]) => <Table.Th key={k}>{label.replace(/ \(.*\)/, "")}</Table.Th>)}
+            {MATCH_FIELDS.map(([k, label]) => <Table.Th key={k}>{fieldName(label)}</Table.Th>)}
             {ACCOUNT_FIELDS.map(([k, label]) => <Table.Th key={k}>{label}</Table.Th>)}
             <Table.Th>Earlier names (donation / match)</Table.Th>
             <Table.Th />
@@ -118,8 +124,18 @@ export default function AccountMapPage() {
                         matchAccountId: r.matchAccountId,
                       },
                     })}>Edit</Button>
-                    <Button size="xs" variant="light" color="red"
-                      onClick={() => act(() => api(`/account-map/${r.id}`, { method: "DELETE" }), "Rule deleted", rules.reload)}>Delete</Button>
+                    <ConfirmButton
+                      size="xs" variant="light"
+                      label="Delete"
+                      title="Delete this rule?"
+                      loss={
+                        <>
+                          This deletes the rule for <strong>{ruleText(r)}</strong>. A gift no other rule matches
+                          holds its disbursement. To get the rule back, you would have to add it again.
+                        </>
+                      }
+                      onConfirm={() => act(() => api(`/account-map/${r.id}`, { method: "DELETE" }), "Rule deleted", rules.reload)}
+                    />
                   </Group>
                 )}
               </Table.Td>

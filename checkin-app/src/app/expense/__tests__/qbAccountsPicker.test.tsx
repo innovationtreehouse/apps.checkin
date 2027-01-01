@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import QbAccountsPage from "@checkin/expense/pages/qbAccounts";
 
@@ -91,6 +91,17 @@ describe("QuickBooks accounts page", () => {
     mockIsFinance = false;
     renderPage({ data: liveAccounts, error: null }, [{ id: 3, name: "Old", qbAccount: "8009" }]);
     expect(screen.getByText("Old supplies is inactive in QuickBooks. Finance can fix this.")).toBeInTheDocument();
+  });
+
+  it("asks before deleting an account, naming it, and deletes only once confirmed", async () => {
+    renderPage({ data: liveAccounts, error: null }, [{ id: 1, name: "Supplies", qbAccount: "8006" }]);
+    fireEvent.click(screen.getByRole("button", { name: "Delete account" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete this account?" });
+    expect(dialog).toHaveTextContent("This takes Supplies off this list");
+    expect(mockSend).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete account" }));
+    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/qb-accounts/1", "DELETE", {}, "Account deleted"));
   });
 
   it("shows the load error and no way to type an id when QuickBooks can't be read", () => {

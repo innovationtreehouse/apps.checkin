@@ -32,6 +32,14 @@ const trustedAdult = (overrides: Partial<{ id: number; status: string; reviewBy:
   ],
 });
 
+/** Presses a card's Withdraw and returns the question it asks. */
+const askToWithdraw = async (card: HTMLElement) => {
+  fireEvent.click(within(card).getByRole("button", { name: "Withdraw" }));
+  return screen.findByRole("dialog", { name: "Withdraw this trusted adult?" });
+};
+const withdraw = async (card: HTMLElement) =>
+  fireEvent.click(within(await askToWithdraw(card)).getByRole("button", { name: "Withdraw" }));
+
 describe("TrustedAdultPanel", () => {
   it("offers no same-info resubmit before an approval's expiry warning window", async () => {
     const reviewBy = new Date(Date.now() + 200 * 86400000).toISOString();
@@ -164,7 +172,7 @@ describe("TrustedAdultPanel", () => {
     renderWithProviders(<TrustedAdultPanel />);
 
     const card = (await screen.findByText("Jane Doe")).closest(".mantine-Card-root") as HTMLElement;
-    fireEvent.click(within(card).getByRole("button", { name: /Withdraw/i }));
+    await withdraw(card);
 
     await waitFor(() =>
       expect(fetchSpy).toHaveBeenCalledWith(
@@ -172,6 +180,20 @@ describe("TrustedAdultPanel", () => {
         expect.objectContaining({ method: "POST" }),
       ),
     );
+  });
+
+  it.each([
+    ["an approval in force", "APPROVED", "This ends Jane Doe's approval at once."],
+    ["only a pending request", "PENDING_BOARD_REVIEW", "This withdraws your request for Jane Doe before the Board decides."],
+  ])("asks before withdrawing %s, and sends nothing until confirmed", async (_case, status, loss) => {
+    const fetchSpy = mockFetchJson({ "/api/trusted-adults/mine": { trustedAdults: [trustedAdult({ status })] } });
+    renderWithProviders(<TrustedAdultPanel />);
+
+    const card = (await screen.findByText("Jane Doe")).closest(".mantine-Card-root") as HTMLElement;
+    const dialog = await askToWithdraw(card);
+    expect(dialog).toHaveTextContent(loss);
+    expect(dialog).toHaveTextContent("your family would have to go back to the Board");
+    expect(fetchSpy.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
   });
 
   it("says a withdraw worked", async () => {
@@ -182,7 +204,7 @@ describe("TrustedAdultPanel", () => {
     renderWithProviders(<TrustedAdultPanel />);
 
     const card = (await screen.findByText("Jane Doe")).closest(".mantine-Card-root") as HTMLElement;
-    fireEvent.click(within(card).getByRole("button", { name: /Withdraw/i }));
+    await withdraw(card);
 
     await waitFor(() => expect(shown()).toEqual([expect.objectContaining({ color: "green", message: "Trusted adult withdrawn." })]));
   });
@@ -195,7 +217,7 @@ describe("TrustedAdultPanel", () => {
     renderWithProviders(<TrustedAdultPanel />);
 
     const card = (await screen.findByText("Jane Doe")).closest(".mantine-Card-root") as HTMLElement;
-    fireEvent.click(within(card).getByRole("button", { name: /Withdraw/i }));
+    await withdraw(card);
 
     await waitFor(() =>
       expect(shown()).toEqual([
@@ -249,7 +271,7 @@ describe("TrustedAdultPanel", () => {
     renderWithProviders(<TrustedAdultPanel />);
 
     const card = (await screen.findByText("Jane Doe")).closest(".mantine-Card-root") as HTMLElement;
-    fireEvent.click(within(card).getByRole("button", { name: /Withdraw/i }));
+    await withdraw(card);
 
     expect(await screen.findByText("Couldn't load your trusted adults")).toBeInTheDocument();
     expect(screen.queryByText("Jane Doe")).not.toBeInTheDocument();
