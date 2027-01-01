@@ -87,7 +87,7 @@ jobs:
           # Round 3+: auto, so history is compacted and long bodies get a cached brief.
           review_scope: ${{ steps.route.outputs.review_scope || 'full-pr' }}
           compaction: ${{ steps.route.outputs.compaction || 'auto' }}
-          compaction_model: nvidia/nemotron-3.5-super-vl:free
+          compaction_model: nvidia/nemotron-3.5-super-vl
           # Route sets verify when a label, reopen or ready-for-review finds an earlier ledger, so the
           # review picks up from the last one; otherwise new commits continue the loop and the rest start fresh.
           review_mode: ${{ steps.route.outputs.review_mode || (github.event.action == 'synchronize' && 'auto' || 'initial') }}
@@ -130,7 +130,7 @@ jobs:
           review_mode: ${{ steps.route.outputs.rerun_review_mode || 'initial' }}
           review_scope: ${{ steps.route.outputs.rerun_review_scope || 'full-pr' }}
           compaction: ${{ steps.route.outputs.rerun_compaction || 'auto' }}
-          compaction_model: nvidia/nemotron-3.5-super-vl:free
+          compaction_model: nvidia/nemotron-3.5-super-vl
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       # Advisory only: a recommendation line on the final review plus the ai-recommends-approve label.
