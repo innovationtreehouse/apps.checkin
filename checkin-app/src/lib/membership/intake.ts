@@ -2,7 +2,7 @@ import prisma from "@/lib/prisma";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { orgToday } from "@/lib/appSettings";
 import { logger, logBackendError } from "@/lib/logger";
-import { personActor } from "@/lib/auditActor";
+import { personActor, recordAudit } from "@/lib/auditActor";
 import { isPrismaError, uniqueViolationFields } from "@/lib/prismaUniqueViolation";
 import { EMAIL_IN_USE_REFUSAL } from "@/lib/household/emailInUse";
 import type { OrgMembershipProcess, Person } from "@/generated/prisma/client";
@@ -446,7 +446,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
             }
             const addMember = async (field: "secondaryParent" | "children", name: string, person: ChildInput, over25?: boolean) => {
                 try {
-                    return await addPersonToHousehold(tx, householdId, {
+                    const created = await addPersonToHousehold(tx, householdId, {
                         email: person.email ?? null,
                         details: () => ({
                             name,
@@ -455,6 +455,13 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                         }),
                         by: { actor: personActor(userId), cause: "intake_add_member" },
                     });
+                    await recordAudit(tx, personActor(userId), {
+                        action: "EDIT",
+                        tableName: "Person",
+                        affectedEntityId: created.id,
+                        newData: { householdId, email: created.email, name: created.name },
+                    });
+                    return created;
                 } catch (e) {
                     if (e instanceof TreehouseHouseholdError) throw new IntakeError("treehouse_account", e.message);
                     if (e instanceof TreehouseSignInError) throw new IntakeError("treehouse_account", e.message, [field]);

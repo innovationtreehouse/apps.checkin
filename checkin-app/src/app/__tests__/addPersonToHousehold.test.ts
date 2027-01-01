@@ -20,6 +20,7 @@ import { intakeErrorResponse } from "@/lib/membership/intakeResponse";
 import { findSelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { InvalidDobError } from "@/lib/person/adultDob";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
+import { mintPersonId } from "@/lib/person/mintId";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
@@ -226,8 +227,8 @@ describe("adding a person", () => {
     const ADDED: Record<CallerName, Added> = {
         "a household lead": { actorId: LEAD, cause: "household_add_member", auditRows: 1, selectsColumns: true },
         "the Board": { actorId: BOARD, cause: "participant_add", auditRows: 1, selectsColumns: false },
-        "the form's second guardian": { actorId: LEAD, cause: "intake_add_member", auditRows: 0, selectsColumns: false },
-        "the form's child": { actorId: LEAD, cause: "intake_add_member", auditRows: 0, selectsColumns: false },
+        "the form's second guardian": { actorId: LEAD, cause: "intake_add_member", auditRows: 1, selectsColumns: false },
+        "the form's child": { actorId: LEAD, cause: "intake_add_member", auditRows: 1, selectsColumns: false },
     };
     const order = (mock: unknown) => (mock as jest.Mock).mock.invocationCallOrder[0];
 
@@ -254,6 +255,36 @@ describe("adding a person", () => {
 
         expect(removeAliasesForSignInEmail).not.toHaveBeenCalled();
         expect(tx.person.create.mock.calls[0][0].data).not.toHaveProperty("email");
+    });
+
+    /** The audit row for person `id`, added by `actorId`. */
+    const auditRow = (actorId: number, id: number, name: string, email: string | null) => ({
+        data: expect.objectContaining({ actorId, action: "EDIT", tableName: "Person", affectedEntityId: id, newData: { householdId: HOUSEHOLD, email, name } }),
+    });
+
+    it.each(CALLER_NAMES)("by %s audits who added them, with the details stored", async (caller) => {
+        expect((await CALLERS[caller]({ ...NEW_PERSON, email: "New@Example.com" })).status).toBe(200);
+
+        expect(tx.auditLog.create.mock.calls).toEqual([[auditRow(ADDED[caller].actorId, 500, "New Person", "new@example.com")]]);
+    });
+
+    it("audits each person the form adds", async () => {
+        jest.mocked(mintPersonId).mockResolvedValueOnce(501).mockResolvedValueOnce(502).mockResolvedValueOnce(503);
+
+        const res = await saveForm({ secondaryParent: NEW_PERSON, children: [{ name: "One", dob: "2015-01-01" }, { name: "Two", dob: "2017-01-01" }] });
+
+        expect(res.status).toBe(200);
+        expect(tx.auditLog.create.mock.calls).toEqual([
+            [auditRow(LEAD, 501, "New Person", null)],
+            [auditRow(LEAD, 502, "One", null)],
+            [auditRow(LEAD, 503, "Two", null)],
+        ]);
+    });
+
+    it.each(CALLER_NAMES)("by %s stores a date of birth under 25, not declared an adult", async (caller) => {
+        expect((await CALLERS[caller]({ ...NEW_PERSON, dob: "2015-01-01" })).status).toBe(200);
+
+        expect(tx.person.create.mock.calls[0][0].data).toMatchObject({ dateOfBirth: new Date("2015-01-01T00:00:00Z"), isDeclaredAdult: false });
     });
 
     it("rechecks the contacts once, after everyone the form adds", async () => {

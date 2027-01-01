@@ -112,6 +112,7 @@ const user = {
 beforeEach(() => {
     jest.clearAllMocks();
     txQueryRaw.mockResolvedValue([{ value: MINTED_ID }]);
+    mockPerson.create.mockResolvedValue({ id: MINTED_ID });
     prisma.person.findUnique.mockResolvedValue(user);
     ensureHouseholdMembership.mockResolvedValue({ id: 42, status: 'NONE' });
     prisma.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: new Date(Date.UTC(2000, 8, 1)) });
