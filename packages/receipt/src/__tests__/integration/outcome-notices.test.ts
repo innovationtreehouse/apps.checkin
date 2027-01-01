@@ -6,7 +6,7 @@ import { oweOutcomeNotice, stuckNoticeReason, sweepOutcomeNotices } from "../../
 import { receiptService } from "../../services/receiptService";
 import { retryStuckItem, stuckItems } from "../../stuckItems";
 import { describeDb, placeIn } from "../helpers/db";
-import { ALICE, BOB, FINANCE, TEST_ORG_ID, actAs, clearAll, configure, manualDetails, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
+import { ALICE, BOB, FINANCE, TEST_ORG_ID, actAs, approveFinancial, clearAll, configure, manualDetails, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
 
 vi.mock("../../services/outcomeNotices", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../services/outcomeNotices")>();
@@ -102,7 +102,7 @@ describeDb("receipt outcome notices", () => {
     await receiptService.discard(discarded, "submitter");
     const approved = await aliceReceiptIn("financial_review");
     actAs(FINANCE);
-    await receiptService.approveFinancial(approved);
+    await approveFinancial(approved);
     actAs(ALICE);
     const finalized = await uploadRead(textFile(), "text/plain", { details: manualDetails({ retailer: "Elsewhere" }) });
 

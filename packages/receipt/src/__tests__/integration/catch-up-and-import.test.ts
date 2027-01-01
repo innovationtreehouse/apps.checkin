@@ -8,7 +8,7 @@ import { DEFAULT_LIMITS } from "../../lib/limits";
 import { importReceipts } from "../../services/importService";
 import { receiptService } from "../../services/receiptService";
 import { describeDb, placeIn } from "../helpers/db";
-import { ALICE, FINANCE, TEST_ORG_ID, actAs, actions, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, unmergedPersonIds, uploadRead } from "../helpers/setup";
+import { ALICE, FINANCE, TEST_ORG_ID, actAs, actions, approveFinancial, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, unmergedPersonIds, uploadRead } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
 
@@ -233,7 +233,7 @@ describeDb("a push whose finance decider cannot be looked up", () => {
     ports.fail.push = true;
     const r = await uploadRead(textFile(), "text/plain", { details: manualDetails({ receiptDate: "2999-01-01" }) });
     actAs(FINANCE);
-    await receiptService.approveFinancial(r.id);
+    await approveFinancial(r.id);
     expect(await stateOf(r.id)).toBe("receipt_finalized");
     ports.fail.push = false;
     const pushesBefore = ports.calls.pushes.length;

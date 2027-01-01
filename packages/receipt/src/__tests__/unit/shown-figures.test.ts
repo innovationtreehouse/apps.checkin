@@ -25,7 +25,7 @@ const receipt = {
   shippingCents: 0, taxCents: 0, tipCents: 0, feeCents: 0, discountCents: 0, lineItems: [line],
 };
 
-describe("the figures a confirmation stands for", () => {
+describe("the figures a confirmation or an approval stands for", () => {
   it.each([
     { receiptDate: "2026-10-02" }, { currency: "EUR" }, { shippingCents: 1 }, { taxCents: 1 }, { tipCents: 1 }, { feeCents: 1 }, { discountCents: 1 },
     { receiptTotalCents: 4500 }, { usdTotalCents: 4500 }, { lineItems: [] },
@@ -75,6 +75,49 @@ describe("the figures of a receipt confirmed with unsaved edits", () => {
     const foreign = { ...receipt, usdTotalCents: 4300 };
     expect(shows(foreign, draftOf({ header: { tax: "1.00" } }), { ...foreign, taxCents: 100, usdTotalCents: null })).toBe(true);
     expect(shows(foreign, draftOf({ header: { retailer: "Acme Tools", receiptDate: "2026-10-02" } }), { ...foreign, receiptDate: "2026-10-02" })).toBe(true);
+  });
+});
+
+describe("finance's dollar total on a receipt with a value typed again", () => {
+  const foreign = { ...receipt, taxCents: 150, usdTotalCents: 4300, lineItems: [{ ...line, partNumber: "B-1" }] };
+  const after = (draft: Partial<Draft>) => draftedReceipt(foreign, { ...EMPTY_DRAFT, ...draft }).usdTotalCents;
+
+  it.each<Partial<Draft>>([
+    { header: { tax: "1.5" } }, { header: { receiptTotal: "$40" } }, { header: { currency: "USD" } },
+    { lines: { 1: { quantity: "2.0" } } }, { lines: { 1: { unitPrice: "10" } } }, { lines: { 1: { total: "20" } } }, { lines: { 1: { description: " Bolt " } } },
+  ])("stays for %o, which stores the same value", (draft) => {
+    expect(after(draft)).toBe(4300);
+  });
+
+  it.each<Partial<Draft>>([
+    { header: { tax: "1.51" } }, { header: { currency: "EUR" } },
+    { lines: { 1: { quantity: "3" } } }, { lines: { 1: { total: "20.01" } } }, { lines: { 1: { partNumber: "B-2" } } }, { removed: [1] },
+  ])("goes for %o, which stores another", (draft) => {
+    expect(after(draft)).toBeNull();
+  });
+});
+
+describe("a finance approval whose receipt changed after the page loaded", () => {
+  const CHANGED = { status: 409, message: "This receipt changed since you opened it; check it and approve again" };
+  const row = { ...receipt, id: "r-1", orgId: "org-1", uploadedByUserId: 8, reimburseePersonId: null, needsReimbursement: false, pushedAt: null, state: "financial_review" };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(receiptRepo.listLineItems).mockResolvedValue([line] as never);
+    vi.mocked(ports).mockReturnValue({
+      households: { householdOf: async (ids: number[]) => ids },
+      personIds: { liveIds: async (ids: number[]) => new Map(ids.map((id) => [id, id])) },
+    } as never);
+  });
+
+  it.each([
+    ["shows earlier figures", { shown: receipt }],
+    ["names no figures", {}],
+  ])("is refused from the figures under the lock when it %s", async (_what, body) => {
+    vi.mocked(receiptRepo.find).mockResolvedValueOnce(row as never).mockResolvedValueOnce({ ...row, receiptTotalCents: 4500 } as never);
+    await expect(receiptService.approveFinancial("r-1", body)).rejects.toMatchObject(CHANGED);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(receiptRepo.move).not.toHaveBeenCalled();
   });
 });
 

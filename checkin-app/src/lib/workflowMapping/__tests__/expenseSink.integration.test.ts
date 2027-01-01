@@ -187,7 +187,7 @@ describe('X5 ExpenseSink → expense intake', () => {
             },
         });
         actor = { ...actor, id: 2, name: 'Finn' };
-        await receiptLibrary.approveFinancial(receiptId, { usdTotal: 108.4 });
+        await receiptLibrary.approveFinancial(receiptId, { shown: await receiptLibrary.get(receiptId, 'finance'), usdTotal: 108.4 });
         expect(pushed).toHaveLength(1);
 
         const { id } = await seedReceipt(receiptId, pushed[0]);

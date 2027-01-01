@@ -225,7 +225,7 @@ async function finalize(prisma: Db, submitter: string, id: string): Promise<void
     }
     if ((await stateOf(id)) === "financial_review") {
         await actAs(prisma, "finance@example.com");
-        await receiptService.approveFinancial(id);
+        await receiptService.approveFinancial(id, { shown: await receiptService.get(id, "finance") });
     }
 }
 

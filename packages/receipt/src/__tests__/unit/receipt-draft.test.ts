@@ -149,6 +149,7 @@ describe("planSave", () => {
   it("writes nothing for an untouched draft, or one edited back to the saved values", () => {
     expect(planSave(receipt, EMPTY_DRAFT)).toEqual([]);
     expect(isDirty(receipt, { ...EMPTY_DRAFT, header: { retailer: "Acme" }, lines: { 1: { quantity: "2" } } })).toBe(false);
+    expect(isDirty(receipt, { ...EMPTY_DRAFT, header: { tax: "1.5" }, lines: { 1: { quantity: "2.0", unitPrice: "5", total: "10" } } })).toBe(false);
   });
 
   it("sends only the changed fields, in dollars, and adds lines before removing any", () => {
@@ -198,8 +199,9 @@ describe("planSave", () => {
   });
 
   it("patches an edited line with its changed fields only", () => {
+    const labelled = { ...receipt, lineItems: [line(1, 2, 500), { ...line(2, 1, 1000), partNumber: "B-2" }] };
     const draft: Draft = { ...EMPTY_DRAFT, lines: { 2: { unitPrice: "9.99", partNumber: "  ", isDelayed: true } } };
-    expect(planSave(receipt, draft)).toEqual([
+    expect(planSave(labelled, draft)).toEqual([
       { path: "/line-items/2", method: "PATCH", body: { unitPrice: 9.99, partNumber: null, isDelayed: true } },
     ]);
   });

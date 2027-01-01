@@ -6,7 +6,7 @@ import { orgSettingsService } from "../../services/orgSettingsService";
 import { receiptService } from "../../services/receiptService";
 import { describeDb, placeIn } from "../helpers/db";
 import type { ReceiptPrincipal } from "../../contract";
-import { ALICE, FINANCE, TEST_ORG_ID, actAs, actions, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead, submitterConfirm } from "../helpers/setup";
+import { ALICE, FINANCE, TEST_ORG_ID, actAs, actions, approveFinancial, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead, submitterConfirm } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
 
@@ -173,7 +173,7 @@ describeDb("the tax and date fields", () => {
     expect(ports.calls.pushes).toHaveLength(0);
     actAs(FINANCE);
     expect((await receiptService.get(r.id, "finance")).financialReviewReasons).toEqual(["submitter_correction"]);
-    await receiptService.approveFinancial(r.id);
+    await approveFinancial(r.id);
     expect(await stateOf(r.id)).toBe("receipt_finalized");
   });
 
@@ -188,7 +188,7 @@ describeDb("the tax and date fields", () => {
     expect(await stateOf(r.id)).toBe("financial_review");
     actAs(FINANCE);
     expect((await receiptService.get(r.id, "finance")).financialReviewReasons).toEqual(["tax", "submitter_correction"]);
-    await receiptService.approveFinancial(r.id);
+    await approveFinancial(r.id);
     expect(await stateOf(r.id)).toBe("receipt_finalized");
   });
 
@@ -237,7 +237,7 @@ describeDb("finance decisions on a receipt one's household is party to", () => {
     await expect(receiptService.rejectFinancial(r.id, "family")).rejects.toMatchObject({ status: 403 });
     expect(await refusals(r.id)).toEqual([[HOUSEMATE.id, "approve"], [HOUSEMATE.id, "reject"]]);
     actAs(FINANCE);
-    await receiptService.approveFinancial(r.id);
+    await approveFinancial(r.id);
     expect(await stateOf(r.id)).toBe("receipt_finalized");
   });
 
