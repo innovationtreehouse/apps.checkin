@@ -18,6 +18,8 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { deletePeopleWithDependents } from '@/test-helpers/membershipCleanup';
+import { giveUndecidedRejection, UNDECIDED_REJECTIONS } from '@/test-helpers/undecidedRejection';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ ...jest.requireActual('@/lib/email'), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -74,7 +76,7 @@ async function wipe() {
     await prisma.auditLog.deleteMany({ where: { OR: [{ actorId: { in: ids } }, { tableName: 'BG_CHECK_EMAIL', affectedEntityId: { in: ackIds } }, { affectedEntityId: { in: ids }, tableName: { in: ['ProgramVolunteer', 'BG_CHECK_ACKNOWLEDGED'] } }] } });
     await prisma.programVolunteer.deleteMany({ where: { personId: { in: ids } } });
     await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
-    await prisma.person.deleteMany({ where: { id: { in: ids } } });
+    await deletePeopleWithDependents(fixtureClient, { id: { in: ids } });
     await prisma.household.deleteMany({ where: { id: { in: people.flatMap((p) => (p.householdId ? [p.householdId] : [])) } } });
 }
 
@@ -160,6 +162,23 @@ it('asks nothing for a volunteer with a current check', async () => {
     expect((await add({ personId: v.id })).status).toBe(200);
     expect((await setCore({ personId: v.id, isCore: true })).status).toBe(200);
     expect(await acks(v.id)).toHaveLength(0);
+    expect(checkEmails()).toHaveLength(0);
+});
+
+it.each(UNDECIDED_REJECTIONS)('answers the same for a current check with an undecided rejection (%s) as for one without', async (rejection) => {
+    const plain = await person({ lastBackgroundCheck: new Date() });
+    const disputed = await person({ lastBackgroundCheck: new Date() });
+    await giveUndecidedRejection(fixtureClient, disputed.id, rejection);
+
+    const answers = async (personId: number) => {
+        const added = await add({ personId });
+        const madeCore = await setCore({ personId, isCore: true });
+        return { statuses: [added.status, madeCore.status], keys: [Object.keys(await added.json()), Object.keys(await madeCore.json())] };
+    };
+    const expected = await answers(plain.id);
+    expect(expected.statuses).toEqual([200, 200]);
+    expect(await answers(disputed.id)).toEqual(expected);
+    expect(await acks(disputed.id)).toHaveLength(0);
     expect(checkEmails()).toHaveLength(0);
 });
 

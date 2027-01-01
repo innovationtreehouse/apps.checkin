@@ -1,5 +1,5 @@
 import type { DbClient } from "@/lib/db-client";
-import { checkStanding, disputingReviews, householdQualifies, type CheckReviewFacts, type HouseholdCheckStandings } from "@/lib/membership/checkStanding";
+import { checkStanding, disputingReviews, householdQualifies, type CheckReviewFacts, type HouseholdCheckStandings } from "@/lib/membership/checkRejections";
 import { checkFailureReasons, failingCheckHouseholds } from "@/lib/membership/compliance/households";
 
 const policy = {

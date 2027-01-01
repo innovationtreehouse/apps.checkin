@@ -25,7 +25,7 @@ import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { searchId } from "@/lib/searchId";
 import { withArchivedHouseholds } from "@/lib/household/archived";
 import { ArchivedHouseholdError } from "@/lib/household/archiveGuard";
-import { householdCheckStandings } from "@/lib/membership/checkStanding";
+import { householdCheckStandings } from "@/lib/membership/checkRejections";
 import { noteStands } from "@/lib/membership/notRenewing";
 import { orgToday } from "@/lib/appSettings";
 import { handler, ApiResponseError } from "@/security/handler";

@@ -321,6 +321,10 @@ jobs:
         if: needs.changes.outputs.app == 'true' && matrix.shard == 1
         run: node scripts/test-eslint-plugin-money.mjs
 
+      - name: Test the check-rejections import rule
+        if: needs.changes.outputs.app == 'true' && matrix.shard == 1
+        run: node scripts/test-eslint-check-rejections.mjs
+
       - name: Lint
         if: needs.changes.outputs.app == 'true' && matrix.shard == 1
         run: npm run lint

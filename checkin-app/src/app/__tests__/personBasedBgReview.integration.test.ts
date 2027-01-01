@@ -17,7 +17,7 @@ import { attest, boardReopenWrongPersonClose, boardResetReview, eligibleReviewPr
 import { activate } from '@/lib/membership/payment';
 import { archiveApplication, closeHouseholdApplications, lockOpenApplications, unarchiveApplication } from '@/lib/membership/archive';
 import { releaseDepartedRejection, settleApplicationsAwaitingCheck, settleHouseholdBg } from '@/lib/membership/settleHouseholdBg';
-import { householdCheckStandings } from '@/lib/membership/checkStanding';
+import { householdCheckStandings } from '@/lib/membership/checkRejections';
 import { notifyBoardCheckRejected, notifyBoardPaidReject } from '@/lib/membership/boardAlerts';
 import { withdrawOutbox } from '@/lib/emailOutbox';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';

@@ -1,7 +1,8 @@
 import type { CheckGate, Prisma } from "@/generated/prisma/client";
 import type { DbClient, TxClient } from "@/lib/db-client";
 import prisma from "@/lib/prisma";
-import { checkValidForApplication, householdCheckStandings, householdCheckStarted, householdQualifies, jsonField } from "@/lib/membership/checkStanding";
+import { householdCheckStandings, householdQualifies } from "@/lib/membership/checkRejections";
+import { checkValidForApplication, householdCheckStarted, jsonField } from "@/lib/membership/checkStanding";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { openProcess, type ProcessStatus } from "@/lib/membership/lifecycle";
 import { lockProcessRows } from "@/lib/lockOrder";

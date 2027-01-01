@@ -25,8 +25,11 @@ import { ArchivedHouseholdError, lockLiveHouseholdsOf } from '@/lib/household/ar
 jest.mock('@/lib/orgMembership', () => ({ ...jest.requireActual('@/lib/orgMembership'), isActiveOrgMember: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/membership/checkStanding', () => ({
     ...jest.requireActual('@/lib/membership/checkStanding'),
-    checkStanding: jest.fn().mockReturnValue('CLEARED'),
     checkValidFor: jest.fn().mockResolvedValue(new Date('2000-01-01')),
+}));
+jest.mock('@/lib/membership/checkRejections', () => ({
+    ...jest.requireActual('@/lib/membership/checkRejections'),
+    checkStanding: jest.fn().mockReturnValue('CLEARED'),
     loadCheckReviews: jest.fn().mockResolvedValue(new Map()),
 }));
 jest.mock("@/lib/household/archiveGuard", () => ({
@@ -527,7 +530,7 @@ describe('POST /api/programs — a leader who does not meet the policy', () => {
     });
 
     it('is refused without a current background-check clearance', async () => {
-        (jest.requireMock('@/lib/membership/checkStanding').checkStanding as jest.Mock).mockReturnValueOnce('NONE');
+        (jest.requireMock('@/lib/membership/checkRejections').checkStanding as jest.Mock).mockReturnValueOnce('NONE');
         const res = await create();
         expect(res.status).toBe(400);
         expect((await res.json()).error).toMatch(/background-check clearance/);

@@ -20,8 +20,8 @@ jest.mock('@/lib/membership/personAgreementTriggers', () => ({ openPersonAgreeme
 jest.mock('@/lib/membership/checkStanding', () => ({
     ...jest.requireActual('@/lib/membership/checkStanding'),
     checkValidFor: jest.fn().mockResolvedValue(new Date('2099-01-01T00:00:00Z')),
-    loadCheckReviews: jest.fn().mockResolvedValue(new Map()),
 }));
+jest.mock('@/lib/membership/checkRejections', () => ({ ...jest.requireActual('@/lib/membership/checkRejections'), loadCheckReviews: jest.fn().mockResolvedValue(new Map()) }));
 
 const tx = {
     programAdministrator: { create: jest.fn(), delete: jest.fn() },

@@ -1,4 +1,5 @@
-import { checkStanding, checkValidFor, checkValidForApplication, checkValidForLiveYear, disputingReviews, householdQualifies, rejectionHistory, sentBackForSubject, type CheckReviewFacts, type CheckStanding } from '@/lib/membership/checkStanding';
+import { checkStanding, disputingReviews, householdQualifies, rejectionHistory, sentBackForSubject, type CheckReviewFacts, type CheckStanding } from '@/lib/membership/checkRejections';
+import { checkValidFor, checkValidForApplication, checkValidForLiveYear } from '@/lib/membership/checkStanding';
 import type { DbClient } from '@/lib/db-client';
 
 const THRESHOLD = new Date('2026-01-01T00:00:00Z');

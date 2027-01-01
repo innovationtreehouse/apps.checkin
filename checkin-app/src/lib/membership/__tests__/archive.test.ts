@@ -10,7 +10,7 @@ import { settleAfterEvent } from '@/lib/membership/settleHouseholdBg';
 import { pickUpMissedSignature } from '@/lib/membership/external';
 import { reviewHouseholds, throwIfMoved } from '@/lib/membership/review';
 import { hasHouseholdConflict } from '@/lib/conflictOfInterest';
-import { reviewHoldsRejection } from '@/lib/membership/checkStanding';
+import { reviewHoldsRejection } from '@/lib/membership/checkRejections';
 import { refreshCheckGates } from '@/lib/membership/checkGate';
 import { lockAndFindDeniedHousehold } from '@/lib/membership/householdStatus';
 
@@ -41,7 +41,7 @@ jest.mock('@/lib/membership/signingRequestCopy', () => ({ copySigningToRequests:
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/logger', () => ({ ...jest.requireActual('@/lib/logger'), logBackendError: jest.fn() }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
-jest.mock('@/lib/membership/checkStanding', () => ({ reviewHoldsRejection: jest.fn().mockResolvedValue(false) }));
+jest.mock('@/lib/membership/checkRejections', () => ({ reviewHoldsRejection: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/membership/checkGate', () => ({ refreshCheckGates: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/membership/householdStatus', () => ({ lockAndFindDeniedHousehold: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/membership/external', () => ({

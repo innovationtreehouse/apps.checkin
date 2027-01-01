@@ -2,14 +2,15 @@
  * @jest-environment node
  */
 import { LEADER_EMAIL_REQUIRED, LEADER_NEEDS_EMAIL, leaderEmailClearRefusal, leaderEmailRefusal, leaderIneligibilities, leaderIneligibilityReason, leadsUnfinishedProgram } from '@/lib/programs/leaderEligibility';
-import { checkValidFor, loadCheckReviews } from '@/lib/membership/checkStanding';
+import { loadCheckReviews } from '@/lib/membership/checkRejections';
+import { checkValidFor } from '@/lib/membership/checkStanding';
 import type { DbClient } from '@/lib/db-client';
 
 jest.mock('@/lib/membership/checkStanding', () => ({
     ...jest.requireActual('@/lib/membership/checkStanding'),
     checkValidFor: jest.fn(),
-    loadCheckReviews: jest.fn(),
 }));
+jest.mock('@/lib/membership/checkRejections', () => ({ ...jest.requireActual('@/lib/membership/checkRejections'), loadCheckReviews: jest.fn() }));
 
 const db = {} as DbClient;
 

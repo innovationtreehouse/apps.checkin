@@ -16,7 +16,7 @@ import { activate, activateByProcessId, certifyPaymentPlan } from '@/lib/members
 import { logBackendError } from '@/lib/logger';
 import { openPersonBgForNewMember } from '@/lib/membership/personBgTriggers';
 import { openPersonAgreementForNewMember } from '@/lib/membership/personAgreementTriggers';
-import { householdHasDisputedCheck } from '@/lib/membership/checkStanding';
+import { householdHasDisputedCheck } from '@/lib/membership/checkRejections';
 import { GRANT_NEEDS_LEAD_EMAIL, hasLeadWithEmail } from '@/lib/household/leads';
 import { HOUSEHOLD_CHANGED } from '@/lib/membership/grantRefusals';
 import { settleAfterEvent } from '@/lib/membership/settleHouseholdBg';
@@ -50,7 +50,7 @@ jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.f
 jest.mock('@/lib/emailOutbox', () => ({ enqueueToHouseholdLeads: jest.fn().mockResolvedValue([81, 82]), deliverOutbox: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/household/leads', () => ({ ...jest.requireActual('@/lib/household/leads'), hasLeadWithEmail: jest.fn().mockResolvedValue(true) }));
-jest.mock('@/lib/membership/checkStanding', () => ({ householdHasDisputedCheck: jest.fn().mockResolvedValue(false) }));
+jest.mock('@/lib/membership/checkRejections', () => ({ householdHasDisputedCheck: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/membership/checkGate', () => ({ refreshCheckGates: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/membership/householdStatus', () => ({

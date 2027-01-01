@@ -1,6 +1,6 @@
 import type { DbClient } from "@/lib/db-client";
 import { leadMembersWhere } from "@/lib/household/leads";
-import { checkStandingsByHousehold, householdQualifies, type HouseholdCheckStandings } from "@/lib/membership/checkStanding";
+import { checkStandingsByHousehold, householdQualifies, type HouseholdCheckStandings } from "@/lib/membership/checkRejections";
 import { bgThresholdForYear } from "@/lib/membership/renewal";
 import type { CompliancePolicy } from "./policy";
 

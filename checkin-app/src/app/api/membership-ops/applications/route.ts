@@ -3,7 +3,7 @@ import prisma from "@/lib/prisma";
 import { handler } from "@/security/handler";
 import { openProcess } from "@/lib/membership/lifecycle";
 import { recordedBlockFrom } from "@/lib/membership/checkGate";
-import { rejectionHistory } from "@/lib/membership/checkStanding";
+import { rejectionHistory } from "@/lib/membership/checkRejections";
 import { isNotRenewingRenewal } from "@/lib/membership/notRenewing";
 import { lastWrongPersonClose } from "@/lib/membership/rules/checkReviewReset";
 

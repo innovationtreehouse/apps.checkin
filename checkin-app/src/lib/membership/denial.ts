@@ -16,7 +16,7 @@ import { recordPaymentException, type PaymentExceptionKind } from "@/lib/finance
 import { enqueueBoardPaymentException } from "@/lib/membership/boardAlerts";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { lockProcessRows } from "@/lib/lockOrder";
-import { reviewHoldsRejection } from "@/lib/membership/checkStanding";
+import { reviewHoldsRejection } from "@/lib/membership/checkRejections";
 import { fromWhere } from "@/lib/membership/lifecycle";
 
 export const DENIAL_REVOKE_REASON = "household denied";

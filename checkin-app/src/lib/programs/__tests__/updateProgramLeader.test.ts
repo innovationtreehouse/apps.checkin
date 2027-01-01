@@ -11,7 +11,8 @@ import { isActiveOrgMember } from '@/lib/orgMembership';
 import { enqueueLeaderChange } from '@/lib/changeNotices';
 import { deliverOutbox } from '@/lib/emailOutbox';
 import { ANSWER_HOUSEHOLD_FIRST, SIGN_IN_FIRST } from '@/lib/person/positionEligibility';
-import { checkValidFor, loadCheckReviews } from '@/lib/membership/checkStanding';
+import { loadCheckReviews } from '@/lib/membership/checkRejections';
+import { checkValidFor } from '@/lib/membership/checkStanding';
 
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn() } }));
 jest.mock('@/lib/programAnnounce', () => ({ maybeAnnounceOnOpen: jest.fn().mockResolvedValue(undefined) }));
@@ -25,8 +26,8 @@ jest.mock('@/lib/emailOutbox', () => ({ ...jest.requireActual('@/lib/emailOutbox
 jest.mock('@/lib/membership/checkStanding', () => ({
     ...jest.requireActual('@/lib/membership/checkStanding'),
     checkValidFor: jest.fn(),
-    loadCheckReviews: jest.fn(),
 }));
+jest.mock('@/lib/membership/checkRejections', () => ({ ...jest.requireActual('@/lib/membership/checkRejections'), loadCheckReviews: jest.fn() }));
 
 const program = {
     id: 5, name: 'Robotics', leadMentorId: 7, phase: 'PLANNING', enrollmentStatus: 'CLOSED',

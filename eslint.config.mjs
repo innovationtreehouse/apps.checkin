@@ -59,6 +59,47 @@ const fixtureClientImport = [
   },
 ];
 
+// One reviewer's background-check rejection is the Board's and the reviewers' to know
+// until it is decided, so only the files listed below read rejections. Types stay
+// importable. The regex covers the `@/` alias and relative paths.
+const checkRejectionsImport = [
+  {
+    regex: "(^|/)checkRejections(\\.js)?$",
+    message:
+      "Only the files listed in eslint.config.mjs read background-check rejections. Ask by the check date alone: checkDateValid with checkValidFor, checkValidForApplication or checkValidForLiveYear (lib/membership/checkStanding), or peopleLackingCurrentCheck (lib/membership/positionCheck).",
+    allowTypeImports: true,
+  },
+];
+
+// Files that read rejections, one reason each.
+const checkRejectionsReaders = [
+  // Board's applications list: shows each review's decisions.
+  "checkin-app/src/app/api/membership-ops/applications/route.ts",
+  // Board's household page: says when a rejection counts against someone in it.
+  "checkin-app/src/app/api/membership-ops/households/route.ts",
+  // Refuses to close a review whose rejection closing would erase.
+  "checkin-app/src/lib/membership/archive.ts",
+  // Works out the stored check gate of an application.
+  "checkin-app/src/lib/membership/checkGate.ts",
+  // Board's compliance report.
+  "checkin-app/src/lib/membership/compliance/households.ts",
+  "checkin-app/src/lib/membership/compliance/people.ts",
+  // Keeps a denied household's rejected reviews open.
+  "checkin-app/src/lib/membership/denial.ts",
+  // Decides whether a payment activates the household.
+  "checkin-app/src/lib/membership/payment.ts",
+  // Decides whether a revoked household may be reactivated.
+  "checkin-app/src/lib/membership/reactivate.ts",
+  // The review itself: decisions, resets and closing.
+  "checkin-app/src/lib/membership/review.ts",
+  // Moves an application when its people's reviews change.
+  "checkin-app/src/lib/membership/settleHouseholdBg.ts",
+  // Refuses a merge that would lose or move a rejection.
+  "checkin-app/src/lib/person/merge/execute.ts",
+  // Decides who may be named a program's leader or administrator.
+  "checkin-app/src/lib/programs/leaderEligibility.ts",
+];
+
 // A page's role gate comes from its nav section module, so the page and the nav
 // cannot drift. An empty list is the plain sign-in gate.
 const literalRoleGateRules = [
@@ -285,6 +326,12 @@ const eslintConfig = defineConfig([
       "checkin-app/prisma/seed.ts",
     ],
     rules: {
+      "@typescript-eslint/no-restricted-imports": ["error", { patterns: [...fixtureClientImport, ...checkRejectionsImport] }],
+    },
+  },
+  {
+    files: checkRejectionsReaders,
+    rules: {
       "@typescript-eslint/no-restricted-imports": ["error", { patterns: fixtureClientImport }],
     },
   },
@@ -305,7 +352,7 @@ const eslintConfig = defineConfig([
     rules: {
       "@typescript-eslint/no-restricted-imports": [
         "error",
-        { patterns: [...noPrismaValueImport, ...fixtureClientImport] },
+        { patterns: [...noPrismaValueImport, ...fixtureClientImport, ...checkRejectionsImport] },
       ],
     },
   },
@@ -339,7 +386,7 @@ const eslintConfig = defineConfig([
     files: ["checkin-app/src/lib/**/rules/**/*.ts", "packages/*/src/**/rules/**/*.ts"],
     ignores: ["**/__tests__/**", "**/*.test.ts"],
     rules: {
-      "@typescript-eslint/no-restricted-imports": ["error", { patterns: [...rulesImports, ...fixtureClientImport] }],
+      "@typescript-eslint/no-restricted-imports": ["error", { patterns: [...rulesImports, ...fixtureClientImport, ...checkRejectionsImport] }],
       "no-restricted-syntax": [
         "error",
         ...rulesSyntax,
@@ -357,7 +404,7 @@ const eslintConfig = defineConfig([
     rules: {
       "@typescript-eslint/no-restricted-imports": [
         "error",
-        { patterns: [...rulesImports, ...noPrismaValueImport, ...fixtureClientImport] },
+        { patterns: [...rulesImports, ...noPrismaValueImport, ...fixtureClientImport, ...checkRejectionsImport] },
       ],
     },
   },

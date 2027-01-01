@@ -1,7 +1,8 @@
 import type { DbClient } from "@/lib/db-client";
 import prisma from "@/lib/prisma";
 import { isActiveOrgMember } from "@/lib/orgMembership";
-import { checkStanding, checkValidFor, loadCheckReviews, type CheckStanding } from "@/lib/membership/checkStanding";
+import { checkStanding, loadCheckReviews, type CheckStanding } from "@/lib/membership/checkRejections";
+import { checkValidFor } from "@/lib/membership/checkStanding";
 
 /**
  * Why someone may not newly lead a program, or null when they may: a leader is in
