@@ -2,14 +2,20 @@
  * @jest-environment node
  *
  * A staff add into an existing household re-checks that household's emergency contacts in the
- * add's transaction and returns the warning.
+ * add's transaction and returns the warning. It asks before adding a second person of one name to
+ * the household, after every other refusal.
  */
 
 import type { NextRequest } from "next/server";
+import { SAME_NAME_CODE } from "@checkin/component-kit/sameName";
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { POST } from "@/app/api/membership-ops/people/route";
 import { reconcileAndWarn } from "@/lib/emergencyContacts/service";
+import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { isTreehouseHousehold } from "@/lib/household/treehouseAccount";
+import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
+import { findSelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { createInOwnHousehold } from "@/lib/person/ownHousehold";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
@@ -24,17 +30,17 @@ jest.mock("@/lib/prisma", () => ({
 }));
 jest.mock("@/lib/appSettings", () => ({ ...jest.requireActual("@/lib/appSettings"), orgToday: jest.fn().mockResolvedValue(new Date("2026-12-12")) }));
 jest.mock("@/lib/roles", () => ({ ...jest.requireActual("@/lib/roles"), lockBoardRoles: jest.fn() }));
-jest.mock("@/lib/membership/householdStatus", () => ({ ...jest.requireActual("@/lib/membership/householdStatus"), lockAndFindDeniedHousehold: jest.fn().mockResolvedValue(null) }));
+jest.mock("@/lib/membership/householdStatus", () => ({ ...jest.requireActual("@/lib/membership/householdStatus"), lockAndFindDeniedHousehold: jest.fn().mockResolvedValue(null), raiseDeniedHouseholdActivity: jest.fn() }));
 jest.mock("@/lib/household/archiveGuard", () => ({ ...jest.requireActual("@/lib/household/archiveGuard"), lockLiveHouseholds: jest.fn() }));
 jest.mock("@/lib/household/treehouseAccount", () => ({ ...jest.requireActual("@/lib/household/treehouseAccount"), isTreehouseHousehold: jest.fn().mockResolvedValue(false) }));
-jest.mock("@/lib/membership/selfGrantGuard", () => ({ ...jest.requireActual("@/lib/membership/selfGrantGuard"), findSelfGrantRefusal: jest.fn().mockResolvedValue(null) }));
+jest.mock("@/lib/membership/selfGrantGuard", () => ({ ...jest.requireActual("@/lib/membership/selfGrantGuard"), findSelfGrantRefusal: jest.fn().mockResolvedValue(null), recordSelfGrantRefusal: jest.fn() }));
 jest.mock("@/lib/person/mailAliases", () => ({ removeAliasesForSignInEmail: jest.fn() }));
 jest.mock("@/lib/person/mintId", () => ({ mintPersonId: jest.fn().mockResolvedValue(500) }));
 jest.mock("@/lib/person/ownHousehold", () => ({ createInOwnHousehold: jest.fn() }));
 jest.mock("@/lib/emergencyContacts/service", () => ({ reconcileAndWarn: jest.fn() }));
 
 const reconcile = reconcileAndWarn as jest.Mock;
-const tx = { person: { create: jest.fn(), count: jest.fn().mockResolvedValue(1) }, auditLog: { create: jest.fn() } };
+const tx = { person: { create: jest.fn(), count: jest.fn().mockResolvedValue(1), findMany: jest.fn().mockResolvedValue([]) }, auditLog: { create: jest.fn() } };
 
 const WARNING = {
     code: "EMERGENCY_CONTACT_CONFLICT",
@@ -133,6 +139,60 @@ describe("POST /api/membership-ops/people — joining an existing household", ()
 
         expect(res.status).toBe(409);
         expect(reconcile).not.toHaveBeenCalled();
+    });
+});
+
+describe("POST /api/membership-ops/people — a name already in the household", () => {
+    const KID = { name: " kid  ONE ", dob: "2015-01-01" };
+
+    beforeEach(() => {
+        tx.person.findMany.mockResolvedValue([{ id: 41, name: "Kid One", email: null }, { id: 42, name: "Kid Oneida", email: null }]);
+        reconcile.mockResolvedValue(null);
+    });
+    afterEach(() => { tx.person.findMany.mockResolvedValue([]); });
+
+    it.each([
+        ["the household chosen", { householdId: 70 }],
+        ["the household of a parent on file", { parentEmail: "parent@example.com" }],
+    ])("asks before adding them to %s, creating nobody", async (_which, joins) => {
+        (prisma.person.findUnique as jest.Mock).mockResolvedValue({ id: 7, householdId: 70 });
+
+        for (const extra of [{}, { acknowledgeSameName: "yes" }]) {
+            const res = await post({ ...KID, ...joins, ...extra });
+
+            expect(res.status).toBe(409);
+            const body = await res.json();
+            expect(body.code).toBe(SAME_NAME_CODE);
+            expect(body.error).toContain("Kid One (#41)");
+            expect(body.error).not.toContain("#42");
+        }
+        expect(tx.person.findMany.mock.calls[0][0].where).toMatchObject({ householdId: 70 });
+        expect(tx.person.create).not.toHaveBeenCalled();
+        expect(tx.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it("adds them once the name is acknowledged", async () => {
+        expect((await post({ ...KID, householdId: 70, acknowledgeSameName: true })).status).toBe(200);
+        expect(tx.person.create).toHaveBeenCalledTimes(1);
+    });
+
+    const ownHousehold = { actorId: 3, affectedEntityId: 70, newData: {} };
+    it.each<[string, number, () => unknown]>([
+        ["the actor's own household", 403, () => jest.mocked(findSelfGrantRefusal).mockResolvedValueOnce(ownHousehold)],
+        ["a household the actor joined meanwhile", 403, () => jest.mocked(findSelfGrantRefusal).mockResolvedValueOnce(null).mockResolvedValueOnce(ownHousehold)],
+        ["a denied household", 409, () => jest.mocked(lockAndFindDeniedHousehold).mockResolvedValueOnce(70)],
+        ["an archived household", 409, () => jest.mocked(lockLiveHouseholds).mockRejectedValueOnce(new ArchivedHouseholdError())],
+        ["a Treehouse account's household", 409, () => jest.mocked(isTreehouseHousehold).mockResolvedValueOnce(true)],
+    ])("refuses %s without naming anyone", async (_which, status, arrange) => {
+        arrange();
+
+        const res = await post({ ...KID, householdId: 70 });
+
+        expect(res.status).toBe(status);
+        const body = await res.json();
+        expect(body.code).not.toBe(SAME_NAME_CODE);
+        expect(body.error).not.toContain("Kid One");
+        expect(tx.person.findMany).not.toHaveBeenCalled();
     });
 });
 

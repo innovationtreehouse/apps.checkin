@@ -14,6 +14,7 @@ const RACING_SUITES = [
     'selfGrantRefusalAudit',
     'people/merge/__tests__/route',
     'contacts/__tests__/route',
+    'adminParticipants',
     'adminRolesAPI',
     'checkStarted',
     'closeAsEvent',

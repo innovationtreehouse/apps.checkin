@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { SAME_NAME_CODE } from "@checkin/component-kit/sameName";
 import { orgToday } from "@/lib/appSettings";
 import prisma from "@/lib/prisma";
 import type { AgeToCome } from "@/generated/prisma/client";
@@ -9,6 +10,7 @@ import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { type EmergencyContactWarning, reconcileAndWarn } from "@/lib/emergencyContacts/service";
 import { acceptedAgeToCome, AGE_REQUIRED_REFUSAL, InvalidDobError, normalizeAdultDob } from "@/lib/person/adultDob";
 import { nameWrite } from "@/lib/person/name";
+import { peopleNamed } from "@/lib/person/sameName";
 import { createInOwnHousehold, type OwnHouseholdPerson } from "@/lib/person/ownHousehold";
 import { addPersonToHousehold, createPersonInHousehold } from "@/lib/person/householdCommands";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
@@ -37,6 +39,14 @@ class LeaderlessHouseholdAddError extends Error {}
 class SelfGrantAddError extends Error {
     constructor(public readonly refusal: SelfGrantRefusal) {
         super("own household");
+    }
+}
+
+/** Someone in the household the person would join has their name, and the actor has not said to go ahead. */
+class SameNameAddError extends Error {
+    constructor(people: readonly { id: number; name: string; email: string | null }[]) {
+        const who = people.map((p) => `${p.name} (${[`#${p.id}`, p.email].filter(Boolean).join(", ")})`).join("; ");
+        super(`Already in this household with this name: ${who}. Add a new person only if this is someone else.`);
     }
 }
 
@@ -75,6 +85,7 @@ type AddPersonBody = {
     ageToCome?: unknown;
     householdId?: number;
     alreadyMember?: unknown;
+    acknowledgeSameName?: unknown;
 };
 
 export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (req, auth) => {
@@ -206,6 +217,10 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                 // Re-read under the Household lock, so an actor who joined the household since the check above is refused.
                 const lockedRefusal = await ownHouseholdRefusal(tx, targetHouseholdId);
                 if (lockedRefusal) throw new SelfGrantAddError(lockedRefusal);
+                // Under the Household lock, so a repeated save sees the person the first one added. A household
+                // with no lead has no members, so nobody is asked about a name and then refused for want of a lead.
+                const sameName = body.acknowledgeSameName === true ? [] : await peopleNamed(tx, personName, targetHouseholdId);
+                if (sameName.length > 0) throw new SameNameAddError(sameName);
                 // Read under the Household lock, the one a lead demote takes, so a demote can't empty it meanwhile.
                 if (await tx.person.count({ where: householdLeadsWhere(targetHouseholdId) }) === 0) {
                     throw new LeaderlessHouseholdAddError();
@@ -252,6 +267,9 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
         if (error instanceof SelfGrantAddError) {
             await recordSelfGrantRefusal(prisma, error.refusal);
             return apiError(OWN_HOUSEHOLD_ADD, 403);
+        }
+        if (error instanceof SameNameAddError) {
+            return NextResponse.json({ error: error.message, code: SAME_NAME_CODE }, { status: 409 });
         }
         if (error instanceof LeaderlessHouseholdAddError) {
             return apiError("That household has no lead, so no one can be added to it. Choose a household that has a lead, or add this person in a household of their own.", 409);
