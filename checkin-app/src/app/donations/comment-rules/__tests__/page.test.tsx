@@ -1,12 +1,10 @@
 jest.mock("next/navigation", () => jest.requireActual("@/test-helpers/rtl").navMock({ followUrl: true }));
+jest.mock("next-auth/react", () => jest.requireActual("@/test-helpers/rtl").authMock());
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import CommentRulesPage from "@checkin/bulk-donation/pages/commentRules";
-import { ViewerProvider } from "@checkin/component-ui";
-import { mockFetchJson, renderWithProviders, resetRtl } from "@/test-helpers/rtl";
+import { mockFetchJson, renderWithProviders, resetRtl, setSession } from "@/test-helpers/rtl";
 
 beforeEach(() => resetRtl());
-
-const finance = { id: 1, ageBand: "adult" as const, isFinance: true, isBoardMember: false, isOperations: false, isInventoryManager: false };
 
 it("asks before deleting a comment rule, naming its comment and owner", async () => {
   const fetchMock = mockFetchJson({
@@ -14,7 +12,8 @@ it("asks before deleting a comment rule, naming its comment and owner", async ()
     "/api/budget-owners": [{ id: 7, name: "Robotics team" }],
   });
   const deletes = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([url]) => url);
-  renderWithProviders(<ViewerProvider viewer={finance}><CommentRulesPage /></ViewerProvider>);
+  setSession({ id: 1, isFinance: true });
+  renderWithProviders(<CommentRulesPage />);
   await screen.findByText("Robotics team");
 
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
