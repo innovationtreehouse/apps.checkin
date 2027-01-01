@@ -3,12 +3,13 @@
  */
 /**
  * The eligible-participants staff search returns names only: an
- * EligibleCandidate row keeps id, name and the computed age label, and drops
- * any contact or date-of-birth field a query might over-select.
+ * EligibleCandidate row keeps id, name, the computed age label and
+ * ownHousehold, and drops any contact or date-of-birth field a query might over-select.
  */
 import '@/security/registry';
 import { stripValue } from '@/security/stripper';
 import type { CallerContext } from '@/security/access-resolvers';
+import { getRoute } from '@/security/core';
 
 function ctx(): CallerContext {
     return {
@@ -26,7 +27,16 @@ function ctx(): CallerContext {
     };
 }
 
-it('keeps id, name and ageWarning; drops email and dateOfBirth', () => {
-    const row = { id: 5, name: 'Kiki Kid', ageWarning: 'Too young', email: 'kiki@example.com', dateOfBirth: '2018-01-01', phone: '5125550000' };
-    expect(stripValue('EligibleCandidate', row, ['public'], ctx())).toEqual({ id: 5, name: 'Kiki Kid', ageWarning: 'Too young' });
+const VIEWS = getRoute('GET /api/programs/[id]/eligible-participants')?.orderedView ?? [];
+
+it('admits the roster staff roles', () => {
+    expect(VIEWS.map(([role]) => role)).toEqual(['isSysadmin', 'isBoardMember', 'isFinance', 'programLeadMentor', 'programAdministrator']);
+});
+
+it.each(VIEWS)('%s keeps id, name, ageWarning and ownHousehold; drops email and dateOfBirth', (_role, tokens) => {
+    for (const ownHousehold of [true, false]) {
+        const kept = { id: 5, name: 'Kiki Kid', ageWarning: 'Too young', ownHousehold };
+        const row = { ...kept, email: 'kiki@example.com', dateOfBirth: '2018-01-01', phone: '5125550000' };
+        expect(stripValue('EligibleCandidate', row, tokens, ctx())).toEqual(kept);
+    }
 });

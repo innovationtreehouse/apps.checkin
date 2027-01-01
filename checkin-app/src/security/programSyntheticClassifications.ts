@@ -7,6 +7,8 @@
  * id and name, plus `ageWarning`, the program's
  * age-bound label ("Too young", "Too old", "DOB missing", "Adult") or null.
  * The label is computed server-side so no date of birth leaves.
+ * `ownHousehold` is true when the row's person is the viewer or in the viewer's
+ * household; it tells a viewer only about their own, so it is `public`.
  *
  * ProgramRosterAge — one roster person's age in whole years at the program's
  * start (GET /api/programs/[id]), computed from date of birth so the date itself
@@ -18,6 +20,8 @@
  * date or result ships. It derives from Person.lastBackgroundCheck, so
  * `bgCheckLapsed` carries that field's `internal` tier; the run's leader reaches
  * it through their_led_program_staff, bound on `programId`.
+ * `ownHousehold` is true when that person is the viewer or in the viewer's
+ * household; it is `internal`, so it reaches the roles that may change volunteers.
  *
  * UnconfirmedStockRow / UnconfirmedStockSettlement — the board's unconfirmed
  * Shopify stock screen (GET /api/finance-ops/shopify-stock and its settle POST):
@@ -106,6 +110,7 @@ export const classifications = {
     id: "public",
     name: "public",
     ageWarning: "public",
+    ownHousehold: "public",
   },
   ProgramRosterAge: {
     personId: "public",
@@ -115,6 +120,7 @@ export const classifications = {
     personId: "public",
     programId: "public",
     bgCheckLapsed: "internal",
+    ownHousehold: "internal",
   },
   CarryOverCandidate: {
     personId: "public",

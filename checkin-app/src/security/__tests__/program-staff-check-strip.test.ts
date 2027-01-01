@@ -2,8 +2,9 @@
  * @jest-environment node
  */
 /**
- * Whether a run's staff member has a lapsed background check, on
- * GET /api/programs/[id], reaches the run's leader, the Board and sysadmin.
+ * Whether a run's staff member has a lapsed background check, and whether they
+ * are in the viewer's own household, on GET /api/programs/[id], reach the run's
+ * leader, the Board and sysadmin.
  * Every other view keeps the personId and programId alone, and no view gets a
  * check date.
  */
@@ -33,7 +34,7 @@ function ctx(opts: Partial<CallerContext> = {}): CallerContext {
 const ENDPOINT = 'GET /api/programs/[id]';
 const RUN = 42;
 const STAFF = 7;
-const row = { personId: STAFF, programId: RUN, bgCheckLapsed: true };
+const row = { personId: STAFF, programId: RUN, bgCheckLapsed: true, ownHousehold: true };
 const bare = { personId: STAFF, programId: RUN };
 
 function view(role: Role): readonly Token[] {
@@ -63,9 +64,10 @@ describe('ProgramStaffCheck on GET /api/programs/[id]', () => {
         expect(route?.rosterModels).toContain('ProgramStaffCheck');
     });
 
-    it.each(GRANTED)('%s sees whether the check has lapsed', role => {
+    it.each(GRANTED)('%s sees whether the check has lapsed and ownHousehold', role => {
         expect(strip(role, caller(role))).toEqual(row);
-        expect(strip(role, caller(role), { ...row, bgCheckLapsed: false })).toEqual({ ...row, bgCheckLapsed: false });
+        const other = { ...row, bgCheckLapsed: false, ownHousehold: false };
+        expect(strip(role, caller(role), other)).toEqual(other);
     });
 
     const others = (getRoute(ENDPOINT)?.orderedView ?? []).map(([role]) => role).filter(role => !GRANTED.includes(role));
