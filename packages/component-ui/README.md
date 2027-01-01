@@ -78,3 +78,9 @@ A loop of writes passes `invalidate: false` on each and calls
 re-read anything.
 
 Retries and re-reads assume a GET does not change business state.
+
+## Actions that can't be undone
+
+`ConfirmButton` is the button for a delete, a withdrawal or a revoke. It always
+asks first, and its required `loss` says what will be lost, by name. The dialog
+stays open while the action runs and after a refusal.

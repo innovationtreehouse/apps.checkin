@@ -1,9 +1,9 @@
 "use client";
 import { useState } from "react";
-import { ActionIcon, Badge, Button, Group, Select, Table, Text, Title } from "@mantine/core";
+import { Badge, Button, Group, Select, Table, Text, Title } from "@mantine/core";
 import { IconTrash } from "@tabler/icons-react";
 import { send, useLoad, useRoles } from "../components/api";
-import { InactivePickWarning, LoadError, QuickBooksListsRefresh } from "@checkin/component-ui";
+import { ConfirmButton, InactivePickWarning, LoadError, QuickBooksListsRefresh } from "@checkin/component-ui";
 import { LINE_ACCOUNT_TYPES } from "@checkin/quickbooks/accountTypes";
 
 interface QbAccount {
@@ -58,9 +58,18 @@ export default function QbAccountsPage() {
                 </Table.Td>
                 <Table.Td>
                   {isFinance && (
-                    <ActionIcon variant="subtle" color="red" aria-label="Delete account" onClick={async () => { if (await send(`/qb-accounts/${a.id}`, "DELETE", {}, "Account deleted")) accounts.reload(); }}>
-                      <IconTrash size={16} />
-                    </ActionIcon>
+                    <ConfirmButton
+                      variant="subtle"
+                      label="Delete account"
+                      icon={<IconTrash size={16} />}
+                      title="Delete this account?"
+                      loss={<>This takes <strong>{a.name}</strong> off this list, so new rules and held lines can&apos;t pick it. Rules that already use it keep it. To get it back, you would have to add it again.</>}
+                      onConfirm={async () => {
+                        const deleted = await send(`/qb-accounts/${a.id}`, "DELETE", {}, "Account deleted");
+                        if (deleted) accounts.reload();
+                        return deleted;
+                      }}
+                    />
                   )}
                 </Table.Td>
               </Table.Tr>

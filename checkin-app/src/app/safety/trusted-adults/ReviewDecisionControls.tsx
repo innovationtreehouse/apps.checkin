@@ -2,12 +2,14 @@
 
 import type { Dispatch, SetStateAction } from "react";
 import { Button, Group, Radio, Stack, Textarea, Tooltip } from "@mantine/core";
+import { ConfirmButton } from "@checkin/component-ui";
 import type { NotePrompt, Review } from "./trustedAdults";
 
 export function ReviewDecisionControls({
-    latest, priorNote, choice, needsChoice, sharedVal, isSelf, unchecked, hasLivePriorApproval, busyId,
+    adultName, latest, priorNote, choice, needsChoice, sharedVal, isSelf, unchecked, hasLivePriorApproval, busyId,
     setShared, setNoteChoice, decide, openPrompt,
 }: {
+    adultName: string;
     latest: Review;
     priorNote: string | null;
     choice: "reuse" | "new" | undefined;
@@ -82,9 +84,21 @@ export function ReviewDecisionControls({
                     </Tooltip>
                     {hasLivePriorApproval && (
                         <Tooltip label="Reject the changes AND revoke the existing approval — the adult is no longer authorized." multiline w={260} disabled={isSelf || unchecked}>
-                            <Button size="xs" fz={15} color="red" variant="filled" loading={busyId === latest.id} disabled={isSelf || unchecked} onClick={() => decide(latest.id, "DENY", { revokePriorApprovals: true })}>
-                                Deny &amp; Revoke
-                            </Button>
+                            <ConfirmButton
+                                size="xs" fz={15} variant="filled"
+                                loading={busyId === latest.id}
+                                disabled={isSelf || unchecked}
+                                label="Deny & Revoke"
+                                title="Deny and revoke this trusted adult?"
+                                loss={
+                                    <>
+                                        This denies the submission and ends <strong>{adultName}</strong>&apos;s existing approval as a
+                                        trusted adult. The family is told by email. The ended approval can&apos;t be restored: the
+                                        Board would have to approve them again.
+                                    </>
+                                }
+                                onConfirm={() => decide(latest.id, "DENY", { revokePriorApprovals: true })}
+                            />
                         </Tooltip>
                     )}
                     <Button

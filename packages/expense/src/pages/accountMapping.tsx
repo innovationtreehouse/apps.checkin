@@ -1,10 +1,10 @@
 "use client";
 import { formatGtinDisplay, isValidGtin13 } from "@checkin/gtin";
 import { useState } from "react";
-import { ActionIcon, Badge, Button, Group, Select, Table, Text, Title, Tooltip } from "@mantine/core";
+import { Badge, Button, Group, Select, Table, Text, Title, Tooltip } from "@mantine/core";
 import { IconTrash } from "@tabler/icons-react";
 import { paged, send, useLoad, useRoles } from "../components/api";
-import { CatalogPicker, InactivePickWarning, LoadError, Pager, QuickBooksListsRefresh, useUrlPage } from "@checkin/component-ui";
+import { CatalogPicker, ConfirmButton, InactivePickWarning, LoadError, Pager, QuickBooksListsRefresh, useUrlPage } from "@checkin/component-ui";
 import { LINE_ACCOUNT_TYPES } from "@checkin/quickbooks/accountTypes";
 
 interface Mapping {
@@ -63,6 +63,10 @@ function RulePart({ partNumber }: { partNumber: string }) {
   );
 }
 
+/** A rule's conditions in words, as its table row shows them. */
+const ruleText = (m: Mapping) =>
+  `category ${m.category}, subcategory ${m.subcategory}, part ${formatGtinDisplay(m.partNumber)}, delayed ${triLabel(m.isDelayed)}, capital ${triLabel(m.isCapital)}`;
+
 const EMPTY = { category: "*", subcategory: "*", partNumber: "*", isDelayed: "any", isCapital: "any", qbAccount: "" };
 
 /** /expense/account-mapping — rules mapping a resolved line to one QuickBooks account (`*` matches anything). */
@@ -111,9 +115,24 @@ export default function AccountMappingPage() {
               <Table.Td>{triLabel(m.isDelayed)}</Table.Td><Table.Td>{triLabel(m.isCapital)}</Table.Td><Table.Td>{m.qbAccount}<InactivePickWarning saved={m.qbAccount} options={live.data} advice={isFinance ? "Delete this rule and add one with an active account." : "Finance can fix this."} /></Table.Td>
               <Table.Td>
                 {isFinance && (
-                  <ActionIcon variant="subtle" color="red" aria-label="Delete rule" onClick={async () => { if (await send(`/account-mapping/${m.id}`, "DELETE", {}, "Rule deleted")) mappings.reload(); }}>
-                    <IconTrash size={16} />
-                  </ActionIcon>
+                  <ConfirmButton
+                    variant="subtle"
+                    label="Delete rule"
+                    icon={<IconTrash size={16} />}
+                    title="Delete this rule?"
+                    loss={
+                      <>
+                        This deletes the rule for <strong>{ruleText(m)}</strong>, which books to
+                        account <strong>{accounts.data?.find((a) => a.qbAccount === m.qbAccount)?.name ?? m.qbAccount}</strong>.
+                        It stops choosing the account for expense lines. To get it back, you would have to add it again.
+                      </>
+                    }
+                    onConfirm={async () => {
+                      const deleted = await send(`/account-mapping/${m.id}`, "DELETE", {}, "Rule deleted");
+                      if (deleted) mappings.reload();
+                      return deleted;
+                    }}
+                  />
                 )}
               </Table.Td>
             </Table.Tr>

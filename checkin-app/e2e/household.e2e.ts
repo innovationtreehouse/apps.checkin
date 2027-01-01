@@ -116,6 +116,7 @@ test.describe("household lead in the browser", () => {
       await expect(listed).toContainText("Awaiting board review");
 
       await listed.getByRole("button", { name: "Withdraw" }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Withdraw" }).click();
       await expect(listed).toContainText("Withdrawn");
       await listed.getByRole("button", { name: "Delete" }).click();
       await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();

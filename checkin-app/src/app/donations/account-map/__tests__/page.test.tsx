@@ -1,18 +1,19 @@
 jest.mock("next/navigation", () => jest.requireActual("@/test-helpers/rtl").navMock({ followUrl: true }));
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { paged } from "@checkin/component-ui";
 import AccountMapPage from "@checkin/bulk-donation/pages/accountMap";
 import { resetRtl } from "@/test-helpers/rtl";
 
 let mockLoads: Record<string, unknown> = {};
+const mockApi = jest.fn<Promise<void>, unknown[]>(async () => {});
 
 jest.mock("@checkin/bulk-donation/components/api", () => ({
   useLoad: (path: string | null) => ({ data: path ? mockLoads[path] ?? null : null, error: null, reload: () => {} }),
   useCanWrite: () => true,
   paged: jest.requireActual("@checkin/component-ui").paged,
-  api: jest.fn(),
-  act: jest.fn(),
+  api: (...args: unknown[]) => mockApi(...args),
+  act: async (call: () => Promise<unknown>) => { await call(); return true; },
 }));
 
 beforeAll(() => {
@@ -28,6 +29,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   resetRtl();
+  mockApi.mockClear();
   mockLoads = {
     [paged("/account-map", 1)]: [{
       id: 3, companyName: "*", corporatePeerCampaign: "*", donationMethod: null, donationType: null,
@@ -52,4 +54,15 @@ describe("Donation account map: inactive QuickBooks accounts", () => {
     fireEvent.click(picker);
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Donations:Benevity"]);
   });
+});
+
+it("asks before deleting a rule, naming it, and deletes only once confirmed", async () => {
+  render(<MantineProvider><AccountMapPage /></MantineProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  const dialog = await screen.findByRole("dialog", { name: "Delete this rule?" });
+  expect(dialog).toHaveTextContent("the rule for Company *, Campaign *, Donation method —, Donation type —.");
+  expect(mockApi).not.toHaveBeenCalled();
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(mockApi).toHaveBeenCalledWith("/account-map/3", { method: "DELETE" }));
 });

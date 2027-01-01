@@ -148,6 +148,31 @@ describe("safety/trusted-adults page", () => {
     );
   }, 10000); // heavy: full page + modal opened twice + two decision round-trips
 
+  it("asks before Deny & Revoke, naming whose approval ends, and denies only once confirmed", async () => {
+    setSession({ id: 1, isBoardMember: true, householdId: 1 });
+    const pending = trustedAdults[0].reviews[0];
+    const live = { ...pending, id: 8, status: "APPROVED", decision: "APPROVE", reviewBy: new Date(Date.now() + 200 * 86400000).toISOString() };
+    const fetchMock = mockFetchJson({
+      "/api/safety/trusted-adults/decision": { status: "DENIED" },
+      ...CHECKED,
+      "/api/safety/trusted-adults": { trustedAdults: [{ ...trustedAdults[0], reviews: [pending, live] }] },
+    });
+    const decisions = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/decision")).map(([, init]) => init?.body);
+    renderPage();
+
+    const trigger = await enabledButton("Deny & Revoke");
+    fireEvent.mouseEnter(trigger);
+    expect(await screen.findByText(/Reject the changes AND revoke the existing approval/)).toBeInTheDocument();
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Deny and revoke this trusted adult?" });
+    expect(dialog).toHaveTextContent("ends Gary Guardian's existing approval");
+    expect(dialog).toHaveTextContent("The family is told by email.");
+    expect(decisions()).toEqual([]);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Deny & Revoke" }));
+    await waitFor(() => expect(decisions()).toEqual([JSON.stringify({ reviewId: 9, decision: "DENY", revokePriorApprovals: true })]));
+  });
+
   it("shows the load failure with a retry, not an empty queue, when the load fails", async () => {
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
     mockFetchJson({});

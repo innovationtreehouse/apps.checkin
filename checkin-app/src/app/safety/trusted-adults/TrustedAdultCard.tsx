@@ -158,6 +158,7 @@ export function TrustedAdultCard({
 
             {pending && latest && (
                 <ReviewDecisionControls
+                    adultName={adultName}
                     latest={latest}
                     priorNote={priorNote}
                     choice={choice}

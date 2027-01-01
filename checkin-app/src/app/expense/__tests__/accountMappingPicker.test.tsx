@@ -1,5 +1,5 @@
 jest.mock("next/navigation", () => jest.requireActual("@/test-helpers/rtl").navMock({ followUrl: true }));
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import AccountMappingPage, { nameOptions } from "@checkin/expense/pages/accountMapping";
 import { paged } from "@checkin/component-ui";
@@ -141,6 +141,21 @@ describe("Account mapping category and subcategory pickers", () => {
       expect.objectContaining({ category: "Wood", subcategory: "Plywood" }),
       "Rule added",
     );
+  });
+});
+
+describe("Account mapping rule delete", () => {
+  it("asks first, naming the rule and its account, and deletes only once confirmed", async () => {
+    cleanup();
+    mockLoads[paged("/account-mapping", 1)] = [{ id: 5, category: "Wood", subcategory: "Plywood", partNumber: "*", isDelayed: null, isCapital: false, qbAccount: "4000" }];
+    render(<MantineProvider><AccountMappingPage /></MantineProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Delete rule" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete this rule?" });
+    expect(dialog).toHaveTextContent("category Wood, subcategory Plywood, part *, delayed Any, capital No, which books to account Supplies.");
+    expect(mockSend).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete rule" }));
+    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/account-mapping/5", "DELETE", {}, "Rule deleted"));
   });
 });
 

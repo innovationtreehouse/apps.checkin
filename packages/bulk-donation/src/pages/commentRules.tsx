@@ -1,7 +1,7 @@
 "use client";
-import { Button, Table, Text, Title } from "@mantine/core";
+import { Table, Text, Title } from "@mantine/core";
 import { act, api, ownerName, paged, useCanWrite, useLoad, useOwners, useWhen } from "../components/api";
-import { LoadError, Pager, useUrlPage } from "@checkin/component-ui";
+import { ConfirmButton, LoadError, Pager, useUrlPage } from "@checkin/component-ui";
 
 interface RuleRow { id: number; comment: string; budgetOwnerId: number; createdAt: string }
 
@@ -30,10 +30,19 @@ export default function CommentRulesPage() {
               <Table.Td>{when(r.createdAt)}</Table.Td>
               <Table.Td>
                 {canWrite && (
-                  <Button size="xs" variant="light" color="red"
-                    onClick={() => act(() => api(`/comment-rules/${r.id}`, { method: "DELETE" }), "Rule deleted", rules.reload)}>
-                    Delete
-                  </Button>
+                  <ConfirmButton
+                    size="xs" variant="light"
+                    label="Delete"
+                    title="Delete this rule?"
+                    loss={
+                      <>
+                        New gifts with the comment <strong>{r.comment}</strong> will no longer
+                        go to <strong>{ownerName(owners.data, r.budgetOwnerId)}</strong> at upload. A new rule
+                        can only be made from the unassigned queue.
+                      </>
+                    }
+                    onConfirm={() => act(() => api(`/comment-rules/${r.id}`, { method: "DELETE" }), "Rule deleted", rules.reload)}
+                  />
                 )}
               </Table.Td>
             </Table.Tr>
