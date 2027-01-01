@@ -510,17 +510,28 @@ describe.each([
   });
 });
 
-it("saves another field of a receipt whose stored retailer is already over the limit", () => {
+it("shows the limit on an added line and can't be saved while its description is over it", () => {
+  wrap();
+  fireEvent.click(screen.getByRole("button", { name: "+ Add line" }));
+  type("Line 3 unit price", "0.50");
+  type("Line 3 description", "x".repeat(501));
+  expect(screen.getByText("Enter at most 500 characters")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+});
+
+it("saves another field of a receipt whose stored retailer is already over the limit", async () => {
   mockReceipt = { ...receipt, retailer: "x".repeat(501) };
   wrap();
   type("+ Shipping", "5.50");
   expect(screen.queryByText(/^Enter at most/)).toBeNull();
-  expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(mockApi).toHaveBeenCalledWith("/r1", { method: "PATCH", body: JSON.stringify({ shipping: 5.5 }) }));
 });
 
-it("turns Confirm off while a box is over its limit", () => {
+it("turns Confirm and the who-paid button off while a box is over its limit", () => {
   mockReceipt = { ...receipt, state: "submitter_review" };
   wrap();
   type("Line 1 description", "x".repeat(501));
   expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "I paid for this myself" })).toBeDisabled();
 });

@@ -10,6 +10,7 @@ import { asCurrencyCode } from "@checkin/money";
 import { CURRENCY_CODE, MAX_LINE_QUANTITY, type CompletedReceipt, type InKindDonor } from "@checkin/receipt-types";
 import type { ReceiptLimits } from "./lib/limits";
 import { DollarsSchema, LINE_COST_RANGE, lineCostFits } from "./lib/schemas";
+import { MAX_LINE_DESCRIPTION, MAX_LINE_LABEL, MAX_RETAILER } from "./lib/textLimits";
 
 /** The acting host user, projected from the checkin Person. `id` is the Person.id. */
 export interface ReceiptPrincipal {
@@ -150,9 +151,9 @@ export interface ReceiptPersonIds {
 
 // OCR output is untrusted, so it carries the manual-entry bounds.
 export const OcrLineItemSchema = z.object({
-  description: z.string().min(1).max(500),
-  partNumber: z.string().max(100).optional(),
-  manufacturer: z.string().max(100).optional(),
+  description: z.string().min(1).max(MAX_LINE_DESCRIPTION),
+  partNumber: z.string().max(MAX_LINE_LABEL).optional(),
+  manufacturer: z.string().max(MAX_LINE_LABEL).optional(),
   quantity: z.number().finite().positive().max(MAX_LINE_QUANTITY),
   unitPrice: DollarsSchema,
   totalPrice: DollarsSchema.optional(),
@@ -161,7 +162,7 @@ export const OcrLineItemSchema = z.object({
 
 /** What OCR may fill: the receipt's own details. Never reimbursee, vendor or needsReimbursement. */
 export const OcrDataSchema = z.object({
-  retailer: z.string().max(500),
+  retailer: z.string().max(MAX_RETAILER),
   receiptNumber: z.string().max(200).optional(),
   orderNumber: z.string().max(200).optional(),
   receiptDate: z.string().max(50),
