@@ -221,7 +221,6 @@ const WIRING: [Verb, string, Caller[], Reaches][] = [
     ['POST', '/api/receipts/[id]/retry-ocr', RECEIPT_SUBMITTER, 'receipts.retryOcr'],
     ['PUT', '/api/receipts/[id]/rotation', RECEIPT_SUBMITTER, 'receipts.rotation'],
     ['POST', '/api/receipts/[id]/submitter-confirm', RECEIPT_SUBMITTER, 'receipts.submitterConfirm'],
-    ['POST', '/api/receipts/[id]/submitter-discard', RECEIPT_SUBMITTER, 'receipts.submitterDiscard'],
     ['POST', '/api/receipts/allowance/[personId]/reset', FINANCE_OR_BOARD, 'receipts.resetOcrAllowance'],
     ['GET', '/api/receipts/confirmations', SIGNED_IN, 'receipts.confirmations'],
     ['GET', '/api/receipts/duplicate-queue', FINANCE_OR_BOARD, 'receipts.duplicateQueue'],

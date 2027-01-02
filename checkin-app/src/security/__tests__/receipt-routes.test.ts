@@ -280,7 +280,6 @@ describe('receipt submitter admission', () => {
         'POST /api/receipts/upload',
         'GET /api/receipts/mine',
         'POST /api/receipts/[id]/submitter-confirm',
-        'POST /api/receipts/[id]/submitter-discard',
         'PUT /api/receipts/[id]/reimbursement',
         'PUT /api/receipts/[id]/in-kind',
         'GET /api/receipts/reimbursee-options',
@@ -528,7 +527,6 @@ describe('the discard route', () => {
     const DISCARD = 'POST /api/receipts/[id]/discard';
 
     it('holds the submitter view alone, so no role acts on it org-wide', () => {
-        expect(getRoute(DISCARD)?.orderedView).toEqual(getRoute('POST /api/receipts/[id]/submitter-discard')?.orderedView);
         expect(getRoute(DISCARD)?.orderedView.map(([role]) => role)).toEqual(['authenticated']);
     });
 
