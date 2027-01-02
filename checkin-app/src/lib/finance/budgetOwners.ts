@@ -4,7 +4,7 @@ import { type AgeFacts, isYouthPerson } from "@/lib/programAge";
 import type { DbClient, TxClient } from "@/lib/db-client";
 import { badRequest, forbidden, notFound, ApiResponseError } from "@/security/handler";
 import { personActor } from "@/lib/auditActor";
-import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
+import { hasHouseholdConflict, resolveActorHouseholdId } from "@/lib/conflictOfInterest";
 import { uniqueViolationFields } from "@/lib/prismaUniqueViolation";
 import { config } from "@/lib/config";
 import { savedQuickBooksClasses } from "@/lib/finance/quickBooksLists";
@@ -246,10 +246,15 @@ function mayBeApprover(person: AgeFacts, today: Date): boolean {
     return !isYouthPerson(person, today);
 }
 
-/** Every person the Board may name an approver, by name, for the owner and treasurer pickers. */
-export async function listApproverOptions() {
+/**
+ * Every person `actorId` may name an approver, by name, for the owner and treasurer pickers: nobody in
+ * their own household, and nobody at all when that household can't be read, as the save would refuse.
+ */
+export async function listApproverOptions(actorId: number) {
+    const actorHouseholdId = await resolveActorHouseholdId(prisma, actorId);
+    if (actorHouseholdId === null) return [];
     const [people, today] = await Promise.all([
-        prisma.person.findMany({ where: { ...IN_LIVE_HOUSEHOLD, ...SIGN_IN_VERIFIED_PERSON, householdJoinPending: false }, select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true }, orderBy: { name: "asc" } }),
+        prisma.person.findMany({ where: { ...IN_LIVE_HOUSEHOLD, ...SIGN_IN_VERIFIED_PERSON, householdJoinPending: false, householdId: { not: actorHouseholdId } }, select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true }, orderBy: { name: "asc" } }),
         orgToday(),
     ]);
     return people.filter((p) => mayBeApprover(p, today)).map(({ id, name }) => ({ id, name }));

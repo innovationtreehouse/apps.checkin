@@ -12,8 +12,8 @@
  * Naming an owner or treasurer runs the background-check gate in the same
  * transaction; a clear, a removal or an unchanged name does not. An archived
  * bucket's approvers can't be changed. The pickers offer adults and people of
- * unknown age in live households, never a youth, and a save refuses anyone
- * they wouldn't offer.
+ * unknown age in live households, never a youth or anyone in the viewer's own
+ * household, and a save refuses anyone they wouldn't offer.
  */
 import { archiveBudgetOwner, createBudgetOwner, findQuickBooksClass, listApproverOptions, listQuickBooksClasses, LOCAL_QUICKBOOKS_CLASSES, setBucketOwner, setBucketTreasurer, updateBudgetOwner, OWN_HOUSEHOLD_MESSAGE } from '../budgetOwners';
 import { getQuickBooks } from '@/lib/quickbooks/client';
@@ -35,13 +35,15 @@ const buckets: Record<number, { isOrgLevel: boolean; ownerId: number | null; arc
     10: { isOrgLevel: false, ownerId: null, archivedAt: new Date('2026-10-01') },
     11: { isOrgLevel: false, ownerId: 2, archivedAt: new Date('2026-10-01') },
 };
-// People the approver pickers can see: a live household's adult, youth and unknown age, and an archived household's adult.
+// People the approver pickers can see: two adults of household 10, a live household's adult, youth and unknown age, and an archived household's adult.
 const tenYearsAgo = new Date(Date.UTC(new Date().getUTCFullYear() - 10, 0, 1));
 const people = [
-    { id: 21, name: 'Ada Adult', dateOfBirth: new Date('1980-05-01'), householdArchived: false },
-    { id: 22, name: 'Yuri Youth', dateOfBirth: tenYearsAgo, householdArchived: false },
-    { id: 23, name: 'Una Unknown', dateOfBirth: null, householdArchived: false },
-    { id: 24, name: 'Arch Adult', dateOfBirth: new Date('1980-05-01'), householdArchived: true },
+    { id: 1, name: 'Abe Actor', dateOfBirth: new Date('1980-05-01'), householdId: 10, householdArchived: false },
+    { id: 2, name: 'Abby Actor', dateOfBirth: new Date('1980-05-01'), householdId: 10, householdArchived: false },
+    { id: 21, name: 'Ada Adult', dateOfBirth: new Date('1980-05-01'), householdId: 50, householdArchived: false },
+    { id: 22, name: 'Yuri Youth', dateOfBirth: tenYearsAgo, householdId: 50, householdArchived: false },
+    { id: 23, name: 'Una Unknown', dateOfBirth: null, householdId: 50, householdArchived: false },
+    { id: 24, name: 'Arch Adult', dateOfBirth: new Date('1980-05-01'), householdId: 60, householdArchived: true },
 ];
 const tx = {
     person: { findFirst: jest.fn(), findUniqueOrThrow: jest.fn().mockResolvedValue({ householdJoinPending: false, _count: { accounts: 1 } }) },
@@ -78,10 +80,10 @@ jest.mock('@/lib/prisma', () => ({
                 Promise.resolve(where.id in households ? { householdId: households[where.id] } : null),
             findFirst: ({ where }: { where: { id: number } }) =>
                 Promise.resolve(where.id in households ? { householdId: households[where.id] } : null),
-            findMany: ({ where }: { where: { household?: { archivedAt: null } } }) =>
+            findMany: ({ where }: { where: { household?: { archivedAt: null }; householdId?: { not: number } } }) =>
                 Promise.resolve(
                     people
-                        .filter((p) => !(where.household?.archivedAt === null && p.householdArchived))
+                        .filter((p) => !(where.household?.archivedAt === null && p.householdArchived) && p.householdId !== where.householdId?.not)
                         .map(({ id, name, dateOfBirth }) => ({ id, name, dateOfBirth })),
                 ),
         },
@@ -377,10 +379,23 @@ describe('approvers on an archived bucket', () => {
 
 describe('listApproverOptions', () => {
     test('offers adults and people of unknown age in live households, never a youth', async () => {
-        expect(await listApproverOptions()).toEqual([
+        expect(await listApproverOptions(5)).toEqual([
+            { id: 1, name: 'Abe Actor' },
+            { id: 2, name: 'Abby Actor' },
             { id: 21, name: 'Ada Adult' },
             { id: 23, name: 'Una Unknown' },
         ]);
+    });
+
+    test('leaves out the actor and their household', async () => {
+        expect(await listApproverOptions(1)).toEqual([
+            { id: 21, name: 'Ada Adult' },
+            { id: 23, name: 'Una Unknown' },
+        ]);
+    });
+
+    test("offers nobody when the actor's household can't be read", async () => {
+        expect(await listApproverOptions(99)).toEqual([]);
     });
 });
 
