@@ -3,11 +3,12 @@
 import { Badge, Card, Group, Paper, Stack, Text } from "@mantine/core";
 import { formatPhone } from "@/lib/phone";
 import { formatDateOnly } from "@/lib/time";
+import type { HouseholdReason } from "@/lib/membership/compliance/households";
 import type { Household } from "./compliance";
 import { householdLabel } from "@/lib/household/label";
 
 // Reason tag -> human label + badge color. Keys mirror the endpoint's tags.
-const REASON: Record<string, { label: string; color: string }> = {
+const REASON: Record<HouseholdReason, { label: string; color: string }> = {
   STALE_BG: { label: "Background check expired", color: "orange" },
   BG_AWAITING_REVIEWER: { label: "Check waiting for a reviewer", color: "blue" },
   BG_DISPUTED: { label: "Background check disputed", color: "red" },

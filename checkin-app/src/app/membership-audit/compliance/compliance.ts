@@ -1,11 +1,12 @@
 import type { PositionHolderRow } from "@/lib/membership/positionHolders";
+import type { HouseholdReason } from "@/lib/membership/compliance/households";
 import type { UpcomingLapses } from "@/lib/membership/upcomingCheckLapses";
 
 export type Lead = { id: number; name: string | null; phone: string | null; email: string | null };
 export type Household = {
   id: number;
   name: string | null;
-  reasons: string[];
+  reasons: HouseholdReason[];
   lastBackgroundCheck: string | null;
   leads: Lead[];
 };

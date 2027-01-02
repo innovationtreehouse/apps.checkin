@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import type { VisitSource } from "@/generated/prisma/client";
 import { Card, Group, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text } from "@mantine/core";
 import { LoadError } from "@checkin/component-ui";
 import { useRequireRole } from "@/hooks/useRequireRole";
@@ -31,7 +32,7 @@ interface ProgramOption {
 // Hours-only breakdown (see bySource on the route's TrendBucket) — per-source
 // unique-people counts would double-count anyone with more than one source in
 // the same window, so this axis never touches the not-enrolled/participant stats.
-const SOURCE_LABELS: Record<string, string> = {
+const SOURCE_LABELS: Record<VisitSource | "UNSPECIFIED", string> = {
   SCANNER: "Scanner",
   WEB: "Web (legacy)",
   TYPED: "Typed",
@@ -40,6 +41,8 @@ const SOURCE_LABELS: Record<string, string> = {
   AUTO_CLOSE: "Auto Close",
   UNSPECIFIED: "Unspecified",
 };
+// Widened for string keys: a source with no label here shows as itself.
+const sourceLabels: Partial<Record<string, string>> = SOURCE_LABELS;
 
 export default function ParticipationTrendsPage() {
   const { ready, loading: authLoading } = useRequireRole(FACILITY_AGGREGATE_ROLES);
@@ -193,7 +196,7 @@ export default function ParticipationTrendsPage() {
                 .sort(([, a], [, b]) => b - a)
                 .map(([source, hours]) => (
                   <Table.Tr key={source}>
-                    <Table.Td>{SOURCE_LABELS[source] ?? source}</Table.Td>
+                    <Table.Td>{sourceLabels[source] ?? source}</Table.Td>
                     <Table.Td>{fmtHours(hours)}</Table.Td>
                   </Table.Tr>
                 ))}

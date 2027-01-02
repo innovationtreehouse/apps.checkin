@@ -1,8 +1,10 @@
+import type { TrustedAdultDecisionKind, TrustedAdultReviewStatus } from "@/generated/prisma/client";
+
 export interface Review {
     id: number;
     kind: string;
-    status: string;
-    decision: string | null;
+    status: TrustedAdultReviewStatus;
+    decision: TrustedAdultDecisionKind | null;
     decisionNote: string | null;
     sharedNote: string | null;
     effectiveFrom: string | null;
@@ -43,13 +45,14 @@ export interface NotePrompt {
     onSubmit: (note: string) => Promise<boolean>;
 }
 
-export const STATUS_COLORS: Record<string, string> = {
+export const STATUS_COLORS: Record<TrustedAdultReviewStatus, string> = {
     PENDING_BOARD_REVIEW: "yellow",
     PENDING_SUBJECT_ACTION: "orange",
     APPROVED: "green",
     DENIED: "red",
     EXPIRED: "gray",
     REVOKED: "gray",
+    SUPERSEDED: "gray",
 };
 export const label = (s: string) => s.replace(/_/g, " ");
 
@@ -61,7 +64,7 @@ export const label = (s: string) => s.replace(/_/g, " ");
 // first non-null `decision` gives the true last board decision and skips withdraw-only
 // (decision-less) states. Null → a fresh disclosure or a plain withdraw+resubmit, where
 // the board needs no prior-decision context.
-export const PRIOR_DECISION_META: Record<string, { text: string; color: string }> = {
+export const PRIOR_DECISION_META: Record<TrustedAdultDecisionKind, { text: string; color: string }> = {
     APPROVE: { text: "Renewal", color: "blue" },
     DENY: { text: "Previously denied", color: "red" },
     REQUEST_INFO: { text: "Previously: more info requested", color: "orange" },

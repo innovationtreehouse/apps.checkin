@@ -1,14 +1,14 @@
 "use client";
 
 import { Button, Group, Modal, Text, Textarea } from '@mantine/core';
-import { kindTitle } from './payments';
+import { kindTitle, type PaymentException } from './payments';
 
 /** Both forms need a note. `disputeWon`: the Board records a chargeback as won, which clears the order's reversal. */
 export function ResolveProblemModal({ opened, onClose, problemKind, note, onNoteChange, onConfirm, saving, disputeWon = false }: {
   opened: boolean;
   disputeWon?: boolean;
   onClose: () => void;
-  problemKind: string | undefined;
+  problemKind: PaymentException['kind'] | undefined;
   note: string;
   onNoteChange: (note: string) => void;
   onConfirm: () => void;

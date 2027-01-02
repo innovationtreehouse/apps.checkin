@@ -75,7 +75,7 @@ describe("PaymentProblemsTable", () => {
 
     it("offers Record dispute won on a chargeback only", () => {
         const actions = { onClaim: jest.fn(), onUnclaim: jest.fn(), onResolve: jest.fn(), onDisputeWon: jest.fn() };
-        const chargeback = { ...base, id: 2, kind: "CHARGEBACK" };
+        const chargeback: PaymentException = { ...base, id: 2, kind: "CHARGEBACK" };
         renderWithProviders(<PaymentProblemsTable rows={[base, chargeback]} busyId={null} actions={actions} />);
         const buttons = screen.getAllByRole("button", { name: "Record dispute won" });
         expect(buttons).toHaveLength(1);
