@@ -1,6 +1,8 @@
 import type { NextRequest } from "next/server";
 import { isServiceError } from "@checkin/component-kit";
 import { personActor } from "@/lib/auditActor";
+import { faultSummary } from "@/lib/components/route";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { retryProblem } from "@/lib/problems";
 import { RetryDismissed } from "@/lib/problemRetryDismissed";
@@ -51,6 +53,7 @@ export async function POST(req: NextRequest): Promise<Response> {
         if (failure !== null) {
             if (!isServiceError(failure)) throw new Error(`${item.library} retry of ${item.step} threw`);
             status = failure.status;
+            if (status === 500) await logBackendError(`${item.library} retry of ${item.step} answered 500: ${faultSummary(failure)}`, ENDPOINT);
         }
         const dismissed = failure instanceof RetryDismissed ? { dismissed: failure.reason } : {};
         return { ProblemRetryResult: [{ step: item.step, id: item.id, ok: failure === null, ...dismissed }] };

@@ -81,10 +81,15 @@ describe('POST /api/webhooks/resend', () => {
         await prisma.household.deleteMany({ where: { id: householdId } });
     });
 
-    it('returns 500 when RESEND_WEBHOOK_SECRET is not configured', async () => {
+    it('returns 500 when RESEND_WEBHOOK_SECRET is not configured, and logs it once', async () => {
+        await prisma.integrationErrorLog.deleteMany({ where: { source: 'resend-webhook' } });
         delete process.env.RESEND_WEBHOOK_SECRET;
-        const res = await POST(webhookReq(resendEvent('email.bounced', email)));
-        expect(res.status).toBe(500);
+        for (let i = 0; i < 2; i++) {
+            const res = await POST(webhookReq(resendEvent('email.bounced', email)));
+            expect(res.status).toBe(500);
+        }
+        const rows = await prisma.integrationErrorLog.findMany({ where: { source: 'resend-webhook' } });
+        expect(rows.map((r) => r.message)).toEqual(['Webhook refused: its signing secret is not configured']);
     });
 
     it('returns 401 when the Svix headers are missing', async () => {

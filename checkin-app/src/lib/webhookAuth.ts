@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { logIntegrationError } from "./logger";
-import { rateLimit } from "./rate-limit";
+import { checkRateLimit, rateLimit } from "./rate-limit";
 import type { WebhookVerifyResult } from "./signatureCompare";
 
 /**
@@ -11,6 +11,19 @@ import type { WebhookVerifyResult } from "./signatureCompare";
  */
 export type WebhookVerify = (req: Request, rawBody: string) => WebhookVerifyResult;
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * One Link Status row a day per provider, whoever calls: the caller is unauthenticated, and the
+ * per-IP limit alone would let each address write a row a second.
+ */
+async function logMissingSecret(provider: string): Promise<void> {
+    if (!checkRateLimit(`webhook-${provider}:missing-secret`, 1, DAY_MS, Date.now()).ok) return;
+    await logIntegrationError(`${provider}-webhook`, "Webhook refused: its signing secret is not configured", {
+        operation: `POST /api/webhooks/${provider}`,
+    });
+}
+
 /**
  * Higher-order wrapper for inbound provider webhooks (Shopify, Zoho) — the
  * session-less, signature-authenticated sibling of {@link withAuth}/{@link withCron}.
@@ -18,7 +31,8 @@ export type WebhookVerify = (req: Request, rawBody: string) => WebhookVerifyResu
  *
  *   1. per-IP rate limit (bucket `webhook-${provider}`) BEFORE any work, so a
  *      flood can't burn CPU on signature checks;
- *   2. provider `verify` against the raw body;
+ *   2. provider `verify` against the raw body; a 500 verdict (no secret configured)
+ *      writes one IntegrationErrorLog row a day;
  *   3. JSON parse (malformed → 400);
  *   4. a top-level catch that writes one IntegrationErrorLog row
  *      (`source: ${provider}-webhook`) and returns 500 — so a handler throw can
@@ -45,6 +59,7 @@ export function withWebhook<T = unknown>(
 
             const verdict = opts.verify(req, rawBody);
             if (!verdict.ok) {
+                if (verdict.status === 500) await logMissingSecret(opts.provider);
                 return NextResponse.json({ error: verdict.error }, { status: verdict.status });
             }
 

@@ -54,6 +54,8 @@ describe("importReceipts losing a race to an overlapping run", () => {
   it("still refuses with a 500 for a unique violation on some other key", async () => {
     vi.mocked(db.receiptDetail.count).mockResolvedValue(0);
 
-    await expect(importReceipts(batch)).rejects.toMatchObject({ status: 500 });
+    const failed: unknown = await importReceipts(batch).catch((e: unknown) => e);
+    expect(failed).toMatchObject({ status: 500 });
+    expect((failed as Error).cause).toBe(uniqueViolation);
   });
 });

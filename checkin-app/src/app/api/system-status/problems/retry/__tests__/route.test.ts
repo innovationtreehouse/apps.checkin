@@ -21,6 +21,7 @@ const { NextRequest } = jest.requireActual<{ NextRequest: typeof NextRequestType
 const mockSession = getServerSession as jest.MockedFunction<typeof getServerSession>;
 const retry = jest.mocked(retryProblem);
 const auditCreate = jest.fn();
+const errorCreate = jest.fn();
 
 const ITEM = { library: 'receipt', step: 'flow', id: 'r1' };
 
@@ -49,6 +50,9 @@ beforeEach(() => {
     retry.mockReset();
     auditCreate.mockReset().mockResolvedValue({});
     prisma.auditLog.create = auditCreate as unknown as typeof prisma.auditLog.create;
+    errorCreate.mockReset().mockResolvedValue({});
+    prisma.errorLog.create = errorCreate as unknown as typeof prisma.errorLog.create;
+    prisma.errorLog.deleteMany = jest.fn().mockResolvedValue({ count: 0 }) as unknown as typeof prisma.errorLog.deleteMany;
 });
 
 afterEach(() => jest.restoreAllMocks());
@@ -128,6 +132,22 @@ describe('POST /api/system-status/problems/retry', () => {
         const text = await res.text();
         expect(JSON.parse(text)).toEqual({ results: [{ step: 'flow', id: 'r1', ok: false }] });
         expect(text).not.toMatch(/Pat|posted/);
+        expect(errorCreate).not.toHaveBeenCalled();
+    });
+
+    it("logs a library's own 500 without its text, and answers it as before", async () => {
+        signIn({ isBoardMember: true });
+        retry.mockRejectedValue(Object.assign(new ServiceError(500, 'The load for Pat Example failed'), { cause: new TypeError('Pat Example') }));
+
+        const res = await press();
+
+        expect(res.status).toBe(500);
+        expect(JSON.parse(await res.text())).toEqual({ results: [{ step: 'flow', id: 'r1', ok: false }] });
+        expect(errorCreate).toHaveBeenCalledTimes(1);
+        expect(errorCreate.mock.calls[0][0].data).toMatchObject({
+            message: 'receipt retry of flow answered 500: TypeError',
+            route: 'POST /api/system-status/problems/retry',
+        });
     });
 
     it('answers 409 with the reason when Retry dismissed the item unsent', async () => {

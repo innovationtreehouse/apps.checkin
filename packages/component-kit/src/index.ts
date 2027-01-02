@@ -88,11 +88,15 @@ export function zodHttpError(error: { issues: readonly ZodIssueLike[] }, fallbac
 
 /**
  * The HTTP error an expected failure renders as: a ServiceError or ComponentHttpError keeps
- * its status and code, a ZodError is a 400. Anything else is null and stays an opaque 500.
+ * its status, code and cause, a ZodError is a 400. Anything else is null and stays an opaque 500.
  */
 export function toHttpError(err: unknown): ComponentHttpError | null {
   if (isComponentHttpError(err)) return err;
-  if (isServiceError(err)) return httpError(err.status, err.message, err.code);
+  if (isServiceError(err)) {
+    const http = httpError(err.status, err.message, err.code);
+    if (err.cause !== undefined) http.cause = err.cause;
+    return http;
+  }
   if (isZodError(err)) return zodHttpError(err, "Invalid request");
   return null;
 }

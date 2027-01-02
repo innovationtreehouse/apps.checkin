@@ -83,6 +83,15 @@ describe("mapServiceErrors", () => {
     expect(toHttpError(httpError(403, "no", "forbidden"))?.code).toBe("forbidden");
   });
 
+  it("keeps a ServiceError's cause, and sets none when it has none", async () => {
+    const cause = new Error("root");
+    const failed = Object.assign(new ServiceError(500, "fault"), { cause });
+    const mapped: unknown = await mapServiceErrors(async () => { throw failed; }).catch((e: unknown) => e);
+    expect(mapped).toMatchObject({ status: 500 });
+    expect((mapped as Error).cause).toBe(cause);
+    expect(toHttpError(new ServiceError(409, "taken"))).not.toHaveProperty("cause");
+  });
+
   it("maps a service-side ZodError to a 400 with the first issue's message", async () => {
     const schema = z.object({ amount: z.number({ error: "amount must be a number" }) });
     const err = await mapServiceErrors(async () => schema.parse({ amount: "x" })).catch((e: unknown) => e);
