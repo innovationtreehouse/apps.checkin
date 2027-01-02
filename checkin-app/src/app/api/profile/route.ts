@@ -92,6 +92,7 @@ export const PATCH = withAuth(
             const emails: number[] = [];
             const updatedProfile = await prisma.$transaction(async (tx) => {
                 let storedDob: Date | null = null;
+                let householdId: number | undefined;
                 if (me) {
                     await lockHouseholdRows(tx, [me.householdId]);
                     // Another save may have changed the caller's age, household or lead status before this one got the lock.
@@ -100,6 +101,7 @@ export const PATCH = withAuth(
                         select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, householdId: true },
                     });
                     storedDob = current?.dateOfBirth ?? null;
+                    householdId = current?.householdId;
                     if (current && isYouthPerson(current, today) && !onlyNotificationSettings) throw new YouthReadOnlyError();
                     const storedAgeRefusal = ageEditRefusal(age, current, !current?.householdId);
                     if (storedAgeRefusal === "age_required") throw new AgeRequiredError();
@@ -132,7 +134,7 @@ export const PATCH = withAuth(
                     newData: updatedProfile,
                 });
                 // The new name or phone may match an emergency contact, or stop matching one.
-                if (me) await reconcileHouseholdConflicts(tx, me.householdId);
+                if (householdId !== undefined) await reconcileHouseholdConflicts(tx, householdId);
                 if (dob !== undefined) emails.push(...await notifyBoardOfYouthLeads(tx, [{ id: userId, dateOfBirth: storedDob }]));
                 return updatedProfile;
             });

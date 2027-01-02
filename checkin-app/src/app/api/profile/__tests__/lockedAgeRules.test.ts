@@ -3,6 +3,7 @@
  *
  * A profile save judges whether the caller is a youth by the age stored once it holds
  * the household lock, and gives the under-18 lead email that same date to compare with.
+ * It rechecks the emergency contacts of the household the caller is in by then.
  */
 
 import type { NextRequest } from "next/server";
@@ -11,6 +12,7 @@ import prisma from "@/lib/prisma";
 import { PATCH } from "@/app/api/profile/route";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { logBackendError } from "@/lib/logger";
+import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
@@ -98,5 +100,18 @@ describe("PATCH /api/profile — the caller is no youth under the household lock
         ageUnderLock(ADULT_DATED);
         expect((await save({ dob: yearsAgo(15).toISOString().slice(0, 10), over25: false })).status).toBe(200);
         expect(notifyBoardOfYouthLeads).toHaveBeenCalledWith(tx, [{ id: ME, dateOfBirth: ADULT_DATED.dateOfBirth }]);
+    });
+});
+
+describe("PATCH /api/profile — the emergency contact recheck", () => {
+    it.each([
+        ["the household the caller is in under the lock", HOUSEHOLD + 1],
+        ["the caller's own household when they stay put", HOUSEHOLD],
+    ])("covers %s", async (_label, householdId) => {
+        tx.person.findUnique.mockResolvedValue({ ...NO_AGE, householdId });
+
+        expect((await save({ name: "New Name" })).status).toBe(200);
+        expect(jest.mocked(reconcileHouseholdConflicts).mock.calls).toEqual([[tx, householdId]]);
+        expect(tx.person.update.mock.invocationCallOrder[0]).toBeLessThan(jest.mocked(reconcileHouseholdConflicts).mock.invocationCallOrder[0]);
     });
 });
