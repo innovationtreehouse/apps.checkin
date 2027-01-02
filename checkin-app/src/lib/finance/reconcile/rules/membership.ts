@@ -11,14 +11,29 @@ export const MEMBERSHIP_BOUGHT_OUTSIDE_APP =
     "The order bought a membership, but it names no application, and the app found none awaiting payment for the buyer's email. Nobody was activated. If you know the family, have them apply in the app if they haven't, then grant them the year on the Households page with this order as the reason. Otherwise refund the membership in the store.";
 
 /**
- * True when a problem's reason is exactly one the membership pass writes on an order it can
- * tie to no application. Such a problem covers the order's membership, never its program
- * seats; a reason that goes on to explain the programs covers both.
+ * The explanation the membership pass writes on an order it can tie to no application, when a
+ * problem's reason starts with one; null otherwise. A reason may go on to explain the order's
+ * programs, and a program's name may hold a "#12" of its own, so only the leading ids count.
+ */
+export function membershipExplanationIn(reason: string | null | undefined): string | null {
+    if (!reason) return null;
+    const ids = [...reason.matchAll(/#(-?\d+)/g)].map((m) => Number(m[1]));
+    const explanations = [
+        MEMBERSHIP_BOUGHT_OUTSIDE_APP,
+        MEMBERSHIP_ATTR_UNREADABLE,
+        membershipProcessMissing(ids[0]),
+        ...ids.map((_, i) => membershipSeveralPending(ids.slice(0, i + 1))),
+    ];
+    return explanations.find((e) => reason.startsWith(e)) ?? null;
+}
+
+/**
+ * True when a problem's reason is a membership explanation and nothing more. Such a problem
+ * covers the order's membership, never its program seats; a reason that goes on to explain
+ * the programs covers both.
  */
 export function coversMembershipOnly(reason: string | null | undefined): boolean {
-    if (!reason) return false;
-    const ids = [...reason.matchAll(/#(-?\d+)/g)].map((m) => Number(m[1]));
-    return [MEMBERSHIP_BOUGHT_OUTSIDE_APP, MEMBERSHIP_ATTR_UNREADABLE, membershipProcessMissing(ids[0]), membershipSeveralPending(ids)].includes(reason);
+    return !!reason && membershipExplanationIn(reason) === reason;
 }
 
 /** How an application's membership year was already settled when another payment arrived. */

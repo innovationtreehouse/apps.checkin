@@ -10,7 +10,7 @@ import { parseCheckinAccountIds } from "@/lib/shopify/accountIds";
 import { raisePaymentException } from "./exceptions";
 import { isPaid } from "./orderStatus";
 import { explain, type Cause } from "./reasons";
-import { coversMembershipOnly, MEMBERSHIP_BOUGHT_OUTSIDE_APP } from "./rules/membership";
+import { coversMembershipOnly, membershipExplanationIn } from "./rules/membership";
 
 /**
  * Program forward recovery: a paid order whose enrollments are still PENDING is a
@@ -77,11 +77,12 @@ export async function reconcileForwardProgram(order: MirrorOrder): Promise<boole
 async function raiseUnmatchedOrder(order: MirrorOrder, cause: Cause): Promise<void> {
     const orderId = order.legacyId || order.orderGid;
     const why = await explain(cause);
-    const membershipToo = await prisma.paymentException.findFirst({
-        where: { kind: "UNMATCHED_ORDER", shopifyOrderId: orderId, personId: null, reason: { startsWith: MEMBERSHIP_BOUGHT_OUTSIDE_APP } },
-        select: { id: true },
+    const raised = await prisma.paymentException.findFirst({
+        where: { kind: "UNMATCHED_ORDER", shopifyOrderId: orderId, personId: null },
+        select: { reason: true },
     });
-    await raisePaymentException("UNMATCHED_ORDER", { shopifyOrderId: orderId, reason: membershipToo ? `${MEMBERSHIP_BOUGHT_OUTSIDE_APP} ${why}` : why });
+    const membership = membershipExplanationIn(raised?.reason);
+    await raisePaymentException("UNMATCHED_ORDER", { shopifyOrderId: orderId, reason: membership ? `${membership} ${why}` : why });
 }
 
 type UnclaimedSeats = { programName: string; count: number };

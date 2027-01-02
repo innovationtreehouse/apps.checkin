@@ -1,5 +1,5 @@
 import { adminComp, auditOrders, enrollmentBucket, membershipBucket, newestCreates, programsByVariant } from "@/lib/finance/rules/matchAudit";
-import { MEMBERSHIP_BOUGHT_OUTSIDE_APP } from "@/lib/finance/reconcile/rules/membership";
+import { MEMBERSHIP_BOUGHT_OUTSIDE_APP, membershipExplanationIn } from "@/lib/finance/reconcile/rules/membership";
 import { explain, type Cause } from "@/lib/finance/reconcile/reasons";
 import type { MirrorAuditOrder } from "@/lib/shopifyRead/client";
 
@@ -86,6 +86,13 @@ describe("auditOrders", () => {
         expect(audit(order(), tracked(why))).toEqual({ bucket: "UNCLAIMED_PAID", expected: ["program: Robotics"] });
         expect(audit(order({ matchedVariantIds: ["m"] }), tracked(why)).bucket).toBe("TRACKED_EXCEPTION");
         expect(audit(order(), tracked(`${why} And the programs are unclear.`)).bucket).toBe("TRACKED_EXCEPTION");
+    });
+
+    it.each(membershipCauses)("finds the $cause explanation alone and ahead of programs whose names hold numbers", async (cause) => {
+        const why = await explain(cause);
+        expect(membershipExplanationIn(why)).toBe(why);
+        expect(membershipExplanationIn(`${why} The order could pay for 2 programs (Robotics #2, Chess #11).`)).toBe(why);
+        expect(membershipExplanationIn(`Noted by hand: ${why}`)).toBeNull();
     });
 
     it.each([null, "tracked by hand"])("a problem naming nothing, with reason %p, still covers the whole order", (reason) => {

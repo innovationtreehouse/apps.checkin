@@ -18,7 +18,7 @@ import { refundableApplication } from "@/lib/membership/lifecycle";
 import { activateByProcessId } from "@/lib/membership/payment";
 import { boughtOutsideApp } from "@/lib/finance/reconcile/program";
 import { MEMBERSHIP_BOUGHT_OUTSIDE_APP } from "@/lib/finance/reconcile/rules/membership";
-import { explain } from "@/lib/finance/reconcile/reasons";
+import { explain, type Cause } from "@/lib/finance/reconcile/reasons";
 import { orderEntitlesEnrollment, type EntitlementOrder } from "@/lib/programs/orderEntitlement";
 import { activateProgramEnrollment } from "@/lib/programs/activateEnrollment";
 import { systemActor } from "@/lib/auditActor";
@@ -1557,6 +1557,58 @@ describe("a paid membership order no application claims", () => {
             expect(await rows(oid)).toEqual([{ ...unclaimed, reason }]);
         }
         expect(await prisma.programParticipant.count({ where: { personId: a.personId, status: "PENDING" } })).toBe(2);
+    });
+
+    describe("when the order's program attributes cannot be read either", () => {
+        const unreadableProgram = { Program_ID: "abc", CheckMeIn_Account_ID: "1" };
+        const both = async (membership: Cause) => `${await explain(membership)} ${await explain({ cause: "program_attrs_unreadable" })}`;
+
+        async function twoAwaiting(email: string) {
+            const a = await makeApplicant({ email, status: "PENDING_PAYMENT" });
+            const b = await fixtureClient.orgMembershipProcess.create({
+                data: { orgMembershipId: a.membershipId, kind: "RENEWAL", membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks("RENEWAL", "PENDING_PAYMENT"), contractSignedAt: new Date() },
+            });
+            return [a.processId, b.id];
+        }
+
+        async function expectBothKept(o: MirrorOrder, reason: string) {
+            const emails = await prisma.emailOutbox.count();
+            for (let run = 0; run < 2; run++) {
+                await pass(o, [MEMBERSHIP_VARIANT]);
+                expect(await rows(o.legacyId!)).toEqual([{ ...unclaimed, reason }]);
+            }
+            expect(await prisma.emailOutbox.count()).toBe(emails);
+        }
+
+        it.each<[string, string, Cause]>([
+            ["an application number that cannot be read", "abc", { cause: "membership_attr_unreadable" }],
+            ["an application that does not exist", "99999999", { cause: "membership_process_missing", processId: 99999999 }],
+        ])("keeps both halves across two passes for %s", async (_label, processAttr, cause) => {
+            const o = order({ legacyId: `${TAG}-mem-932-${cause.cause}`, noteAttributes: attrs({ ...unreadableProgram, Membership_Process_ID: processAttr }) });
+            await expectBothKept(o, await both(cause));
+        });
+
+        it("keeps both halves for several applications awaiting payment, and after those applications close", async () => {
+            const email = `mem-several-unreadable-${TAG}@example.com`;
+            const processIds = await twoAwaiting(email);
+            const reason = await both({ cause: "membership_several_pending", processIds });
+            const o = order({ legacyId: `${TAG}-mem-933`, customerEmail: email, noteAttributes: attrs(unreadableProgram) });
+            await expectBothKept(o, reason);
+            expect(await prisma.orgMembershipProcess.count({ where: { id: { in: processIds }, status: "PENDING_PAYMENT", paidAt: null } })).toBe(2);
+
+            await fixtureClient.orgMembershipProcess.updateMany({ where: { id: { in: processIds } }, data: { status: "ARCHIVED" } });
+            await expectBothKept(o, reason);
+        });
+
+        it("leaves the problem as the Board resolved it", async () => {
+            const oid = `${TAG}-mem-934`;
+            const o = order({ legacyId: oid, noteAttributes: attrs({ ...unreadableProgram, Membership_Process_ID: "abc" }) });
+            const reason = await both({ cause: "membership_attr_unreadable" });
+            await pass(o, [MEMBERSHIP_VARIANT]);
+            await prisma.paymentException.updateMany({ where: { shopifyOrderId: oid }, data: { status: "RESOLVED", resolvedAt: new Date(), resolutionNote: "refunded" } });
+            await pass(o, [MEMBERSHIP_VARIANT]);
+            expect(await rows(oid)).toEqual([{ ...unclaimed, status: "RESOLVED", reason }]);
+        });
     });
 });
 
