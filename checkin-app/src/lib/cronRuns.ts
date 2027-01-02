@@ -8,7 +8,6 @@ export const CRON_ROUTES = [
     "lifecycle-reconcile",
     "nightly",
     "pending-participants",
-    "post-event",
     "qbo-posting",
     "reconcile-shopify",
     "trusted-adult-expiry",

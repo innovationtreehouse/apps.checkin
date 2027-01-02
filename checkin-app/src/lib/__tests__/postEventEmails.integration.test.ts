@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { sendEmail } from "@/lib/email";
-import { GET } from "../api/cron/post-event/route";
+import { processPostEventEmails } from "@/lib/postEventEmails";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { deleteMembershipsWithDependents, deletePeopleWithDependents, deleteProcessesWithDependents } from "@/test-helpers/membershipCleanup";
 import { fixtureProgramName } from '@/test-helpers/programName';
@@ -10,7 +10,7 @@ jest.mock("@/lib/email", () => ({
     sendEmail: jest.fn().mockResolvedValue(true)
 }));
 
-describe("GET /api/cron/post-event", () => {
+describe("processPostEventEmails against the database", () => {
     beforeEach(async () => {
         await prisma.visit.deleteMany({ where: { person: { email: { contains: 'example.com' } } } });
         await prisma.rSVP.deleteMany({ where: { person: { email: { contains: 'example.com' } } } });
@@ -66,15 +66,7 @@ describe("GET /api/cron/post-event", () => {
             data: { associatedEventId: event.id, personId: user.id, arrivedAt: pastStart }
         });
 
-        process.env.CRON_SECRET = 'test-secret';
-        const req = new Request("http://localhost/api/cron/post-event", {
-            headers: { 'authorization': 'Bearer test-secret' }
-        });
-        const res = await GET(req);
-        expect(res.status).toBe(200);
-
-        const data = await res.json();
-        expect(data.success).toBe(true);
+        const data = await processPostEventEmails({ forceImmediate: true });
         expect(data.emailsSent).toBe(1);
 
         expect(sendEmail).toHaveBeenCalledTimes(1);
@@ -111,13 +103,7 @@ describe("GET /api/cron/post-event", () => {
             }
         });
 
-        process.env.CRON_SECRET = 'test-secret';
-        const req = new Request("http://localhost/api/cron/post-event", {
-            headers: { 'authorization': 'Bearer test-secret' }
-        });
-        const res = await GET(req);
-        
-        const data = await res.json();
+        const data = await processPostEventEmails({ forceImmediate: true });
         expect(data.emailsSent).toBe(0);
         expect(sendEmail).not.toHaveBeenCalled();
     });
@@ -144,13 +130,7 @@ describe("GET /api/cron/post-event", () => {
             }
         });
 
-        process.env.CRON_SECRET = 'test-secret';
-        const req = new Request("http://localhost/api/cron/post-event", {
-            headers: { 'authorization': 'Bearer test-secret' }
-        });
-        const res = await GET(req);
-        
-        const data = await res.json();
+        const data = await processPostEventEmails({ forceImmediate: true });
         expect(data.emailsSent).toBe(0);
         expect(sendEmail).not.toHaveBeenCalled();
     });
