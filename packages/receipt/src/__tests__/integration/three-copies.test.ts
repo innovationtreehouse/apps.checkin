@@ -129,7 +129,7 @@ describeDb("three copies of one purchase", () => {
   it("an original withdrawn by its submitter raises no flag, so only the second copy is held, against the first", async () => {
     const file = textFile();
     const a = await uploadForReview(file);
-    await receiptService.submitterDiscard(a.id);
+    await receiptService.discard(a.id, "submitter");
     expect(await stateOf(a.id)).toBe("discarded");
 
     const b = await upload(file);
@@ -167,7 +167,7 @@ describeDb("three copies of one purchase", () => {
     });
     const file = textFile();
     const a = await uploadRead(file, "text/plain", action === "discarded" ? {} : { details: manualDetails({ receiptDate: "2999-01-01" }) });
-    if (action === "discarded") await receiptService.submitterDiscard(a.id);
+    if (action === "discarded") await receiptService.discard(a.id, "submitter");
     else {
       actAs(FINANCE);
       await receiptService.rejectFinancial(a.id, "personal purchase");

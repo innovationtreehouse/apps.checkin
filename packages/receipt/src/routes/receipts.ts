@@ -150,8 +150,6 @@ export const submitterConfirm: ReceiptRouteHandler = async ({ req, params }) => 
   ReceiptView: await receiptService.submitterConfirm(params.id, (await confirmBody(req)).shown),
 });
 
-export const submitterDiscard: ReceiptRouteHandler = async ({ params }) => ({ ReceiptView: await receiptService.submitterDiscard(params.id) });
-
 /** The uploader acknowledges finance's rejection of their receipt, which leaves their My receipts pill. */
 export const acknowledgeRejection: ReceiptRouteHandler = async ({ params }) => ({
   ReceiptView: await receiptService.acknowledgeRejection(params.id),
