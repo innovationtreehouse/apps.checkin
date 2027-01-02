@@ -31,7 +31,7 @@ export const GET = withAuth(
 
             // The trail of the viewer's own household's applications and check reviews is left
             // out: its rows name reviews and their decisions.
-            const own = await ownHouseholdProcesses(prisma, auth.type === 'session' ? auth.user.id : null);
+            const own = await ownHouseholdProcesses(prisma, auth.user.id);
             const where: Prisma.AuditLogWhereInput = own.all.length ? {
                 AND: [
                     { OR: [{ tableName: { not: "OrgMembershipProcess" } }, { affectedEntityId: { notIn: own.all } }] },

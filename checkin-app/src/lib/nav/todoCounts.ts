@@ -526,13 +526,15 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
     const own = await ownHouseholdProcesses(prisma, user.id);
     const [membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenEmails, programsMisconfig, openPaymentExceptions, boardSettings, unhealthyCronJobs, stuckProblems] = await Promise.all([
         prisma.orgMembershipProcess.count({
-            where: { status: { in: BOARD_ACTIONABLE_MEMBERSHIP }, id: { notIn: own.all } },
+            where: { status: { in: BOARD_ACTIONABLE_MEMBERSHIP }, id: { notIn: own.reviews } },
         }),
         // Every open application, the same rows the Applications page lists.
         prisma.orgMembershipProcess.count({
             where: { AND: [openProcess.where, { id: { notIn: own.reviews } }] },
         }),
-        prisma.orgMembershipProcess.count({ where: applicationsIncompleteWhere(canReviewBackgroundChecks(user)) }),
+        prisma.orgMembershipProcess.count({
+            where: { AND: [applicationsIncompleteWhere(canReviewBackgroundChecks(user)), { id: { notIn: own.reviews } }] },
+        }),
         // The rows the Applications page offers "Record refund" on, for denied households.
         prisma.orgMembershipProcess.count({
             where: { AND: [refundableApplication.where, { orgMembership: { status: "DENIED" } }] },

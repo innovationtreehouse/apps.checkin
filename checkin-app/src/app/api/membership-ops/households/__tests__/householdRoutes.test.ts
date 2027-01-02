@@ -146,6 +146,7 @@ describe("GET /api/membership-ops/households", () => {
         (householdCheckStandings as jest.Mock).mockResolvedValueOnce({ members: [{ personId: 1, isHouseholdLead: true, standing: "DISPUTED", disputing: [{ id: 7 }] }], awaitingNaming: false });
         const body = await (await GET(request("http://localhost/api/membership-ops/households?id=10"))).json();
         expect(body.household.householdMembers[0].disputed).toBe(false);
+        expect(prisma.person.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 99 } }));
     });
 
     it("selects only the list columns the households page and pickers read", async () => {
