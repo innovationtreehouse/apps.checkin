@@ -49,13 +49,18 @@ describe('GET /api/people/search — leader picker', () => {
         expect(leaderIneligibilities).toHaveBeenCalledWith(expect.anything(), [
             { id: 1, isMember: true, lastBackgroundCheck: checked },
             { id: 2, isMember: false, lastBackgroundCheck: checked },
-        ], expect.any(Number));
+        ], expect.any(Number), 'administrator');
         expect(people.map((p: { leaderIneligibility: string | null }) => p.leaderIneligibility)).toEqual([null, expect.stringMatching(/active Treehouse Membership/)]);
     });
 
     it("judges a program's picker for that program's membership year", async () => {
         await get('q=p&filter=adults&year=2031');
-        expect(leaderIneligibilities).toHaveBeenCalledWith(expect.anything(), expect.anything(), 2031);
+        expect(leaderIneligibilities).toHaveBeenCalledWith(expect.anything(), expect.anything(), 2031, 'administrator');
+    });
+
+    it('asks as a leader only for a Program Leader picker', async () => {
+        await get('q=p&filter=adults&position=leader');
+        expect(leaderIneligibilities).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.any(Number), 'leader');
     });
 
     it('adds the sign-in reason for a Program Leader picker only, after the leader reasons', async () => {

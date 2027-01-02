@@ -44,15 +44,33 @@ describe('leaderIneligibilities', () => {
             { id: 1, isMember: true, lastBackgroundCheck: new Date('2099-06-01') },
             { id: 2, isMember: false, lastBackgroundCheck: new Date('2099-06-01') },
             { id: 3, isMember: true, lastBackgroundCheck: new Date('2098-01-01') },
-        ], 2099);
+        ], 2099, 'leader');
         expect(checkValidFor).toHaveBeenCalledWith(2099, db);
         expect(reasons.get(1)).toBeNull();
         expect(reasons.get(2)).toMatch(/active Treehouse Membership/);
         expect(reasons.get(3)).toMatch(/background-check clearance/);
     });
 
+    it('judges an administrator on the check date alone, and a leader on the review too', async () => {
+        (loadCheckReviews as jest.Mock).mockResolvedValue(new Map([[1, [{ id: 7, status: 'BLOCKED', bgConsentAt: true, sentBack: false }]]]));
+        const people = [{ id: 1, isMember: true, lastBackgroundCheck: new Date('2099-06-01') }];
+        expect((await leaderIneligibilities(db, people, 2099, 'administrator')).get(1)).toBeNull();
+        expect((await leaderIneligibilities(db, people, 2099, 'leader')).get(1)).toMatch(/background-check clearance/);
+        expect((await leaderIneligibilities(db, [{ ...people[0], lastBackgroundCheck: null }], 2099, 'administrator')).get(1)).toMatch(/background-check clearance/);
+    });
+
+    it.each([
+        ['leader', 'Program Leader must be in an active Treehouse Membership', 'The Board must set the background-check interval before a Program Leader can be named'],
+        ['administrator', 'A program administrator must be in an active Treehouse Membership', 'The Board must set the background-check interval before a program administrator can be named'],
+    ] as const)('names the position being filled: %s', async (position, notMember, noInterval) => {
+        const people = [{ id: 1, isMember: false, lastBackgroundCheck: null }];
+        expect((await leaderIneligibilities(db, people, 2099, position)).get(1)).toBe(notMember);
+        (checkValidFor as jest.Mock).mockResolvedValue(null);
+        expect((await leaderIneligibilities(db, people, 2099, position)).get(1)).toBe(noInterval);
+    });
+
     it('reads nothing for nobody', async () => {
-        expect((await leaderIneligibilities(db, [], 2099)).size).toBe(0);
+        expect((await leaderIneligibilities(db, [], 2099, 'leader')).size).toBe(0);
         expect(checkValidFor).not.toHaveBeenCalled();
     });
 });

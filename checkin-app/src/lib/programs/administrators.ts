@@ -7,7 +7,7 @@ import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { isLeaderAgeEligible } from "@/lib/programAge";
 import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
-import { programLeaderIneligibility } from "@/lib/programs/leaderEligibility";
+import { administratorIneligibility } from "@/lib/programs/leaderEligibility";
 
 const PERSON_SELECT = { id: true, name: true, email: true } as const;
 
@@ -25,7 +25,7 @@ export async function listAdministrators(programId: number): Promise<Administrat
 
 /**
  * Appoint an administrator. They meet a program leader's requirements, checked by
- * the leader-eligibility code: at least 23, an active member, a current clearance.
+ * the leader-eligibility code: at least 23, an active member, a check date still valid.
  */
 export async function appointAdministrator(programId: number, personId: number, actorId: number): Promise<AdministratorRow> {
     const program = await prisma.program.findUnique({ where: { id: programId }, select: { appliesToYear: true, phase: true } });
@@ -37,7 +37,7 @@ export async function appointAdministrator(programId: number, personId: number, 
     });
     if (!person) throw new ServiceError(404, "Person not found");
     if (!isLeaderAgeEligible(person, await orgToday())) throw new ServiceError(400, "A program administrator must be at least 23 years old");
-    const ineligible = await programLeaderIneligibility(personId, person, program.appliesToYear, "A program administrator");
+    const ineligible = await administratorIneligibility(personId, person, program.appliesToYear);
     if (ineligible) throw new ServiceError(400, ineligible);
     if (await refuseSelfGrant(prisma, actorId, { personId, householdId: person.householdId }, { table: "ProgramAdministrator", attempted: { programId } })) {
         throw new ServiceError(403, SELF_GRANT_REFUSAL_MESSAGE);

@@ -227,10 +227,10 @@ export const GET = handler(
                 const year = Number.isInteger(statedYear) && statedYear > 0
                     ? statedYear
                     : liveMembershipYear((await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } }))?.orgMembershipYearBoundary, today);
-                const reasons = await leaderIneligibilities(prisma, formatted.map((p) => ({ id: p.id, isMember: p.isMember, lastBackgroundCheck: p.lastBackgroundCheck })), year);
                 // Only the Program Leader pickers ask for the own-household and position reasons: a program
                 // administrator holds no position of trust, and that picker leaves the household to the server's refusal.
                 const forLeader = url.searchParams.get('position') === 'leader';
+                const reasons = await leaderIneligibilities(prisma, formatted.map((p) => ({ id: p.id, isMember: p.isMember, lastBackgroundCheck: p.lastBackgroundCheck })), year, forLeader ? 'leader' : 'administrator');
                 const searcherHouseholdId = forLeader && auth.type === 'session' ? await resolveActorHouseholdId(prisma, auth.user.id) : null;
                 const reasonFor = (p: (typeof people)[number]) => {
                     if (sharesHousehold(searcherHouseholdId, p.household?.id)) return OWN_HOUSEHOLD_LEADER;

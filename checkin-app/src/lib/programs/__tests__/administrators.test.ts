@@ -8,6 +8,7 @@ import { appointAdministrator, removeAdministrator } from '@/lib/programs/admini
 import { isActiveOrgMember } from '@/lib/orgMembership';
 import { ARCHIVED_HOUSEHOLD_REFUSAL, ArchivedHouseholdError, lockLiveHouseholdsOf } from '@/lib/household/archiveGuard';
 import { openPersonAgreementOnEngage } from '@/lib/membership/personAgreementTriggers';
+import { loadCheckReviews } from '@/lib/membership/checkStanding';
 import { SELF_GRANT_REFUSAL_MESSAGE, SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 
 jest.mock('@/lib/appSettings', () => ({ orgToday: jest.fn(async () => new Date('2099-09-10T00:00:00Z')) }));
@@ -76,6 +77,15 @@ describe('appointing', () => {
         jest.mocked(isActiveOrgMember).mockResolvedValue(isMember);
         await expect(appointAdministrator(PROGRAM, PERSON, ACTOR)).rejects.toMatchObject({ status: 400, message });
         expect(tx.programAdministrator.create).not.toHaveBeenCalled();
+    });
+
+    it.each(['BLOCKED', 'PENDING_BG_REVIEW'] as const)('judges the check date alone: a valid date is enough beside a review at %s', async (status) => {
+        jest.mocked(loadCheckReviews).mockResolvedValue(new Map([[PERSON, [{ id: 1, status, bgConsentAt: true, sentBack: true }]]]));
+        await appointAdministrator(PROGRAM, PERSON, ACTOR);
+        expect(tx.programAdministrator.create).toHaveBeenCalled();
+
+        people({ ...eligible, lastBackgroundCheck: null });
+        await expect(appointAdministrator(PROGRAM, PERSON, ACTOR)).rejects.toMatchObject({ status: 400, message: 'A program administrator must have a current background-check clearance' });
     });
 
     it('refuses on a program that has ended', async () => {
