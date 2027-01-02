@@ -467,7 +467,7 @@ export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { que
           onNotThisOne={(otherId) => void notThisOne(otherId)}
           onUndo={(otherId) => void undoNotThisOne(otherId)}
           onDifferentPurchases={() => void actThenRedraw("/different-purchases", "POST", { shownIds: liveIds }, "Recorded as different purchases", "Couldn't record different purchases", true)}
-          onKeepThisOne={() => actThenRedraw("/keep-this-one", "POST", { shownIds: liveIds }, "Kept; the other copies are rejected", "Couldn't keep this receipt", true)}
+          onKeepThisOne={() => actThenRedraw("/keep-this-one", "POST", { shownIds: liveIds }, "Kept; no other copies are left open", "Couldn't keep this receipt", true)}
           onRejectMatch={(otherId, reason) => void rejectMatch(otherId, reason)}
           onRejectAsCopy={(reason) => actThenRedraw("/reject", "POST", { reason }, "Rejected", "Couldn't reject this receipt", true)}
           turn={turn}

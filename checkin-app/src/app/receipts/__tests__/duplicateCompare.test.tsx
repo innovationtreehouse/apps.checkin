@@ -188,7 +188,7 @@ describe("the N-way compare", () => {
     expect(dialog).toHaveTextContent("This rejects match 1 (Acme, 1 Oct, uploaded by Pat Doe); match 2 (Acme, 1 Oct, uploaded by Lee Poe) as copies of this receipt.");
     fireEvent.click(within(dialog).getByRole("button", { name: "Keep this one" }));
     await waitFor(() => expect(mockPush).toHaveBeenCalled());
-    expect(mockSend).toHaveBeenCalledWith("/r1/keep-this-one", "POST", { shownIds: ["r0", "r1", "r2"] }, "Kept; the other copies are rejected", "Couldn't keep this receipt");
+    expect(mockSend).toHaveBeenCalledWith("/r1/keep-this-one", "POST", { shownIds: ["r0", "r1", "r2"] }, "Kept; no other copies are left open", "Couldn't keep this receipt");
   });
 
   it("names only the copies still open when keeping this receipt", async () => {
@@ -214,6 +214,8 @@ describe("the N-way compare", () => {
     const dialog = await ask("Keep this one", "Keep this receipt and reject its copies?");
     expect(dialog).toHaveTextContent("No copies are left to reject. This records the ones already rejected as copies of this receipt.");
     expect(dialog).not.toHaveTextContent("The other copies are already rejected");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep this one" }));
+    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/r1/keep-this-one", "POST", { shownIds: ["r1", "r2"] }, "Kept; no other copies are left open", "Couldn't keep this receipt"));
   });
 
   it("leaves a discarded copy out of the ones it rejects", async () => {
