@@ -25,11 +25,12 @@ async function postUpload(s: Session, text: string, data?: unknown): Promise<Upl
   return res.json;
 }
 
-/** A typed-in receipt with no tax, shipping or discount, dated yesterday unless given. */
-export function uploadManual(s: Session, retailer: string, lines: ManualLine[], receiptDate = daysAgo(1)): Promise<UploadedReceipt> {
+/** A typed-in receipt with no tax, shipping or discount, dated yesterday unless given; a reimbursement when it names who is reimbursed. */
+export function uploadManual(s: Session, retailer: string, lines: ManualLine[], receiptDate = daysAgo(1), reimburseePersonId?: number): Promise<UploadedReceipt> {
   const totalCents = lines.reduce((sum, l) => sum + Math.round(l.unitPrice * 100) * l.quantity, 0);
   return postUpload(s, `${retailer} ${Date.now()}`, {
-    needsReimbursement: false,
+    needsReimbursement: reimburseePersonId !== undefined,
+    reimburseePersonId,
     isInKind: false,
     details: {
       retailer,
