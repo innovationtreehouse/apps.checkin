@@ -3,6 +3,7 @@
  *
  * A profile save judges whether the caller is a youth by the age stored once it holds
  * the household lock, and gives the under-18 lead email that same date to compare with.
+ * It locks the household the caller is in by then, and rechecks that one's emergency contacts.
  */
 
 import type { NextRequest } from "next/server";
@@ -11,6 +12,7 @@ import prisma from "@/lib/prisma";
 import { PATCH } from "@/app/api/profile/route";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { logBackendError } from "@/lib/logger";
+import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
@@ -98,5 +100,22 @@ describe("PATCH /api/profile — the caller is no youth under the household lock
         ageUnderLock(ADULT_DATED);
         expect((await save({ dob: yearsAgo(15).toISOString().slice(0, 10), over25: false })).status).toBe(200);
         expect(notifyBoardOfYouthLeads).toHaveBeenCalledWith(tx, [{ id: ME, dateOfBirth: ADULT_DATED.dateOfBirth }]);
+    });
+});
+
+describe("PATCH /api/profile — the household it locks and rechecks emergency contacts in", () => {
+    it.each([
+        ["the caller's own when they stay put", HOUSEHOLD, [HOUSEHOLD]],
+        ["the new one when they moved while the save waited", HOUSEHOLD + 1, [HOUSEHOLD, HOUSEHOLD + 1]],
+    ])("is %s", async (_label, householdId, locked) => {
+        tx.person.findUnique.mockResolvedValue({ ...NO_AGE, householdId });
+
+        expect((await save({ name: "New Name" })).status).toBe(200);
+        expect(tx.$queryRaw.mock.calls.map(([, id]) => id)).toEqual(locked);
+        expect(prisma.$transaction).toHaveBeenCalledTimes(locked.length);
+        expect(tx.person.update).toHaveBeenCalledTimes(1);
+        expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(jest.mocked(reconcileHouseholdConflicts).mock.calls).toEqual([[tx, householdId]]);
+        expect(tx.person.update.mock.invocationCallOrder[0]).toBeLessThan(jest.mocked(reconcileHouseholdConflicts).mock.invocationCallOrder[0]);
     });
 });

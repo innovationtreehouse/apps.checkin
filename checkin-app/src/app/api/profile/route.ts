@@ -90,15 +90,21 @@ export const PATCH = withAuth(
             }
 
             const emails: number[] = [];
-            const updatedProfile = await prisma.$transaction(async (tx) => {
+            let householdId = me?.householdId;
+            // Null, with nothing written, when the caller has moved out of the household it locked.
+            const save = () => prisma.$transaction(async (tx) => {
                 let storedDob: Date | null = null;
-                if (me) {
-                    await lockHouseholdRows(tx, [me.householdId]);
+                if (householdId !== undefined) {
+                    await lockHouseholdRows(tx, [householdId]);
                     // Another save may have changed the caller's age, household or lead status before this one got the lock.
                     const current = await tx.person.findUnique({
                         where: { id: userId },
                         select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, householdId: true },
                     });
+                    if (current && current.householdId !== householdId) {
+                        householdId = current.householdId;
+                        return null;
+                    }
                     storedDob = current?.dateOfBirth ?? null;
                     if (current && isYouthPerson(current, today) && !onlyNotificationSettings) throw new YouthReadOnlyError();
                     const storedAgeRefusal = ageEditRefusal(age, current, !current?.householdId);
@@ -132,10 +138,13 @@ export const PATCH = withAuth(
                     newData: updatedProfile,
                 });
                 // The new name or phone may match an emergency contact, or stop matching one.
-                if (me) await reconcileHouseholdConflicts(tx, me.householdId);
+                if (householdId !== undefined) await reconcileHouseholdConflicts(tx, householdId);
                 if (dob !== undefined) emails.push(...await notifyBoardOfYouthLeads(tx, [{ id: userId, dateOfBirth: storedDob }]));
                 return updatedProfile;
             });
+            // Households are locked in id order, so the new one is locked by a fresh transaction, not on top of the old one.
+            let updatedProfile = await save();
+            while (updatedProfile === null) updatedProfile = await save();
             await deliverOutbox(emails);
 
             return NextResponse.json({ profile: updatedProfile }, { status: 200 });
