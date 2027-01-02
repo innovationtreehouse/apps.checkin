@@ -3,6 +3,13 @@ import prisma from "@/lib/prisma";
 import { isActiveOrgMember } from "@/lib/orgMembership";
 import { checkStanding, checkValidFor, loadCheckReviews, type CheckReviewFacts, type CheckStanding } from "@/lib/membership/checkStanding";
 
+/** How a refusal names each position: opening a sentence, and inside one. */
+const POSITION_NAMES = {
+    leader: { opening: "Program Leader", inside: "a Program Leader" },
+    administrator: { opening: "A program administrator", inside: "a program administrator" },
+};
+type Position = keyof typeof POSITION_NAMES;
+
 /**
  * Why someone may not newly lead a program, or null when they may: a leader is in
  * an ACTIVE household membership and holds a background-check clearance valid at the
@@ -10,10 +17,11 @@ import { checkStanding, checkValidFor, loadCheckReviews, type CheckReviewFacts, 
  * no interval). Age is checked separately. The server check and the leader picker both
  * read this, so they cannot disagree.
  */
-export function leaderIneligibilityReason(isActiveMember: boolean, standing: CheckStanding, threshold: Date | null, role = "Program Leader"): string | null {
-    if (!threshold) return `The Board must set the background-check interval before a ${role} can be named`;
-    if (!isActiveMember) return `${role} must be in an active Treehouse Membership`;
-    if (standing !== "CLEARED") return `${role} must have a current background-check clearance`;
+export function leaderIneligibilityReason(isActiveMember: boolean, standing: CheckStanding, threshold: Date | null, position: Position = "leader"): string | null {
+    const { opening, inside } = POSITION_NAMES[position];
+    if (!threshold) return `The Board must set the background-check interval before ${inside} can be named`;
+    if (!isActiveMember) return `${opening} must be in an active Treehouse Membership`;
+    if (standing !== "CLEARED") return `${opening} must have a current background-check clearance`;
     return null;
 }
 
@@ -31,7 +39,7 @@ export async function programLeaderIneligibility(personId: number, person: { las
  */
 export async function administratorIneligibility(personId: number, person: { lastBackgroundCheck: Date | null }, year: number): Promise<string | null> {
     const threshold = await checkValidFor(year);
-    return leaderIneligibilityReason(await isActiveOrgMember(personId), checkStanding(person.lastBackgroundCheck, [], threshold), threshold, "A program administrator");
+    return leaderIneligibilityReason(await isActiveOrgMember(personId), checkStanding(person.lastBackgroundCheck, [], threshold), threshold, "administrator");
 }
 
 /** Why nobody may name themself or their household as a program's leader; the leader picker and the server's refusals share it. */
@@ -74,9 +82,9 @@ export async function leaderIneligibilities(
     db: DbClient,
     people: readonly { id: number; isMember: boolean; lastBackgroundCheck: Date | null }[],
     year: number | null,
-    position: "leader" | "administrator",
+    position: Position,
 ): Promise<Map<number, string | null>> {
     if (!people.length) return new Map();
     const [threshold, reviews] = await Promise.all([checkValidFor(year, db), position === "leader" ? loadCheckReviews(db, people.map((p) => p.id)) : new Map<number, CheckReviewFacts[]>()]);
-    return new Map(people.map((p) => [p.id, leaderIneligibilityReason(p.isMember, checkStanding(p.lastBackgroundCheck, reviews.get(p.id) ?? [], threshold), threshold)]));
+    return new Map(people.map((p) => [p.id, leaderIneligibilityReason(p.isMember, checkStanding(p.lastBackgroundCheck, reviews.get(p.id) ?? [], threshold), threshold, position)]));
 }
