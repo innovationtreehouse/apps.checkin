@@ -180,7 +180,6 @@ PATCH /api/income/settings
 POST /api/receipts/upload
 GET /api/receipts/mine
 POST /api/receipts/[id]/submitter-confirm
-POST /api/receipts/[id]/submitter-discard
 PUT /api/receipts/[id]/reimbursement
 PUT /api/receipts/[id]/in-kind
 GET /api/receipts/needs-attention

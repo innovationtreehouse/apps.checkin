@@ -1633,16 +1633,6 @@ export const receiptService = {
     return confirmationView({ ...after, reimburseePersonId: reimbursee }, role === "on_behalf", []);
   },
 
-  async submitterDiscard(id: string) {
-    const actor = await requireActor();
-    const row = await loadForChange(id, "submitter", actor);
-    const members = await memberIds(row.orgId, id);
-    await step(row, "discardBySubmitter", {}, actor, "discarded");
-    await sendDonorSync(id, actor);
-    await recheck(row.orgId, members, null);
-    return toSubmitterView(await load(id, "submitter", actor));
-  },
-
   /** "I paid for this myself": ticking it names the uploader as reimbursee. */
   async setReimbursement(id: string, rawInput: unknown) {
     const actor = await requireActor();
