@@ -389,7 +389,7 @@ export default function DuplicateCompare({ receipt, group, loaded, loadErrors, o
                       This rejects <strong>{toReject.join("; ")}</strong> as {toReject.length === 1 ? "a copy" : "copies"} of this receipt.
                       A rejected receipt can&apos;t be reopened: it would have to be submitted again.
                     </>
-                  ) : "The other copies are already rejected. This records them as copies of this receipt, which can't be undone."}
+                  ) : "No copies are left to reject. This records the ones already rejected as copies of this receipt."}
                   onConfirm={onKeepThisOne}
                 />
               )}

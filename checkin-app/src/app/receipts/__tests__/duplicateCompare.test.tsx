@@ -203,7 +203,25 @@ describe("the N-way compare", () => {
     mockLoads["/r0"] = { ...earlier, state: "rejected" };
     mockLoads["/r1/duplicate-group"] = group([{ ...r0, state: "rejected", label: "Rejected" }, r1]);
     await wrap();
-    expect(await ask("Keep this one", "Keep this receipt and reject its copies?")).toHaveTextContent("The other copies are already rejected.");
+    expect(await ask("Keep this one", "Keep this receipt and reject its copies?")).toHaveTextContent("No copies are left to reject. This records the ones already rejected as copies of this receipt.");
+  });
+
+  it("does not call a discarded copy rejected when no copy is left to reject", async () => {
+    mockLoads["/r0"] = { ...earlier, state: "discarded" };
+    mockLoads["/r2"] = { ...later, state: "rejected" };
+    mockLoads["/r1/duplicate-group"] = group([{ ...r0, state: "discarded", label: "Withdrawn by its submitter" }, r1, { ...r2, state: "rejected", label: "Rejected" }]);
+    await wrap();
+    const dialog = await ask("Keep this one", "Keep this receipt and reject its copies?");
+    expect(dialog).toHaveTextContent("No copies are left to reject. This records the ones already rejected as copies of this receipt.");
+    expect(dialog).not.toHaveTextContent("The other copies are already rejected");
+  });
+
+  it("leaves a discarded copy out of the ones it rejects", async () => {
+    mockLoads["/r0"] = { ...earlier, state: "discarded" };
+    mockLoads["/r1/duplicate-group"] = group([{ ...r0, state: "discarded", label: "Withdrawn by its submitter" }, r1, r2]);
+    await wrap();
+    const dialog = await ask("Keep this one", "Keep this receipt and reject its copies?");
+    expect(dialog).toHaveTextContent("This rejects match 2 (Acme, 1 Oct, uploaded by Lee Poe) as a copy of this receipt.");
   });
 
   it("beside a finalized copy offers a reject with the reason filled in, which asks first, and no Keep this one", async () => {
