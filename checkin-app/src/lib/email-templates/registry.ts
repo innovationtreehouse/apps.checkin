@@ -281,7 +281,7 @@ export const REGISTRY = {
         allowedTokens: { personName: text, householdName: text, reviewId: text, actionLink: link("Open applications") },
         sampleCtx: { personName: "Alex Rivera", householdName: "Rivera", reviewId: "412", actionLink: SAMPLE_URL },
         defaultSubject: "Membership: reviewers disagree about a background check",
-        defaultBody: "One reviewer approved and one rejected the background check of {{personName}} ({{householdName}}), review #{{reviewId}}. It waits for the Board to reset it, and then two reviewers decide again. Until then, only the Board and the background-check reviewers should know. {{actionLink}}",
+        defaultBody: "One reviewer approved and one rejected the background check of {{personName}} ({{householdName}}), review #{{reviewId}}. It waits for the Board to reset it, and then two reviewers decide again; the reviewer who rejected it may still change to approve instead. Until then, only the Board and the background-check reviewers should know. {{actionLink}}",
     },
     "board.checkRejectedTwice": {
         allowedTokens: { personName: text, householdName: text, reviewId: text, actionLink: link("Open applications") },

@@ -15,7 +15,7 @@ type Review = { kind: ProcessKind; status: ProcessStatus; subjectPersonId: numbe
  * What a review's decisions make of a rejection on it, or null when none carries one.
  *
  * - `waiting`: one rejection alone; a second reviewer may still decide.
- * - `split`: one of each; only a Board reset moves it on.
+ * - `split`: one of each; only a Board reset, or the rejecting reviewer changing to approve, moves it on.
  * - `decided`: two rejections; the person's check date has ended, and only a Board reset changes it.
  */
 export type RejectionState = "waiting" | "split" | "decided";
