@@ -497,6 +497,23 @@ describe('Nav todo-counts API', () => {
         }
     });
 
+    it("leaves the viewer's own household's check reviews out of the incomplete count", async () => {
+        const incomplete = async () =>
+            (await (await callAs({ id: boardId, householdId: householdBId, isBoardMember: true })).json()).admin.applicationsIncomplete as number;
+        const review = async (subjectPersonId: number) =>
+            (await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW') } })).id;
+        const before = await incomplete();
+        const ids: number[] = [];
+        try {
+            ids.push(await review(boardId));
+            expect(await incomplete()).toBe(before);
+            ids.push(await review(secondMemberId));
+            expect(await incomplete()).toBe(before + 1);
+        } finally {
+            await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: ids } } });
+        }
+    });
+
     describe('unset Settings → Email addresses', () => {
         const ADDRESSES = {
             financeAlertEmailAddress: `finance-${TAG}@example.com`,
