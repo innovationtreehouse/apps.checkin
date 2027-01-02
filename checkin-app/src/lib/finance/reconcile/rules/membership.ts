@@ -1,16 +1,25 @@
 import type { MembershipLine } from "@/lib/membership/payment";
 import type { MirrorOrder } from "@/lib/shopifyRead/client";
 import { isPaid, isReversed } from "../orderStatus";
+import { MEMBERSHIP_ATTR_UNREADABLE, membershipProcessMissing, membershipSeveralPending } from "./exceptions";
 
 export const NO_MEMBERSHIP_ITEM = "The order is tied to a membership application but carries no membership product.";
 export const REVERSED_BEFORE_MEMBERSHIP = "The order was refunded, cancelled or disputed before the membership activated.";
 
-/**
- * What the Board reads on a paid membership order no application claims. A problem whose
- * reason is exactly this covers only the order's membership, never its program seats.
- */
+/** What the Board reads on a paid membership order no application claims. */
 export const MEMBERSHIP_BOUGHT_OUTSIDE_APP =
     "The order bought a membership, but it names no application, and the app found none awaiting payment for the buyer's email. Nobody was activated. If you know the family, have them apply in the app if they haven't, then grant them the year on the Households page with this order as the reason. Otherwise refund the membership in the store.";
+
+/**
+ * True when a problem's reason is exactly one the membership pass writes on an order it can
+ * tie to no application. Such a problem covers the order's membership, never its program
+ * seats; a reason that goes on to explain the programs covers both.
+ */
+export function coversMembershipOnly(reason: string | null | undefined): boolean {
+    if (!reason) return false;
+    const ids = [...reason.matchAll(/#(-?\d+)/g)].map((m) => Number(m[1]));
+    return [MEMBERSHIP_BOUGHT_OUTSIDE_APP, MEMBERSHIP_ATTR_UNREADABLE, membershipProcessMissing(ids[0]), membershipSeveralPending(ids)].includes(reason);
+}
 
 /** How an application's membership year was already settled when another payment arrived. */
 export type SettledBy = "store" | "certified" | "granted";

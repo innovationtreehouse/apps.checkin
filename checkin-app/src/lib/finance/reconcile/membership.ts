@@ -13,7 +13,7 @@ import { deliverOutbox } from "@/lib/emailOutbox";
 import { lockOrderReversal, raisePaymentException, recordPaymentException, recordReversal } from "./exceptions";
 import { lockProcessRows } from "@/lib/lockOrder";
 import { recordNonPayingRow } from "@/lib/membership/paymentRows";
-import { householdYear } from "@/lib/membership/lifecycle";
+import { claimsItsOrderWhere, householdYear } from "@/lib/membership/lifecycle";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { auditOrders } from "@/lib/finance/rules/matchAudit";
 import { isPaid } from "./orderStatus";
@@ -212,12 +212,13 @@ async function refundRecordedOn(processId: number | undefined, orderLegacyId: st
 }
 
 /**
- * Raise a paid membership order that is recorded on no application and resolves to none,
- * judged by the match audit's own rule. A problem already raised for its membership, open
- * or resolved, or a refund the Board recorded accounts for it. Returns false when it
- * raises nothing.
+ * Raise a paid membership order no application claims, judged by the match audit's own rule:
+ * one that resolves to no application, or one `recordedOn` an application whose record is no
+ * claim (`claimsItsOrderWhere`). A problem already raised for its membership, open or
+ * resolved, or a refund the Board recorded accounts for it. Returns false when it raises
+ * nothing.
  */
-async function raiseUnclaimedMembership(order: MirrorOrder): Promise<boolean> {
+async function raiseUnclaimedMembership(order: MirrorOrder, recordedOn?: { id: number; status: string }): Promise<boolean> {
     if (!isPaid(order)) return false;
     const bought = (await mirror.orderLines(order.orderGid)).filter((l) => l.currentQuantity > 0).map((l) => l.variantId);
     if (bought.length === 0) return false;
@@ -237,6 +238,13 @@ async function raiseUnclaimedMembership(order: MirrorOrder): Promise<boolean> {
     );
     if (bucket !== "UNCLAIMED_PAID" || (await refundRecordedOn(undefined, orderId))) return false;
 
+    if (recordedOn) {
+        logger.warn(`[reconcile] paid membership order ${orderId} is recorded on application ${recordedOn.id}, which is ${recordedOn.status}`);
+        const ref = { shopifyOrderId: orderId, processId: recordedOn.id };
+        if (recordedOn.status === "BLOCKED") await raisePaidWhileBlocked(ref);
+        else await raisePaymentException("UNMATCHED_ORDER", { ...ref, reason: await explain(await nothingDue(recordedOn.id)) });
+        return true;
+    }
     logger.warn(`[reconcile] paid membership order ${orderId} matches no application`);
     await raisePaymentException("UNMATCHED_ORDER", { shopifyOrderId: orderId, reason: MEMBERSHIP_BOUGHT_OUTSIDE_APP });
     return true;
@@ -248,10 +256,12 @@ async function raiseUnclaimedMembership(order: MirrorOrder): Promise<boolean> {
  * needs nothing. The program pass runs on the order either way.
  */
 export async function reconcileForwardMembership(order: MirrorOrder): Promise<boolean> {
-    // Already recorded on a process? Then it is not a missed payment.
+    // Already recorded on a process? Then it is not a missed payment, and it never pays for another one.
     if (order.legacyId) {
-        const known = await prisma.orgMembershipProcess.findFirst({ where: { shopifyOrderId: order.legacyId }, select: { id: true } });
-        if (known) return true;
+        const claimed = await prisma.orgMembershipProcess.findFirst({ where: { shopifyOrderId: order.legacyId, ...claimsItsOrderWhere }, select: { id: true } });
+        if (claimed) return true;
+        const recordedOn = await prisma.orgMembershipProcess.findFirst({ where: { shopifyOrderId: order.legacyId }, select: { id: true, status: true }, orderBy: { id: "desc" } });
+        if (recordedOn) return raiseUnclaimedMembership(order, recordedOn);
     }
 
     const proc = await resolveMembershipProcess(order);

@@ -1,6 +1,7 @@
 import prisma from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import * as mirror from "@/lib/shopifyRead/client";
+import { MEMBERSHIP_ATTR_UNREADABLE, membershipProcessMissing, membershipSeveralPending } from "./rules/exceptions";
 
 /** An order's seats on one program: how many it carries, how many are spent, and how many people still wait to pay. */
 export interface SeatFacts {
@@ -74,11 +75,11 @@ function seatSummary(f: SeatFacts): string {
 export async function explain(c: Cause): Promise<string> {
     switch (c.cause) {
         case "membership_attr_unreadable":
-            return "The order's Membership_Process_ID attribute is not a number, so it names no application.";
+            return MEMBERSHIP_ATTR_UNREADABLE;
         case "membership_process_missing":
-            return `The order names application #${c.processId}, which does not exist.`;
+            return membershipProcessMissing(c.processId);
         case "membership_several_pending":
-            return `The order came without checkout link attributes, and the buyer's household has ${c.processIds.length} applications awaiting payment (${c.processIds.map((id) => `#${id}`).join(", ")}). Which one it pays for is unknown.`;
+            return membershipSeveralPending(c.processIds);
         case "nothing_due":
             return `Nothing was due on application #${c.processId}: its status is ${c.status.toLowerCase().replace(/_/g, " ")}.`;
         case "program_attrs_unreadable":

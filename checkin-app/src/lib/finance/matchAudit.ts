@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { membershipVariantYears } from "@/lib/finance/reconcile/membership";
-import { PAYMENT_BASIS_AUDITED_STATUSES } from "@/lib/membership/lifecycle";
+import { claimsItsOrderWhere, PAYMENT_BASIS_AUDITED_STATUSES } from "@/lib/membership/lifecycle";
 import { isReversed } from "@/lib/finance/reconcile/orderStatus";
 import * as mirror from "@/lib/shopifyRead/client";
 import { personNamesById } from "@/lib/person/archivedPeople";
@@ -89,17 +89,11 @@ export async function runMatchAudit(): Promise<MatchAuditResult> {
 
     // Claims are per-KIND, not per-order: a single checkout can carry membership
     // AND program lines, and "the membership process claimed this order" says
-    // nothing about the program half. An ARCHIVED process is not a claim — the
-    // application was abandoned, so its money is exactly the unclaimed kind.
-    // A BLOCKED process is not a claim either: activate()'s BLOCKED branch (see
-    // membership/payment.ts) stores paidAt + shopifyOrderId on a still-BLOCKED
-    // process — money in, NO access granted, refund owed — so counting it as a
-    // claim would bucket the order MATCHED and hide the exact case this audit
-    // hunts. Excluded, the open PAID_WHILE_BLOCKED exception (which carries
-    // processId) buckets it TRACKED_EXCEPTION instead.
+    // nothing about the program half. A BLOCKED process's order is no claim: its open
+    // PAID_WHILE_BLOCKED exception (which carries processId) buckets it TRACKED_EXCEPTION.
     const [claimedProcs, claimedEnrolls, trackedExceptions] = await Promise.all([
         prisma.orgMembershipProcess.findMany({
-            where: { shopifyOrderId: { in: orderIds }, status: { notIn: ["ARCHIVED", "BLOCKED"] } },
+            where: { shopifyOrderId: { in: orderIds }, ...claimsItsOrderWhere },
             select: { shopifyOrderId: true },
         }),
         prisma.programParticipant.findMany({ where: { shopifyOrderId: { in: orderIds } }, select: { shopifyOrderId: true, programId: true } }),
@@ -150,8 +144,8 @@ export async function runMatchAudit(): Promise<MatchAuditResult> {
         // Item 5: an ACTIVE household membership with no INITIAL/RENEWAL process in any
         // non-ARCHIVED status has no payment/approval track behind it at all — a real gap.
         // Raw "ACTIVE" literal on the orgMembership delegate is guard-clean (the lifecycle
-        // literal guard only scans programParticipant/orgMembershipProcess) and matchAudit is
-        // allowlisted regardless. No season-bounding by design.
+        // literal guard only scans programParticipant/orgMembershipProcess).
+        // No season-bounding by design.
         prisma.orgMembership.findMany({
             where: {
                 status: "ACTIVE",

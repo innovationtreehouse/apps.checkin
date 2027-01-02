@@ -48,3 +48,9 @@ function isNewEvidence(stored: string, next: string): boolean {
     const rest = (evidence: string) => evidence.replace(/;disputes=\d+/, "");
     return rest(stored) !== rest(next) || disputeCount(next) > disputeCount(stored);
 }
+
+/** What the Board reads on an order the membership pass can tie to no application. */
+export const MEMBERSHIP_ATTR_UNREADABLE = "The order's Membership_Process_ID attribute is not a number, so it names no application.";
+export const membershipProcessMissing = (processId: number) => `The order names application #${processId}, which does not exist.`;
+export const membershipSeveralPending = (processIds: number[]) =>
+    `The order came without checkout link attributes, and the buyer's household has ${processIds.length} applications awaiting payment (${processIds.map((id) => `#${id}`).join(", ")}). Which one it pays for is unknown.`;

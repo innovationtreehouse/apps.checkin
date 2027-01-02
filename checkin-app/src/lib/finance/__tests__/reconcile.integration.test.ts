@@ -1477,6 +1477,65 @@ describe("a paid membership order no application claims", () => {
         expect(await rows(oid)).toEqual([]);
     });
 
+    it.each([
+        ["names that application", "named", true],
+        ["names none, while the family has another application awaiting payment", "unnamed", false],
+    ])("raises one problem for an order recorded on a closed application when the order %s, and activates nobody", async (_label, key, named) => {
+        const oid = `${TAG}-mem-928-${key}`;
+        const email = `mem-closed-${key}-${TAG}@example.com`;
+        const { processId, membershipId } = await makeApplicant({ email, status: "ARCHIVED", shopifyOrderId: oid });
+        const next = await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: membershipId, kind: "RENEWAL", membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks("RENEWAL", "PENDING_PAYMENT"), contractSignedAt: new Date(), bgClearedAt: new Date() },
+        });
+        const o = order({ legacyId: oid, customerEmail: email, noteAttributes: named ? attrs({ Membership_Process_ID: String(processId) }) : null });
+        const emails = await prisma.emailOutbox.count();
+
+        await pass(o, [MEMBERSHIP_VARIANT]);
+        await pass(o, [MEMBERSHIP_VARIANT]);
+
+        const raised = { ...unclaimed, processId, reason: await explain({ cause: "nothing_due", processId, status: "ARCHIVED" }) };
+        expect(await rows(oid)).toEqual([raised]);
+        expect(await prisma.emailOutbox.count()).toBe(emails);
+        expect(await prisma.orgMembershipProcess.findUnique({ where: { id: next.id } })).toMatchObject({ status: "PENDING_PAYMENT", paidAt: null, shopifyOrderId: null });
+
+        await prisma.paymentException.updateMany({ where: { shopifyOrderId: oid }, data: { status: "RESOLVED", resolvedAt: new Date(), resolutionNote: "refunded" } });
+        await pass(o, [MEMBERSHIP_VARIANT]);
+        expect(await rows(oid)).toEqual([{ ...raised, status: "RESOLVED" }]);
+    });
+
+    it("raises nothing for an order recorded on a closed application once the Board recorded its refund", async () => {
+        const oid = `${TAG}-mem-929`;
+        const { processId } = await makeApplicant({ email: `mem-closed-refunded-${TAG}@example.com`, status: "ARCHIVED", shopifyOrderId: oid });
+        await prisma.auditLog.create({ data: { ...systemActor("webhook:shopify-refund"), action: "EDIT", tableName: "OrgMembershipProcess", affectedEntityId: processId, oldData: { shopifyOrderId: oid }, newData: { refundRecorded: true } } });
+        await pass(order({ legacyId: oid }), [MEMBERSHIP_VARIANT]);
+        expect(await rows(oid)).toEqual([]);
+    });
+
+    it("raises a payment recorded on a blocked application that has no problem yet", async () => {
+        const oid = `${TAG}-mem-930`;
+        const { processId } = await makeApplicant({ email: `mem-blocked-${TAG}@example.com`, status: "BLOCKED", paid: true, shopifyOrderId: oid });
+        await pass(order({ legacyId: oid }), [MEMBERSHIP_VARIANT]);
+        await pass(order({ legacyId: oid }), [MEMBERSHIP_VARIANT]);
+        expect(await rows(oid)).toMatchObject([{ kind: "PAID_WHILE_BLOCKED", severity: "WARN", status: "OPEN", processId }]);
+    });
+
+    it("raises program seats beside an earlier membership problem whose applications have since closed", async () => {
+        const oid = `${TAG}-mem-931`;
+        const email = `mem-several-${TAG}@example.com`;
+        const a = await makeApplicant({ email, status: "PENDING_PAYMENT" });
+        const b = await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: a.membershipId, kind: "RENEWAL", membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks("RENEWAL", "PENDING_PAYMENT"), contractSignedAt: new Date() },
+        });
+        const { programId, variantId } = await makeProgramEnrollment({ email: `mem-several-program-${TAG}@example.com`, status: "ACTIVE" });
+        const reason = await explain({ cause: "membership_several_pending", processIds: [a.processId, b.id] });
+        await pass(order({ legacyId: oid, customerEmail: email }), [MEMBERSHIP_VARIANT]);
+        expect(await rows(oid)).toEqual([{ ...unclaimed, reason }]);
+
+        await fixtureClient.orgMembershipProcess.updateMany({ where: { id: { in: [a.processId, b.id] } }, data: { status: "ARCHIVED" } });
+        await pass(order({ legacyId: oid, customerEmail: email }), [MEMBERSHIP_VARIANT, variantId]);
+        expect(await rows(oid)).toMatchObject([{ ...unclaimed, reason }, { kind: "UNCLAIMED_SEATS", status: "OPEN", programId }]);
+    });
+
     it("raises the membership and the program seats of a mixed order as two problems", async () => {
         const oid = `${TAG}-mem-926`;
         const { programId, variantId } = await makeProgramEnrollment({ email: `mem-mixed-${TAG}@example.com`, status: "ACTIVE" });

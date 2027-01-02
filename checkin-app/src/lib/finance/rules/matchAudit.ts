@@ -1,6 +1,6 @@
 import { normalizeAuditData } from "@/lib/auditPayload";
 import { isPaid } from "@/lib/finance/reconcile/orderStatus";
-import { MEMBERSHIP_BOUGHT_OUTSIDE_APP } from "@/lib/finance/reconcile/rules/membership";
+import { coversMembershipOnly } from "@/lib/finance/reconcile/rules/membership";
 import { programVariantIds } from "@/lib/programs/variants";
 import type { MirrorAuditOrder } from "@/lib/shopifyRead/client";
 
@@ -110,14 +110,14 @@ export function auditOrders(
     // Tracking is per-kind too: an exception carrying processId covers the
     // MEMBERSHIP half, programId covers THAT program, and an order-level
     // exception (neither set, e.g. UNMATCHED_ORDER) covers the whole order, unless
-    // its reason says it is only about a membership no application claims.
+    // its reason is only about a membership the app can tie to no application.
     // Without this, one tracked half hides the other half's untracked gap.
     const trackedOrderLevel = new Set<string>();
     const trackedMembership = new Set<string>();
     const trackedPrograms = new Map<string, Set<number>>();
     for (const r of trackedExceptions) {
         if (!r.shopifyOrderId) continue;
-        const membershipOnly = r.reason === MEMBERSHIP_BOUGHT_OUTSIDE_APP;
+        const membershipOnly = coversMembershipOnly(r.reason);
         if (r.processId == null && r.programId == null && !membershipOnly) trackedOrderLevel.add(r.shopifyOrderId);
         if (r.processId != null || membershipOnly) trackedMembership.add(r.shopifyOrderId);
         if (r.programId != null) {
