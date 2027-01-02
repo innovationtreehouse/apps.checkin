@@ -3,7 +3,7 @@ import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import type { TxClient } from "@/lib/db-client";
-import { addHouseholdLead, removeHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadYouthError, HouseholdLeadDeniedError, householdLeadsWhere, LEAD_WITH_EMAIL_REQUIRED } from "@/lib/household/leads";
+import { addHouseholdLead, removeHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadMismatchError, HouseholdLeadYouthError, HouseholdLeadDeniedError, householdLeadsWhere, LEAD_WITH_EMAIL_REQUIRED } from "@/lib/household/leads";
 import { apiError } from "@/lib/api-response";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type GrantAttempt, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
@@ -30,6 +30,7 @@ class SelfGrantLeadError extends Error {
 /** The caller may not make this change, found under the household's lock. */
 class LeadChangeRefusedError extends Error {}
 
+const PERSON_NOT_FOUND = "Participant not found";
 const NOT_A_LEAD_PROMOTION = "Only household leads, board members, or sysadmins can promote household members";
 const OWN_HOUSEHOLD_LEAD = "You cannot make yourself or someone in your own household a lead — someone outside your household must.";
 const OWN_HOUSEHOLD_LEAD_REMOVAL = "Only a lead of your own household can remove one of its leads; your Board or sysadmin role applies to other households.";
@@ -77,7 +78,7 @@ export const POST = withAuth(
                 return apiError(NOT_A_LEAD_PROMOTION, 403);
             }
             if (!targetMember) {
-                return apiError("Participant not found", 404);
+                return apiError(PERSON_NOT_FOUND, 404);
             }
             const targetHouseholdId = targetMember.householdId;
 
@@ -133,6 +134,8 @@ export const POST = withAuth(
             }
             if (error instanceof LeadChangeRefusedError) return apiError(error.message, 403);
             if (error instanceof ArchivedHouseholdError) return apiError(error.message, error.status);
+            // The person left this household before its lock was held.
+            if (error instanceof HouseholdLeadMismatchError) return apiError(PERSON_NOT_FOUND, 404);
             if (error instanceof HouseholdLeadLimitError) {
                 return apiError(error.message, 400);
             }
@@ -175,7 +178,7 @@ export const DELETE = withAuth(
             // another household's, so the answer never shows which ids exist.
             const isSysAdminOrBoard = hasAnyRole(user ?? undefined, SYSADMIN_OR_BOARD);
             if (!targetMember) {
-                return isSysAdminOrBoard ? apiError("Participant not found", 404) : apiError(NOT_A_LEAD_REMOVAL, 403);
+                return isSysAdminOrBoard ? apiError(PERSON_NOT_FOUND, 404) : apiError(NOT_A_LEAD_REMOVAL, 403);
             }
             const targetHouseholdId = targetMember.householdId;
 
@@ -190,7 +193,7 @@ export const DELETE = withAuth(
             // zero-lead the household (see removeHouseholdLead).
             const result = await prisma.$transaction(async (tx) => {
                 await lockLiveHouseholds(tx, [targetHouseholdId]);
-                // Moving a person or changing a lead takes this lock too, so the caller's standing here holds until the removal commits.
+                // Moving a person or changing a lead takes this lock too, so the caller's household and lead status hold until the removal commits. A Board or sysadmin role can still change.
                 const caller = await tx.person.findUnique({ where: { id: userId }, select: CALLER_SELECT });
                 const lockedRefusal = removalRefusal(caller, targetHouseholdId);
                 if (lockedRefusal) throw new LeadChangeRefusedError(lockedRefusal);
@@ -219,6 +222,8 @@ export const DELETE = withAuth(
         } catch (error: unknown) {
             if (error instanceof LeadChangeRefusedError) return apiError(error.message, 403);
             if (error instanceof ArchivedHouseholdError) return apiError(error.message, error.status);
+            // The person left this household before its lock was held.
+            if (error instanceof HouseholdLeadMismatchError) return apiError(PERSON_NOT_FOUND, 404);
             await logBackendError(error, "DELETE /api/household/lead");
             return apiError("Internal Server Error", 500);
         }
