@@ -108,7 +108,6 @@ GET /api/expense/expenses/[id]/qb-candidates
 POST /api/expense/expenses/[id]/qb-match
 GET /api/expense/expenses
 GET /api/expense/expenses/count
-PUT /api/expense/qb-accounts/[id]
 DELETE /api/expense/qb-accounts/[id]
 GET /api/expense/qb-accounts
 POST /api/expense/qb-accounts
@@ -146,7 +145,6 @@ GET /api/expense/counts
 GET /api/expense/account-mapping
 POST /api/expense/account-mapping
 GET /api/expense/account-mapping/catalog
-PUT /api/expense/account-mapping/[id]
 DELETE /api/expense/account-mapping/[id]
 GET /api/workflow-mapping/receipts
 GET /api/workflow-mapping/receipts/counts

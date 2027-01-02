@@ -1,10 +1,10 @@
-/** Adding or changing an expense QuickBooks account refuses one QuickBooks lists under a type expense lines can't book to. */
+/** Adding an expense QuickBooks account refuses one QuickBooks lists under a type expense lines can't book to. */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { configureExpense } from "../../runtime";
-import { createQbAccount, updateQbAccount } from "../../routes/finance";
+import { createQbAccount } from "../../routes/finance";
 import { db } from "../../db";
 
-vi.mock("../../db", () => ({ db: { $transaction: vi.fn(async () => ({ id: 1 })), expenseQbAccount: { findFirst: vi.fn(async () => ({ id: 1 })) } } }));
+vi.mock("../../db", () => ({ db: { $transaction: vi.fn(async () => ({ id: 1 })) } }));
 
 const ORG = "00000000-0000-0000-0000-000000000001";
 const ACCOUNTS = [
@@ -39,18 +39,6 @@ describe("expense QuickBooks account save", () => {
       code: "quickbooks-list-stale", message: "An expense account takes an Expense, Other Expense, Cost of Goods Sold, or Fixed Asset account; QuickBooks' list in the app shows Checking as Bank. If you changed it in QuickBooks, press Update now, then save again.",
     });
     expect(db.$transaction).not.toHaveBeenCalled();
-  });
-
-  it("refuses on change too", async () => {
-    await expect(updateQbAccount({ req: body("8001"), params: { id: "1" }, principal: finance })).rejects.toMatchObject({ status: 400 });
-    expect(db.$transaction).not.toHaveBeenCalled();
-  });
-
-  it("renames an account without reading QuickBooks", async () => {
-    vi.mocked(db.expenseQbAccount.findFirst).mockResolvedValueOnce({ id: 1, qbAccount: "8006" } as never);
-    configureExpense({ org: async () => ({ id: ORG, name: "Org One" }) });
-    await updateQbAccount({ req: body("8006"), params: { id: "1" }, principal: finance });
-    expect(db.$transaction).toHaveBeenCalled();
   });
 
   it("answers 503 while QuickBooks isn't bound", async () => {

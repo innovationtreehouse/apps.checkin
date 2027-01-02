@@ -68,10 +68,8 @@ const ROUTES: Route[] = [
   ["PUT", `/api/expense/expense-holds/${HELD_EXPENSE}/line-items/0/account`, "finance", {}],
   ["POST", "/api/expense/expense-holds/no-such-expense/resubmit", "finance", {}],
   ["POST", "/api/expense/account-mapping", "finance", {}],
-  ["PUT", "/api/expense/account-mapping/0", "finance", {}],
   ["DELETE", "/api/expense/account-mapping/0", "finance"],
   ["POST", "/api/expense/qb-accounts", "finance", {}],
-  ["PUT", "/api/expense/qb-accounts/0", "finance", {}],
   ["DELETE", "/api/expense/qb-accounts/0", "finance"],
   ["PUT", "/api/expense/ownership-map", "finance", {}],
   ["GET", `${E}/qb-candidates`, "finance"],
@@ -219,21 +217,18 @@ describe("expense — FINANCE journey", () => {
     expect(settings.json).toMatchObject({ boardReviewTotalCents: 150_000 });
     expect((await send(f, "PUT", "/api/expense/org-settings", { boardReviewTotalCents: -1 })).status).toBe(400);
 
-    // QuickBooks accounts and an account-mapping rule: create, edit, delete. A Bank account is
+    // QuickBooks accounts and an account-mapping rule: create, delete. A Bank account is
     // refused, and a rule takes a Fixed Asset account only when it says it's capital.
-    const [bank, expense, otherExpense, fixedAsset] = await Promise.all(["Bank", "Expense", "Other Expense", "Fixed Asset"].map((t) => accountOfType(f, t)));
+    const [bank, expense, fixedAsset] = await Promise.all(["Bank", "Expense", "Fixed Asset"].map((t) => accountOfType(f, t)));
     expect((await send(f, "POST", "/api/expense/qb-accounts", { name: `Checking ${stamp}`, qbAccount: bank })).status).toBe(400);
     const account = await send(f, "POST", "/api/expense/qb-accounts", { name: `Supplies ${stamp}`, qbAccount: expense });
     expect(account.status).toBe(200);
-    const accountId = (account.json as { id: number }).id;
-    expect((await send(f, "PUT", `/api/expense/qb-accounts/${accountId}`, { name: `Supplies ${stamp}`, qbAccount: otherExpense })).status).toBe(200);
     const rule = { category: "*", subcategory: "*", partNumber: "*", isDelayed: null, isCapital: null, qbAccount: expense };
     expect((await send(f, "POST", "/api/expense/account-mapping", { ...rule, qbAccount: fixedAsset })).status).toBe(400);
     expect((await send(f, "POST", "/api/expense/account-mapping", { ...rule, isCapital: true })).status).toBe(400);
     const mapping = await send(f, "POST", "/api/expense/account-mapping", rule);
     expect(mapping.status).toBe(200);
     const mappingId = (mapping.json as { id: number }).id;
-    expect((await send(f, "PUT", `/api/expense/account-mapping/${mappingId}`, { ...rule, isCapital: false })).status).toBe(200);
     expect((await send(f, "DELETE", `/api/expense/account-mapping/${mappingId}`)).status).toBe(200);
 
     // Buckets come from checkin's BudgetOwner table; map a part to the org-level bucket.

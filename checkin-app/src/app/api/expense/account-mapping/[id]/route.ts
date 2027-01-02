@@ -4,5 +4,5 @@ import { handler } from "@/security/handler";
 import { expenseRoute } from "@/lib/expense/route";
 import { routes } from "@checkin/expense";
 
-export const PUT = handler("PUT /api/expense/account-mapping/[id]", expenseRoute(routes.finance.updateAccountMapping));
+// registry-first: PUT
 export const DELETE = handler("DELETE /api/expense/account-mapping/[id]", expenseRoute(routes.finance.deleteAccountMapping));

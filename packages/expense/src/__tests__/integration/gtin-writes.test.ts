@@ -93,14 +93,4 @@ describeDb("GTIN writes", () => {
     }
     expect(await db.accountMapping.count()).toBe(2);
   });
-
-  it("an existing rule whose part never matches can still be edited without changing its part", async () => {
-    const legacy = await db.accountMapping.create({ data: { orgId: ORG, ...rule("ABC-123") } });
-    const id = String(legacy.id);
-
-    await call(finance.updateAccountMapping, "PUT", { ...rule("ABC-123"), qbAccount: "6000" }, { id });
-    await expect(call(finance.updateAccountMapping, "PUT", rule("XYZ-9"), { id })).rejects.toMatchObject({ status: 400 });
-
-    expect(await db.accountMapping.findUniqueOrThrow({ where: { id: legacy.id } })).toMatchObject({ partNumber: "ABC-123", qbAccount: "6000" });
-  });
 });
