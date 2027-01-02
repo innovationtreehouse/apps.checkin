@@ -15,9 +15,11 @@ import { withKiosk } from '@/lib/kioskAuth';
 import { getServerSession } from 'next-auth/next';
 import { getKioskPublicKeys, verifyKioskSignature } from '@/lib/verify-kiosk';
 import { config } from '@/lib/config';
+import { logBackendError } from '@/lib/logger';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/auth-options', () => ({ authOptions: {} }));
+jest.mock('@/lib/logger', () => ({ logBackendError: jest.fn() }));
 jest.mock('@/lib/verify-kiosk', () => ({
     getKioskPublicKeys: jest.fn(),
     verifyKioskSignature: jest.fn(),
@@ -85,6 +87,40 @@ describe('withKiosk', () => {
 
         expect(res.status).toBe(401);
         expect(handler).not.toHaveBeenCalled();
+    });
+});
+
+describe('withKiosk — unexpected failures', () => {
+    const boom = new Error('boom');
+    let consoleError: jest.SpyInstance;
+    beforeEach(() => {
+        consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    });
+    afterEach(() => consoleError.mockRestore());
+
+    const send = () =>
+        route(new Request('http://localhost/api/scan?email=x', { method: 'POST', body: '{}' }) as never);
+
+    it('records a sign-in throw once, answers the opaque 500 and never runs the handler', async () => {
+        mockSession.mockRejectedValue(boom);
+        const res = await send();
+
+        expect(res.status).toBe(500);
+        expect(await res.json()).toEqual({ error: 'Internal Server Error' });
+        expect(logBackendError).toHaveBeenCalledTimes(1);
+        expect(logBackendError).toHaveBeenCalledWith(boom, 'POST /api/scan');
+        expect(handler).not.toHaveBeenCalled();
+    });
+
+    it('records a handler throw once and answers the opaque 500', async () => {
+        mockSession.mockResolvedValue({ user: { id: 1, householdId: 10 } });
+        handler.mockRejectedValueOnce(boom);
+        const res = await send();
+
+        expect(res.status).toBe(500);
+        expect(await res.json()).toEqual({ error: 'Internal Server Error' });
+        expect(logBackendError).toHaveBeenCalledTimes(1);
+        expect(logBackendError).toHaveBeenCalledWith(boom, 'POST /api/scan');
     });
 });
 
