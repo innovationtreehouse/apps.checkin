@@ -11,9 +11,9 @@ import prisma from "@/lib/prisma";
 import { POST as addPOST } from "@/app/api/membership-ops/people/route";
 import { POST as movePOST } from "@/app/api/membership-ops/people/[id]/household/route";
 import { archiveHouseholdTx } from "@/lib/household/archiveAction";
-import { ARCHIVED_HOUSEHOLD_REFUSAL, ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
-import { addHouseholdLead, HouseholdLeadEmailError, removeHouseholdLead } from "@/lib/household/leads";
-import { isTreehouseHousehold, TREEHOUSE_HOUSEHOLD_REFUSAL } from "@/lib/household/treehouseAccount";
+import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { addHouseholdLead, removeHouseholdLead } from "@/lib/household/leads";
+import { isTreehouseHousehold } from "@/lib/household/treehouseAccount";
 import { lockAndFindDeniedHousehold, raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { findSelfGrantRefusal, recordSelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { addPersonToHousehold, moveToHousehold } from "@/lib/person/householdCommands";
@@ -59,8 +59,8 @@ type Step = "board lock" | "denied lock" | "household lock" | "treehouse check" 
 let steps: Step[];
 const did = (step: Step) => { steps.push(step); };
 
-/** What holds of the households when the locks are taken. */
-type State = { denied: number | null; archived: boolean; treehouse: boolean; own: boolean; sameName: boolean; leaderless: boolean };
+/** The household each thing holds of when the locks are taken, or null for neither. */
+type State = Record<"denied" | "archived" | "treehouse" | "own" | "sameName" | "leaderless", number | null>;
 let state: State;
 /** How many people are in the household a move leaves. */
 let sourceMembers: number;
@@ -83,7 +83,7 @@ const move = (body: Record<string, unknown> = { householdId: TARGET }): Promise<
 beforeEach(() => {
     jest.clearAllMocks();
     steps = [];
-    state = { denied: null, archived: false, treehouse: false, own: false, sameName: false, leaderless: false };
+    state = { denied: null, archived: null, treehouse: null, own: null, sameName: null, leaderless: null };
     sourceMembers = 2;
 
     (getServerSession as jest.Mock).mockResolvedValue({ user: { id: BOARD, isBoardMember: true } });
@@ -99,26 +99,29 @@ beforeEach(() => {
     });
 
     (lockBoardRoles as jest.Mock).mockImplementation(async () => did("board lock"));
-    (lockAndFindDeniedHousehold as jest.Mock).mockImplementation(async () => { did("denied lock"); return state.denied; });
-    (lockLiveHouseholds as jest.Mock).mockImplementation(async () => {
-        did("household lock");
-        if (state.archived) throw new ArchivedHouseholdError();
+    (lockAndFindDeniedHousehold as jest.Mock).mockImplementation(async (_tx: unknown, ids: number[]) => {
+        did("denied lock");
+        return ids.find((id) => id === state.denied) ?? null;
     });
-    (isTreehouseHousehold as jest.Mock).mockImplementation(async () => { did("treehouse check"); return state.treehouse; });
+    (lockLiveHouseholds as jest.Mock).mockImplementation(async (_tx: unknown, ids: number[]) => {
+        did("household lock");
+        if (ids.some((id) => id === state.archived)) throw new ArchivedHouseholdError();
+    });
+    (isTreehouseHousehold as jest.Mock).mockImplementation(async (_tx: unknown, id: number) => { did("treehouse check"); return id === state.treehouse; });
     // The check before the transaction passes, so only the one under the locks can refuse.
-    (findSelfGrantRefusal as jest.Mock).mockImplementation(async (db: unknown) => {
+    (findSelfGrantRefusal as jest.Mock).mockImplementation(async (db: unknown, _actorId: number, { householdId }: { householdId: number }) => {
         if (db !== tx) return null;
         did("own-household check");
-        return state.own ? SELF_GRANT : null;
+        return householdId === state.own ? SELF_GRANT : null;
     });
-    (peopleNamed as jest.Mock).mockImplementation(async () => {
+    (peopleNamed as jest.Mock).mockImplementation(async (_tx: unknown, _name: string, householdId: number) => {
         did("name check");
-        return state.sameName ? [{ id: 41, name: "Kid One", email: null }, { id: 42, name: "Kid One", email: "kid@example.com" }] : [];
+        return householdId === state.sameName ? [{ id: 41, name: "Kid One", email: null }, { id: 42, name: "Kid One", email: "kid@example.com" }] : [];
     });
-    tx.person.count.mockImplementation(async ({ where }: { where: { isHouseholdLead?: boolean } }) => {
+    tx.person.count.mockImplementation(async ({ where }: { where: { householdId: number; isHouseholdLead?: boolean } }) => {
         if (!where.isHouseholdLead) return sourceMembers;
         did("lead check");
-        return state.leaderless ? 0 : 1;
+        return where.householdId === state.leaderless ? 0 : 1;
     });
     (recordSelfGrantRefusal as jest.Mock).mockImplementation(async () => did("refusal recorded"));
     (raiseDeniedHouseholdActivity as jest.Mock).mockImplementation(async () => did("Board alerted"));
@@ -153,7 +156,7 @@ describe("the locks and checks", () => {
     });
 
     it("of an add ask about nobody's name once it is acknowledged", async () => {
-        state.sameName = true;
+        state.sameName = TARGET;
 
         expect((await add({ acknowledgeSameName: true })).status).toBe(200);
 
@@ -183,8 +186,8 @@ describe("the locks and checks", () => {
     });
 
     it("of a move to the same household leave out whether anyone may join it", async () => {
-        state.treehouse = true;
-        state.leaderless = true;
+        state.treehouse = SOURCE;
+        state.leaderless = SOURCE;
 
         expect((await move({ householdId: SOURCE })).status).toBe(200);
 
@@ -199,33 +202,33 @@ const both = (status: number, error: string) => ({ add: { status, error }, move:
 const CASES: Case[] = [
     {
         title: "a denied household",
-        holds: { denied: TARGET, archived: true, treehouse: true, own: true, leaderless: true },
+        holds: { denied: TARGET, archived: TARGET, treehouse: TARGET, own: TARGET, leaderless: TARGET },
         add: { status: 409, error: "This household has been denied membership, so no one can be added to it." },
         move: { status: 409, error: "This household has been denied membership, so no one can be moved into or out of it." },
         last: "denied lock",
     },
     {
         title: "an archived household",
-        holds: { archived: true, treehouse: true, own: true, leaderless: true },
-        ...both(409, ARCHIVED_HOUSEHOLD_REFUSAL),
+        holds: { archived: TARGET, treehouse: TARGET, own: TARGET, leaderless: TARGET },
+        ...both(409, "This household is archived, so nothing about it can change. The Board can unarchive it."),
         last: "household lock",
     },
     {
         title: "a Treehouse account's household",
-        holds: { treehouse: true, own: true, sameName: true, leaderless: true },
-        ...both(409, TREEHOUSE_HOUSEHOLD_REFUSAL),
+        holds: { treehouse: TARGET, own: TARGET, sameName: TARGET, leaderless: TARGET },
+        ...both(409, "This household belongs to a Treehouse account, which is not a Treehouse Member household. Nobody can be added, moved or merged into it."),
         last: "treehouse check",
     },
     {
         title: "the actor's own household",
-        holds: { own: true, sameName: true, leaderless: true },
+        holds: { own: TARGET, sameName: TARGET, leaderless: TARGET },
         add: { status: 403, error: "You cannot add someone to your own household — someone outside your household must." },
         move: { status: 403, error: "You cannot move someone out of or into your own household — someone outside your household must." },
         last: "own-household check",
     },
     {
         title: "a household with no lead",
-        holds: { leaderless: true },
+        holds: { leaderless: TARGET },
         add: { status: 409, error: "That household has no lead, so no one can be added to it. Choose a household that has a lead, or add this person in a household of their own." },
         move: { status: 409, error: "That household has no lead, so no one can be moved into it. Choose a household that has a lead, or move this person into a new household of their own." },
         last: "lead check",
@@ -247,9 +250,19 @@ describe.each(CASES)("$title", ({ holds, last, ...answers }) => {
     });
 });
 
+it("refuses a move out of the actor's own household, writing nothing", async () => {
+    state.own = SOURCE;
+
+    const res = await move();
+
+    expect(res.status).toBe(403);
+    expect(steps).toEqual([...LOCKS, "treehouse check", "own-household check", "rolled back", "refusal recorded"]);
+    expectNothingWritten();
+});
+
 describe("what follows a refusal", () => {
     it.each(WHICH)("records an own-household %s on the root client after the rollback", async (which) => {
-        state.own = true;
+        state.own = TARGET;
 
         await SENDERS[which]();
 
@@ -280,7 +293,7 @@ describe("what follows a refusal", () => {
 });
 
 it("asks before adding someone whose name is in the household, naming who has it", async () => {
-    Object.assign(state, { sameName: true, leaderless: true });
+    Object.assign(state, { sameName: TARGET, leaderless: TARGET });
 
     const res = await add();
 
@@ -308,7 +321,7 @@ describe("moving a household's last lead", () => {
 
     it.each([
         ["others live there", "last_lead", "This person is the household's only lead. Make someone else a lead first, then move them."],
-        ["they are the only lead with an email", "last_lead_with_email", new HouseholdLeadEmailError().message],
+        ["they are the only lead with an email", "last_lead_with_email", "This household needs at least one lead with an email on file. Add an email to another lead first."],
     ])("is refused when %s", async (_why, reason, error) => {
         (removeHouseholdLead as jest.Mock).mockResolvedValue({ removed: false, reason });
 

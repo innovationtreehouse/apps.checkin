@@ -31,6 +31,16 @@ const refuse = (status: number, error: string, fields?: string[]): Refused => ({
 
 export const SHARED_EMAIL_REFUSAL = "The participant and their parent can't share an email. If the participant doesn't have their own, leave theirs blank.";
 
+/** The new person's address is on file. */
+export const EMAIL_ON_FILE_REFUSAL: AddPersonRefusal = { status: 409, error: "A participant with this email already exists", fields: ["email"] };
+
+/** The parent this add was creating was saved by someone else first, so a second try joins their household. */
+export const PARENT_JUST_ADDED_REFUSAL: AddPersonRefusal = {
+    status: 409,
+    error: "Someone with this parent's email was just added. Try again to add the participant to their household.",
+    fields: ["parentEmail"],
+};
+
 /** What the request must hold before anyone is looked up: the new person's name, or why it is refused. */
 export function judgeAddRequest({ alreadyMember, name, email, parentEmail, householdId }: AddPersonBody): Refused | { name: string } {
     // Creating a participant never creates an OrgMembership: membership comes
@@ -55,7 +65,7 @@ export function judgeAddPerson(
     { email, parentEmail, householdId, dob, over25, ageToCome }: AddPersonBody,
     { emailOnFile, isBoard }: { emailOnFile: boolean; isBoard: boolean },
 ): Refused | { ageToCome: AgeToCome | null } {
-    if (emailOnFile) return refuse(409, "A participant with this email already exists", ["email"]);
+    if (emailOnFile) return { refusal: EMAIL_ON_FILE_REFUSAL };
     const group = dob || over25 ? null : acceptedAgeToCome(ageToCome, isBoard ? ["ADULT", "CHILD"] : []);
     if (!dob && !over25 && !group) return refuse(400, AGE_REQUIRED_REFUSAL, ["dob"]);
     // A Treehouse sign-in stays in a household of its own.
