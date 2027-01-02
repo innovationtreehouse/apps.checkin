@@ -2,12 +2,13 @@
  * @jest-environment node
  *
  * Making or removing a household lead checks again, once it holds the household lock,
- * that the caller may make the change.
+ * that the caller may make the change and that the person is still in the household.
  */
 
 import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
+import { logBackendError } from "@/lib/logger";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { DELETE, POST } from "@/app/api/household/lead/route";
 
@@ -58,13 +59,14 @@ const BOTH_ROLES_ELSEWHERE: Caller = { ...BOARD_ELSEWHERE, isSysadmin: true };
 const LEADING = { id: OTHER, householdId: HOUSEHOLD, isHouseholdLead: true };
 const ADULT_NOT_LEADING = { ...LEADING, isHouseholdLead: false, isDeclaredAdult: true };
 
-/** The caller as stored when the request arrives, and once the household lock is held. */
-function callerIs(onArrival: Caller, underLock: Caller, target: typeof LEADING = LEADING) {
+/** The caller, and the person being changed, as stored when the request arrives and once the household lock is held. */
+function callerIs(onArrival: Caller, underLock: Caller, target: typeof LEADING = LEADING, targetUnderLock = target) {
     let stored = onArrival;
-    jest.mocked(lockLiveHouseholds).mockImplementation(async () => { stored = underLock; });
+    let storedTarget = target;
+    jest.mocked(lockLiveHouseholds).mockImplementation(async () => { stored = underLock; storedTarget = targetUnderLock; });
     const findUnique = async ({ where }: { where: { id: number } }) => where.id === ME
         ? { id: ME, ...stored }
-        : target;
+        : storedTarget;
     (prisma.person.findUnique as jest.Mock).mockImplementation(findUnique);
     tx.person.findUnique.mockImplementation(findUnique);
     tx.person.findFirst.mockImplementation(async ({ where }: { where: { id: number; householdId: number; isHouseholdLead: boolean } }) =>
@@ -110,6 +112,26 @@ describe.each([
     it("goes ahead while the caller still leads", async () => {
         callerIs(LEAD, LEAD);
         expect((await call(handler)).status).toBe(200);
+    });
+});
+
+describe.each([
+    ["POST", POST, ADULT_NOT_LEADING],
+    ["DELETE", DELETE, LEADING],
+])("%s /api/household/lead — a person who leaves the household before the lock is held", (_verb, handler, target) => {
+    it.each([
+        ["a lead", LEAD],
+        ["a Board member", BOARD_ELSEWHERE],
+    ])("tells %s the person was not found", async (_who, caller) => {
+        callerIs(caller, caller, target, { ...target, householdId: 30 });
+        const res = await call(handler);
+        expect(res.status).toBe(404);
+        expect((await res.json()).error).toBe("Participant not found");
+        expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+        expect(tx.person.update).not.toHaveBeenCalled();
+        expect(tx.auditLog.create).not.toHaveBeenCalled();
+        expect(prisma.auditLog.create).not.toHaveBeenCalled();
+        expect(logBackendError).not.toHaveBeenCalled();
     });
 });
 
