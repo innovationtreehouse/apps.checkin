@@ -5,6 +5,7 @@ jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn() } }));
 import { renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
 import { notifications } from "@mantine/notifications";
+import { useSession } from "next-auth/react";
 import { AGE_LEAD_ONLY_REFUSAL } from "@/lib/person/adultDob";
 import { PHONE_ERROR } from "@/lib/phone";
 import ProfilePage from "../page";
@@ -71,6 +72,22 @@ describe("ProfilePage", () => {
         await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Profile updated successfully!" })));
         const [, patchOpts] = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH")!;
         expect(JSON.parse(patchOpts!.body as string)).toMatchObject({ over25: true, dob: null });
+    });
+
+    it("refreshes the session once someone with no age on file saves one", async () => {
+        setSession({ id: 3, ageBand: "unknown" });
+        mockFetchJson({
+            "/api/profile": { profile: { name: "New Adult", email: "new@example.com", phone: "555-555-3333", dateOfBirth: null, isDeclaredAdult: false } },
+            "/api/household": { household: { householdMembers: [{ id: 3, isHouseholdLead: false }] } },
+        });
+        renderWithProviders(<ProfilePage />);
+
+        const over25 = await screen.findByLabelText("I am over 25");
+        await waitFor(() => expect(over25).toBeEnabled());
+        fireEvent.click(over25);
+        fireEvent.click(screen.getByRole("button", { name: "Save Profile" }));
+
+        await waitFor(() => expect(useSession().update).toHaveBeenCalledTimes(1));
     });
 
     it("checking over-25 clears and hides the DoB field", async () => {
