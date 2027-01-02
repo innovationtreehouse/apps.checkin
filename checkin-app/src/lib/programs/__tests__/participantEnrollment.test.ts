@@ -230,13 +230,14 @@ describe('enrollParticipant: a person who is not on file', () => {
         expect(openPersonAgreementOnEngage).not.toHaveBeenCalled();
     };
 
-    it.each<[string, EnrollmentActor, Partial<EnrollRequest>]>([
-        ['the Board', board, {}],
-        ['the Board without a store payment', board, { basis: 'COMP' }],
-        ['the Board overriding the limits', board, { override: true }],
-        ['a sysadmin', sysadmin, {}],
-        ['Finance without a store payment', finance, { basis: 'COMP' }],
-    ])('answers not found to %s, and writes nothing', async (_label, actor, request) => {
+    it.each<[string, EnrollmentActor, Partial<EnrollRequest>, Record<string, unknown>]>([
+        ['the Board', board, {}, {}],
+        ['the Board without a store payment', board, { basis: 'COMP' }, {}],
+        ['the Board overriding an age limit', board, { override: true }, { minAge: 16 }],
+        ['a sysadmin', sysadmin, {}, {}],
+        ['Finance without a store payment', finance, { basis: 'COMP' }, {}],
+    ])('answers not found to %s, and writes nothing', async (_label, actor, request, over) => {
+        mockDb.program.findUnique.mockResolvedValue(program(over));
         expect(await enroll(actor, request)).toEqual(NOT_FOUND);
         expectNothingWritten();
     });

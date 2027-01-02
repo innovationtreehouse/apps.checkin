@@ -2,6 +2,7 @@ type Rtl = typeof import("@/test-helpers/rtl");
 jest.mock("next-auth/react", () => jest.requireActual<Rtl>("@/test-helpers/rtl").authMock());
 
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { MantineProvider } from "@mantine/core";
 import { notifications, notificationsStore } from "@mantine/notifications";
 import { renderWithProviders, mockFetchJson, resetRtl, setSession } from "@/test-helpers/rtl";
 import SystemStatusUnsyncedScansPage from "../page";
@@ -129,7 +130,8 @@ describe("SystemStatusUnsyncedScansPage", () => {
         fetchMock.mockImplementationOnce(() =>
             Promise.resolve({ ok: true, json: () => Promise.resolve({ scans: [scan()] }) } as unknown as Response),
         );
-        renderWithProviders(<SystemStatusUnsyncedScansPage />);
+        // env="test" renders dialogs inline, not through a portal, and turns the fade off, so a closed one leaves the page at once.
+        renderWithProviders(<MantineProvider env="test"><SystemStatusUnsyncedScansPage /></MantineProvider>);
         fireEvent.click(await screen.findByRole("button", { name: "Record visit" }));
         fetchMock.mockImplementationOnce(() =>
             Promise.resolve({

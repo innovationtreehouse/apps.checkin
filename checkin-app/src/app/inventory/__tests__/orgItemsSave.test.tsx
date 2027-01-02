@@ -150,7 +150,7 @@ describe("Adding an org item", () => {
 
 describe("Removing an org item", () => {
   async function confirmRemoval() {
-    // env="test" turns the fade off, so a closed dialog leaves the page at once.
+    // env="test" renders dialogs inline, not through a portal, and turns the fade off, so a closed one leaves the page at once.
     render(<MantineProvider env="test"><OrgItemsPage /></MantineProvider>);
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     const dialog = await screen.findByRole("dialog");

@@ -24,7 +24,7 @@ beforeEach(() => {
 });
 
 async function addLocation(name: string) {
-  // env="test" turns the fade off, so a closed dialog leaves the page at once.
+  // env="test" renders dialogs inline, not through a portal, and turns the fade off, so a closed one leaves the page at once.
   renderWithProviders(<MantineProvider env="test"><LocationsPage /></MantineProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
   const dialog = within(await screen.findByRole("dialog"));
