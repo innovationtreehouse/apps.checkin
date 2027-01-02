@@ -1,7 +1,7 @@
 "use client";
 import { useState, type ReactNode } from "react";
 import {
-  Alert, Anchor, Badge, Button, Checkbox, Group, Mark, Menu, Modal, NumberInput, Paper, Radio, Select, Stack, Switch, Table, Text, TextInput, Textarea, Title,
+  Alert, Anchor, Badge, Button, Checkbox, Fieldset, Group, Mark, Menu, Modal, NumberInput, Paper, Radio, Select, Stack, Switch, Table, Text, TextInput, Textarea, Title,
 } from "@mantine/core";
 import { formatGtinDisplay } from "@checkin/gtin";
 import { centsToDecimalString, type CurrencyCode, formatCents } from "@checkin/money";
@@ -297,6 +297,16 @@ function Marked({ on, children }: { on: boolean; children: ReactNode }) {
   return on ? <Mark color="red">{children}</Mark> : <>{children}</>;
 }
 
+/** Turns its controls off, and says why, when the viewer or their household is a party to the expense. */
+function UnlessParty({ party, children }: { party: boolean; children: ReactNode }) {
+  return (
+    <Fieldset variant="unstyled" disabled={party}>
+      {children}
+      {party && <Text size="sm" c="dimmed" mt="xs">You or your household submitted this expense or would be reimbursed for it, so another finance holder must act.</Text>}
+    </Fieldset>
+  );
+}
+
 /** "Waiting on finance:" and "Waiting on the Board:", one line per open reason and where it is answered. */
 function ReasonsAlert({ reasons, currency }: { reasons: QueueReason[]; currency: CurrencyCode }) {
   const groups = [
@@ -349,7 +359,7 @@ function DriftValues({ e, expected, observed }: { e: Expense; expected: PostedEn
 }
 
 /** The open reviews, each closed with a required note saying what finance did. */
-function ReviewsPanel({ e, expected, reviews, onDecided }: { e: Expense; expected: PostedEntry | null; reviews: { flag: Flag; kind: ReviewKind }[]; onDecided: () => void }) {
+function ReviewsPanel({ e, expected, reviews, isParty, onDecided }: { e: Expense; expected: PostedEntry | null; reviews: { flag: Flag; kind: ReviewKind }[]; isParty: (code: ReasonCode) => boolean; onDecided: () => void }) {
   const [notes, setNotes] = useState<Record<number, string>>({});
   return (
     <Paper withBorder p="sm">
@@ -362,18 +372,21 @@ function ReviewsPanel({ e, expected, reviews, onDecided }: { e: Expense; expecte
               <Text size="sm" fw={500}>{REVIEW_LABEL[kind].title}</Text>
               {flag.detail && <Text size="sm" c="dimmed">{flag.detail}</Text>}
               {kind === "QB_DRIFT" && <DriftValues e={e} expected={expected} observed={flag.observed} />}
-              <Textarea
-                label="What finance did"
-                required
-                value={note}
-                onChange={(ev) => setNotes({ ...notes, [flag.id]: ev.currentTarget.value })}
-              />
-              <Button
-                size="xs"
-                w="fit-content"
-                disabled={!note.trim()}
-                onClick={async () => { if (await send(`/flags/${flag.id}/check-off`, "POST", { notes: note, shown: { detail: flag.detail, observed: flag.observed ?? null } }, "Review closed")) onDecided(); }}
-              >{REVIEW_LABEL[kind].act}</Button>
+              <UnlessParty party={isParty(kind)}>
+                <Textarea
+                  label="What finance did"
+                  required
+                  value={note}
+                  onChange={(ev) => setNotes({ ...notes, [flag.id]: ev.currentTarget.value })}
+                />
+                <Button
+                  mt="xs"
+                  size="xs"
+                  w="fit-content"
+                  disabled={!note.trim()}
+                  onClick={async () => { if (await send(`/flags/${flag.id}/check-off`, "POST", { notes: note, shown: { detail: flag.detail, observed: flag.observed ?? null } }, "Review closed")) onDecided(); }}
+                >{REVIEW_LABEL[kind].act}</Button>
+              </UnlessParty>
             </Stack>
           );
         })}
@@ -540,6 +553,8 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
   const reasons = reasonsOf(expense.data) ?? [];
   const stuckNotice = stuckNoticeOf(expense.data);
   const open = (code: ReasonCode) => reasons.some((r) => r.code === code);
+  // For a finance holder, the tax, review and reimbursee reasons are not actionable only when they are a party.
+  const isParty = (code: ReasonCode) => reasons.some((r) => r.code === code && !r.actionable);
   const approvalBag = approvals.data;
   const approvalRows = Array.isArray(approvalBag) ? approvalBag : approvalBag?.LineItemOwnerApproval ?? [];
   const bucketNames = new Map((Array.isArray(approvalBag) ? [] : approvalBag?.ExpenseBucketView ?? []).map((b) => [b.id, b.name]));
@@ -708,16 +723,18 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
       {isFinance && open("TAX_NOT_REVIEWED") && (
         <Paper withBorder p="sm">
           <Text fw={600} mb="xs">Tax not reviewed on the receipt</Text>
-          <Textarea label="Note" description="Optional" value={taxNote} onChange={(ev) => setTaxNote(ev.currentTarget.value)} />
-          <Button
-            mt="xs"
-            onClick={async () => {
-              if (await send(`${base}/tax-approval`, "POST", { note: taxNote.trim() || null }, "Tax approved")) {
-                setTaxNote("");
-                await decided();
-              }
-            }}
-          >Approve tax</Button>
+          <UnlessParty party={isParty("TAX_NOT_REVIEWED")}>
+            <Textarea label="Note" description="Optional" value={taxNote} onChange={(ev) => setTaxNote(ev.currentTarget.value)} />
+            <Button
+              mt="xs"
+              onClick={async () => {
+                if (await send(`${base}/tax-approval`, "POST", { note: taxNote.trim() || null }, "Tax approved")) {
+                  setTaxNote("");
+                  await decided();
+                }
+              }}
+            >Approve tax</Button>
+          </UnlessParty>
         </Paper>
       )}
 
@@ -809,7 +826,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
 
       <AccountHoldsPanel expenseId={e.id} holds={e.holds ?? []} lines={e.lineItems} currency={e.currency} isFinance={isFinance} onChanged={() => void decided()} onRefused={reloadAll} />
 
-      {isFinance && reviews.length > 0 && <ReviewsPanel e={e} expected={expectedEntryOf(expense.data)} reviews={reviews} onDecided={() => void decided()} />}
+      {isFinance && reviews.length > 0 && <ReviewsPanel e={e} expected={expectedEntryOf(expense.data)} reviews={reviews} isParty={isParty} onDecided={() => void decided()} />}
 
       {statuses.some((s) => s.mayRecordBoardAuthorization) && (
         <Paper withBorder p="sm">
@@ -845,7 +862,11 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
           {!!e.reimburseePersonId && vendor.error && (
             <LoadError what="the reimbursee's QuickBooks vendor" message={vendor.error} onRetry={vendor.reload} />
           )}
-          {!e.reimburseePersonId && <ReimburseePicker base={base} onSet={() => void decided()} />}
+          {!e.reimburseePersonId && (
+            <UnlessParty party={isParty("REIMBURSEE_TO_NAME")}>
+              <ReimburseePicker base={base} onSet={() => void decided()} />
+            </UnlessParty>
+          )}
           {!!e.reimburseePersonId && vendor.data && (vendor.data.ExpenseReimburseeVendor
             ? <Text size="sm">QuickBooks Vendor #{vendor.data.ExpenseReimburseeVendor.qbVendorId}</Text>
             : <VendorPicker base={base} reimbursee={vendor.data.ExpenseReimburseeView?.name ?? null} onLinked={() => void decided()} />)}

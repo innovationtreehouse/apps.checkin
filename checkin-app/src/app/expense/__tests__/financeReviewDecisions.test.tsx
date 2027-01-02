@@ -205,6 +205,59 @@ describe("the Reviews panel", () => {
   });
 });
 
+describe("a viewer whose household is a party to the expense", () => {
+  const why = "You or your household submitted this expense or would be reimbursed for it, so another finance holder must act.";
+  const review = (kind: string) => ({ id: 9, kind, audience: "FINANCE", detail: null, checkedOffAt: null });
+  const cases: [string, string, Record<string, unknown>, RegExp][] = [
+    ["Approve tax", "TAX_NOT_REVIEWED", {}, /^Note/],
+    ["I voided it", "QB_DUPLICATE_TO_VOID", { flags: [review("QB_DUPLICATE_TO_VOID")] }, /What finance did/],
+    ["Accept the change", "QB_DRIFT", { flags: [review("QB_DRIFT")] }, /What finance did/],
+    ["Mark handled", "QB_POST_HELD", { flags: [review("QB_POST_HELD")] }, /What finance did/],
+    ["Set reimbursee", "REIMBURSEE_TO_NAME", { needsReimbursement: true }, /Their full name/],
+  ];
+
+  it.each(cases.filter(([, code]) => code !== "REIMBURSEE_TO_NAME"))("finds %s off, with the reason", (button, code, over, field) => {
+    load(expense(over), [reason(code, { actionable: false })]);
+    wrap(<ExpenseDetailPage id="e1" />);
+    expect(screen.getByRole("button", { name: button })).toBeDisabled();
+    expect(screen.getByLabelText(field)).toBeDisabled();
+    expect(screen.getByText(why)).toBeInTheDocument();
+  });
+
+  it("finds the reimbursee search and the new-person box off, with the reason", () => {
+    load(expense({ needsReimbursement: true }), [reason("REIMBURSEE_TO_NAME", { actionable: false })]);
+    wrap(<ExpenseDetailPage id="e1" />);
+    expect(screen.getByPlaceholderText("Search by name")).toBeDisabled();
+    expect(screen.getByLabelText(/Not a Treehouse Member/)).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Set reimbursee" })).toBeDisabled();
+    expect(screen.getByText(why)).toBeInTheDocument();
+  });
+
+  it.each(cases)("leaves %s on for anyone else in finance", (button, code, over, field) => {
+    load(expense(over), [reason(code)]);
+    wrap(<ExpenseDetailPage id="e1" />);
+    if (code === "REIMBURSEE_TO_NAME") {
+      fireEvent.click(screen.getByLabelText(/Not a Treehouse Member/));
+      fireEvent.click(screen.getByLabelText(/They are an adult/));
+    }
+    fireEvent.change(screen.getByLabelText(field), { target: { value: "Dana Field" } });
+    expect(screen.getByRole("button", { name: button })).toBeEnabled();
+    expect(screen.queryByText(why)).not.toBeInTheDocument();
+  });
+
+  it("still books the expense, and is told why only beside the tax", () => {
+    load(
+      expense({ qbMatchState: "UNBOOKED" }),
+      [reason("TAX_NOT_REVIEWED", { actionable: false }), reason("QB_UNBOOKED", { tab: "qb", actionable: false }), reason("SIGNER_HELD", { tab: "board", actionable: false })],
+      { "/expenses/e1/qb-candidates": [] },
+    );
+    wrap(<ExpenseDetailPage id="e1" />);
+    expect(screen.getByRole("button", { name: "Book it" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Approve tax" })).toBeDisabled();
+    expect(screen.getAllByText(why)).toHaveLength(1);
+  });
+});
+
 describe("the QuickBooks panel for a post waiting on finance", () => {
   const candidates = [{ id: "77", txnDate: "2026-10-02", totalCents: 234_000, accountRef: "Card", vendorRef: null }];
 
