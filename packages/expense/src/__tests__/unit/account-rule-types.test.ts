@@ -1,13 +1,12 @@
 /** An account rule and a held line's account take Fixed Asset when capital, else an expense type; QuickBooks is read live. */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { configureExpense } from "../../runtime";
-import { createAccountMapping, holdLineAccount, updateAccountMapping } from "../../routes/finance";
+import { createAccountMapping, holdLineAccount } from "../../routes/finance";
 import { db } from "../../db";
 
 vi.mock("../../db", () => ({
   db: {
     $transaction: vi.fn(async () => ({ id: 1 })),
-    accountMapping: { findFirst: vi.fn(async () => ({ id: 1, partNumber: "*" })) },
     expenseLineItem: { findFirst: vi.fn(async () => ({ id: 3, manualQbAccount: null, isCapital: false })) },
   },
 }));
@@ -47,24 +46,11 @@ describe("account rule save", () => {
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
-  it("refuses an expense account on a capital rule, on change too", async () => {
-    await expect(updateAccountMapping({ req: rule("8006", true), params: { id: "1" }, principal: finance })).rejects.toMatchObject({
+  it("refuses an expense account on a capital rule", async () => {
+    await expect(createAccountMapping({ req: rule("8006", true), params: {}, principal: finance })).rejects.toMatchObject({
       status: 400,
       code: "quickbooks-list-stale", message: "A capital rule's account takes a Fixed Asset account; QuickBooks' list in the app shows Shop supplies as Expense. If you changed it in QuickBooks, press Update now, then save again.",
     });
-    expect(db.$transaction).not.toHaveBeenCalled();
-  });
-
-  it("saves a rule whose account and capital mark are unchanged without reading QuickBooks", async () => {
-    vi.mocked(db.accountMapping.findFirst).mockResolvedValueOnce({ id: 1, partNumber: "*", qbAccount: "8006", isCapital: true } as never);
-    configureExpense({ org: async () => ({ id: ORG, name: "Org One" }) });
-    await updateAccountMapping({ req: rule("8006", true), params: { id: "1" }, principal: finance });
-    expect(db.$transaction).toHaveBeenCalled();
-  });
-
-  it("checks the account when only the capital mark changes", async () => {
-    vi.mocked(db.accountMapping.findFirst).mockResolvedValueOnce({ id: 1, partNumber: "*", qbAccount: "8006", isCapital: null } as never);
-    await expect(updateAccountMapping({ req: rule("8006", true), params: { id: "1" }, principal: finance })).rejects.toMatchObject({ status: 400 });
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 

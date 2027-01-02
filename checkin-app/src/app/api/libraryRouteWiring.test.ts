@@ -157,7 +157,6 @@ const WIRING: [Verb, string, Caller[], Reaches][] = [
     // Expense: a bucket's approver works on their own lines; finance and the Board read everything; finance acts.
     ['GET', '/api/expense/account-mapping', FINANCE_OR_BOARD, 'finance.accountMappings'],
     ['POST', '/api/expense/account-mapping', FINANCE, 'finance.createAccountMapping'],
-    ['PUT', '/api/expense/account-mapping/[id]', FINANCE, 'finance.updateAccountMapping'],
     ['DELETE', '/api/expense/account-mapping/[id]', FINANCE, 'finance.deleteAccountMapping'],
     ['GET', '/api/expense/account-mapping/catalog', FINANCE_OR_BOARD, 'finance.mappingCatalog'],
     ['GET', '/api/expense/counts', EXPENSE_APPROVER, 'expenses.counts'],
@@ -195,7 +194,6 @@ const WIRING: [Verb, string, Caller[], Reaches][] = [
     ['GET', '/api/expense/provisional-items', FINANCE_OR_BOARD, 'finance.provisionalItems'],
     ['GET', '/api/expense/qb-accounts', FINANCE_OR_BOARD, 'finance.qbAccounts'],
     ['POST', '/api/expense/qb-accounts', FINANCE, 'finance.createQbAccount'],
-    ['PUT', '/api/expense/qb-accounts/[id]', FINANCE, 'finance.updateQbAccount'],
     ['DELETE', '/api/expense/qb-accounts/[id]', FINANCE, 'finance.deleteQbAccount'],
     ['GET', '/api/expense/qb-exclusions', FINANCE_OR_BOARD, 'finance.qbExclusions'],
     ['POST', '/api/expense/qb-exclusions', FINANCE, 'finance.createQbExclusion'],

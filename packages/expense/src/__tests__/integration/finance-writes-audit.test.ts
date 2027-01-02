@@ -103,29 +103,21 @@ describeDb("FINANCE writes are audited", () => {
     expect(rows[0].action).toBe("hold_resubmitted");
   });
 
-  it("account mapping create, update and delete each record one row", async () => {
+  it("account mapping create and delete each record one row", async () => {
     const created = await auditOf(() => call(finance.createAccountMapping, "POST", {}, mapping));
     expect(created).toMatchObject({ entityType: "account_mapping", action: "created", before: null });
     const id = created.entityId!;
-
-    const updated = await auditOf(() => call(finance.updateAccountMapping, "PUT", { id }, { ...mapping, qbAccount: "6000" }));
-    expect(updated).toMatchObject({ entityType: "account_mapping", entityId: id, action: "updated" });
-    expect(JSON.parse(updated.before!).qbAccount).toBe("5000");
-    expect(JSON.parse(updated.after!).qbAccount).toBe("6000");
 
     const deleted = await auditOf(() => call(finance.deleteAccountMapping, "DELETE", { id }));
     expect(deleted).toMatchObject({ entityType: "account_mapping", entityId: id, action: "deleted", after: null });
   });
 
-  it("QuickBooks account create, update and delete each record one row", async () => {
-    const accounts = ["5100", "5200"].map((id) => ({ id, name: `Supplies ${id}`, accountType: "Expense", active: true }));
+  it("QuickBooks account create and delete each record one row", async () => {
+    const accounts = [{ id: "5100", name: "Supplies 5100", accountType: "Expense", active: true }];
     bindPorts({ quickbooks: { accounts: async () => accounts } });
     const created = await auditOf(() => call(finance.createQbAccount, "POST", {}, { name: "Supplies", qbAccount: "5100" }));
     expect(created).toMatchObject({ entityType: "qb_account", action: "created" });
     const id = created.entityId!;
-
-    const updated = await auditOf(() => call(finance.updateQbAccount, "PUT", { id }, { name: "Supplies", qbAccount: "5200" }));
-    expect(updated).toMatchObject({ entityType: "qb_account", entityId: id, action: "updated" });
 
     const deleted = await auditOf(() => call(finance.deleteQbAccount, "DELETE", { id }));
     expect(deleted).toMatchObject({ entityType: "qb_account", entityId: id, action: "deleted" });

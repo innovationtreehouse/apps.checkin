@@ -108,23 +108,6 @@ async function ownedRow<T>(find: () => Promise<T | null>): Promise<T> {
   return row;
 }
 
-export const updateAccountMapping: ExpenseRouteHandler = async ({ req, params, principal }) => {
-  const id = parseId(params.id);
-  const data = await parseBody(req, mappingSchema);
-  const actor = actorOf(await asFinance(principal));
-  const orgId = await getOrgId();
-  const before = await ownedRow(() => db.accountMapping.findFirst({ where: { id, orgId } }));
-  if (data.partNumber !== before.partNumber) checkRulePart(data.partNumber);
-  if (data.qbAccount !== before.qbAccount || data.isCapital !== before.isCapital) await refuseRuleType(data);
-  return {
-    AccountMapping: await db.$transaction(async (tx) => {
-      const row = await tx.accountMapping.update({ where: { id }, data });
-      await writeOrgAudit(tx, orgId, actor, { entityType: "account_mapping", entityId: id, action: "updated", before, after: row });
-      return row;
-    }),
-  };
-};
-
 export const deleteAccountMapping: ExpenseRouteHandler = async ({ params, principal }) => {
   const id = parseId(params.id);
   const actor = actorOf(await asFinance(principal));
@@ -167,22 +150,6 @@ export const createQbAccount: ExpenseRouteHandler = async ({ req, principal }) =
     ExpenseQbAccount: await db.$transaction(async (tx) => {
       const row = await tx.expenseQbAccount.create({ data: { orgId, ...data } });
       await writeOrgAudit(tx, orgId, actor, { entityType: "qb_account", entityId: row.id, action: "created", after: row });
-      return row;
-    }),
-  };
-};
-
-export const updateQbAccount: ExpenseRouteHandler = async ({ req, params, principal }) => {
-  const id = parseId(params.id);
-  const data = await parseBody(req, qbAccountSchema);
-  const actor = actorOf(await asFinance(principal));
-  const orgId = await getOrgId();
-  const before = await ownedRow(() => db.expenseQbAccount.findFirst({ where: { id, orgId } }));
-  if (data.qbAccount !== before.qbAccount) await refuseListType(data.qbAccount);
-  return {
-    ExpenseQbAccount: await db.$transaction(async (tx) => {
-      const row = await tx.expenseQbAccount.update({ where: { id }, data });
-      await writeOrgAudit(tx, orgId, actor, { entityType: "qb_account", entityId: id, action: "updated", before, after: row });
       return row;
     }),
   };
