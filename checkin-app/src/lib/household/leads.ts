@@ -5,8 +5,10 @@ import { mayDeclareAges } from "@/lib/person/adultDob";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { closePersonAgreementOnLead } from "@/lib/membership/personAgreementTriggers";
-import { isKnownAdult, isYouthPerson } from "@/lib/programAge";
 import { hasAdultLead } from "@/lib/household/adultLead";
+import { decideLeadRemoval, hasEmail, judgePromotion, leavesNoReachableLead, MAX_HOUSEHOLD_LEADS } from "@/lib/household/rules/leads";
+
+export { MAX_HOUSEHOLD_LEADS };
 
 /**
  * Shared household-lead ownership check: the person's household and whether they
@@ -37,12 +39,6 @@ export async function leadHousehold(
     if (!hh.isLead) return { error: "Only household leads can manage emergency contacts.", status: 403 };
     return hh.householdId;
 }
-
-/**
- * Maximum number of leads a single household may have.
- * This is policy, not schema shape — change it here, not in a migration.
- */
-export const MAX_HOUSEHOLD_LEADS = 2;
 
 /**
  * The person-level "is a household lead" predicate. Spread it into any Person filter,
@@ -170,28 +166,17 @@ async function addHouseholdLeadTx(
         where: { id: personId },
         select: { isHouseholdLead: true, householdId: true, ...LEAD_AGE_SELECT },
     });
-    // Invariant: isHouseholdLead means "lead of their OWN household". Flagging a
-    // person whose householdId != the counted/locked household would silently
-    // flag them as lead of the wrong household and make the cap count
-    // meaningless — reject instead.
-    if (person && person.householdId !== householdId) {
-        throw new HouseholdLeadMismatchError(householdId, personId);
-    }
-    if (person?.isHouseholdLead) return { created: false };
-    // Checked after the already-lead return: re-saving an existing lead promotes nobody.
-    if (denied) throw new HouseholdLeadDeniedError(householdId, personId);
-    // Youth exclusion (server-side; UI also filters).
     const today = await orgToday(new Date(), tx);
-    if (person && isYouthPerson(person, today)) {
-        throw new HouseholdLeadYouthError(householdId, personId);
-    }
-    if (person && !founding && !isKnownAdult(person, today)) {
-        throw new HouseholdLeadAgeUnknownError(householdId, personId);
-    }
+    const leadCount = await tx.person.count({ where: { ...householdLeadsWhere(householdId) } });
 
-    const count = await tx.person.count({ where: { ...householdLeadsWhere(householdId) } });
-    if (count >= MAX_HOUSEHOLD_LEADS) {
-        throw new HouseholdLeadLimitError(householdId);
+    switch (judgePromotion({ person, householdId, denied, founding, leadCount, today })) {
+        case "mismatch": throw new HouseholdLeadMismatchError(householdId, personId);
+        case "already_lead": return { created: false };
+        case "denied": throw new HouseholdLeadDeniedError(householdId, personId);
+        case "youth": throw new HouseholdLeadYouthError(householdId, personId);
+        case "age_unknown": throw new HouseholdLeadAgeUnknownError(householdId, personId);
+        case "limit": throw new HouseholdLeadLimitError(householdId);
+        case "promote": break;
     }
 
     await tx.person.update({ where: { id: personId }, data: { isHouseholdLead: true } });
@@ -254,8 +239,6 @@ export class HouseholdLeadEmailError extends Error {
     }
 }
 
-const hasEmail = (email: unknown): boolean => typeof email === "string" && email.trim() !== "";
-
 /**
  * Whether changing `personId` to `after` leaves `householdId` with no lead who has an email,
  * when it has one now. A household with none already is left alone: it is either grandfathered
@@ -271,10 +254,7 @@ export async function leavesNoLeadWithEmail(
     leavingId?: number,
 ): Promise<boolean> {
     const leads = await db.person.findMany({ where: { ...householdLeadsWhere(householdId), household: { archivedAt: null } }, select: { id: true, email: true } });
-    if (!leads.some((l) => hasEmail(l.email))) return false;
-    return !leads.filter((l) => l.id !== leavingId).some((l) => l.id !== personId
-        ? hasEmail(l.email)
-        : after.isLead !== false && hasEmail(after.email === undefined ? l.email : after.email));
+    return leavesNoReachableLead(leads, personId, after, leavingId);
 }
 
 export const GRANT_NEEDS_LEAD_EMAIL = "A lead of this household needs an email on file before membership can be granted. Add one first.";
@@ -316,14 +296,14 @@ async function removeHouseholdLeadTx(
         where: { id: personId },
         select: { isHouseholdLead: true, householdId: true },
     });
-    if (person && person.householdId !== householdId) {
-        throw new HouseholdLeadMismatchError(householdId, personId);
-    }
-    if (!person?.isHouseholdLead) return { removed: false, reason: "not_lead" };
-
-    const count = await tx.person.count({ where: { ...householdLeadsWhere(householdId) } });
-    if (count <= 1) return { removed: false, reason: "last_lead" };
-    if (await leavesNoLeadWithEmail(tx, householdId, personId, { isLead: false })) return { removed: false, reason: "last_lead_with_email" };
+    const verdict = decideLeadRemoval({
+        person,
+        householdId,
+        leadCount: await tx.person.count({ where: { ...householdLeadsWhere(householdId) } }),
+        leavesNoReachableLead: await leavesNoLeadWithEmail(tx, householdId, personId, { isLead: false }),
+    });
+    if (verdict === "mismatch") throw new HouseholdLeadMismatchError(householdId, personId);
+    if (verdict !== "remove") return { removed: false, reason: verdict };
 
     await tx.person.update({ where: { id: personId }, data: { isHouseholdLead: false } });
     return { removed: true };
