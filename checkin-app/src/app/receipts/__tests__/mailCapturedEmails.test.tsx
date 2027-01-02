@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { HttpError } from "@checkin/component-ui";
@@ -7,6 +7,7 @@ import ReceiptMailQueuePage from "@checkin/receipt/pages/mail";
 const mockReload = jest.fn();
 const mockReloads: Record<string, jest.Mock> = {};
 const mockApi = jest.fn();
+const mockSend = jest.fn<Promise<boolean>, unknown[]>();
 const mockQueue: Record<string, unknown[]> = {};
 
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
@@ -17,6 +18,7 @@ jest.mock("@checkin/receipt/components/MailCatchUp", () => ({
 jest.mock("@checkin/receipt/components/api", () => ({
   ...jest.requireActual("@checkin/receipt/components/api"),
   api: (...args: unknown[]) => mockApi(...args),
+  send: (...args: unknown[]) => mockSend(...args),
   useLoad: (path: string) => {
     mockReloads[path] ??= jest.fn(() => mockReload());
     return { data: path === "/mail-messages" ? EMAILS : (mockQueue[path] ?? []), error: null, reload: mockReloads[path] };
@@ -39,6 +41,7 @@ beforeEach(() => {
   mockReload.mockClear();
   Object.values(mockReloads).forEach((reload) => reload.mockClear());
   mockApi.mockReset();
+  mockSend.mockReset().mockResolvedValue(true);
   Object.keys(mockQueue).forEach((path) => delete mockQueue[path]);
   show.mockClear();
 });
@@ -127,5 +130,20 @@ describe("held mail from an address a person added as theirs", () => {
     const claim = screen.getByText("Pat Example added this address as theirs");
     const card = screen.getByText("Pat.Home@example.com").closest(".mantine-Paper-root");
     expect(card?.contains(claim)).toBe(true);
+  });
+
+  it("asks before Not theirs, naming the mail and the claim, and sends only once confirmed", async () => {
+    mockQueue["/mail-items"] = [held(1, "pat.home@example.com")];
+    mockQueue["/mail-items/claims"] = [{ address: "pat.home@example.com", person: { id: 5, name: "Pat Example" } }];
+    page();
+    fireEvent.click(screen.getByRole("button", { name: "Not theirs" }));
+    const dialog = await screen.findByRole("dialog", { name: "Discard this mail and remove the claim?" });
+    expect(dialog).toHaveTextContent("This discards the mail from pat.home@example.com");
+    expect(dialog).toHaveTextContent("removes Pat Example's claim to that address");
+    expect(mockSend).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Not theirs" }));
+    await waitFor(() => expect(mockReloads["/mail-items/claims"]).toHaveBeenCalled());
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(mockSend).toHaveBeenCalledWith("/mail-items/1/discard", "POST", { reason: "Not the claimant's", notTheirs: true }, "Discarded; their claim is removed", "Couldn't discard this mail and remove the claim");
   });
 });

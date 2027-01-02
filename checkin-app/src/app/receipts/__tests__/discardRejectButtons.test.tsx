@@ -1,10 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import ReceiptDetailPage from "@checkin/receipt/pages/detail";
 
 let mockRoles = { isFinance: false, isBoard: false };
 let mockUserId = 1;
 let mockReceipt: Record<string, unknown> = {};
+const mockSend = jest.fn<Promise<boolean>, unknown[]>();
 
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "r1" }),
@@ -20,7 +21,7 @@ jest.mock("@checkin/receipt/components/api", () => ({
   ...jest.requireActual("@checkin/receipt/components/api"),
   useLoad: (path: string | null) => ({ data: path === "/r1" ? { ReceiptView: mockReceipt } : path === null ? null : path.endsWith("/duplicate-group") ? { members: [], dismissed: [] } : [], error: null, reload: jest.fn() }),
   useRoles: () => mockRoles,
-  send: jest.fn(),
+  send: (...args: unknown[]) => mockSend(...args),
 }));
 
 const receipt = {
@@ -36,6 +37,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   mockReceipt = receipt;
+  mockSend.mockReset().mockResolvedValue(true);
 });
 
 const shown = () => {
@@ -74,6 +76,38 @@ describe("who sees Discard and Reject on an open receipt", () => {
     mockUserId = 1;
     mockReceipt = { ...receipt, state };
     expect(shown()).toEqual({ discard: false, reject: false });
+  });
+});
+
+describe("discarding your own receipt", () => {
+  const ask = async () => {
+    mockRoles = { isFinance: false, isBoard: false };
+    mockUserId = 1;
+    render(<MantineProvider><ReceiptDetailPage /></MantineProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    return screen.findByRole("dialog", { name: "Discard this receipt?" });
+  };
+
+  it("sends nothing on the first click, and discards once confirmed", async () => {
+    const dialog = await ask();
+    expect(mockSend).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Discard" }));
+    });
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(mockSend).toHaveBeenCalledWith("/r1/discard", "POST", {}, "Discarded", "Couldn't discard this receipt");
+  });
+
+  it.each([
+    ["a purchase", {}, "This withdraws Acme, 1 Oct. Finance won't review it."],
+    ["a reimbursement", { needsReimbursement: true }, "Finance won't review it, and its reimbursement won't be paid."],
+    ["a gift of goods", { isInKind: true }, "Finance won't review it, and the gift on it won't be recorded."],
+    ["a receipt not read yet", { retailer: null, receiptDate: null }, "This withdraws the receipt uploaded on 1 Oct."],
+  ])("says what is lost with %s", async (_what, fields, loss) => {
+    mockReceipt = { ...receipt, uploadedAt: "2026-10-01T18:00:00Z", ...fields };
+    const dialog = await ask();
+    expect(dialog).toHaveTextContent(loss);
+    expect(dialog).toHaveTextContent("it would have to be submitted again");
   });
 });
 
