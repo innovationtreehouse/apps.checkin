@@ -1,6 +1,6 @@
 "use client";
 
-import { LoadError } from '@checkin/component-ui';
+import { ConfirmButton, LoadError } from '@checkin/component-ui';
 import { Alert, Badge, Button, Card, Group, Paper, SimpleGrid, Stack, Text, TextInput, Title, Tooltip } from '@mantine/core';
 import EmergencyContactNotice from '@/components/ui/EmergencyContactNotice';
 import { formatPhone } from '@/lib/phone';
@@ -51,21 +51,26 @@ export default function EmergencyContactsCard({ contacts, loaded, loadError, onR
               </div>
               <Group gap="xs" wrap="nowrap">
                 <Button size="compact-xs" variant="subtle" color="gray" onClick={() => form.startEdit(c)}>Edit</Button>
-                <Tooltip label="Can't remove last emergency contact. Add a new one first." disabled={!isLastValid}>
-                  <Button
-                    size="compact-xs"
-                    variant="subtle"
-                    color="red"
-                    data-disabled={isLastValid || undefined}
-                    onClick={(e) => {
-                      if (isLastValid) {
-                        e.preventDefault();
-                        return;
-                      }
-                      form.remove(c.id);
-                    }}
-                  >Remove</Button>
-                </Tooltip>
+                {isLastValid ? (
+                  <Tooltip label="Can't remove last emergency contact. Add a new one first.">
+                    <Button size="compact-xs" variant="subtle" color="red" data-disabled onClick={(e) => e.preventDefault()}>Remove</Button>
+                  </Tooltip>
+                ) : (
+                  <ConfirmButton
+                    size="compact-xs" variant="subtle"
+                    label="Remove"
+                    title="Remove this emergency contact?"
+                    loss={
+                      <>
+                        This takes <strong>{c.name || "this contact"}</strong> and their details off your household&apos;s emergency contacts.{" "}
+                        {c.invalid
+                          ? "They can't be added again while they're part of your household."
+                          : "You can add them again here, but you'd have to enter their details again."}
+                      </>
+                    }
+                    onConfirm={() => form.remove(c.id)}
+                  />
+                )}
               </Group>
             </Group>
           </Paper>

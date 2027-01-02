@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useSession } from 'next-auth/react';
-import { errorMessage, showError, showSuccess } from '@checkin/component-ui';
+import { ConfirmButton, errorMessage, showError, showSuccess } from '@checkin/component-ui';
 import { Badge, Button, Group, Stack, Text, TextInput } from '@mantine/core';
 import { api, useLoad } from '@/lib/api';
 import { isValidEmail } from '@/lib/emergencyContacts/identity';
@@ -40,13 +40,15 @@ export default function ReceiptAddresses() {
       showError(errorMessage(e));
     }
   };
-  const remove = async (id: number) => {
+  const remove = async (id: number): Promise<boolean> => {
     try {
       await api(`/api/household/mail-aliases/${id}`, { method: 'DELETE' });
       showSuccess('Address removed');
       own.reload();
+      return true;
     } catch (e) {
       showError(errorMessage(e));
+      return false;
     }
   };
 
@@ -58,7 +60,17 @@ export default function ReceiptAddresses() {
         <Group key={a.id} gap="xs" wrap="nowrap">
           <Text size="xs" style={{ wordBreak: 'break-word' }}>{a.address}</Text>
           {a.approvedAt ? <Badge size="xs" color="green" variant="light">Confirmed</Badge> : <Badge size="xs" color="yellow" variant="light">Waiting for finance</Badge>}
-          <Button type="button" size="compact-xs" variant="subtle" color="red" onClick={() => void remove(a.id)}>Remove</Button>
+          <ConfirmButton
+            size="compact-xs" variant="subtle"
+            label="Remove"
+            title="Remove this address?"
+            loss={
+              a.approvedAt
+                ? <>Receipts emailed from <strong>{a.address}</strong> will no longer count as yours. You can add it again here, but finance would have to confirm it again first.</>
+                : <>This removes <strong>{a.address}</strong> before finance confirms it. You can add it again here, and it would wait for finance again.</>
+            }
+            onConfirm={() => remove(a.id)}
+          />
         </Group>
       ))}
       <Group gap="xs" align="end" wrap="nowrap">

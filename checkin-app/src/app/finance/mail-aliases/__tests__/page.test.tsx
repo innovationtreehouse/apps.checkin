@@ -3,7 +3,7 @@ jest.mock("next/navigation", () => jest.requireActual<Rtl>("@/test-helpers/rtl")
 jest.mock("next-auth/react", () => jest.requireActual<Rtl>("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { notifications } from "@mantine/notifications";
 import { mockFetchJson, renderWithProviders, resetRtl, router, setSession } from "@/test-helpers/rtl";
 import MailAliasesPage from "../page";
@@ -24,6 +24,24 @@ describe("mail aliases page", () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(`${ROUTE}/5/approve`, expect.objectContaining({ method: "POST" })));
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url, init]) => url === ROUTE && !init?.method)).toHaveLength(2));
+  });
+
+  it.each([
+    ["an approved", "2026-12-01T00:00:00.000Z", "Receipts emailed from old@example.com will no longer count as Pat Lee's."],
+    ["a waiting", null, "This removes old@example.com, which is waiting to be approved for Pat Lee."],
+  ])("asks before removing %s alias, and removes it only once confirmed", async (_case, approvedAt, loss) => {
+    setSession({ id: 1, isFinance: true });
+    const fetchMock = mockFetchJson({ [ROUTE]: { PersonMailAlias: [{ ...alias, approvedAt }] } });
+    renderWithProviders(<MailAliasesPage />);
+    const deletes = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([url]) => url);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove this mail alias?" });
+    expect(dialog).toHaveTextContent(loss);
+    expect(deletes()).toEqual([]);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(deletes()).toEqual([`${ROUTE}/5`]));
   });
 
   it("shows the failure, not an empty list, when the load fails", async () => {

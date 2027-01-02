@@ -45,12 +45,15 @@ export function useEmergencyContactForm() {
     }
   };
 
-  const remove = async (id: number) => {
+  /** Resolves to whether the contact was removed. */
+  const remove = async (id: number): Promise<boolean> => {
     try {
       await api(`/api/household/emergency-contacts/${id}`, { method: 'DELETE' });
       showSuccess("Emergency contact removed.");
+      return true;
     } catch (e) {
       showError(errorMessage(e));
+      return false;
     }
   };
 
