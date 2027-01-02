@@ -104,6 +104,21 @@ describe("in-kind queue: the accept screen", () => {
   });
 });
 
+describe("in-kind queue: a receipt resent with different values", () => {
+  it("asks before keeping the first values, naming the receipt and its total, and settles only once confirmed", async () => {
+    mockQueue = [{ ...unbooked, source: "receipt", receiptId: "r-1", receiptTotalCents: 2500, outcome: null, state: "replay", waitingOn: ["replay", "decision"], qbState: null, qbNote: null }];
+    wrap();
+    fireEvent.click(screen.getByRole("button", { name: "Keep first values" }));
+    const dialog = await screen.findByRole("dialog", { name: "Keep the first values?" });
+    expect(dialog).toHaveTextContent("Receipt r-1 was resent with different values. This keeps the gift on the first ones, a receipt total of $25.00,");
+    expect(mockApi).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep first values" }));
+    await waitFor(() => expect(mockApi).toHaveBeenCalledWith("/in-kind/receipt/4/settle", expect.objectContaining({ method: "POST" })));
+    expect(lastBody()).toEqual({ kind: "replay" });
+  });
+});
+
 describe("in-kind queue: finance's QuickBooks actions", () => {
   it("books, skips with a reason, and matches by id", async () => {
     wrap();

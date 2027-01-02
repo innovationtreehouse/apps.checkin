@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Button, Stack, Table, Text, Title } from "@mantine/core";
 import { formatGtinDisplay } from "../lib/gtin";
 import { api, useLoad } from "./api";
-import { errorMessage, LoadError, showError, showSuccess, useOrgTimeFormat } from "@checkin/component-ui";
+import { ConfirmButton, errorMessage, LoadError, showError, showSuccess, useOrgTimeFormat } from "@checkin/component-ui";
 import type { ConversionChallengeRow } from "./viewTypes";
 
 const PAGE_LIMIT = 200;
@@ -27,7 +27,8 @@ export default function ConversionChallengesClient() {
     try {
       await api(`/conversion-challenges/${id}/reject`, { method: "POST" });
       showSuccess("Challenge rejected");
-    } catch (e) { showError(errorMessage(e)); }
+      return true;
+    } catch (e) { showError(errorMessage(e)); return false; }
     finally { setActing(null); }
   }
 
@@ -76,7 +77,20 @@ export default function ConversionChallengesClient() {
                 <Table.Td>
                   <Stack gap={4}>
                     <Button size="xs" color="green" loading={acting === c.id} onClick={() => handleAccept(c.id)}>Accept</Button>
-                    <Button size="xs" color="red" variant="light" loading={acting === c.id} onClick={() => handleReject(c.id)}>Reject</Button>
+                    <ConfirmButton
+                      size="xs" variant="light" loading={acting === c.id}
+                      label="Reject"
+                      title="Reject this challenge?"
+                      loss={
+                        <>
+                          This rejects <strong>{c.orgName}</strong>&apos;s challenge to change the factor
+                          for <strong>{c.itemReference.item.name}</strong> ({keyLabel(c)}) from {c.currentFactor}x
+                          to {c.proposedFactor}x. The factor is left as it is. The challenge can&apos;t be reopened:
+                          they would have to file a new one.
+                        </>
+                      }
+                      onConfirm={() => handleReject(c.id)}
+                    />
                   </Stack>
                 </Table.Td>
               </Table.Tr>
