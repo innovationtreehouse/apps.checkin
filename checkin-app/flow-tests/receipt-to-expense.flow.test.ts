@@ -64,7 +64,7 @@ afterAll(async () => {
     if (lineAssigned) expect(archived).toMatchObject({ status: 409, json: { error: expect.stringContaining("open expense lines: 1") } });
     else expect(archived.status).toBe(200);
   }
-  if (original) await post(submitter, `/api/receipts/${original.id}/submitter-discard`);
+  if (original) await post(submitter, `/api/receipts/${original.id}/discard`);
 });
 
 describe("receipt to expense journey", () => {
