@@ -20,7 +20,8 @@
  *      a recorded opaque 500: fail closed.
  *   8. Wrap in envelope, emit.
  *
- * Errors thrown from the user fn are caught:
+ * Errors thrown at any step, from sign-in to building the response, are caught:
+ *   - Next's own control-flow errors → rethrown for Next to handle.
  *   - `ApiResponseError` → mapped to its declared status, message, optional code & field names.
  *   - any other error    → opaque 500, so its message never reaches the client,
  *                          and an ErrorLog row the Board reads on System Status
@@ -29,6 +30,7 @@
  * IMPORTANT: This file is CODEOWNERS-gated.
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { unstable_rethrow } from 'next/navigation';
 import { authenticateRequest } from '@/lib/auth';
 import { apiError } from '@/lib/api-response';
 import type { AuthResult } from '@/types/auth';
@@ -70,6 +72,14 @@ export function renderApiResponseError(err: ApiResponseError): NextResponse {
     );
 }
 
+/** The response to anything a wrapper's request threw: a refusal as declared, else the recorded opaque 500. */
+export async function answerThrown(endpoint: string, err: unknown, req: NextRequest): Promise<NextResponse> {
+    // The session read calls Next's headers() and cookies(), whose render bailouts are control flow, not failures.
+    unstable_rethrow(err);
+    if (err instanceof ApiResponseError) return renderApiResponseError(err);
+    return recordedServerError(`[${endpoint}]`, err, req);
+}
+
 export const notFound = (message = 'Not found') => new ApiResponseError(404, message);
 export const forbidden = (message = 'Forbidden') => new ApiResponseError(403, message);
 export const badRequest = (message = 'Bad request') => new ApiResponseError(400, message);
@@ -95,7 +105,7 @@ export function handler<P extends Record<string, string> = Record<string, string
     endpoint: string,
     fn: HandlerFn<P>,
 ) {
-    return async (
+    const respond = async (
         req: NextRequest,
         ctx?: { params?: Promise<P> },
     ): Promise<NextResponse> => {
@@ -142,13 +152,7 @@ export function handler<P extends Record<string, string> = Record<string, string
             chosenRole = auth.type === 'unauthenticated' ? 'unauthenticated' : 'authenticated';
         }
 
-        let bag: ModelBag;
-        try {
-            bag = await fn({ req, auth, params, role: chosenRole });
-        } catch (err) {
-            if (err instanceof ApiResponseError) return renderApiResponseError(err);
-            return recordedServerError(`[${endpoint}] handler error`, err, req);
-        }
+        const bag = await fn({ req, auth, params, role: chosenRole });
 
         const stripped = stripBag(bag, viewTokens, callerCtx, hiddenRosterModels(spec, viewTokens));
 
@@ -164,5 +168,13 @@ export function handler<P extends Record<string, string> = Record<string, string
         const payload = keys.length === 1 ? stripped[keys[0]] : stripped;
         const body = spec.envelope === null ? payload : { [spec.envelope]: payload };
         return NextResponse.json(body, { status: 200 });
+    };
+
+    return async (req: NextRequest, ctx?: { params?: Promise<P> }): Promise<NextResponse> => {
+        try {
+            return await respond(req, ctx);
+        } catch (err) {
+            return answerThrown(endpoint, err, req);
+        }
     };
 }
