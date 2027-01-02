@@ -49,6 +49,12 @@ written by one of the other paths here.
 `lastBackgroundCheck` to the newer of the two records' dates, and writes no
 clearance audit row. The next section traces such a date.
 
+**A cleared check survives a merge.** When both records are on the same check review,
+as two reviewers, as two people it names, or as its reviewer and its subject, a
+review that has cleared stands and the merge goes ahead. If both records hold the
+same decision, one copy is deleted and its audit row keeps the content. A review
+that has not cleared refuses the merge until the Board resets it.
+
 **Dev fixtures.** On a dev or local instance, the seed and the dev dashboard's
 macros (`checkin-app/src/lib/dev/seed-helpers.ts`) set `lastBackgroundCheck`
 directly, with no clearance audit row.

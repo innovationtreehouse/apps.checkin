@@ -3,7 +3,7 @@ import type { AuthenticatedUser } from "@/types/auth";
 import { type AgeFacts, hasKnownAge } from "@/lib/programAge";
 import { KIND_TO_MIRROR, type MirrorFlags } from "@/lib/roles";
 import type { KeeperUpdate } from "@/lib/person/backgroundCheckCommands";
-import { bgSubjectKey, householdMembershipStatus, membershipMergeBlock, membershipSide, roleMergeBlock } from "./guard";
+import { bgSubjectKey, householdMembershipStatus, membershipMergeBlock, membershipSide, resetCheckFirst, roleMergeBlock } from "./guard";
 import type { LeadJudgement } from "./leadBlock";
 
 // Fields eligible for a per-field conflict radio: both sides non-null and different.
@@ -34,8 +34,8 @@ const SUBJECT_INCLUDE = {
     programVolunteers: true,
     rsvps: { include: { event: { select: { name: true, startAt: true } } } },
     toolStatuses: { include: { tool: { select: { name: true } } } },
-    bgAttestations: true,
-    bgAttestationsAsSubject: true,
+    bgAttestations: { include: { process: { select: { bgClearedAt: true } } } },
+    bgAttestationsAsSubject: { include: { process: { select: { bgClearedAt: true } } } },
     corporationLeads: true,
     corporationMembers: true,
     roles: true,
@@ -286,13 +286,17 @@ export function findCollisions(
         collisions.push({ type: 'toolStatus', message: `Both hold a ${ts.tool.name} certification at different levels. Remove one first.` });
     }
 
-    // BackgroundCheckAttestation — same human reviewed under two identities
-    const keepAttestProcesses = new Set(keep.bgAttestations.map(a => a.processId));
-    const bgCollisions = merge.bgAttestations.filter(a => keepAttestProcesses.has(a.processId));
+    // BackgroundCheckAttestation — same human reviewed under two identities. Only a review that
+    // has not cleared collides: a cleared check stands, and its date carries to the survivor.
+    const notCleared = (a: { process: { bgClearedAt: Date | null } }) => a.process.bgClearedAt === null;
+    const keepReviewed = keep.bgAttestations.filter(notCleared);
+    const mergeReviewed = merge.bgAttestations.filter(notCleared);
+    const keepAttestProcesses = new Set(keepReviewed.map(a => a.processId));
+    const bgCollisions = mergeReviewed.filter(a => keepAttestProcesses.has(a.processId));
     if (bgCollisions.length > 0) {
         collisions.push({
             type: 'bgAttestation',
-            message: `Both attested the same background check (${bgCollisions.length} shared review${bgCollisions.length > 1 ? 's' : ''}). This indicates review under two identities — investigate before merging.`,
+            message: `Both attested the same background check (${bgCollisions.length} shared review${bgCollisions.length > 1 ? 's' : ''}). ${resetCheckFirst(bgCollisions.map(a => a.processId))}`,
         });
     }
 
@@ -303,13 +307,13 @@ export function findCollisions(
     // that self-approval counts toward REQUIRED_APPROVALS. attest()'s
     // same-household gate is create-time only and never sees this.
     const bgCrossRoleCollisions = [
-        ...keep.bgAttestations.filter(a => a.subjectPersonId === merge.id),
-        ...merge.bgAttestations.filter(a => a.subjectPersonId === keep.id),
+        ...keepReviewed.filter(a => a.subjectPersonId === merge.id),
+        ...mergeReviewed.filter(a => a.subjectPersonId === keep.id),
     ];
     if (bgCrossRoleCollisions.length > 0) {
         collisions.push({
             type: 'bgAttestationCrossRole',
-            message: `One record reviewed a background check naming the other as its subject (${bgCrossRoleCollisions.length} attestation${bgCrossRoleCollisions.length > 1 ? 's' : ''}). Merging would make the survivor the reviewer of their own background check — investigate before merging.`,
+            message: `One record reviewed a background check naming the other as its subject (${bgCrossRoleCollisions.length} attestation${bgCrossRoleCollisions.length > 1 ? 's' : ''}). Merging would make the survivor the reviewer of their own background check. ${resetCheckFirst(bgCrossRoleCollisions.map(a => a.processId))}`,
         });
     }
 
@@ -318,12 +322,12 @@ export function findCollisions(
     // process — i.e. read the same human off a PDF twice. Two DIFFERENT
     // reviewers naming the two identities is an ordinary 2-of-N review and
     // merges cleanly.
-    const keepSubjectKeys = new Set(keep.bgAttestationsAsSubject.map(bgSubjectKey));
-    const bgSubjectCollisions = merge.bgAttestationsAsSubject.filter(a => keepSubjectKeys.has(bgSubjectKey(a)));
+    const keepSubjectKeys = new Set(keep.bgAttestationsAsSubject.filter(notCleared).map(bgSubjectKey));
+    const bgSubjectCollisions = merge.bgAttestationsAsSubject.filter(a => notCleared(a) && keepSubjectKeys.has(bgSubjectKey(a)));
     if (bgSubjectCollisions.length > 0) {
         collisions.push({
             type: 'bgAttestationSubject',
-            message: `One reviewer attested both records as the subject of the same background check (${bgSubjectCollisions.length} shared attestation${bgSubjectCollisions.length > 1 ? 's' : ''}). This indicates the same adult named under two identities — investigate before merging.`,
+            message: `One reviewer attested both records as the subject of the same background check (${bgSubjectCollisions.length} shared attestation${bgSubjectCollisions.length > 1 ? 's' : ''}). ${resetCheckFirst(bgSubjectCollisions.map(a => a.processId))}`,
         });
     }
 
