@@ -1203,7 +1203,7 @@ describe("sendProblemsDigest", () => {
     });
 
     it("lists a route with no schedule on the page only, so it alone sends no email", async () => {
-        const line = "Scheduled job post-event: has a route but no schedule in CRON_SCHEDULES";
+        const line = "Scheduled job pending-participants: has a route but no schedule in CRON_SCHEDULES";
         jest.mocked(unscheduledCronRoutes).mockReturnValueOnce([line]);
 
         await sendProblemsDigest(NOW);

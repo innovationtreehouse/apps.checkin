@@ -54,7 +54,7 @@ const statusOf = async (job: string) => (await getCronJobStatuses(NOW)).find((s)
 describe('cronJobName', () => {
     it('takes the last path segment and ignores the query string', () => {
         expect(cronJobName('http://localhost/api/cron/nightly')).toBe('nightly');
-        expect(cronJobName('https://app.example.org/api/cron/post-event?force=1')).toBe('post-event');
+        expect(cronJobName('https://app.example.org/api/cron/qbo-posting?force=1')).toBe('qbo-posting');
     });
 
     it('tolerates a trailing slash', () => {
@@ -192,7 +192,7 @@ describe('CRON_SCHEDULES', () => {
             CRON_ROUTES.map((job) =>
                 job === 'nightly' ? { job, schedule: 'cron(0 11 * * ?)' }
                 : job === 'qbo-posting' ? { job, timezone: 'Mars/Olympus' }
-                : job === 'post-event' ? { job, schedule: 'cron(0 25 * * ? *)' }
+                : job === 'pending-participants' ? { job, schedule: 'cron(0 25 * * ? *)' }
                 : { job },
             ),
         );
@@ -201,7 +201,7 @@ describe('CRON_SCHEDULES', () => {
         const problems = cronScheduleProblems();
         expect(problems).toEqual([
             'Scheduled job nightly: schedule is not a six-field cron() expression',
-            expect.stringMatching(/^Scheduled job post-event: schedule is not a valid cron expression/),
+            expect.stringMatching(/^Scheduled job pending-participants: schedule is not a valid cron expression/),
             'Scheduled job qbo-posting: timezone "Mars/Olympus" is not an IANA zone',
         ]);
         expect(await statusOf('nightly')).toMatchObject({ stale: null });
@@ -216,12 +216,12 @@ describe('CRON_SCHEDULES', () => {
     });
 
     it('a route with no schedule gets a line of its own, and no verdict', async () => {
-        process.env.CRON_SCHEDULES = schedulesFor(CRON_ROUTES.filter((job) => job !== 'post-event').map((job) => ({ job })));
+        process.env.CRON_SCHEDULES = schedulesFor(CRON_ROUTES.filter((job) => job !== 'pending-participants').map((job) => ({ job })));
         stubGroupBy([]);
 
-        expect(unscheduledCronRoutes()).toEqual(['Scheduled job post-event: has a route but no schedule in CRON_SCHEDULES']);
+        expect(unscheduledCronRoutes()).toEqual(['Scheduled job pending-participants: has a route but no schedule in CRON_SCHEDULES']);
         expect(cronScheduleProblems()).toEqual([]);
-        expect(await statusOf('post-event')).toEqual({ job: 'post-event', lastSuccessAt: null, stale: null });
+        expect(await statusOf('pending-participants')).toEqual({ job: 'pending-participants', lastSuccessAt: null, stale: null });
     });
 
     it('a schedule with no route gets a line, and the job is listed', async () => {
@@ -247,17 +247,17 @@ describe('getCronJobStatuses', () => {
     it('lists every route, never-completed first, then oldest success first', async () => {
         stubGroupBy([
             { job: 'nightly', finishedAt: ago(26 * HOUR) },
-            { job: 'post-event', finishedAt: ago(2 * HOUR) },
+            { job: 'trusted-adult-expiry', finishedAt: ago(2 * HOUR) },
             { job: 'reconcile-shopify', finishedAt: ago(10 * 24 * HOUR) },
         ]);
 
         const statuses = await getCronJobStatuses(NOW);
 
         expect(statuses.map((s) => s.job)).toEqual([
-            'lifecycle-reconcile', 'pending-participants', 'qbo-posting', 'trusted-adult-expiry',
-            'reconcile-shopify', 'nightly', 'post-event',
+            'lifecycle-reconcile', 'pending-participants', 'qbo-posting',
+            'reconcile-shopify', 'nightly', 'trusted-adult-expiry',
         ]);
-        expect(statuses.filter((s) => !s.stale).map((s) => s.job)).toEqual(['post-event']);
+        expect(statuses.filter((s) => !s.stale).map((s) => s.job)).toEqual(['trusted-adult-expiry']);
     });
 
     it('lists a job with recorded runs that is neither a route nor scheduled, with no verdict', async () => {

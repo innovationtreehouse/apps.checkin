@@ -113,7 +113,7 @@ describe("CronRunsBox", () => {
     "/api/system-status/config-health": {
       cronJobs: [
         // Late: no completed run since it was last due.
-        { job: "post-event", lastSuccessAt: new Date(now - 72 * 3600_000).toISOString(), stale: true },
+        { job: "reconcile-shopify", lastSuccessAt: new Date(now - 72 * 3600_000).toISOString(), stale: true },
         // Ran two hours ago, but could not process every row.
         { job: "nightly", lastSuccessAt: new Date(now - 2 * 3600_000).toISOString(), stale: false, lastError: "3 item(s) failed" },
       ],
