@@ -69,8 +69,17 @@ it('selects only the columns the visit log shows', async () => {
     const args = findMany.mock.calls[0][0];
     expect(args).not.toHaveProperty('include');
     expect(Object.keys(args.select).sort()).toEqual(VISIT_COLUMNS);
-    expect(args.select.person).toEqual({ select: { email: true, name: true } });
+    expect(args.select.person).toEqual({ select: { email: true, name: true, householdId: true } });
     expect(args.select.event).toEqual({ select: { name: true } });
+});
+
+it.each(['isSysadmin', 'isBoardMember'])("returns each person's household id to %s", async (role) => {
+    jest.mocked(getServerSession).mockResolvedValue({ user: { id: 5, [role]: true } });
+    findMany.mockResolvedValue([{ id: 1, personId: 2, person: { name: 'Val Volunteer', email: 'val@example.com', householdId: 20 } }]);
+
+    const body = await (await GET(req())).json();
+
+    expect(body.visits[0].person).toEqual({ name: 'Val Volunteer', email: 'val@example.com', householdId: 20 });
 });
 
 it('adds the closer name on the closed-out list', async () => {

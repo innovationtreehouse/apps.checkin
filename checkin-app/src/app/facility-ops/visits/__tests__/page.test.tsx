@@ -7,6 +7,7 @@ jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), u
 import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { renderWithProviders, mockFetchJson as mockRoutes, setSearchParams, setSession, resetRtl, router } from "@/test-helpers/rtl";
 import { notifications } from "@mantine/notifications";
+import { OWN_HOUSEHOLD_VISIT_REFUSAL } from "@/lib/visitTimes";
 import AdminVisitsPage from "../page";
 import { personDayHref, visitHref } from "../visits";
 
@@ -448,6 +449,56 @@ describe("facility-ops/visits page", () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/insert"))).toBe(false);
     expect(notifications.show).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["the viewer's own visit", { personId: 1, person: { name: "Val Volunteer", householdId: 10 } }, true],
+    ["a household member's visit", { personId: 2, person: { name: "Val Volunteer", householdId: 10 } }, true],
+    ["another household's visit", { personId: 3, person: { name: "Val Volunteer", householdId: 20 } }, false],
+  ])("on %s, turns the buttons off with the reason only for the viewer's household", async (_case, whose, off) => {
+    setSession({ id: 1, isBoardMember: true, householdId: 10 });
+    setSearchParams("removed=1");
+    const removed = { ...visits[0], ...whose, id: 9, event: { name: "Removed Gym" }, deletedAt: "2026-01-03T10:00:00.000Z", deletedById: 4 };
+    mockVisits(() => ({ Visit: [{ ...visits[0], ...whose }, removed], Person: [] }));
+    renderWithProviders(<AdminVisitsPage />);
+
+    const liveRow = (await screen.findByText("Open Gym")).closest("tr") as HTMLElement;
+    const removedRow = screen.getByText("Removed Gym").closest("tr") as HTMLElement;
+    for (const [row, name] of [[liveRow, "Edit"], [liveRow, "Delete"], [removedRow, "Restore"]] as const) {
+      expect(within(row).getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(off);
+    }
+    for (const row of [liveRow, removedRow]) {
+      expect(within(row).queryAllByText(OWN_HOUSEHOLD_VISIT_REFUSAL)).toHaveLength(off ? 1 : 0);
+    }
+  });
+
+  it("Add Past Visit refuses someone in the viewer's household on the Person box, until someone else is picked", async () => {
+    setSession({ id: 1, isBoardMember: true, householdId: 10 });
+    mockFetchJson({
+      "/api/facility/visits": { visits },
+      "/api/people/search": { people: [
+        { id: 7, name: "Pat Person", email: "pat@example.com", household: { id: 10 } },
+        { id: 8, name: "Quinn Other", email: "quinn@example.com", household: { id: 20 } },
+      ] },
+    });
+    renderWithProviders(<AdminVisitsPage />);
+    await screen.findByText("Val Volunteer");
+    fireEvent.click(screen.getByRole("button", { name: "Add Visit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add Past Visit" });
+    const person = within(dialog).getByRole("textbox", { name: "Person" });
+    const add = within(dialog).getByRole("button", { name: "Add Visit" });
+
+    fireEvent.click(person);
+    fireEvent.click(await screen.findByRole("option", { name: "Pat Person" }));
+    expect(within(dialog).getByText(OWN_HOUSEHOLD_VISIT_REFUSAL)).toBeInTheDocument();
+    expect(person).toHaveAttribute("aria-invalid", "true");
+    expect(add).toBeDisabled();
+
+    fireEvent.change(person, { target: { value: "Quinn" } });
+    fireEvent.click(await screen.findByRole("option", { name: "Quinn Other" }));
+    expect(within(dialog).queryByText(OWN_HOUSEHOLD_VISIT_REFUSAL)).not.toBeInTheDocument();
+    expect(add).toBeEnabled();
+  });
+
   it("show removed lists removed visits beside live ones, naming who removed each", async () => {
     setSession({ id: 1, isSysadmin: true });
     const removed = { ...visits[0], id: 9, person: { name: "Rae Removed" }, deletedAt: "2026-01-03T10:00:00.000Z", deletedById: 4 };

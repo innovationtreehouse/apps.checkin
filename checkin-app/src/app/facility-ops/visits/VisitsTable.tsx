@@ -1,10 +1,10 @@
 "use client";
 
 import type { RefObject } from 'react';
-import { Button, Group, Table, Text, TextInput, Tooltip, UnstyledButton } from '@mantine/core';
+import { Button, Group, Stack, Table, Text, TextInput, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconChevronUp, IconDeviceLaptop, IconLock, IconRobot, IconScan, IconSelector, IconUserCheck } from '@tabler/icons-react';
 import type { DateInput } from '@/lib/time';
-import type { VisitFormErrors } from '@/lib/visitTimes';
+import { OWN_HOUSEHOLD_VISIT_REFUSAL, type VisitFormErrors } from '@/lib/visitTimes';
 import type { SortKey, SortState, Visit, VisitSource } from './visits';
 
 const SOURCE_META: Record<VisitSource, { Icon: typeof IconScan; label: string }> = {
@@ -44,7 +44,7 @@ const SortableTh = ({ k, label, sort, onSort }: { k: SortKey; label: string; sor
 type EditForm = { arrivedAt: string; departedAt: string };
 
 export function VisitsTable({
-  visits, sort, onSort, closedOut, listRemoved, removerNames, formatDateTime,
+  visits, sort, onSort, closedOut, listRemoved, removerNames, formatDateTime, ownHousehold,
   editingVisitId, editForm, setEditForm, editErrors, setEditErrors, editArrivedRef, editDepartedRef,
   onSaveEdit, onCancelEdit, onEdit, onDelete, onRestore,
 }: {
@@ -55,6 +55,7 @@ export function VisitsTable({
   listRemoved: boolean;
   removerNames: Map<number, string>;
   formatDateTime: (date: DateInput) => string;
+  ownHousehold: (visit: Visit) => boolean;
   editingVisitId: number | null;
   editForm: EditForm;
   setEditForm: (form: EditForm) => void;
@@ -148,13 +149,18 @@ export function VisitsTable({
                     </Table.Td>
                   )}
                   <Table.Td>
-                    {v.deletedAt ? (
-                      <Button size="xs" fz={15} variant="light" onClick={() => onRestore(v.id)}>Restore</Button>
-                    ) : v.departedAt ? (
-                      <Group gap="xs" wrap="nowrap">
-                        <Button size="xs" fz={15} variant="light" onClick={() => onEdit(v)}>Edit</Button>
-                        <Button size="xs" fz={15} variant="light" color="red" onClick={() => onDelete(v)}>Delete</Button>
-                      </Group>
+                    {v.deletedAt || v.departedAt ? (
+                      <Stack gap={4} align="flex-start">
+                        {v.deletedAt ? (
+                          <Button size="xs" fz={15} variant="light" disabled={ownHousehold(v)} onClick={() => onRestore(v.id)}>Restore</Button>
+                        ) : (
+                          <Group gap="xs" wrap="nowrap">
+                            <Button size="xs" fz={15} variant="light" disabled={ownHousehold(v)} onClick={() => onEdit(v)}>Edit</Button>
+                            <Button size="xs" fz={15} variant="light" color="red" disabled={ownHousehold(v)} onClick={() => onDelete(v)}>Delete</Button>
+                          </Group>
+                        )}
+                        {ownHousehold(v) && <Text size="xs" c="dimmed">{OWN_HOUSEHOLD_VISIT_REFUSAL}</Text>}
+                      </Stack>
                     ) : <Text component="span" size="sm" c="dimmed">Still checked in: fix after they badge out or the 11 PM close</Text>}
                   </Table.Td>
                 </>

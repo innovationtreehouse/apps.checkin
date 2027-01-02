@@ -7,21 +7,24 @@ import { useRequireRole } from '@/hooks/useRequireRole';
 import { FACILITY_RECORD_ROLES } from '@/lib/nav/sections/facilityOps';
 import { errorMessage, lastPage, LoadError, PAGE_SIZE, showError, showSuccess, useSetUrlFilters, useUrlChoice, useUrlFilter, useUrlPage } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
+import { sharesHousehold } from '@/lib/conflictOfInterest';
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { AddVisitModal } from './AddVisitModal';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { ConfirmEditModal } from './ConfirmEditModal';
 import { VisitsTable } from './VisitsTable';
 import { VisitsToolbar } from './VisitsToolbar';
-import { visitEditErrors, visitFormErrors, type VisitFormErrors } from '@/lib/visitTimes';
+import { OWN_HOUSEHOLD_VISIT_REFUSAL, visitEditErrors, visitFormErrors, type VisitFormErrors } from '@/lib/visitTimes';
 import { SORT_DIRS, SORT_KEYS, type AddErrors, type SortKey, type Visit, type VisitsAnswer } from './visits';
 
 import { PageLoader } from "@/components/ui/PageLoader";
 
 export default function AdminVisitsPage() {
   const { formatDateTime, toDatetimeLocal, boxInstant } = useOrgTime();
-  const { ready, loading: authLoading } = useRequireRole(FACILITY_RECORD_ROLES);
-
+  const { user: me, ready, loading: authLoading } = useRequireRole(FACILITY_RECORD_ROLES);
+  // Mirrors the server's refusal, which stays the gate.
+  const ownHousehold = (personId: number, householdId: number | null | undefined) =>
+    personId === me?.id || sharesHousehold(me?.householdId, householdId);
 
   const [editingVisitId, setEditingVisitId] = useState<number | null>(null);
   const [editForm, setEditForm] = useState({ arrivedAt: "", departedAt: "" });
@@ -80,10 +83,12 @@ export default function AdminVisitsPage() {
   const answer = data?.visits ?? [];
   const visits = Array.isArray(answer) ? answer : answer.Visit;
   const removerNames = new Map(Array.isArray(answer) ? [] : answer.Person.map((p) => [p.id, p.name]));
-  const { data: peopleAnswer, error: peopleError, reload: reloadPeople } = useLoad<{ people?: { id: number; name: string | null; email: string }[] }>(
+  const { data: peopleAnswer, error: peopleError, reload: reloadPeople } = useLoad<{ people?: { id: number; name: string | null; email: string; household?: { id: number } | null }[] }>(
     addOpened ? '/api/people/search' : null,
   );
   const people = peopleAnswer?.people ?? [];
+  const addPerson = people.find((p) => String(p.id) === addForm.personId);
+  const addPersonRefusal = addPerson && ownHousehold(addPerson.id, addPerson.household?.id) ? OWN_HOUSEHOLD_VISIT_REFUSAL : undefined;
   const [confirmEditOpened, { open: openConfirmEdit, close: closeConfirmEdit }] = useDisclosure(false);
   const [pendingEditVisit, setPendingEditVisit] = useState<Visit | null>(null);
   const [confirmDeleteOpened, { open: openConfirmDelete, close: closeConfirmDelete }] = useDisclosure(false);
@@ -255,6 +260,7 @@ export default function AdminVisitsPage() {
           listRemoved={listRemoved}
           removerNames={removerNames}
           formatDateTime={formatDateTime}
+          ownHousehold={(v) => ownHousehold(v.personId, v.person?.householdId)}
           editingVisitId={editingVisitId}
           editForm={editForm}
           setEditForm={setEditForm}
@@ -288,6 +294,7 @@ export default function AdminVisitsPage() {
         arrivedRef={addArrivedRef}
         departedRef={addDepartedRef}
         people={people}
+        personRefusal={addPersonRefusal}
         peopleError={peopleError}
         reloadPeople={reloadPeople}
         adding={adding}

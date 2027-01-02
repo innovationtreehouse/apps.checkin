@@ -4,13 +4,14 @@ export type VisitSource = 'SCANNER' | 'WEB' | 'TYPED' | 'LEAD_MARKED' | 'FACILIT
 
 export type Visit = {
   id: number;
+  personId: number;
   arrivedAt: string | null;
   departedAt?: string | null;
   arrivedVia?: VisitSource | null;
   departedVia?: VisitSource | null;
   facilityCloseId?: number | null;
   facilityClose?: { closedBy?: { name?: string | null } | null } | null;
-  person?: { name?: string | null; email?: string | null } | null;
+  person?: { name?: string | null; email?: string | null; householdId?: number | null } | null;
   event?: { name?: string | null } | null;
   deletedAt?: string | null;
   deletedById?: number | null;

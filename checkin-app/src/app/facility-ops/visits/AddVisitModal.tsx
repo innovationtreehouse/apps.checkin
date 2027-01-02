@@ -9,7 +9,7 @@ type AddForm = { personId: string; arrivedAt: string; departedAt: string };
 
 export function AddVisitModal({
   opened, onClose, addForm, setAddForm, addErrors, setAddErrors,
-  personRef, arrivedRef, departedRef, people, peopleError, reloadPeople, adding, onAdd,
+  personRef, arrivedRef, departedRef, people, personRefusal, peopleError, reloadPeople, adding, onAdd,
 }: {
   opened: boolean;
   onClose: () => void;
@@ -21,6 +21,7 @@ export function AddVisitModal({
   arrivedRef: RefObject<HTMLInputElement | null>;
   departedRef: RefObject<HTMLInputElement | null>;
   people: { id: number; name: string | null; email: string }[];
+  personRefusal: string | undefined;
   peopleError: string | null;
   reloadPeople: () => void;
   adding: boolean;
@@ -45,7 +46,7 @@ export function AddVisitModal({
           data={people.map((p) => ({ value: String(p.id), label: p.name || p.email }))}
           ref={personRef}
           value={addForm.personId || null}
-          error={addErrors.personId}
+          error={addErrors.personId ?? personRefusal}
           onChange={(v) => { setAddForm({ ...addForm, personId: v ?? '' }); setAddErrors({ ...addErrors, personId: undefined }); }}
         />
         <TextInput
@@ -66,7 +67,7 @@ export function AddVisitModal({
         />
         <Group justify="flex-end">
           <Button variant="default" onClick={onClose}>Cancel</Button>
-          <Button onClick={onAdd} loading={adding}>Add Visit</Button>
+          <Button onClick={onAdd} loading={adding} disabled={!!personRefusal}>Add Visit</Button>
         </Group>
       </Stack>
     </Modal>
