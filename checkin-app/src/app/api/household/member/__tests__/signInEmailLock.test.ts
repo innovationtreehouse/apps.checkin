@@ -67,11 +67,8 @@ function target(id: number, accounts: number, grants: Partial<typeof NO_GRANTS> 
         canAccessStaging: false,
         household: { orgMembership: { isVolunteerFamily: false } },
         _count: { accounts, ...NO_GRANTS, ...grants },
-        roles: [],
         budgetOwnersOwned: [], budgetOwnerTreasurerships: [],
-        programsLed: [],
         instancesLed: [],
-        toolStatuses: [],
     };
 }
 
@@ -124,10 +121,34 @@ describe("PATCH /api/household/member — sign-in email lock", () => {
 
     it("rolls back when the member becomes trusted between the check and the write", async () => {
         findPerson.mockResolvedValue(target(CO_LEAD, 0));
-        tx.person.findUnique.mockResolvedValueOnce({ ...target(CO_LEAD, 0), roles: [{ role: "KEYHOLDER" }] });
+        tx.person.findUnique.mockResolvedValueOnce(target(CO_LEAD, 0, { roles: 1 }));
         const res = await patch({ personId: CO_LEAD, email: "new@example.com" });
         expect(res.status).toBe(400);
         expect((await res.json()).error).toBe("To change this email, contact the Board at board@example.org.");
+    });
+
+    it.each([
+        ["a linked sign-in", target(KID, 1)],
+        ["a recorded background check", target(KID, 0, {}, new Date("2026-01-01"))],
+        ["staging access", { ...target(KID, 0), canAccessStaging: true }],
+        ["a program volunteer place", target(KID, 0, { programVolunteers: 1 })],
+        ["a Volunteer Family household", { ...target(KID, 0), household: { orgMembership: { isVolunteerFamily: true } } }],
+    ])("rolls back when the member gains %s between the check and the write", async (_label, stored) => {
+        findPerson.mockResolvedValue(target(KID, 0));
+        tx.person.findUnique.mockResolvedValueOnce(stored);
+        const res = await patch({ personId: KID, email: "new@example.com" });
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe("To change this email, contact the Board at board@example.org.");
+        await expect((prisma.$transaction as jest.Mock).mock.results[0].value).rejects.toThrow();
+    });
+
+    it("saves the email when the member is still unlocked after the write", async () => {
+        findPerson.mockResolvedValue(target(KID, 0));
+        tx.person.findUnique.mockResolvedValueOnce(target(KID, 0));
+        const res = await patch({ personId: KID, email: "new@example.com" });
+        expect(res.status).toBe(200);
+        expect(tx.person.update.mock.calls[0][0].data.email).toBe("new@example.com");
+        await expect((prisma.$transaction as jest.Mock).mock.results[0].value).resolves.toBeDefined();
     });
 
     it("refuses a lead editing a signed-in co-lead's email", async () => {

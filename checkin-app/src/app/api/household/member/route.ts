@@ -15,10 +15,9 @@ import { nameWrite, nicknameWrite, isNicknameWrite } from "@/lib/person/name";
 import { apiError } from "@/lib/api-response";
 import { getEmailSenderIdentity } from "@/lib/emailIdentity";
 import { lockedEmailHelp } from "@/lib/person/signInEmail";
-import { EMAIL_LOCK_RELATIONS } from "@/lib/person/emailLock";
+import { EMAIL_LOCK_RELATIONS, EMAIL_LOCK_SELECT, isEmailLocked } from "@/lib/person/emailLock";
 import { isDesignatedEmail, designatedEmailRefusalForBoard } from "@/lib/membership/volunteerDesignation";
 import { EMAIL_IN_USE_REFUSAL, isEmailInUseError } from "@/lib/household/emailInUse";
-import { trustStatus } from "@/lib/roles";
 import { lockAndFindDeniedHousehold, raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { personActor } from "@/lib/auditActor";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
@@ -28,7 +27,7 @@ import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/arch
 import { TreehouseSignInError } from "@/lib/household/treehouseAccount";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 
-class BecameTrustedError extends Error {}
+class EmailBecameLockedError extends Error {}
 class LeftHouseholdError extends Error {}
 class LeadRequiredError extends Error {}
 class AgeRequiredError extends Error {}
@@ -151,10 +150,11 @@ export const PATCH = withAuth(
                     select: HOUSEHOLD_PEER_SELECT,
                 }));
 
-                // Read after the write and roll back: a grant this misses commits after
-                // the edit, so it lands on the new address rather than being changed under.
-                if (email !== undefined && !holdsGrant && (await trustStatus(tx, personId)).isTrusted) {
-                    throw new BecameTrustedError();
+                // Read after the write and roll back: a grant or sign-in this misses commits
+                // after the edit, so it lands on the new address rather than being changed under.
+                if (email !== undefined && !holdsGrant) {
+                    const stored = await tx.person.findUnique({ where: { id: personId }, select: EMAIL_LOCK_SELECT });
+                    if (stored && isEmailLocked(stored)) throw new EmailBecameLockedError();
                 }
 
                 // Set when the field edits saved but the requested promotion to lead
@@ -261,7 +261,7 @@ export const PATCH = withAuth(
             if (error instanceof AgeRequiredError) return apiError(AGE_REQUIRED_REFUSAL, 400);
             if (error instanceof YouthReadOnlyError) return apiError(YOUTH_READ_ONLY_REFUSAL, 403);
             if (error instanceof DeclarationRefusedError) return apiError(error.message, 400);
-            if (error instanceof BecameTrustedError) {
+            if (error instanceof EmailBecameLockedError) {
                 const { replyTo } = await getEmailSenderIdentity();
                 return apiError(lockedEmailHelp(replyTo?.[0]), 400);
             }
