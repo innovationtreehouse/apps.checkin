@@ -7,7 +7,7 @@ import { sendTemplated } from "@/lib/email-templates/send";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { isYouthPerson } from "@/lib/programAge";
-import { checkStanding, checkValidFor, loadCheckReviews } from "@/lib/membership/checkStanding";
+import { checkDateValid, checkValidFor } from "@/lib/membership/checkStanding";
 import { liveMembershipYear } from "@/lib/programYear";
 import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
 
@@ -53,24 +53,27 @@ export async function positionCheckThreshold(db: DbClient, today: Date): Promise
     return checkValidFor(liveMembershipYear(settings?.orgMembershipYearBoundary, today), db);
 }
 
-/** Whether `personId` lacks a current check that a position needs on `today`, an org calendar day. Under-18s are never checked; an unknown age counts as adult. */
+/**
+ * Whether `personId` lacks a current check that a position needs on `today`, an org
+ * calendar day. The check date alone decides, so no answer built on this reveals a
+ * review the Board has not decided. Under-18s are never checked; an unknown age
+ * counts as adult.
+ */
 export async function lacksCurrentCheck(db: DbClient, personId: number, today: Date): Promise<boolean> {
     const person = await db.person.findUnique({ where: { id: personId }, select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, lastBackgroundCheck: true } });
     if (!person || isYouthPerson(person, today)) return false;
-    const [threshold, reviews] = await Promise.all([positionCheckThreshold(db, today), loadCheckReviews(db, [personId])]);
-    return checkStanding(person.lastBackgroundCheck, reviews.get(personId) ?? [], threshold) !== "CLEARED";
+    return !checkDateValid(person.lastBackgroundCheck, await positionCheckThreshold(db, today));
 }
 
 /** Those of `personIds` for whom `lacksCurrentCheck` holds, in a fixed number of queries however many are asked about. */
 export async function peopleLackingCurrentCheck(db: DbClient, personIds: readonly number[], today: Date): Promise<Set<number>> {
     if (!personIds.length) return new Set();
-    const [people, threshold, reviews] = await Promise.all([
+    const [people, threshold] = await Promise.all([
         db.person.findMany({ where: { id: { in: [...personIds] } }, select: { id: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, lastBackgroundCheck: true } }),
         positionCheckThreshold(db, today),
-        loadCheckReviews(db, personIds),
     ]);
     return new Set(people
-        .filter((p) => !isYouthPerson(p, today) && checkStanding(p.lastBackgroundCheck, reviews.get(p.id) ?? [], threshold) !== "CLEARED")
+        .filter((p) => !isYouthPerson(p, today) && !checkDateValid(p.lastBackgroundCheck, threshold))
         .map((p) => p.id));
 }
 

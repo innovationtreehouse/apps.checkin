@@ -43,7 +43,6 @@ const CURRENT_CHECK = { dateOfBirth: ADULT, lastBackgroundCheck: new Date('2026-
 const tx = {
     person: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn().mockResolvedValue({ householdJoinPending: false, _count: { accounts: 1 } }) },
     boardSettings: { findUnique: jest.fn().mockResolvedValue(null) },
-    orgMembershipProcess: { findMany: jest.fn().mockResolvedValue([]) },
     toolStatus: {
         count: jest.fn(),
         findUnique: jest.fn(),
