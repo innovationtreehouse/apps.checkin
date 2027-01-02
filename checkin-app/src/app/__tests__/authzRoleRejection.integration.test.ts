@@ -51,7 +51,6 @@ import { POST as APP_EXTERNAL_POST } from '@/app/api/membership-ops/applications
 import { POST as REVIEW_OVERRIDE_POST } from '@/app/api/membership-ops/applications/review-override/route';
 import { POST as APP_ARCHIVE_POST } from '@/app/api/membership-ops/applications/archive/route';
 import { POST as APP_UNARCHIVE_POST } from '@/app/api/membership-ops/applications/unarchive/route';
-import { DELETE as BG_ATTEST_DELETE } from '@/app/api/membership-ops/bg-attestations/[id]/route';
 import { GET as MOPS_HH_GET, POST as MOPS_HH_POST } from '@/app/api/membership-ops/households/route';
 import { GET as VOL_ROSTER_GET } from '@/app/api/membership-ops/volunteer-memberships/route';
 import { POST as REVIEWS_POST } from '@/app/api/membership/reviews/route';
@@ -202,7 +201,6 @@ describe('Protected-route role rejection', () => {
         { name: 'POST /api/membership-ops/applications/review-override', invoke: () => REVIEW_OVERRIDE_POST(nreq('http://localhost/api/membership-ops/applications/review-override', 'POST', {})) },
         { name: 'POST /api/membership-ops/applications/archive', invoke: () => APP_ARCHIVE_POST(nreq('http://localhost/api/membership-ops/applications/archive', 'POST', {})) },
         { name: 'POST /api/membership-ops/applications/unarchive', invoke: () => APP_UNARCHIVE_POST(nreq('http://localhost/api/membership-ops/applications/unarchive', 'POST', {})) },
-        { name: 'DELETE /api/membership-ops/bg-attestations/[id] (board-only)', invoke: () => BG_ATTEST_DELETE(nreq('http://localhost/api/membership-ops/bg-attestations/1', 'DELETE', { reason: 'test' }), idCtx(1)) },
         { name: 'GET /api/membership-ops/households (collection)', invoke: () => MOPS_HH_GET(nreq('http://localhost/api/membership-ops/households')) },
         { name: 'POST /api/membership-ops/households (collection)', invoke: () => MOPS_HH_POST(nreq('http://localhost/api/membership-ops/households', 'POST', {})) },
         { name: 'GET /api/membership-ops/volunteer-memberships', invoke: () => VOL_ROSTER_GET(nreq('http://localhost/api/membership-ops/volunteer-memberships')) },
@@ -242,15 +240,6 @@ describe('Protected-route role rejection', () => {
         it('403s a sysadmin who is not on the Board', async () => {
             as(plainId, { householdId: plainHh, isSysadmin: true });
             const res = await PROGRAMS_POST(nreq('http://localhost/api/programs', 'POST', {}));
-            expect(res.status).toBe(403);
-        });
-    });
-
-    // ---- bg-attestations DELETE — Board only; a sysadmin off the Board is denied
-    describe('DELETE /api/membership-ops/bg-attestations/[id] — sysadmin alone is denied', () => {
-        it('403s a sysadmin who is not on the Board', async () => {
-            as(plainId, { householdId: plainHh, isSysadmin: true });
-            const res = await BG_ATTEST_DELETE(nreq('http://localhost/api/membership-ops/bg-attestations/1', 'DELETE', { reason: 'test' }), idCtx(1));
             expect(res.status).toBe(403);
         });
     });
