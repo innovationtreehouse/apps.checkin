@@ -52,7 +52,9 @@ describe("ageBand, for any person and day", () => {
     it("never makes one person both a known adult and a youth", async () => {
         await fc.assert(
             fc.property(anyone, youthOptions, ({ person, today }, opts) => {
-                expect(isKnownAdult(person, today) && isYouthPerson(person, today, opts)).toBe(false);
+                const knownAdult = isKnownAdult(person, today);
+                const youth = isYouthPerson(person, today, opts);
+                expect(knownAdult && youth).toBe(false);
             }),
             RUNS,
         );
