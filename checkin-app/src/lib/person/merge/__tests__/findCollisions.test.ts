@@ -73,3 +73,33 @@ describe("findCollisions — age groups still owed", () => {
         expect(collisions(b, a)).toEqual(expected);
     });
 });
+
+describe("findCollisions — shared background-check reviews", () => {
+    const row = (id: number, reviewerId: number, subjectPersonId: number | null, bgClearedAt: Date | null) =>
+        ({ id, processId: 7, reviewerId, subjectPersonId, process: { bgClearedAt } });
+    type Row = ReturnType<typeof row>;
+    const run = (rows: Row[]) => {
+        const side = (id: number) => ({
+            ...subject(id, []),
+            bgAttestations: rows.filter(r => r.reviewerId === id),
+            bgAttestationsAsSubject: rows.filter(r => r.subjectPersonId === id),
+        });
+        return findCollisions(side(1) as unknown as KeepSubject, side(2) as unknown as MergeSubject, { keep: false, merge: false }, new Date());
+    };
+    const cases: [string, (cleared: Date | null) => Row[]][] = [
+        ["bgAttestation", c => [row(1, 1, 50, c), row(2, 2, 50, c)]],
+        ["bgAttestationCrossRole", c => [row(1, 1, 2, c)]],
+        ["bgAttestationSubject", c => [row(1, 9, 1, c), row(2, 9, 2, c)]],
+    ];
+
+    it.each(cases)("%s: a review that has not cleared refuses the merge and names the reset", (type, rows) => {
+        const [only, ...rest] = run(rows(null));
+        expect(rest).toEqual([]);
+        expect(only.type).toBe(type);
+        expect(only.message).toContain("has not cleared (review #7). The Board must reset that review");
+    });
+
+    it.each(cases)("%s: a cleared check does not stop the merge", (_type, rows) => {
+        expect(run(rows(new Date("2026-06-01")))).toEqual([]);
+    });
+});

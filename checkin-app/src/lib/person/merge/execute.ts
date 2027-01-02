@@ -22,7 +22,7 @@ import { isTreehouseHousehold, refusesTreehouseSignIn } from "@/lib/household/tr
 import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { applyKeeperUpdate, type KeeperUpdate } from "@/lib/person/backgroundCheckCommands";
 import { deletePerson } from "@/lib/person/householdCommands";
-import { bgSubjectKey, bringsOthersIntoKeeperHousehold, disputedCheckBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL, type CheckSide } from "./guard";
+import { bringsOthersIntoKeeperHousehold, disputedCheckBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL, type CheckSide } from "./guard";
 import { applicationMergeBlock } from "./applicationBlock";
 import { chosenAgeBlock, judgeLeads } from "./leadBlock";
 import { positionMergeBlock } from "./positionBlock";
@@ -268,12 +268,12 @@ function emptyTallies() {
         reservationNotices: 0,
         orderSeats: 0,
         roles: { migrated: 0, deduped: 0 },
-        bgAttestationSubjects: { migrated: 0, left: 0 },
+        bgAttestationSubjects: { migrated: 0, deduped: 0, left: 0 },
         programParticipants: { migrated: 0, left: 0 },
         programVolunteers: { migrated: 0, deduped: 0 },
         rsvps: { migrated: 0, deduped: 0, left: 0 },
         toolStatuses: { migrated: 0, deduped: 0, left: 0 },
-        bgAttestations: { migrated: 0, left: 0 },
+        bgAttestations: { migrated: 0, deduped: 0, left: 0 },
         corporationLeads: { migrated: 0, deduped: 0 },
         corporationMembers: { migrated: 0, deduped: 0 },
         bucketTreasurers: { migrated: 0, deduped: 0 },
@@ -309,7 +309,7 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser): P
         await moveJoinTables(tx, live.keep, live.merge, moved);
         const recallRequestIds = await moveRemainingRelations(tx, keepId, mergeId, actor, moved);
         await moveRoles(tx, keepId, mergeId, actor, moved);
-        await moveAttestations(tx, live.keep, live.merge, moved);
+        await moveAttestations(tx, live.keep, live.merge, actor.id, moved);
         await moveCorporations(tx, live.keep, live.merge, moved);
         await moveBucketTreasurers(tx, keepId, mergeId, moved);
         await moveProgramAdministrators(tx, keepId, mergeId, moved);
@@ -660,27 +660,46 @@ async function moveRoles(tx: TxClient, keepId: number, mergeId: number, actor: A
 }
 
 /**
- * Background-check attestations, reviewer side then subject side. Collisions
- * on either were pre-refused; `left` covers a race.
+ * Background-check attestations, each moved once with both its people repointed. On a
+ * cleared check the two records' decisions can become the same row; the merged-away
+ * one is then deleted, with its content in the audit log. Any other collision was
+ * pre-refused; `left` covers a race.
  */
-async function moveAttestations(tx: TxClient, keep: KeepSubject, merge: MergeSubject, moved: Tallies): Promise<void> {
-    const keepAttestProcessIds = new Set(keep.bgAttestations.map(a => a.processId));
-    for (const att of merge.bgAttestations) {
-        if (!keepAttestProcessIds.has(att.processId)) {
-            await tx.backgroundCheckAttestation.update({ where: { id: att.id }, data: { reviewerId: keep.id } });
-            moved.bgAttestations.migrated++;
-        } else {
-            moved.bgAttestations.left++;
-        }
-    }
+async function moveAttestations(tx: TxClient, keep: KeepSubject, merge: MergeSubject, actorId: number, moved: Tallies): Promise<void> {
+    const survivor = (id: number | null) => (id === merge.id ? keep.id : id);
+    const keyAfter = (a: MergeSubject["bgAttestations"][number]) => `${a.processId}:${survivor(a.reviewerId)}:${survivor(a.subjectPersonId)}`;
+    const moving = new Map([...merge.bgAttestations, ...merge.bgAttestationsAsSubject].map(a => [a.id, a]));
+    const taken = new Set([...keep.bgAttestations, ...keep.bgAttestationsAsSubject].filter(a => !moving.has(a.id)).map(keyAfter));
+    const keeperReviewed = new Set(keep.bgAttestations.map(a => a.processId));
 
-    const keepSubjectKeys = new Set(keep.bgAttestationsAsSubject.map(bgSubjectKey));
-    for (const att of merge.bgAttestationsAsSubject) {
-        if (!keepSubjectKeys.has(bgSubjectKey(att))) {
-            await tx.backgroundCheckAttestation.update({ where: { id: att.id }, data: { subjectPersonId: keep.id } });
-            moved.bgAttestationSubjects.migrated++;
+    for (const att of moving.values()) {
+        const asReviewer = att.reviewerId === merge.id;
+        const tally = asReviewer ? moved.bgAttestations : moved.bgAttestationSubjects;
+        const duplicate = taken.has(keyAfter(att));
+        const { process, ...row } = att;
+        if (process.bgClearedAt === null && (duplicate || (asReviewer && keeperReviewed.has(att.processId)))) {
+            tally.left++;
+        } else if (duplicate) {
+            await tx.backgroundCheckAttestation.delete({ where: { id: att.id } });
+            await tx.auditLog.create({
+                data: {
+                    actorId,
+                    action: "DELETE",
+                    tableName: "BackgroundCheckAttestation",
+                    affectedEntityId: att.id,
+                    secondaryAffectedEntity: att.processId,
+                    oldData: { ...row, createdAt: row.createdAt.toISOString() },
+                    newData: { reason: "person merge: the surviving record holds the same decision", mergedFromId: merge.id, mergedToId: keep.id },
+                },
+            });
+            tally.deduped++;
         } else {
-            moved.bgAttestationSubjects.left++;
+            await tx.backgroundCheckAttestation.update({
+                where: { id: att.id },
+                data: { reviewerId: asReviewer ? keep.id : att.reviewerId, subjectPersonId: survivor(att.subjectPersonId) },
+            });
+            taken.add(keyAfter(att));
+            tally.migrated++;
         }
     }
 }

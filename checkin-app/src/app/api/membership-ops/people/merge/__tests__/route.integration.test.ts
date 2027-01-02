@@ -2409,6 +2409,52 @@ describe("Merge Participants API", () => {
         });
     });
 
+    // A cleared check stands through the merge, whichever way both records are on it.
+    describe("a cleared check both records are on", () => {
+        const CLEARED = new Date("2026-06-01");
+        const seedCleared = async (rows: { reviewerId: number; subjectPersonId: number }[], subjectPersonId?: number) => {
+            const process = await fixtureClient.orgMembershipProcess.create({ data: { kind: "PERSON_BG", ...applicationTracks('PERSON_BG', 'ACTIVE'), bgClearedAt: CLEARED, subjectPersonId, requestedForHouseholdId: await makeHousehold("Requesting Household") } });
+            createdProcessIds.push(process.id);
+            for (const row of rows) await prisma.backgroundCheckAttestation.create({ data: { processId: process.id, ...row, result: "APPROVE" } });
+            return process.id;
+        };
+        const rowsOf = (processId: number) => prisma.backgroundCheckAttestation.findMany({ where: { processId }, select: { reviewerId: true, subjectPersonId: true } });
+        const clearedAt = async (id: number) => (await prisma.orgMembershipProcess.findUnique({ where: { id } }))?.bgClearedAt;
+
+        it("keeps the check when both reviewed it, and logs the duplicate decision it deletes", async () => {
+            const processId = await seedCleared([{ reviewerId: pKeepId, subjectPersonId: actorId }, { reviewerId: pMergeId, subjectPersonId: actorId }]);
+            const dropped = await prisma.backgroundCheckAttestation.findFirstOrThrow({ where: { processId, reviewerId: pMergeId } });
+
+            const analysis = await (await analyzeGET(analyzeReq(pKeepId, pMergeId))).json();
+            expect(analysis.collisions).toEqual([]);
+            expect((await POST(mergeReq(pKeepId, pMergeId))).status).toBe(200);
+
+            expect(await rowsOf(processId)).toEqual([{ reviewerId: pKeepId, subjectPersonId: actorId }]);
+            expect(await clearedAt(processId)).toEqual(CLEARED);
+            const log = await prisma.auditLog.findFirst({ where: { tableName: "BackgroundCheckAttestation", action: "DELETE", affectedEntityId: dropped.id } });
+            expect(log?.oldData).toMatchObject({ processId, reviewerId: pMergeId, subjectPersonId: actorId, result: "APPROVE" });
+        });
+
+        it("applies the check to the survivor when one record reviewed the other", async () => {
+            const processId = await seedCleared([{ reviewerId: pKeepId, subjectPersonId: pMergeId }], pMergeId);
+            await fixtureClient.person.update({ where: { id: pMergeId }, data: { lastBackgroundCheck: CLEARED } });
+
+            expect((await POST(mergeReq(pKeepId, pMergeId))).status).toBe(200);
+
+            expect((await prisma.person.findUnique({ where: { id: pKeepId } }))?.lastBackgroundCheck).toEqual(CLEARED);
+            expect((await prisma.orgMembershipProcess.findUnique({ where: { id: processId } }))?.subjectPersonId).toBe(pKeepId);
+            expect(await clearedAt(processId)).toEqual(CLEARED);
+        });
+
+        it("keeps one decision when one reviewer approved both records", async () => {
+            const processId = await seedCleared([{ reviewerId: actorId, subjectPersonId: pKeepId }, { reviewerId: actorId, subjectPersonId: pMergeId }]);
+
+            expect((await POST(mergeReq(pKeepId, pMergeId))).status).toBe(200);
+
+            expect(await rowsOf(processId)).toEqual([{ reviewerId: actorId, subjectPersonId: pKeepId }]);
+        });
+    });
+
     // One human owes ONE background check: both sides can hold an open PERSON_BG, and
     // re-pointing both at the survivor would leave two concurrent 2-of-N reviews.
     describe("duplicate open PERSON_BG on both merge subjects", () => {

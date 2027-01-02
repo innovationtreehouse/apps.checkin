@@ -2,7 +2,7 @@ import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { handler, ApiResponseError, badRequest, notFound } from "@/security/handler";
 import { anyMergedAway } from "@/lib/person/archivedPeople";
-import { bgSubjectKey, bringsOthersIntoKeeperHousehold, membershipMergeBlock, membershipSide, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL } from "@/lib/person/merge/guard";
+import { bgSubjectKey, resetCheckFirst, bringsOthersIntoKeeperHousehold, membershipMergeBlock, membershipSide, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL } from "@/lib/person/merge/guard";
 import { applicationMergeBlock } from "@/lib/person/merge/applicationBlock";
 import { judgeLeads } from "@/lib/person/merge/leadBlock";
 import { positionMergeBlock } from "@/lib/person/merge/positionBlock";
@@ -148,7 +148,8 @@ export const GET = handler(
                     select: { name: true },
                 }),
                 prisma.backgroundCheckAttestation.findMany({
-                    where: { OR: [{ reviewerId: { in: [aId, bId] } }, { subjectPersonId: { in: [aId, bId] } }] },
+                    // A cleared check stands through a merge, so only the others can collide.
+                    where: { process: { bgClearedAt: null }, OR: [{ reviewerId: { in: [aId, bId] } }, { subjectPersonId: { in: [aId, bId] } }] },
                     select: { id: true, processId: true, reviewerId: true, subjectPersonId: true },
                     orderBy: { id: 'asc' },
                 }),
@@ -171,7 +172,7 @@ export const GET = handler(
                 const n = sharedProcesses.size;
                 collisions.push({
                     type: 'bgAttestation',
-                    message: `Both attested the same background check (${n} shared review${n > 1 ? 's' : ''}). Investigate before merging.`,
+                    message: `Both attested the same background check (${n} shared review${n > 1 ? 's' : ''}). ${resetCheckFirst(sharedProcesses)}`,
                     attestationIds: attestations.filter(x => (x.reviewerId === aId || x.reviewerId === bId) && sharedProcesses.has(x.processId)).map(x => x.id),
                 });
             }
@@ -185,7 +186,7 @@ export const GET = handler(
                 const n = crossRole.length;
                 collisions.push({
                     type: 'bgAttestationCrossRole',
-                    message: `One record reviewed a background check naming the other as its subject (${n} attestation${n > 1 ? 's' : ''}). Merging would make the survivor the reviewer of their own background check — investigate before merging.`,
+                    message: `One record reviewed a background check naming the other as its subject (${n} attestation${n > 1 ? 's' : ''}). Merging would make the survivor the reviewer of their own background check. ${resetCheckFirst(crossRole.map(x => x.processId))}`,
                     attestationIds: crossRole.map(x => x.id),
                 });
             }
@@ -195,10 +196,11 @@ export const GET = handler(
             const sharedSubjectKeys = new Set(attestations.filter(x => x.subjectPersonId === bId && aSubjectKeys.has(bgSubjectKey(x))).map(bgSubjectKey));
             if (sharedSubjectKeys.size > 0) {
                 const n = sharedSubjectKeys.size;
+                const sharedSubject = attestations.filter(x => (x.subjectPersonId === aId || x.subjectPersonId === bId) && sharedSubjectKeys.has(bgSubjectKey(x)));
                 collisions.push({
                     type: 'bgAttestationSubject',
-                    message: `One reviewer attested both records as the subject of the same background check (${n} shared attestation${n > 1 ? 's' : ''}). Investigate before merging.`,
-                    attestationIds: attestations.filter(x => (x.subjectPersonId === aId || x.subjectPersonId === bId) && sharedSubjectKeys.has(bgSubjectKey(x))).map(x => x.id),
+                    message: `One reviewer attested both records as the subject of the same background check (${n} shared attestation${n > 1 ? 's' : ''}). ${resetCheckFirst(sharedSubject.map(x => x.processId))}`,
+                    attestationIds: sharedSubject.map(x => x.id),
                 });
             }
             for (const e of sharedFutureEvents) {

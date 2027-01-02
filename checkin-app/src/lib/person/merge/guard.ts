@@ -11,6 +11,12 @@ export function bgSubjectKey(a: { processId: number; reviewerId: number }): stri
     return `${a.processId}:${a.reviewerId}`;
 }
 
+/** Ends each refusal over a check review both records are on: which reviews, and what the Board does about them. */
+export function resetCheckFirst(reviewIds: Iterable<number>): string {
+    const ids = [...new Set(reviewIds)].map(id => `#${id}`).join(", ");
+    return `The check has not cleared (review ${ids}). The Board must reset that review before these records can be merged, reopening it first if it was closed.`;
+}
+
 /** A household with no OrgMembership row has never been a Treehouse Member. */
 export function householdMembershipStatus(
     household: { orgMembership?: { status: OrgMembershipStatus } | null } | null | undefined,
