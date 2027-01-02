@@ -6,13 +6,17 @@
 import { expect, test, type Page } from "@playwright/test";
 import { loginAs, readReceipt } from "../flow-tests/helpers";
 import { watchPage, type PageWatch } from "./support/pageErrors";
+import { LEADER } from "./support/programs";
 import { daysAgo, uploadManual, type UploadedReceipt } from "./support/receipts";
-import { BOARD, FINANCE, INVENTORY_MANAGER, MEMBER, releaseLibraries, send, type Undo } from "./support/seedState";
+import { BOARD, FINANCE, INVENTORY_MANAGER, releaseLibraries, send, type Undo } from "./support/seedState";
 import { signIn } from "./support/session";
 
 const UPLOADER = INVENTORY_MANAGER;
-/** A plain member with an account, in another household than the uploader. */
-const REIMBURSEE = MEMBER;
+/**
+ * In another household than the uploader, with a phone and an emergency contact, so no dialog
+ * covers the page, and with a linked sign-in, without which the Board could confirm for them.
+ */
+const REIMBURSEE = LEADER;
 
 const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const RETAILER = `E2E Reimburse ${stamp}`;
@@ -35,6 +39,12 @@ const waiting = (page: Page) => page.getByText(new RegExp(`^${RETAILER}, `));
 /** The receipt's row in the table of reimbursements others uploaded, there before and after it is confirmed. */
 const reimbursedRow = (page: Page) => page.getByRole("row").filter({ hasText: RETAILER });
 
+/** The page has finished loading and no dialog covers it. */
+async function usable(page: Page): Promise<void> {
+  await page.waitForLoadState("networkidle");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+}
+
 test("a receipt waits for the person reimbursed until they confirm it", async ({ browser }) => {
   const uploader = await signIn(browser, UPLOADER);
   const reimbursee = await signIn(browser, REIMBURSEE);
@@ -50,6 +60,7 @@ test("a receipt waits for the person reimbursed until they confirm it", async ({
 
   await test.step("it is listed for the person reimbursed", async () => {
     await page.goto("/receipts/confirm");
+    await usable(page);
     await expect(waiting(page)).toContainText("$34.58");
     await expect(page.getByRole("cell", { name: line, exact: true })).toBeVisible();
     await noProblems(watch, "listed to confirm");
@@ -59,6 +70,7 @@ test("a receipt waits for the person reimbursed until they confirm it", async ({
     const own = await uploader.context.newPage();
     const ownWatch = watchPage(own);
     await own.goto(`/receipts/${encodeURIComponent(receipt.id)}`);
+    await usable(own);
     await expect(own.getByText("The person reimbursed confirms the lines and amounts.", { exact: true })).toBeVisible();
     await expect(own.getByRole("button", CONFIRM)).toHaveCount(0);
     await expect(own.getByRole("button", { name: "Confirm", exact: true })).toHaveCount(0);
@@ -78,6 +90,7 @@ test("a receipt waits for the person reimbursed until they confirm it", async ({
 
   await test.step("it still waits after a reload", async () => {
     await page.reload();
+    await usable(page);
     await expect(waiting(page)).toBeVisible();
     await expect(page.getByRole("cell", { name: corrected, exact: true })).toBeVisible();
     expect(await state()).toBe("submitter_review");
@@ -92,7 +105,7 @@ test("a receipt waits for the person reimbursed until they confirm it", async ({
     await noProblems(watch, "confirmed");
 
     await page.reload();
-    await page.waitForLoadState("networkidle");
+    await usable(page);
     await expect(reimbursedRow(page)).toBeVisible();
     await expect(waiting(page)).toHaveCount(0);
     await noProblems(watch, "gone after a reload");
