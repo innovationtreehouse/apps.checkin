@@ -10,10 +10,12 @@ import { EntityPicker } from '@/components/admin/EntityPicker';
 import { formatDateOnly } from '@/lib/time';
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { DEADLINE_ACKNOWLEDGEMENT_CODE, parseReminderDays, reservationRefusal } from '@/lib/programs/reservationRules';
+import type { CarryOverVerdict } from '@/lib/programs/reservations';
+import type { ProgramParticipantStatus } from '@/generated/prisma/client';
 import type { ProgramDetail, EligibleOption, ParticipantOption } from './page';
 import { CheckLapsedBadge, lapsedCheckIds } from './CheckLapsedBadge';
 
-type Candidate = { personId: number; name: string | null; previousStatus: string; ticked: boolean; verdict: string };
+type Candidate = { personId: number; name: string | null; previousStatus: ProgramParticipantStatus; ticked: boolean; verdict: CarryOverVerdict };
 type Administrator = { personId: number; person: { name: string | null; email?: string | null } };
 type ReservationBatch = { reserved: number; confirmationDeadline: string | null; insideReminderWindow: boolean };
 type StaffedRun = { id: number; name: string; phase: string; reservationsEnabled: boolean; confirmationDeadline: string | null };
@@ -21,7 +23,7 @@ type StaffedRuns = { Program: StaffedRun[]; ProgramReservationSetup: { programId
 
 const RESERVABLE = new Set(['eligible', 'membership']);
 
-const VERDICT_LABEL: Record<string, string> = {
+const VERDICT_LABEL: Record<CarryOverVerdict, string> = {
   eligible: 'Eligible',
   membership: "Membership doesn't cover the run's year",
   'too young': 'Too young',
@@ -32,7 +34,7 @@ const VERDICT_LABEL: Record<string, string> = {
   'household archived': 'Household archived',
 };
 
-const PREVIOUS_LABEL: Record<string, string> = {
+const PREVIOUS_LABEL: Record<ProgramParticipantStatus, string> = {
   ACTIVE: 'Paid',
   PENDING: 'Unpaid on the previous run',
   WITHDRAWN: 'Withdrew',

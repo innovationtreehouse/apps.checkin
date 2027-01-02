@@ -1,10 +1,11 @@
+import type { PaymentExceptionKind } from '@/generated/prisma/client';
 import { shopifyReadErrorText } from '@/lib/problemsLines';
 import { relTime } from '@/lib/time';
 
 // Mirrors the flat shape returned by GET /api/finance-ops/payments.
 export type PaymentException = {
   id: number;
-  kind: string;
+  kind: PaymentExceptionKind;
   severity: 'WARN' | 'CRITICAL';
   status: 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED';
   shopifyOrderId: string | null;
@@ -55,7 +56,7 @@ export type OrderPanel = {
 };
 
 /** What the Board calls each kind of payment problem. */
-const KIND_TITLES: Record<string, string> = {
+const KIND_TITLES: Record<PaymentExceptionKind, string> = {
   PAID_WHILE_BLOCKED: 'Paid while blocked',
   NO_ITEM: 'Order has no matching product',
   UNMATCHED_ORDER: 'Order matches nothing',
@@ -77,7 +78,7 @@ const KIND_TITLES: Record<string, string> = {
 };
 
 /** The Board's title for a kind; an unknown kind reads as its words. */
-export function kindTitle(kind: string): string {
+export function kindTitle(kind: PaymentExceptionKind): string {
   const words = kind.toLowerCase().replace(/_/g, ' ');
   return KIND_TITLES[kind] ?? words.charAt(0).toUpperCase() + words.slice(1);
 }

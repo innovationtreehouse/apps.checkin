@@ -531,7 +531,7 @@ describe("finance-ops/payments — payment check after a sync", () => {
 describe("finance-ops/payments — load failure", () => {
     const LOAD_FAILED = "payment-problems-load-failed";
     const problem = (id: number, familyName: string) => ({
-        id, kind: "MISSING_PAYMENT", severity: "WARN", status: "OPEN", shopifyOrderId: null, processId: null,
+        id, kind: "ACTIVE_WITHOUT_PAYMENT", severity: "WARN", status: "OPEN", shopifyOrderId: null, processId: null,
         programId: null, personId: null, detectedAt: OLD_START, familyName, familyEmail: null, programName: null,
         detail: null, live: null,
     });
