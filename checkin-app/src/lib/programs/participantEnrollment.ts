@@ -30,6 +30,7 @@ import { enrollByHandIn, readMatchedOrder, refuseUnusableOrder, type MatchedOrde
 import { enrollPlace, reenrollPlace } from "@/lib/programs/enrollmentCommands";
 import { isFreeProgram } from "@/lib/programs/freePlace";
 import { isMemberPlaceFree, memberPlaceSeat, NEVER_PAID_FREE_PLACE, ZERO_PRICE_PLACE } from "@/lib/programs/memberPrice";
+import { OWN_HOUSEHOLD_HAND_ENROLLMENT_REFUSAL } from "@/lib/programs/rules/handEnrollment";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/roleChecks";
 
@@ -173,7 +174,7 @@ export async function enrollParticipant(programId: number, personId: number, req
     // Only the Board or Finance, outside their own household, enroll without a store payment.
     if (basis && (!isBoardOrFinance || isConflicted)) {
         return refuse(403, isConflicted
-            ? "This person is in your own household; someone outside it must enroll them without payment."
+            ? OWN_HOUSEHOLD_HAND_ENROLLMENT_REFUSAL
             : "Only the Board or Finance enroll someone without a store payment.");
     }
     const order: MatchedOrder | null = basis === 'MATCHED_ORDER' ? await readMatchedOrder(orderId) : null;

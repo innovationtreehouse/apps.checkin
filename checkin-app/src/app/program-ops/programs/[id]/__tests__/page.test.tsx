@@ -11,6 +11,8 @@ import { modals } from "@mantine/modals";
 import { jsonBody } from "@/test-helpers/jsonBody";
 import { renderWithProviders, mockFetchJson, setSession, resetRtl, router } from "@/test-helpers/rtl";
 import { YEAR_FROM_THE_BOARD } from "@/lib/programs/rules/programEdit";
+import { SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
+import { OWN_HOUSEHOLD_HAND_ENROLLMENT_REFUSAL } from "@/lib/programs/rules/handEnrollment";
 import { PRICE_INVALID } from "@/lib/programs/rules/programPrice";
 import { NO_FUTURE_DEADLINE, REMINDERS_FIRST, RESERVATIONS_OFF } from "@/lib/programs/reservationRules";
 import ProgramDetailsPage from "../page";
@@ -1645,5 +1647,86 @@ describe("the check-lapsed badge", () => {
     renderPage();
     await screen.findByText(/Vera Volunteer/);
     expect(screen.queryByText("Check lapsed")).not.toBeInTheDocument();
+  });
+});
+
+describe("people in the viewer's own household on the roster", () => {
+  const priced = { ...programData, orgMemberPriceCents: 10000, nonOrgMemberPriceCents: 15000 };
+  const volunteers = [
+    { personId: 201, isCore: true, person: { name: "Cora Core", email: "cora@example.com" } },
+    { personId: 202, isCore: false, person: { name: "Rel Relative", email: "rel@example.com" } },
+    { personId: 203, isCore: false, person: { name: "Ola Outsider", email: "ola@example.com" } },
+  ];
+  const staffChecks = [
+    { personId: 201, bgCheckLapsed: false, ownHousehold: true },
+    { personId: 202, bgCheckLapsed: false, ownHousehold: true },
+    { personId: 203, bgCheckLapsed: false, ownHousehold: false },
+  ];
+  const VOLUNTEER_PICKER = 0;
+  const PARTICIPANT_PICKER = 1;
+
+  async function openRoster(program: object) {
+    setSession({ id: 1, isBoardMember: true });
+    mockFetchJson({
+      "/api/programs/1/eligible-participants": { members: [
+        { id: 555, name: "Fay Family", ageWarning: null, ownHousehold: true },
+        { id: 556, name: "Olly Other", ageWarning: null, ownHousehold: false },
+      ] },
+      "/api/programs/1": program,
+    });
+    renderPage();
+    await screen.findByRole("heading", { name: "Robotics Club", level: 1 });
+    fireEvent.click(screen.getByRole("tab", { name: "Roster" }));
+  }
+
+  async function pick(picker: number, name: string) {
+    fireEvent.change((await screen.findAllByPlaceholderText("Start typing to search..."))[picker], { target: { value: "y" } });
+    fireEvent.click(await screen.findByText(name));
+  }
+
+  it("keeps Add off, saying why, for a volunteer pick in the household, and on for someone else", async () => {
+    await openRoster(programData);
+    await pick(VOLUNTEER_PICKER, "Fay Family");
+    expect(screen.getByText(SELF_GRANT_REFUSAL_MESSAGE)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await pick(VOLUNTEER_PICKER, "Olly Other");
+    expect(screen.queryByText(SELF_GRANT_REFUSAL_MESSAGE)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add" })).toBeEnabled();
+  });
+
+  it("keeps Enroll off, saying why, for a participant pick in the household on a priced program, and on for someone else", async () => {
+    await openRoster(priced);
+    await pick(PARTICIPANT_PICKER, "Fay Family");
+    expect(screen.getByText(OWN_HOUSEHOLD_HAND_ENROLLMENT_REFUSAL)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Enroll" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await pick(PARTICIPANT_PICKER, "Olly Other");
+    expect(screen.queryByText(OWN_HOUSEHOLD_HAND_ENROLLMENT_REFUSAL)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Enroll" })).toBeEnabled();
+  });
+
+  it("leaves Enroll on for a household member on a free program, which the server allows", async () => {
+    await openRoster(programData);
+    await pick(PARTICIPANT_PICKER, "Fay Family");
+    expect(screen.queryByText(OWN_HOUSEHOLD_HAND_ENROLLMENT_REFUSAL)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Enroll" })).toBeEnabled();
+  });
+
+  it("turns Core Volunteer off only while unchecked, with the reason, and still offers Remove", async () => {
+    await openRoster({ ...programData, volunteers, staffChecks });
+    await screen.findByText(/Cora Core/);
+
+    // Core volunteers list first, then the roster's own order.
+    const [core, relative, outsider] = screen.getAllByLabelText("Core Volunteer");
+    expect(core).toBeChecked();
+    expect(core).toBeEnabled();
+    expect(relative).not.toBeChecked();
+    expect(relative).toBeDisabled();
+    expect(outsider).toBeEnabled();
+    expect(screen.getAllByText(SELF_GRANT_REFUSAL_MESSAGE)).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(volunteers.length);
   });
 });

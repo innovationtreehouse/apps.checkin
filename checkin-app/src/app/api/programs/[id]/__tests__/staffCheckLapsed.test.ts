@@ -2,7 +2,8 @@
  * @jest-environment node
  *
  * A run's leader, the Board and sysadmins see whether each of the run's
- * volunteers and administrators has a lapsed background check; nobody else does.
+ * volunteers and administrators has a lapsed background check, and which of them
+ * are in the viewer's own household; nobody else does.
  */
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
@@ -56,7 +57,7 @@ const program = {
 
 const ROLES = { isSysadmin: false, isBoardMember: false, isKeyholder: false, isFinance: false };
 const session = getServerSession as jest.Mock;
-const db = prisma as unknown as { program: { findUnique: jest.Mock; findMany: jest.Mock }; programAdministrator: { findMany: jest.Mock } };
+const db = prisma as unknown as { program: { findUnique: jest.Mock; findMany: jest.Mock }; programAdministrator: { findMany: jest.Mock }; person: { findMany: jest.Mock; findUnique: jest.Mock } };
 
 beforeEach(() => {
     jest.clearAllMocks();
@@ -69,14 +70,16 @@ beforeEach(() => {
     (peopleLackingCurrentCheck as jest.Mock).mockImplementation(async (_db: unknown, ids: number[]) => new Set(ids.filter(id => LAPSED.has(id))));
 });
 
-async function staffChecks(): Promise<{ personId: number; bgCheckLapsed: boolean }[]> {
+type Check = { personId: number; bgCheckLapsed: boolean; ownHousehold: boolean };
+
+async function staffChecks(): Promise<Check[]> {
     const res = await GET(new Request(`http://localhost/api/programs/${PROGRAM_ID}`) as never, { params: Promise.resolve({ id: String(PROGRAM_ID) }) });
     expect(res.status).toBe(200);
     return (await res.json()).staffChecks;
 }
 
-const byPerson = (checks: { personId: number; bgCheckLapsed: boolean }[]) =>
-    Object.fromEntries(checks.map(c => [c.personId, c.bgCheckLapsed]));
+const byPerson = (checks: Check[], flag: "bgCheckLapsed" | "ownHousehold" = "bgCheckLapsed") =>
+    Object.fromEntries(checks.map(c => [c.personId, c[flag]]));
 
 it.each([
     ["the run's leader", { ...ROLES, id: LEAD_ID }],
@@ -88,6 +91,37 @@ it.each([
         [LAPSED_VOLUNTEER]: true,
         [CURRENT_VOLUNTEER]: false,
         [LAPSED_ADMINISTRATOR]: true,
+    });
+});
+
+describe("the viewer's own household", () => {
+    beforeEach(() => {
+        session.mockResolvedValue({ user: { ...ROLES, id: LEAD_ID, householdId: 9 } });
+        db.person.findMany.mockResolvedValue([
+            { id: LAPSED_VOLUNTEER, householdId: 9 },
+            { id: CURRENT_VOLUNTEER, householdId: 20 },
+            { id: LAPSED_ADMINISTRATOR, householdId: 30 },
+        ]);
+    });
+    afterEach(() => {
+        db.person.findMany.mockResolvedValue([]);
+        db.person.findUnique.mockResolvedValue(undefined);
+    });
+
+    it("marks a volunteer in it and no one else, sending no household id", async () => {
+        db.person.findUnique.mockResolvedValue({ householdId: 9 });
+        const checks = await staffChecks();
+        expect(byPerson(checks, "ownHousehold")).toEqual({
+            [LAPSED_VOLUNTEER]: true,
+            [CURRENT_VOLUNTEER]: false,
+            [LAPSED_ADMINISTRATOR]: false,
+        });
+        for (const check of checks) expect(check).not.toHaveProperty("householdId");
+    });
+
+    it("marks everyone when it can't be resolved", async () => {
+        db.person.findUnique.mockResolvedValue(null);
+        expect(Object.values(byPerson(await staffChecks(), "ownHousehold"))).toEqual([true, true, true]);
     });
 });
 

@@ -17,6 +17,7 @@ import { DEADLINE_ACKNOWLEDGEMENT_CODE } from "@/lib/programs/reservationRules";
 import { enrollmentClosedBy } from "@/lib/programs/saleState";
 import { orgToday } from "@/lib/appSettings";
 import { calculateAge } from "@/lib/time";
+import { ownHouseholdTest } from "@/lib/conflictOfInterest";
 import { peopleLackingCurrentCheck } from "@/lib/membership/positionCheck";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
@@ -71,7 +72,7 @@ type ProgramBody = {
 };
 
 type RosterAge = { personId: number; age?: number | null };
-type StaffCheck = { personId: number; programId: number; bgCheckLapsed?: boolean };
+type StaffCheck = { personId: number; programId: number; bgCheckLapsed?: boolean; ownHousehold?: boolean };
 type ProgramBag = {
     Program: ProgramBody & { participants?: { personId: number }[] };
     ProgramRosterAge: RosterAge[];
@@ -80,7 +81,7 @@ type ProgramBag = {
 };
 
 // Each roster row carries `age` only where the stripper kept it: null is an unknown date of birth.
-// staffChecks lists only the entries whose flag the stripper kept for this caller.
+// staffChecks lists only the entries whose flags the stripper kept for this caller.
 function withRosterAges({ Program, ProgramRosterAge, ProgramReservationSetup, ProgramStaffCheck }: ProgramBag) {
     const { remindersSaved, viewerAdministers } = ProgramReservationSetup;
     const staffChecks = ProgramStaffCheck.filter(c => 'bgCheckLapsed' in c);
@@ -281,7 +282,7 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
     if (seesWholeProgram) {
         const volunteers = rosterBag.volunteers.map(v => ({ ...v, person: withholdEmail(v.person, emailWithheldFrom) }));
         // A finished run's staff need no badge, and its old leader keeps no view of their checks.
-        const staffChecks = program.phase === 'FINISHED' ? [] : await staffCheckEntries(programId, rosterBag.volunteers, today);
+        const staffChecks = program.phase === 'FINISHED' ? [] : await staffCheckEntries(programId, rosterBag.volunteers, sessionUser?.id, today);
         return { Program: { ...run, volunteers, participants: roster }, ProgramRosterAge: ages, ProgramReservationSetup: setup, ProgramStaffCheck: staffChecks };
     }
 
@@ -306,12 +307,23 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
     return { Program: { ...run, volunteers: rosterBag.volunteers, participants }, ProgramRosterAge: ages, ProgramReservationSetup: setup, ProgramStaffCheck: [] };
 });
 
-// Whether each of the run's volunteers and administrators lacks a current background check on `today`.
-async function staffCheckEntries(programId: number, volunteers: readonly { personId: number }[], today: Date): Promise<StaffCheck[]> {
+// Whether each of the run's volunteers and administrators lacks a current background check on `today`,
+// and whether they are the viewer or in the viewer's household.
+async function staffCheckEntries(programId: number, volunteers: readonly { personId: number }[], viewerId: number | undefined, today: Date): Promise<StaffCheck[]> {
     const administrators = await prisma.programAdministrator.findMany({ where: { programId }, select: { personId: true } });
     const staff = [...new Set([...volunteers, ...administrators].map(s => s.personId))];
-    const lapsed = await peopleLackingCurrentCheck(prisma, staff, today);
-    return staff.map(personId => ({ personId, programId, bgCheckLapsed: lapsed.has(personId) }));
+    const [lapsed, isOwnHousehold, people] = await Promise.all([
+        peopleLackingCurrentCheck(prisma, staff, today),
+        ownHouseholdTest(prisma, viewerId),
+        prisma.person.findMany({ where: { id: { in: staff } }, select: { id: true, householdId: true } }),
+    ]);
+    const householdOf = new Map(people.map(p => [p.id, p.householdId]));
+    return staff.map(personId => ({
+        personId,
+        programId,
+        bgCheckLapsed: lapsed.has(personId),
+        ownHousehold: isOwnHousehold({ id: personId, householdId: householdOf.get(personId) ?? null }),
+    }));
 }
 
 // The lead mentor, a sysadmin or a board member edits the program; lib/programs/update.ts gates each field.

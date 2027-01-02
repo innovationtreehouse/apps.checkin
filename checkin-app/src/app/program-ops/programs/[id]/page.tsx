@@ -74,13 +74,15 @@ export type ProgramDetail = {
   // Whether the leader has saved the reminder schedule; reserving and opening wait for it.
   remindersSaved: boolean;
   viewerAdministers?: boolean;
-  // A volunteer's or administrator's background-check standing, for the viewers the registry grants it.
-  staffChecks?: { personId: number; bgCheckLapsed: boolean }[];
+  // A volunteer's or administrator's background-check standing, and whether they are in the viewer's
+  // household, for the viewers the registry grants it.
+  staffChecks?: { personId: number; bgCheckLapsed: boolean; ownHousehold: boolean }[];
 };
 
 export type ParticipantOption = { id: number; name: string | null; email: string; leaderIneligibility?: string | null };
-// The eligible-participants search returns names only, plus the program's age-fit label.
-export type EligibleOption = { id: number; name: string | null; ageWarning: string | null };
+// The eligible-participants search returns names only, plus the program's age-fit label and
+// whether the person is in the viewer's household.
+export type EligibleOption = { id: number; name: string | null; ageWarning: string | null; ownHousehold: boolean };
 
 export default function ProgramDetailsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);

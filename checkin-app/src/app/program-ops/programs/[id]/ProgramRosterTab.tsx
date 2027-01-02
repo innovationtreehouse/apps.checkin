@@ -12,6 +12,8 @@ import { EntityPicker } from '@/components/admin/EntityPicker';
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { formatPhone } from '@/lib/phone';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
+import { SELF_GRANT_REFUSAL_MESSAGE } from '@/lib/membership/selfGrantGuard';
+import { OWN_HOUSEHOLD_HAND_ENROLLMENT_REFUSAL } from '@/lib/programs/rules/handEnrollment';
 import { REMOVAL_REASON_MAX_LEN } from '@/lib/programs/rules/removalReason';
 import { LengthCount } from '@/components/ui/LengthCount';
 import type { EnrollmentLimit } from '@/lib/programs/participantEnrollment';
@@ -89,8 +91,10 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canMan
   const [saving, setSaving] = useState(false);
   const [newVolId, setNewVolId] = useState("");
   const [volLabel, setVolLabel] = useState("");
+  const [volOwnHousehold, setVolOwnHousehold] = useState(false);
   const [newPartId, setNewPartId] = useState("");
   const [partLabel, setPartLabel] = useState("");
+  const [partOwnHousehold, setPartOwnHousehold] = useState(false);
   const [confirmRemoveVolOpened, { open: openConfirmRemoveVol, close: closeConfirmRemoveVol }] = useDisclosure(false);
   const [pendingRemoveVolId, setPendingRemoveVolId] = useState<number | null>(null);
   const [enrollTarget, setEnrollTarget] = useState<EnrollTarget | null>(null);
@@ -105,6 +109,8 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canMan
   const [removing, setRemoving] = useState<'remove' | 'withdraw' | null>(null);
 
   const lapsed = lapsedCheckIds(program);
+  const ownHouseholdStaff = new Set((program.staffChecks ?? []).filter(c => c.ownHousehold).map(c => c.personId));
+  const volRefusal = newVolId && volOwnHousehold ? SELF_GRANT_REFUSAL_MESSAGE : null;
   const sortedVolunteers = program.volunteers ? [...program.volunteers].sort((a, b) => (b.isCore ? 1 : 0) - (a.isCore ? 1 : 0)) : [];
   const activeParticipants = program.participants.filter(p => p.status === 'ACTIVE');
   const pendingParticipants = program.participants.filter(p => p.status === 'PENDING');
@@ -217,6 +223,8 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canMan
 
   // A free program has no payment to account for: staff add from the roster directly.
   const canAdd = isPriced ? canEnrollByHand : isSysAdminOrBoard;
+  // The server refuses an own-household enrollment only when it names a basis, so never on a free program.
+  const partRefusal = canAdd && isPriced && newPartId && partOwnHousehold ? OWN_HOUSEHOLD_HAND_ENROLLMENT_REFUSAL : null;
 
   const handleAddParticipant = (e: React.FormEvent) => {
     e.preventDefault();
@@ -306,7 +314,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canMan
         <Title order={4} mb="md">Volunteers ({program.volunteers.length})</Title>
         {canManageRoster && (
           <form onSubmit={handleAddVolunteer}>
-            <Group align="flex-end" gap="md" mb="lg" wrap="wrap">
+            <Group align="flex-end" gap="md" mb={volRefusal ? 'xs' : 'lg'} wrap="wrap">
               <Box style={{ flex: 1, minWidth: 200 }}>
                 <EntityPicker<EligibleOption>
                   label="Assign Volunteer"
@@ -315,30 +323,35 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canMan
                   selectedLabel={volLabel}
                   search={searchEligible}
                   getOptionLabel={(p) => p.name || 'Unnamed'}
-                  onSelect={(p) => { setNewVolId(p.id.toString()); setVolLabel(p.name || 'Unnamed'); }}
+                  onSelect={(p) => { setNewVolId(p.id.toString()); setVolLabel(p.name || 'Unnamed'); setVolOwnHousehold(p.ownHousehold); }}
                   onClear={() => { setNewVolId(""); setVolLabel(""); }}
                 />
               </Box>
-              <Button type="submit" disabled={saving || !newVolId}>Add</Button>
+              <Button type="submit" disabled={saving || !newVolId || volRefusal !== null}>Add</Button>
             </Group>
+            {volRefusal && <Text size="sm" c="dimmed" mb="lg">{volRefusal}</Text>}
           </form>
         )}
 
         {program.volunteers.length === 0 ? <Text c="dimmed">No volunteers assigned.</Text> : (
           <Stack gap="xs">
-            {sortedVolunteers.map(v => (
+            {sortedVolunteers.map(v => {
+              // Only making core is refused, so a core volunteer's box stays usable to clear.
+              const coreRefusal = !v.isCore && ownHouseholdStaff.has(v.personId) ? SELF_GRANT_REFUSAL_MESSAGE : null;
+              return (
               <Group key={v.personId} justify="space-between" p="sm" style={{ borderRadius: 6, background: 'var(--mantine-color-default-hover)' }}>
                 <Group gap="md" wrap="wrap">
                   <Text fw={500}>{v.person.name || 'Unnamed'}{v.person.email && <Text component="span" c="dimmed" size="sm"> ({v.person.email})</Text>}</Text>
                   {canManageRoster ? (
-                    <Checkbox size="xs" checked={!!v.isCore} disabled={saving} onChange={e => handleToggleCore(v.personId, e.currentTarget.checked, v.person.name || 'This person')}
+                    <Checkbox size="xs" checked={!!v.isCore} disabled={saving || coreRefusal !== null} description={coreRefusal} onChange={e => handleToggleCore(v.personId, e.currentTarget.checked, v.person.name || 'This person')}
                       label={<Text size="sm" c={v.isCore ? 'yellow' : undefined}>Core Volunteer</Text>} />
                   ) : v.isCore && <Text size="sm" c="yellow">Core Volunteer</Text>}
                   {lapsed.has(v.personId) && <CheckLapsedBadge />}
                 </Group>
                 {canManageRoster && <Button size="compact-xs" variant="subtle" color="red" onClick={() => handleRemoveVolunteer(v.personId)}>Remove</Button>}
               </Group>
-            ))}
+              );
+            })}
           </Stack>
         )}
       </Card>
@@ -352,7 +365,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canMan
             direction={{ base: canAdd ? 'row' : 'column-reverse', sm: 'row' }}
             align={{ base: canAdd ? 'flex-end' : 'stretch', sm: 'flex-end' }}
             gap="md"
-            mb="lg"
+            mb={partRefusal ? 'xs' : 'lg'}
             wrap="wrap"
           >
             <Box style={{ flex: 1, minWidth: 200 }}>
@@ -364,7 +377,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canMan
                 search={searchEligible}
                 getOptionLabel={(p) => p.name || 'Unnamed'}
                 getOptionDescription={(p) => p.ageWarning && <Badge color="yellow" variant="light">⚠️ {p.ageWarning}</Badge>}
-                onSelect={(p) => { setNewPartId(p.id.toString()); setPartLabel(p.name || 'Unnamed'); }}
+                onSelect={(p) => { setNewPartId(p.id.toString()); setPartLabel(p.name || 'Unnamed'); setPartOwnHousehold(p.ownHousehold); }}
                 onClear={() => { setNewPartId(""); setPartLabel(""); }}
               />
             </Box>
@@ -373,9 +386,10 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, canMan
                 ⚠️ Only the Board or Finance enroll participants here. Participants enroll themselves and pay via Shopify.
               </Alert>
             ) : (
-              <Button type="submit" disabled={saving || !newPartId}>Enroll</Button>
+              <Button type="submit" disabled={saving || !newPartId || partRefusal !== null}>Enroll</Button>
             )}
           </Flex>
+          {partRefusal && <Text size="sm" c="dimmed" mb="lg">{partRefusal}</Text>}
         </form>
 
 

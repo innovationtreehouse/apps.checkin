@@ -14,13 +14,15 @@ import type { DbClient } from "@/lib/db-client";
  * else. Don't add a role-shaped parameter here; a break-glass path needs its own
  * audited, multi-actor mechanism, not a flag that silently returns false.
  *
- * Two entry points, because callers differ in what they already hold:
+ * Three entry points, because callers differ in what they already hold:
  *   - sharesHousehold(a, b): pure predicate for callers that already have both
  *     household ids loaded (attest's already-loaded reviewer, isTrustedAdultConflict,
  *     the UI gating its buttons off the same rule so client and server can't drift).
  *   - hasHouseholdConflict(db, actorId, subjectHouseholdId): resolves the actor's
  *     household itself, for callers that only hold an actor id (the service/route
  *     guards).
+ *   - ownHouseholdTest(db, actorId): resolves the actor's household once, for routes
+ *     that mark each person in a list.
  *
  * What is deliberately NOT here: resolving the SUBJECT's household. That varies per
  * caller (a person, an OrgMembership, an OrgMembershipProcess, or a raw householdId
@@ -45,6 +47,19 @@ export async function resolveActorHouseholdId(db: DbClient, actorId: unknown): P
     if (typeof actorId !== "number" || !Number.isInteger(actorId) || actorId <= 0) return null;
     const actor = await db.person.findUnique({ where: { id: actorId }, select: { householdId: true } });
     return actor?.householdId ?? null;
+}
+
+/**
+ * A test for whether a person is the actor or in the actor's household, for marking
+ * many people with what the server will refuse. True for everyone when the actor's
+ * household can't be resolved (fail closed).
+ */
+export async function ownHouseholdTest(
+    db: DbClient,
+    actorId: number | undefined,
+): Promise<(person: { id: number; householdId: number | null }) => boolean> {
+    const actorHouseholdId = await resolveActorHouseholdId(db, actorId);
+    return (person) => actorHouseholdId === null || person.id === actorId || sharesHousehold(actorHouseholdId, person.householdId);
 }
 
 /**
