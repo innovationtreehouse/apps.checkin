@@ -645,7 +645,7 @@ async function endCheckOnSecondRejection(tx: TxClient, actorId: number, processI
  * given back, for the audit row, or null when there is none or the person holds a date
  * from elsewhere. The caller holds the person's row lock.
  */
-export async function giveBackEndedCheck(tx: TxClient, processId: number, personId: number | null, decisions: Parameters<typeof rejectionState>[0]): Promise<string | null> {
+async function giveBackEndedCheck(tx: TxClient, processId: number, personId: number | null, decisions: Parameters<typeof rejectionState>[0]): Promise<string | null> {
     if (personId === null || rejectionState(decisions) !== "decided") return null;
     const ended = await tx.auditLog.findFirst({
         where: { tableName: "OrgMembershipProcess", affectedEntityId: processId, newData: { path: ["action"], equals: SECOND_REJECTION } },
