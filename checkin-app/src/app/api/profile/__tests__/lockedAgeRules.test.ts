@@ -3,7 +3,7 @@
  *
  * A profile save judges whether the caller is a youth by the age stored once it holds
  * the household lock, and gives the under-18 lead email that same date to compare with.
- * It rechecks the emergency contacts of the household the caller is in by then.
+ * It locks the household the caller is in by then, and rechecks that one's emergency contacts.
  */
 
 import type { NextRequest } from "next/server";
@@ -103,14 +103,18 @@ describe("PATCH /api/profile — the caller is no youth under the household lock
     });
 });
 
-describe("PATCH /api/profile — the emergency contact recheck", () => {
+describe("PATCH /api/profile — the household it locks and rechecks emergency contacts in", () => {
     it.each([
-        ["the household the caller is in under the lock", HOUSEHOLD + 1],
-        ["the caller's own household when they stay put", HOUSEHOLD],
-    ])("covers %s", async (_label, householdId) => {
+        ["the caller's own when they stay put", HOUSEHOLD, [HOUSEHOLD]],
+        ["the new one when they moved while the save waited", HOUSEHOLD + 1, [HOUSEHOLD, HOUSEHOLD + 1]],
+    ])("is %s", async (_label, householdId, locked) => {
         tx.person.findUnique.mockResolvedValue({ ...NO_AGE, householdId });
 
         expect((await save({ name: "New Name" })).status).toBe(200);
+        expect(tx.$queryRaw.mock.calls.map(([, id]) => id)).toEqual(locked);
+        expect(prisma.$transaction).toHaveBeenCalledTimes(locked.length);
+        expect(tx.person.update).toHaveBeenCalledTimes(1);
+        expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
         expect(jest.mocked(reconcileHouseholdConflicts).mock.calls).toEqual([[tx, householdId]]);
         expect(tx.person.update.mock.invocationCallOrder[0]).toBeLessThan(jest.mocked(reconcileHouseholdConflicts).mock.invocationCallOrder[0]);
     });
