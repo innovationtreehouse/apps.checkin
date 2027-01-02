@@ -633,21 +633,6 @@ defineRoute({
     ],
 });
 
-// Board-only cleanup path for a BackgroundCheckAttestation the participant-
-// merge refuses to carry forward: its collision check ("Both attested the
-// same background check") means the same human reviewed
-// under two Person identities. Board-only, NOT sysadmin — removing a review
-// is a membership decision. No bag: the response
-// is { success: true }, no model data.
-defineRoute({
-    endpoint: 'DELETE /api/membership-ops/bg-attestations/[id]',
-    authorize: { anyRole: ['isBoardMember'] },
-    envelope: null,
-    orderedView: [
-        ['isBoardMember', ['public']],
-    ],
-});
-
 // Board archives or unarchives a household.
 // Board only, NOT sysadmin: archival is a membership decision. The bag is
 // { Household }, the updated row; the view keeps id, name and archivedAt and
