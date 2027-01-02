@@ -8,13 +8,15 @@ import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { searchId } from "@/lib/searchId";
 import { checkProgramAge } from "@/lib/programAge";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
+import { ownHouseholdTest } from "@/lib/conflictOfInterest";
 
 // Admission + field stripping declared in src/security/registry.ts under
 // 'GET /api/programs/[id]/eligible-participants'. A staff directory SEARCH for
 // people NOT yet in the program; it returns names only (no contact or age data,
 // youth included), and matches on name or id, never email. The age check runs
-// here so the picker can warn without a date of birth leaving the server.
-export const GET = handler<{ id: string }>('GET /api/programs/[id]/eligible-participants', async ({ req, params }) => {
+// here so the picker can warn without a date of birth leaving the server, and the
+// household check so it can say who the viewer may not add without a household id leaving.
+export const GET = handler<{ id: string }>('GET /api/programs/[id]/eligible-participants', async ({ req, auth, params }) => {
     let programId: number;
     try {
         programId = parseId(params.id, "program ID");
@@ -60,18 +62,19 @@ export const GET = handler<{ id: string }>('GET /api/programs/[id]/eligible-part
         andClauses.push(MEMBERSHIP_FEE_SETTLED_PERSON_WHERE);
     }
 
+    const isOwnHousehold = await ownHouseholdTest(prisma, auth.type === 'session' ? auth.user.id : undefined);
     const members = await prisma.person.findMany({
         where: { AND: andClauses },
-        select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true },
+        select: { id: true, name: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true },
         orderBy: { name: 'asc' },
         take: 50
     });
 
     const bounds = { minAge: currentProgram.minAge, maxAge: currentProgram.maxAge, asOf: currentProgram.startAt };
     return {
-        EligibleCandidate: members.map(({ id, name, ...age }) => {
+        EligibleCandidate: members.map(({ id, name, householdId, ...age }) => {
             const fit = checkProgramAge(age, bounds);
-            return { id, name, ageWarning: fit.ok ? null : fit.label };
+            return { id, name, ageWarning: fit.ok ? null : fit.label, ownHousehold: isOwnHousehold({ id, householdId }) };
         }),
     };
 });
