@@ -223,7 +223,6 @@ describe("expense — FINANCE journey", () => {
     expect((await send(f, "POST", "/api/expense/qb-accounts", { name: `Checking ${stamp}`, qbAccount: bank })).status).toBe(400);
     const account = await send(f, "POST", "/api/expense/qb-accounts", { name: `Supplies ${stamp}`, qbAccount: expense });
     expect(account.status).toBe(200);
-    const accountId = (account.json as { id: number }).id;
     const rule = { category: "*", subcategory: "*", partNumber: "*", isDelayed: null, isCapital: null, qbAccount: expense };
     expect((await send(f, "POST", "/api/expense/account-mapping", { ...rule, qbAccount: fixedAsset })).status).toBe(400);
     expect((await send(f, "POST", "/api/expense/account-mapping", { ...rule, isCapital: true })).status).toBe(400);
