@@ -3,6 +3,7 @@ import type { DbClient } from "@/lib/db-client";
 import { enqueueToList } from "@/lib/emailOutbox";
 import { config } from "@/lib/config";
 import { leadMembersWhere } from "@/lib/household/leads";
+import type { RejectionState } from "@/lib/membership/rules/checkReview";
 import { isYouth } from "@/lib/time";
 
 /**
@@ -38,20 +39,25 @@ export async function notifyBoardSettleStuck(db: DbClient, processId: number): P
     })];
 }
 
+const REJECTED_TEMPLATE = {
+    waiting: "board.checkRejected",
+    split: "board.checkSplit",
+    decided: "board.checkRejectedTwice",
+} as const satisfies Record<RejectionState, string>;
+
 /**
- * Email the Board list that a check review was rejected where no paid application
- * was blocked: an ACTIVE household, one with no open application, or one
- * whose open application is unpaid. Nothing changes on the membership; the Board decides.
+ * Email the Board list what a decision made of a check review that carries a rejection
+ * (`state`): it waits for a second reviewer, its reviewers disagree, or two rejected it.
  * A paid application blocked by the rejection gets `notifyBoardPaidReject` instead.
  */
-export async function notifyBoardCheckRejected(db: DbClient, reviewId: number): Promise<number[]> {
+export async function notifyBoardCheckRejected(db: DbClient, reviewId: number, state: RejectionState): Promise<number[]> {
     const review = await db.orgMembershipProcess.findUnique({
         where: { id: reviewId },
         select: { subjectPerson: { select: { name: true, household: { select: { name: true } } } } },
     });
     const person = review?.subjectPerson;
     if (!person) return [];
-    return [await enqueueToList(db, "board", "board.checkRejected", {
+    return [await enqueueToList(db, "board", REJECTED_TEMPLATE[state], {
         personName: person.name,
         householdName: person.household.name,
         reviewId: String(reviewId),

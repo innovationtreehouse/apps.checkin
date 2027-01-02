@@ -1,7 +1,7 @@
 import { Prisma, type OrgMembershipProcess, type OrgMembershipProcessStatus } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
-import { recordBackgroundCheck } from "@/lib/person/backgroundCheckCommands";
+import { endBackgroundCheck, recordBackgroundCheck } from "@/lib/person/backgroundCheckCommands";
 import { ServiceError } from "@checkin/component-kit";
 import { REVIEW_ERROR_STATUS } from "@/lib/membership/reviewErrorStatus";
 import { deliverOutbox, enqueueToHouseholdLeads, enqueueToList, withdrawOutbox } from "@/lib/emailOutbox";
@@ -9,6 +9,7 @@ import { enqueueCongrats } from "@/lib/membership/payment";
 import { notifyBoardCheckRejected } from "@/lib/membership/boardAlerts";
 import type { SettleStep } from "@/lib/membership/settleHouseholdBg";
 import { config } from "@/lib/config";
+import { isoDay, parseDay, type CalendarDay } from "@/lib/time";
 import { canonicalizeEmail } from "@/lib/emailNormalize";
 import { runClearanceStep } from "@/lib/membership/clearanceSteps";
 import { personActor, recordAudit, type AuditActor } from "@/lib/auditActor";
@@ -23,7 +24,7 @@ import { lockPersonRows, lockProcessRows } from "@/lib/lockOrder";
 import { SIGN_IN_VERIFIED_PERSON } from "@/lib/person/filters";
 import { householdCheckStarted, jsonField, reviewHoldsRejection } from "@/lib/membership/checkStanding";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
-import { attesterRefusal, attestOutcome, reviewStep, volunteerTick } from "@/lib/membership/rules/checkReview";
+import { attesterRefusal, attestOutcome, rejectionState, reviewStep, volunteerTick, type RejectionState } from "@/lib/membership/rules/checkReview";
 import { rolesToFlags } from "@/lib/roles";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE, type GrantSubject, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 
@@ -38,9 +39,12 @@ const settleModule = () => import("@/lib/membership/settleHouseholdBg");
  * independently; neither may be the person, share a household with them or the
  * household the review was requested for, or share a household with each other.
  *   - 2 APPROVE  -> the person's lastBackgroundCheck is stamped and the review resolves.
- *   - any REJECT -> the review is BLOCKED; it moves on only by a board reset or by
- *                   the rejector changing their answer to approve, and then needs
- *                   two approvals again.
+ *   - 1 REJECT   -> the review is BLOCKED and undecided (`rejectionState`): a second
+ *                   reviewer may still decide it, and the rejector may change their
+ *                   answer to approve, which starts it over.
+ *   - one of each -> split: it waits for a board reset.
+ *   - 2 REJECT   -> decided: the person's check date ends, and only a board reset,
+ *                   which gives the date back, changes it.
  * A household application is never reviewed itself: after every outcome
  * settleHouseholdBg moves it on its people's standing.
  *
@@ -166,18 +170,20 @@ export async function eligibleReviewProcessIds(reviewerId: number): Promise<numb
     if (!reviewer || !canReviewBackgroundChecks(reviewer)) return [];
 
     const processes = await prisma.orgMembershipProcess.findMany({
-        where: awaitingBgReview.where,
+        where: { OR: [awaitingBgReview.where, { kind: "PERSON_BG", ...fromWhere("BLOCKED"), subjectPersonId: { not: null } }] },
         orderBy: { stageEnteredAt: "asc" },
         select: {
             id: true,
+            status: true,
             requestedForHouseholdId: true,
             subjectPerson: { select: { householdId: true } },
-            attestations: { select: { reviewerId: true, reviewer: { select: { householdId: true } } } },
+            attestations: { select: { reviewerId: true, result: true, reviewer: { select: { householdId: true } } } },
         },
     });
 
     return processes
         .filter((p) => {
+            if (p.status === "BLOCKED" && rejectionState(p.attestations) !== "waiting") return false; // only the Board moves it on
             if (sharesHousehold(reviewer.householdId, p.subjectPerson?.householdId ?? null)) return false; // subject's household
             if (sharesHousehold(reviewer.householdId, p.requestedForHouseholdId)) return false; // requested household
             if (p.attestations.some((a) => a.reviewerId === reviewer.id)) return false; // already decided
@@ -205,7 +211,7 @@ export async function attestedUnclearedProcessIds(reviewerId: number): Promise<n
     return rows.map((r) => r.id);
 }
 
-/** IDs of blocked check reviews whose rejection is this reviewer's and whose person's household is not denied — the ones they may change to an approval. */
+/** IDs of undecided check reviews whose rejection is this reviewer's and whose person's household is not denied — the ones they may change to an approval. */
 export async function ownRejectedProcessIds(reviewerId: number): Promise<number[]> {
     const reviewer = await loadReviewer(reviewerId);
     if (!reviewer || !canReviewBackgroundChecks(reviewer)) return [];
@@ -213,10 +219,13 @@ export async function ownRejectedProcessIds(reviewerId: number): Promise<number[
         where: { kind: "PERSON_BG", status: "BLOCKED", attestations: { some: { reviewerId, result: "REJECT" } } },
         select: {
             id: true,
+            attestations: { select: { result: true } },
             subjectPerson: { select: { household: { select: { orgMembership: { select: { status: true } } } } } },
         },
     });
-    return rows.filter((p) => p.subjectPerson?.household?.orgMembership?.status !== "DENIED").map((p) => p.id);
+    return rows
+        .filter((p) => rejectionState(p.attestations) !== "decided" && p.subjectPerson?.household?.orgMembership?.status !== "DENIED")
+        .map((p) => p.id);
 }
 
 /**
@@ -240,7 +249,8 @@ type AttestInput = { result: "APPROVE" | "REJECT"; isMarkedVolunteerFamily?: boo
 
 /**
  * Record a reviewer's decision on a check review. A rejection blocks the review; the
- * second approval clears its person. Either way the households it touches are then
+ * second approval clears its person, and a second rejection ends their check date.
+ * Whatever the outcome, the households it touches are then
  * settled on their people's standing (settleHouseholdBg).
  *
  * A review opened by a household's consent has no person yet: its first decision,
@@ -260,7 +270,7 @@ export async function attest(reviewerId: number, processId: number, input: Attes
     const lockedSubject = before.subjectPersonId ?? soleId(input.subjectPersonIds);
     const lockedHouseholds = await reviewHouseholds(prisma, { ...before, subjectPersonId: lockedSubject });
 
-    type AttestOutcome = { status: OrgMembershipProcessStatus; approvals?: number; reopened?: true; rejected?: true; clearance?: ClearanceOutcome; households: number[] };
+    type AttestOutcome = { status: OrgMembershipProcessStatus; approvals?: number; reopened?: true; rejected?: RejectionState; clearance?: ClearanceOutcome; households: number[] };
     const decide = async (tx: TxClient): Promise<AttestOutcome> => {
         await lockReview(tx, lockedHouseholds, [lockedSubject], processId, [reviewer.householdId]);
 
@@ -303,12 +313,17 @@ export async function attest(reviewerId: number, processId: number, input: Attes
         const decided = attestOutcome(input.result, { id: subjectPersonId, householdId: await applicantHousehold(tx, target) }, process.attestations);
         // Thrown, not returned, so the transaction rolls back.
         if (decided.outcome === "refuse") throw new ReviewError(decided.code, decided.message);
-        if (decided.outcome === "block") {
+        if (decided.outcome === "block" || (decided.outcome === "split" && input.result === "REJECT")) {
             const now = new Date();
             const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, ...awaitingBgReview.where }, data: { status: "BLOCKED", stageEnteredAt: now, blockedAt: now } });
             if (!count) throw movedOn();
             await audit(tx, personActor(reviewerId), processId, { status: process.status }, { status: "BLOCKED", reason: "reviewer reject", subjectPersonId, ...(input.note ? { note: input.note } : {}) });
-            return { status: "BLOCKED" as const, rejected: true as const, households };
+            return { status: "BLOCKED" as const, rejected: process.attestations.length ? "split" : "waiting", households };
+        }
+        if (decided.outcome === "split") return { status: process.status, rejected: "split", households };
+        if (decided.outcome === "reject") {
+            await endCheckOnSecondRejection(tx, reviewerId, processId, subjectPersonId);
+            return { status: process.status, rejected: "decided", households };
         }
 
         if (decided.outcome === "wait") return { status: process.status, approvals: decided.approvals, households };
@@ -321,7 +336,7 @@ export async function attest(reviewerId: number, processId: number, input: Attes
         const outcome = await decide(tx);
         await refreshCheckGates(tx, outcome.households);
         if (outcome.reopened) reviewerEmails.push(...await notifyReviewers(tx));
-        if (outcome.rejected) rejectedEmails.push(...await notifyBoardCheckRejected(tx, processId));
+        if (outcome.rejected) rejectedEmails.push(...await notifyBoardCheckRejected(tx, processId, outcome.rejected));
         return outcome;
     });
 
@@ -604,6 +619,47 @@ export async function clearBackgroundCheck(
     return { status: "ACTIVE", activated: false, processId, householdId: null, isInitial: false };
 }
 
+const SECOND_REJECTION = "second rejection";
+
+/**
+ * A check review's second rejection: ends its person's check date. The audit row keeps
+ * that date and both decisions, and `giveBackEndedCheck` reads the date from it. Runs
+ * under the review's locks, its person's included.
+ */
+async function endCheckOnSecondRejection(tx: TxClient, actorId: number, processId: number, personId: number) {
+    const { lastBackgroundCheck } = await tx.person.findUniqueOrThrow({ where: { id: personId }, select: { lastBackgroundCheck: true } });
+    const attestations = await tx.backgroundCheckAttestation.findMany({ where: { processId }, orderBy: { id: "asc" } });
+    await endBackgroundCheck(tx, personId);
+    await audit(
+        tx,
+        personActor(actorId),
+        processId,
+        { lastBackgroundCheck: lastBackgroundCheck && isoDay(lastBackgroundCheck as CalendarDay) },
+        { lastBackgroundCheck: null, action: SECOND_REJECTION, subjectPersonId: personId, attestations },
+    );
+}
+
+/**
+ * Gives a review's person back the check date its second rejection ended, when the
+ * review stops being decided: `decisions` are those it held until now. Returns the date
+ * given back, for the audit row, or null when there is none or the person holds a date
+ * from elsewhere. The caller holds the person's row lock.
+ */
+async function giveBackEndedCheck(tx: TxClient, processId: number, personId: number | null, decisions: Parameters<typeof rejectionState>[0]): Promise<string | null> {
+    if (personId === null || rejectionState(decisions) !== "decided") return null;
+    const ended = await tx.auditLog.findFirst({
+        where: { tableName: "OrgMembershipProcess", affectedEntityId: processId, newData: { path: ["action"], equals: SECOND_REJECTION } },
+        orderBy: { id: "desc" },
+        select: { oldData: true },
+    });
+    const value = jsonField(ended?.oldData ?? null, "lastBackgroundCheck");
+    const day = typeof value === "string" ? parseDay(value) : null;
+    const person = await tx.person.findUnique({ where: { id: personId }, select: { lastBackgroundCheck: true } });
+    if (!day || !person || person.lastBackgroundCheck) return null;
+    await recordBackgroundCheck(tx, personId, day);
+    return isoDay(day);
+}
+
 /** An unlocked writer (archive) can still move the row between the locked read and the write. */
 function movedOn() {
     return new ReviewError("wrong_phase", "This application changed while it was being reviewed. Reload and try again.");
@@ -712,7 +768,8 @@ export async function applyVolunteerFamilyStatus(tx: TxClient, orgMembershipId: 
  * Board reset of a check review, with a written reason: zero attestations, ready for
  * two new approvals. It reaches a review that is BLOCKED **or** still in progress — an
  * accidental first approval is the same "restart this review". A review that has
- * already CLEARED is out of reach: its stamp and the mail it sent have fanned out.
+ * already CLEARED is out of reach: its stamp and the mail it sent have fanned out. A
+ * check date two rejections ended comes back with the reset.
  * The board never clears a check itself.
  *
  * The person the review names stays named, except on the wrong-person reset
@@ -757,13 +814,14 @@ export async function boardResetReview(processId: number, actorId: number, opts:
             data: { status: reviewStatus, bgClearedAt: null, blockedAt: null, stageEnteredAt: new Date(), ...(clearsSubject ? { subjectPersonId: null } : {}) },
         });
         if (!count) throw movedOn();
+        const checkDateGivenBack = await giveBackEndedCheck(tx, processId, fresh.subjectPersonId, attestations);
         await refreshCheckGates(tx, households);
         await audit(
             tx,
             personActor(actorId),
             processId,
             { status: fresh.status, attestations, ...(clearsSubject ? { subjectPersonId: fresh.subjectPersonId } : {}) },
-            { status: reviewStatus, action: "board reset", reason: opts.reason, ...(clearsSubject ? { subjectPersonId: null } : {}) },
+            { status: reviewStatus, action: "board reset", reason: opts.reason, ...(clearsSubject ? { subjectPersonId: null } : {}), ...(checkDateGivenBack ? { checkDateGivenBack } : {}) },
         );
         emails.push(...await notifyReviewers(tx));
         return reviewStatus;
@@ -822,7 +880,8 @@ const WRONG_PERSON_REOPEN = "reopened: closed as opened for the wrong person";
 /**
  * B27: the Board closes an open check review opened for the wrong person. It goes to
  * ARCHIVED from where it stands, its attestations and person kept, so its rejection
- * stays on record but no longer counts: standing reads only open reviews.
+ * stays on record but no longer counts: standing reads only open reviews, and a check
+ * date two rejections ended comes back.
  */
 async function closeAsWrongPerson(process: OrgMembershipProcess, actorId: number, rawReason: string) {
     const reason = rawReason.trim();
@@ -844,8 +903,10 @@ async function closeAsWrongPerson(process: OrgMembershipProcess, actorId: number
             data: { status: "ARCHIVED", archivedFromStatus: fresh.status, stageEnteredAt: now, archivedAt: now, archivedReason: "WRONG_PERSON" },
         });
         if (!count) throw movedOn();
+        const decisions = await tx.backgroundCheckAttestation.findMany({ where: { processId }, select: { result: true } });
+        const checkDateGivenBack = await giveBackEndedCheck(tx, processId, fresh.subjectPersonId, decisions);
         await refreshCheckGates(tx, households);
-        await audit(tx, personActor(actorId), processId, { status: fresh.status }, { status: "ARCHIVED", action: WRONG_PERSON_CLOSE, reason });
+        await audit(tx, personActor(actorId), processId, { status: fresh.status }, { status: "ARCHIVED", action: WRONG_PERSON_CLOSE, reason, ...(checkDateGivenBack ? { checkDateGivenBack } : {}) });
     });
     await settleAfterReview(households);
     return { status: "ARCHIVED" as const };
@@ -864,7 +925,7 @@ export async function wrongPersonClosedAt(db: DbClient, processId: number): Prom
 /**
  * B27: the Board reopens a review it closed as opened for the wrong person, with a
  * written reason. It returns to the status it was closed from, its rejection counting
- * again. Refused when anyone it would count against (`reopenPeople`), or for an
+ * again and, with two, its person's check date ended again. Refused when anyone it would count against (`reopenPeople`), or for an
  * unnamed review the household that asked for it, has had another check review opened
  * or cleared since the close or holds an open one, or holds a check date on or after
  * the close's day (the date has no time): that check has settled what this one was for.
@@ -915,6 +976,8 @@ export async function boardReopenWrongPersonClose(processId: number, actorId: nu
             data: { status: target, archivedFromStatus: null, stageEnteredAt: new Date(), archivedAt: null, archivedReason: null },
         });
         if (!count) throw movedOn();
+        const decisions = await tx.backgroundCheckAttestation.findMany({ where: { processId }, select: { result: true } });
+        if (fresh.subjectPersonId !== null && rejectionState(decisions) === "decided") await endCheckOnSecondRejection(tx, actorId, processId, fresh.subjectPersonId);
         await refreshCheckGates(tx, households);
         await audit(tx, personActor(actorId), processId, { status: "ARCHIVED" }, { status: target, unarchived: true, action: WRONG_PERSON_REOPEN, reason });
         return target;

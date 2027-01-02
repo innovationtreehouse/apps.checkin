@@ -116,7 +116,7 @@ describe("self-grant writers", () => {
             "app/api/membership-ops/households/[id]/route.ts": 2,
             "app/api/programs/[id]/volunteers/route.ts": 3,
             "app/api/settings/membership/volunteer-designations/route.ts": 3,
-            "lib/membership/review.ts": 4,
+            "lib/membership/review.ts": 5,
             "lib/programs/copy.ts": 2,
         });
     });

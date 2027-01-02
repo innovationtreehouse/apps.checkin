@@ -274,8 +274,20 @@ export const REGISTRY = {
     "board.checkRejected": {
         allowedTokens: { personName: text, householdName: text, reviewId: text, actionLink: link("Open applications") },
         sampleCtx: { personName: "Alex Rivera", householdName: "Rivera", reviewId: "412", actionLink: SAMPLE_URL },
-        defaultSubject: "Membership: a background check was rejected",
-        defaultBody: "A background-check review of {{personName}} ({{householdName}}) was rejected (review #{{reviewId}}). No paid application was blocked, and nothing about the household's membership was changed automatically. Please review the case and decide what the Board does. {{actionLink}}",
+        defaultSubject: "Membership: one reviewer rejected a background check",
+        defaultBody: "One reviewer rejected the background check of {{personName}} ({{householdName}}), review #{{reviewId}}. It is not decided: a second reviewer may still decide it, or the Board may reset it. Until then, only the Board and the background-check reviewers should know. {{actionLink}}",
+    },
+    "board.checkSplit": {
+        allowedTokens: { personName: text, householdName: text, reviewId: text, actionLink: link("Open applications") },
+        sampleCtx: { personName: "Alex Rivera", householdName: "Rivera", reviewId: "412", actionLink: SAMPLE_URL },
+        defaultSubject: "Membership: reviewers disagree about a background check",
+        defaultBody: "One reviewer approved and one rejected the background check of {{personName}} ({{householdName}}), review #{{reviewId}}. It waits for the Board to reset it, and then two reviewers decide again; the reviewer who rejected it may still change to approve instead. Until then, only the Board and the background-check reviewers should know. {{actionLink}}",
+    },
+    "board.checkRejectedTwice": {
+        allowedTokens: { personName: text, householdName: text, reviewId: text, actionLink: link("Open applications") },
+        sampleCtx: { personName: "Alex Rivera", householdName: "Rivera", reviewId: "412", actionLink: SAMPLE_URL },
+        defaultSubject: "Membership: two reviewers rejected a background check",
+        defaultBody: "Two reviewers rejected the background check of {{personName}} ({{householdName}}), review #{{reviewId}}. Any check date they held has ended, so they no longer count as a supervising adult. Positions they hold and the household's membership were not changed. Please decide what the Board does. Resetting the review brings the date back. {{actionLink}}",
     },
     "board.paymentException": {
         // blurb: the exception kind's fixed description, kept in code (decision B-1).

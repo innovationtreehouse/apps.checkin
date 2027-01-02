@@ -738,6 +738,20 @@ describe("Merge Participants API", () => {
         await expectNotMerged(pMergeId);
     });
 
+    it("409s when the kept record holds a check date and two reviewers rejected the merged-away record's check", async () => {
+        const review = await fixtureClient.orgMembershipProcess.create({ data: { kind: "PERSON_BG", ...applicationTracks('PERSON_BG', 'BLOCKED'), subjectPersonId: pMergeId } });
+        createdProcessIds.push(review.id);
+        for (const reviewerId of [programLeaderId, actorId]) {
+            await prisma.backgroundCheckAttestation.create({ data: { processId: review.id, reviewerId, result: "REJECT", subjectPersonId: pMergeId } });
+        }
+        await fixtureClient.person.update({ where: { id: pKeepId }, data: { lastBackgroundCheck: new Date("2026-06-01T00:00:00.000Z") } });
+
+        const res = await POST(mergeReq(pKeepId, pMergeId));
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toContain(`review #${review.id}`);
+        await expectNotMerged(pMergeId);
+    });
+
     // Bare-join collisions auto-dedupe — merge succeeds, duplicates deleted.
     it("auto-dedupes bare-join collisions (ProgramVolunteer, CorporationLead, CorporationMember)", async () => {
         const program = await prisma.program.create({ data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Dedupe Program") } });
