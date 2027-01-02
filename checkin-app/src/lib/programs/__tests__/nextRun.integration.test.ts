@@ -20,7 +20,7 @@ import { deliverOutbox } from '@/lib/emailOutbox';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { signedIn } from '@/test-helpers/signedIn';
 import { deletePeopleWithDependents } from '@/test-helpers/membershipCleanup';
-import { giveUndecidedRejection, UNDECIDED_REJECTIONS } from '@/test-helpers/undecidedRejection';
+import { recordSentBack, undecidedRejectionReview, UNDECIDED_REJECTIONS } from '@/test-helpers/undecidedRejection';
 import prisma from '@/lib/prisma';
 import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
@@ -227,7 +227,8 @@ describe('volunteers with a lapsed background check', () => {
 
     it.each(UNDECIDED_REJECTIONS)('leave out of the count a volunteer with a current check and an undecided rejection (%s)', async (rejection) => {
         const { previous, current } = await runWithLapsedVolunteers();
-        await giveUndecidedRejection(fixtureClient, current.id, rejection);
+        const review = await fixtureClient.orgMembershipProcess.create({ data: undecidedRejectionReview(current.id, rejection) });
+        if (rejection === 'sent back') await recordSentBack(fixtureClient, review.id, current.id);
         await expect(start(previous.id, { ...free, name: `${TAG} lapsed ${seq}` }))
             .rejects.toMatchObject({ status: 409, message: lapsedCheckMessage(2), code: CHECK_ACKNOWLEDGEMENT_CODE });
     });

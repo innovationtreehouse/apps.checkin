@@ -19,7 +19,7 @@ import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { deletePeopleWithDependents } from '@/test-helpers/membershipCleanup';
-import { giveUndecidedRejection, UNDECIDED_REJECTIONS } from '@/test-helpers/undecidedRejection';
+import { recordSentBack, undecidedRejectionReview, UNDECIDED_REJECTIONS } from '@/test-helpers/undecidedRejection';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ ...jest.requireActual('@/lib/email'), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -168,7 +168,8 @@ it('asks nothing for a volunteer with a current check', async () => {
 it.each(UNDECIDED_REJECTIONS)('answers the same for a current check with an undecided rejection (%s) as for one without', async (rejection) => {
     const plain = await person({ lastBackgroundCheck: new Date() });
     const disputed = await person({ lastBackgroundCheck: new Date() });
-    await giveUndecidedRejection(fixtureClient, disputed.id, rejection);
+    const review = await fixtureClient.orgMembershipProcess.create({ data: undecidedRejectionReview(disputed.id, rejection) });
+    if (rejection === 'sent back') await recordSentBack(fixtureClient, review.id, disputed.id);
 
     const answers = async (personId: number) => {
         const added = await add({ personId });
