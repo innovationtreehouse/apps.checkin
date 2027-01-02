@@ -89,3 +89,28 @@ describe('GET /api/system-status/audit-log — day filters', () => {
         expect(where.timestamp).toEqual({ gte: new Date(gte), lt: new Date(lt) });
     });
 });
+
+describe("GET /api/system-status/audit-log — the viewer's own household", () => {
+    const asBoard = () =>
+        (GET as unknown as (req: Request, auth: unknown) => Promise<Response>)(
+            new Request('http://localhost/api/system-status/audit-log?entityId=31'), { type: 'session', user: { id: 5, isBoardMember: true } },
+        );
+
+    it('leaves out the rows of its applications and check reviews, whatever else is filtered', async () => {
+        prisma.person.findUnique = jest.fn().mockResolvedValue({ householdId: 7 });
+        prisma.orgMembershipProcess.findMany = jest.fn().mockResolvedValue([{ id: 31, kind: 'PERSON_BG' }, { id: 32, kind: 'INITIAL' }]);
+        findMany().mockResolvedValueOnce([{ id: 900 }]);
+        expect((await asBoard()).status).toBe(200);
+        expect(findMany().mock.calls[0][0].where).toEqual({
+            tableName: 'OrgMembership', secondaryAffectedEntity: { in: [31, 32] }, newData: { path: ['via'], equals: 'background-check review' },
+        });
+        expect(findMany().mock.calls[1][0].where).toEqual({
+            AND: [
+                { OR: [{ tableName: { not: 'OrgMembershipProcess' } }, { affectedEntityId: { notIn: [31, 32] } }] },
+                { OR: [{ tableName: { not: 'BackgroundCheckAttestation' } }, { secondaryAffectedEntity: null }, { secondaryAffectedEntity: { notIn: [31, 32] } }] },
+                { id: { notIn: [900] } },
+            ],
+            OR: [{ affectedEntityId: 31 }, { secondaryAffectedEntity: 31 }],
+        });
+    });
+});

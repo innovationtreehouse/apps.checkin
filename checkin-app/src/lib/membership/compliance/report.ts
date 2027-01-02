@@ -57,3 +57,15 @@ export async function complianceReport(db: DbClient, input: { today: Date; bgCle
         peopleFreeTimeWithoutAgreement: freeTime,
     };
 }
+
+/** The report with nothing said of a disputed check in `householdId`; its other reasons stay. */
+export function withoutDisputesOf(report: ComplianceReport, householdId: number | null): ComplianceReport {
+    if (householdId === null) return report;
+    return {
+        ...report,
+        households: report.households
+            .map((h) => (h.id === householdId ? { ...h, reasons: h.reasons.filter((r) => r !== "BG_DISPUTED") } : h))
+            .filter((h) => h.reasons.length > 0),
+        peopleWithDisputedCheck: report.peopleWithDisputedCheck.filter((p) => p.householdId !== householdId),
+    };
+}

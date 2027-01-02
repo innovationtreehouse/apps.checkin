@@ -139,6 +139,16 @@ describe("GET /api/membership-ops/households", () => {
         expect(JSON.stringify(body)).not.toMatch(/disputing|standing/);
     });
 
+    it("reads the viewer's own household as undisputed", async () => {
+        signIn({ isBoardMember: true });
+        (prisma.person.findUnique as jest.Mock).mockResolvedValueOnce({ householdId: 10 });
+        db.household.findUnique.mockResolvedValue({ ...HOUSEHOLD, id: 10, archivedAt: null, householdMembers: [{ id: 1, name: "P1", email: null, isHouseholdLead: true, lastBackgroundCheck: null, dateOfBirth: null, programParticipants: [] }], orgMembership: null, emergencyContacts: [] });
+        (householdCheckStandings as jest.Mock).mockResolvedValueOnce({ members: [{ personId: 1, isHouseholdLead: true, standing: "DISPUTED", disputing: [{ id: 7 }] }], awaitingNaming: false });
+        const body = await (await GET(request("http://localhost/api/membership-ops/households?id=10"))).json();
+        expect(body.household.householdMembers[0].disputed).toBe(false);
+        expect(prisma.person.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 99 } }));
+    });
+
     it("selects only the list columns the households page and pickers read", async () => {
         signIn({ isBoardMember: true });
         db.household.findMany.mockResolvedValue([{ id: 10, name: "Test Household", householdMembers: [], orgMembership: { status: "ACTIVE", memberSince: null, processes: [] } }]);

@@ -27,6 +27,7 @@ import { orgToday, resolveDisplayTimezone } from "@/lib/appSettings";
 import { liveMembershipYear } from "@/lib/membership/renewal";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { householdLeadsWhere } from "@/lib/household/leads";
+import { ownHouseholdProcesses } from "@/lib/membership/ownHouseholdReviews";
 import { openPaymentProblems } from "@/lib/membership/notifications";
 import { unfinishedSends, type UnfinishedSends } from "@/lib/outreach/unfinished";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
@@ -527,15 +528,18 @@ export function applicationsIncompleteWhere(reviewsChecks: boolean): Prisma.OrgM
 
 /** Board surface: the board's own queue plus infra health. Callers gate on sysadmin or board. */
 async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoCounts, "admin" | "configHealth">>> {
+    const own = await ownHouseholdProcesses(prisma, user.id);
     const [membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenEmails, programsMisconfig, openPaymentExceptions, boardSettings, unhealthyCronJobs, stuckProblems] = await Promise.all([
         prisma.orgMembershipProcess.count({
-            where: { status: { in: BOARD_ACTIONABLE_MEMBERSHIP } },
+            where: { status: { in: BOARD_ACTIONABLE_MEMBERSHIP }, id: { notIn: own.reviews } },
         }),
         // Every open application, the same rows the Applications page lists.
         prisma.orgMembershipProcess.count({
-            where: openProcess.where,
+            where: { AND: [openProcess.where, { id: { notIn: own.reviews } }] },
         }),
-        prisma.orgMembershipProcess.count({ where: applicationsIncompleteWhere(canReviewBackgroundChecks(user)) }),
+        prisma.orgMembershipProcess.count({
+            where: { AND: [applicationsIncompleteWhere(canReviewBackgroundChecks(user)), { id: { notIn: own.reviews } }] },
+        }),
         // The rows the Applications page offers "Record refund" on, for denied households.
         prisma.orgMembershipProcess.count({
             where: { AND: [refundableApplication.where, { orgMembership: { status: "DENIED" } }] },

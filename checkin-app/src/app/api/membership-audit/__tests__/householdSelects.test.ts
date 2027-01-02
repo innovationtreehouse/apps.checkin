@@ -27,7 +27,7 @@ jest.mock("@/lib/prisma", () => {
     const models: Record<string, unknown> = {
         household: { findMany: (...a: unknown[]) => householdFindMany(...a) },
         orgMembershipProcess: { findMany: (...a: unknown[]) => processFindMany(...a) },
-        person: { findMany: (...a: unknown[]) => personFindMany(...a) },
+        person: { findMany: (...a: unknown[]) => personFindMany(...a), findUnique: async () => ({ householdId: 99 }) },
     };
     return { __esModule: true, default: new Proxy(models, { get: (t, model: string) => t[model] ?? emptyModel }) };
 });

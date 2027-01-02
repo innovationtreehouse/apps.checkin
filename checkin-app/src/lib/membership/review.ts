@@ -15,6 +15,7 @@ import { personActor, recordAudit, type AuditActor } from "@/lib/auditActor";
 import { sharesHousehold } from "@/lib/conflictOfInterest";
 import { type DbClient, type TxClient } from "@/lib/db-client";
 import { awaitingBgReview, fromWhere, personBgOpen } from "@/lib/membership/lifecycle";
+import { VOLUNTEER_TICK_VIA } from "@/lib/membership/ownHouseholdReviews";
 import { WRONG_PERSON_CLOSE, blockedResetStatus, deniedReviewRefusal, lastWrongPersonClose, reopenRefusal, resetRequestRefusal, resetTarget, undoRefusal, type BlockedResetRow } from "@/lib/membership/rules/checkReviewReset";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
@@ -424,7 +425,7 @@ async function markVolunteerFamily(tx: TxClient, reviewerId: number, householdId
             affectedEntityId: decided.membershipId,
             secondaryAffectedEntity: processId,
             oldData: { isVolunteerFamily: false },
-            newData: { isVolunteerFamily: true, via: "background-check review" },
+            newData: { isVolunteerFamily: true, via: VOLUNTEER_TICK_VIA },
         },
     });
 }

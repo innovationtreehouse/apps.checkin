@@ -126,8 +126,8 @@ export default function BgAttestationsPage() {
     <Stack>
       <Card withBorder radius="md" padding="lg">
         <Text c="dimmed">
-          Every background-check attestation on record — who reviewed, who was checked, and the
-          outcome. Newest first; click a column header to sort.
+          Every background-check attestation on record, except those about your own household — who
+          reviewed, who was checked, and the outcome. Newest first; click a column header to sort.
         </Text>
       </Card>
 

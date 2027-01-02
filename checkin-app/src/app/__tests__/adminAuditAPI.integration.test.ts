@@ -11,6 +11,9 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { householdWithLead } from '@/test-helpers/householdLead';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { VOLUNTEER_TICK_VIA } from '@/lib/membership/ownHouseholdReviews';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -209,6 +212,30 @@ describe('Admin Audit API Integration Tests', () => {
              // The person row (primary slot) and the system row (secondary slot) both match.
              expect(data.logs.some((l: { tableName: string }) => l.tableName === 'Person')).toBe(true);
              expect(data.logs.some((l: { actorSystem: string | null }) => l.actorSystem === SYSTEM_TAG)).toBe(true);
+        });
+
+        it("leaves out a reviewer's Volunteer Family tick on the viewer's own household, and keeps its other membership rows", async () => {
+            const review = await fixtureClient.orgMembershipProcess.create({
+                data: { kind: 'PERSON_BG', subjectPersonId: boardId, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW') },
+            });
+            try {
+                // The second row's second id is a household's that happens to equal the review's id.
+                for (const newData of [{ isVolunteerFamily: true, via: VOLUNTEER_TICK_VIA }, { status: 'ACTIVE' }]) {
+                    await prisma.auditLog.create({
+                        data: { actorId: adminId, action: 'EDIT', tableName: 'OrgMembership', affectedEntityId: 1, secondaryAffectedEntity: review.id, newData },
+                    });
+                }
+                const rowsFor = async (user: Record<string, unknown>) => {
+                    (getServerSession as jest.Mock).mockResolvedValue({ user });
+                    const req = new Request(`http://localhost:4000/api/system-status/audit-log?table=OrgMembership&entityId=${review.id}&actor=${adminId}`);
+                    const res = await GET(req as unknown as import("next/server").NextRequest);
+                    return (await res.json()).logs.map((l: { newData: unknown }) => l.newData);
+                };
+                expect(await rowsFor({ id: boardId, isBoardMember: true })).toEqual([{ status: 'ACTIVE' }]);
+                expect(await rowsFor({ id: adminId, isBoardMember: true })).toHaveLength(2);
+            } finally {
+                await deleteProcessesWithDependents(fixtureClient, { where: { id: review.id } });
+            }
         });
 
         it('should filter by action and entity and page server-side', async () => {

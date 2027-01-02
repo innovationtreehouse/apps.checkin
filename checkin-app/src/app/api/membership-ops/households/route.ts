@@ -25,6 +25,7 @@ import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { searchId } from "@/lib/searchId";
 import { withArchivedHouseholds } from "@/lib/household/archived";
 import { ArchivedHouseholdError } from "@/lib/household/archiveGuard";
+import { resolveActorHouseholdId, sharesHousehold } from "@/lib/conflictOfInterest";
 import { householdCheckStandings } from "@/lib/membership/checkStanding";
 import { noteStands } from "@/lib/membership/notRenewing";
 import { orgToday } from "@/lib/appSettings";
@@ -48,7 +49,7 @@ function withFlatContact<T extends { emergencyContacts: { name: string; phone: s
 
 export const GET = handler(
     'GET /api/membership-ops/households',
-    async ({ req }) => {
+    async ({ req, auth }) => {
         try {
             const url = new URL(req.url);
             const id = url.searchParams.get('id');
@@ -114,8 +115,10 @@ export const GET = handler(
                     bgRecheckMonths: settings?.bgRecheckMonths ?? 0,
                 };
                 // Only whether each member's check is disputed: never the review, its decisions or who made them.
+                // The viewer's own household always reads as undisputed.
+                const isOwn = sharesHousehold(await resolveActorHouseholdId(prisma, auth.type === "session" ? auth.user.id : null), household.id);
                 const { members: standings } = await householdCheckStandings(prisma, household.id, null);
-                const disputed = new Set(standings.filter((m) => m.standing === "DISPUTED").map((m) => m.personId));
+                const disputed = new Set(standings.filter((m) => !isOwn && m.standing === "DISPUTED").map((m) => m.personId));
                 // Per member — every member with a passed check (leads AND non-lead PERSON_BG
                 // subjects alike); null when no check on file / policy unset.
                 const membersWithBg = household.householdMembers.map((m) => ({

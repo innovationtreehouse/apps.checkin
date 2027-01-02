@@ -11,6 +11,7 @@ import { withAuth } from "@/lib/auth";
 import type { Prisma } from "@/generated/prisma/client";
 import { apiError } from "@/lib/api-response";
 import { withoutIntakeNoteKeys } from "@/lib/household/intakeNotes";
+import { auditRowsNotNaming, ownHouseholdProcesses } from "@/lib/membership/ownHouseholdReviews";
 import { personNamesById } from "@/lib/person/archivedPeople";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
 import { dayFilterBound } from "@/lib/time";
@@ -28,7 +29,10 @@ export const GET = withAuth(
 
             const page = Math.max(1, parseInt(sp.get("page") ?? "1", 10) || 1);
 
-            const where: Prisma.AuditLogWhereInput = {};
+            // The trail of the viewer's own household's applications and check reviews is left
+            // out: its rows name reviews and their decisions.
+            const own = await ownHouseholdProcesses(prisma, auth.user.id);
+            const where = await auditRowsNotNaming(prisma, own.all);
 
             const action = sp.get("action");
             if (action && (ACTIONS as readonly string[]).includes(action)) {

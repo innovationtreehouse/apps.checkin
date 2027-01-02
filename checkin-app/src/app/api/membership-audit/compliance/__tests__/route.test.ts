@@ -10,6 +10,7 @@ import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { logBackendError } from "@/lib/logger";
+import { resolveActorHouseholdId } from "@/lib/conflictOfInterest";
 import { complianceReport, type ComplianceReport } from "@/lib/membership/compliance/report";
 import { GET } from "@/app/api/membership-audit/compliance/route";
 
@@ -21,7 +22,8 @@ jest.mock("@/lib/appSettings", () => ({
     orgToday: jest.fn(async () => new Date("2026-11-30T00:00:00.000Z")),
     resolveDisplayTimezone: jest.fn(async () => "America/Chicago"),
 }));
-jest.mock("@/lib/membership/compliance/report", () => ({ complianceReport: jest.fn() }));
+jest.mock("@/lib/membership/compliance/report", () => ({ ...jest.requireActual("@/lib/membership/compliance/report"), complianceReport: jest.fn() }));
+jest.mock("@/lib/conflictOfInterest", () => ({ ...jest.requireActual("@/lib/conflictOfInterest"), resolveActorHouseholdId: jest.fn() }));
 
 const TODAY = new Date("2026-11-30T00:00:00.000Z");
 const STAMP_DAY = "2025-02-01T00:00:00.000Z";
@@ -91,6 +93,7 @@ const signIn = (claims: Record<string, unknown> | null) =>
 beforeEach(() => {
     jest.clearAllMocks();
     mockReport.mockResolvedValue(REPORT);
+    jest.mocked(resolveActorHouseholdId).mockResolvedValue(99);
 });
 
 describe.each([
@@ -103,6 +106,30 @@ describe.each([
         expect(res.status).toBe(200);
         expect(await res.json()).toEqual(REPORT);
         expectReportFor({ today: TODAY, bgClearedSince: null });
+    });
+});
+
+describe("GET /api/membership-audit/compliance about the viewer's own household", () => {
+    const row = (id: number, reasons: ComplianceReport["households"][number]["reasons"]) => ({ ...REPORT.households[0], id, reasons });
+
+    it("says nothing of its disputed checks, and keeps its other reasons and every other household", async () => {
+        signIn({ isBoardMember: true });
+        jest.mocked(resolveActorHouseholdId).mockResolvedValue(7);
+        mockReport.mockResolvedValue({
+            ...REPORT,
+            households: [row(7, ["STALE_BG", "BG_DISPUTED"]), row(8, ["BG_DISPUTED"])],
+            peopleWithDisputedCheck: [personRow(23, "Pat Rivera", "BG_DISPUTED"), { ...personRow(30, "Kit Sol", "BG_DISPUTED"), householdId: 8 }],
+        });
+        const body = await (await get()).json();
+        expect(body.households.map((h: { id: number; reasons: string[] }) => [h.id, h.reasons])).toEqual([[7, ["STALE_BG"]], [8, ["BG_DISPUTED"]]]);
+        expect(body.peopleWithDisputedCheck.map((p: { personId: number }) => p.personId)).toEqual([30]);
+    });
+
+    it("leaves the household off when a dispute was its only reason", async () => {
+        signIn({ isBoardMember: true });
+        jest.mocked(resolveActorHouseholdId).mockResolvedValue(7);
+        mockReport.mockResolvedValue({ ...REPORT, households: [row(7, ["BG_DISPUTED"])] });
+        expect((await (await get()).json()).households).toEqual([]);
     });
 });
 

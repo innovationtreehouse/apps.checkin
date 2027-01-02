@@ -483,6 +483,46 @@ describe('Nav todo-counts API', () => {
         await deleteMembershipsWithDependents(fixtureClient, { id: reviewerMembership.id });
     });
 
+    it("leaves the viewer's own household's check reviews out of the board counts, and keeps its applications", async () => {
+        const counts = async () => {
+            const { membership, applicationsTotal } = (await (await callAs({ id: boardId, householdId: householdBId, isBoardMember: true })).json()).admin;
+            return { membership, applicationsTotal } as { membership: number; applicationsTotal: number };
+        };
+        const before = await counts();
+        const ownMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date('2026-01-01'), householdId: householdBId, status: 'ACTIVE' } });
+        const ids: number[] = [];
+        try {
+            ids.push((await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: boardId, ...applicationTracks('PERSON_BG', 'BLOCKED') } })).id);
+            expect(await counts()).toEqual(before);
+
+            ids.push((await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: ownMembership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'BLOCKED') } })).id);
+            expect(await counts()).toEqual({ membership: before.membership + 1, applicationsTotal: before.applicationsTotal + 1 });
+
+            ids.push((await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: secondMemberId, ...applicationTracks('PERSON_BG', 'BLOCKED') } })).id);
+            expect(await counts()).toEqual({ membership: before.membership + 2, applicationsTotal: before.applicationsTotal + 2 });
+        } finally {
+            await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: ids } } });
+            await deleteMembershipsWithDependents(fixtureClient, { id: ownMembership.id });
+        }
+    });
+
+    it("leaves the viewer's own household's check reviews out of the incomplete count", async () => {
+        const incomplete = async () =>
+            (await (await callAs({ id: boardId, householdId: householdBId, isBoardMember: true })).json()).admin.applicationsIncomplete as number;
+        const review = async (subjectPersonId: number) =>
+            (await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW') } })).id;
+        const before = await incomplete();
+        const ids: number[] = [];
+        try {
+            ids.push(await review(boardId));
+            expect(await incomplete()).toBe(before);
+            ids.push(await review(secondMemberId));
+            expect(await incomplete()).toBe(before + 1);
+        } finally {
+            await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: ids } } });
+        }
+    });
+
     describe('unset Settings → Email addresses', () => {
         const ADDRESSES = {
             financeAlertEmailAddress: `finance-${TAG}@example.com`,
